@@ -271,7 +271,9 @@ struct MenuBarIconsGroup: View {
         }
     }
 
-    static let disabledOpacity = 0.5
+    /// How far the rows that depend on the menu bar icon fade while it is hidden. Light enough that
+    /// the tile labels and switches stay readable, strong enough to read as unavailable.
+    static let disabledOpacity = 0.6
 
     /// Tiles beside the label; under it when the row is too narrow, for example with longer text.
     private var styleRow: some View {
