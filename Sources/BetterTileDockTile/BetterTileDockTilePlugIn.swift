@@ -10,27 +10,31 @@ import AppKit
 /// quit until the next login. The Dock loads this public `NSDockTilePlugIn` in its own helper
 /// process. The plug-in reads one preference of the app and one image from the app bundle. It
 /// writes nothing, opens no network connection, and needs no permission.
+///
+/// Debug and Release use different Objective-C class names, so one Dock helper can load both.
+#if DEBUG
+@objc(BetterTileDebugDockTilePlugIn)
+#else
 @objc(BetterTileDockTilePlugIn)
-@MainActor
-final class BetterTileDockTilePlugIn: NSObject, @preconcurrency NSDockTilePlugIn {
-    private var dockTile: NSDockTile?
-    private var app: Bundle?
-    private var observer: NSObjectProtocol?
+#endif
+final class BetterTileDockTilePlugIn: NSObject, NSDockTilePlugIn, @unchecked Sendable {
+    // Main queue only. The entry point moves every call there before it touches this state.
+    @MainActor private var refresh: DockTileRefresh?
 
-    func setDockTile(_ dockTile: NSDockTile?) {
-        if let observer {
-            DistributedNotificationCenter.default().removeObserver(observer)
+    nonisolated func setDockTile(_ dockTile: NSDockTile?) {
+        nonisolated(unsafe) let dockTile = dockTile
+        DockTileRefresh.onMainQueue { [self] in
+            attach(dockTile)
         }
-        observer = nil
-        self.dockTile = dockTile
-        app = Self.appBundle()
-        guard dockTile != nil, let identifier = app?.bundleIdentifier else { return }
-        redraw()
-        observer = DistributedNotificationCenter.default().addObserver(
-            forName: AppIconStyle.changedNotificationName(bundleIdentifier: identifier), object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.redraw() }
-        }
+    }
+
+    @MainActor private func attach(_ dockTile: NSDockTile?) {
+        refresh?.stop()
+        refresh = nil
+        guard let dockTile, let app = Self.appBundle(), let identifier = app.bundleIdentifier else { return }
+        let refresh = DockTileRefresh { Self.draw(on: dockTile, app: app, identifier: identifier) }
+        self.refresh = refresh
+        refresh.follow(bundleIdentifier: identifier)
     }
 
     /// The app that contains this plug-in: BetterTile.app/Contents/PlugIns/<plug-in>.
@@ -42,8 +46,7 @@ final class BetterTileDockTilePlugIn: NSObject, @preconcurrency NSDockTilePlugIn
         return url.pathExtension == "app" ? Bundle(url: url) : nil
     }
 
-    private func redraw() {
-        guard let dockTile, let app, let identifier = app.bundleIdentifier else { return }
+    @MainActor private static func draw(on dockTile: NSDockTile, app: Bundle, identifier: String) {
         CFPreferencesAppSynchronize(identifier as CFString)
         let stored = CFPreferencesCopyAppValue(AppIconStyle.defaultsKey as CFString, identifier as CFString) as? String
         if let name = AppIconStyle.dockTileResourceName(storedValue: stored), let image = app.image(forResource: name) {

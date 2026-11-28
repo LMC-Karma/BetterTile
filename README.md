@@ -263,7 +263,9 @@ Accessibility permission before requesting it.
 Public Apple APIs move and resize windows. A small, documented set of reviewed,
 read-only private observations improves window identity, minimum-size handling,
 Spaces, and Stage Manager behavior. Each observation is validated and has a
-public fallback. BetterTile uses no code injection or SIP workaround.
+public fallback. BetterTile uses no code injection or SIP workaround. macOS
+loads its one plug-in, which keeps a pinned Dock tile on the chosen App icon,
+through a public extension point.
 
 BetterTile observes limited pointer and keyboard input for snapping, resizing,
 and the Layout Wheel. **Update checks and downloads contact GitHub**, which

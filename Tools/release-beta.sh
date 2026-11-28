@@ -238,8 +238,15 @@ fi
 # from an unrelated build of this project.
 build_settings="$(xcodebuild -project BetterTile.xcodeproj -scheme BetterTile \
     -configuration Release -derivedDataPath "$settings_derived_data" -showBuildSettings)"
-project_version="$(awk -F ' = ' '/^[[:space:]]*MARKETING_VERSION = / { print $2; exit }' <<< "$build_settings")"
-project_build="$(awk -F ' = ' '/^[[:space:]]*CURRENT_PROJECT_VERSION = / { print $2; exit }' <<< "$build_settings")"
+# The settings can list more than one target. Read only the app target's block.
+app_build_setting() {
+    awk -F ' = ' -v key="$1" '
+        /^Build settings for action [^ ]+ and target / { in_app = ($0 ~ / and target BetterTile:$/); next }
+        in_app && $1 ~ ("^[[:space:]]*" key "$") { print $2; exit }
+    ' <<< "$build_settings"
+}
+project_version="$(app_build_setting MARKETING_VERSION)"
+project_build="$(app_build_setting CURRENT_PROJECT_VERSION)"
 [[ "$project_version" == "$version" ]] || {
     echo "Project marketing version is $project_version, expected $version." >&2
     exit 1
@@ -290,6 +297,29 @@ dsym_uuid="$(dwarfdump --uuid "$dsym_path" | awk '{print $2, $3}')"
     echo "Release executable and dSYM UUIDs do not match." >&2
     exit 1
 }
+# The Dock tile plug-in takes its version from the project, like the app. Keep
+# its dSYM with the app's dSYM for crash reports from the Dock's helper.
+plugin_path="$app_path/Contents/PlugIns/BetterTileDockTile.docktileplugin"
+plugin_executable="$plugin_path/Contents/MacOS/BetterTileDockTile"
+plugin_dsym_path="$derived_data/Build/Products/Release/BetterTileDockTile.docktileplugin.dSYM"
+[[ -f "$plugin_executable" && -d "$plugin_dsym_path" ]] || {
+    echo "Release Dock tile plug-in or its dSYM was not produced." >&2
+    exit 1
+}
+[[ "$(lipo -archs "$plugin_executable")" == arm64 ]] || {
+    echo "Release Dock tile plug-in must contain only arm64." >&2
+    exit 1
+}
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plugin_path/Contents/Info.plist")" == "$version" \
+    && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plugin_path/Contents/Info.plist")" == "$project_build" ]] || {
+    echo "Dock tile plug-in version does not match the app version." >&2
+    exit 1
+}
+plugin_dsym_uuid="$(dwarfdump --uuid "$plugin_dsym_path" | awk '{print $2, $3}')"
+[[ -n "$plugin_dsym_uuid" && "$(dwarfdump --uuid "$plugin_executable" | awk '{print $2, $3}')" == "$plugin_dsym_uuid" ]] || {
+    echo "Dock tile plug-in executable and dSYM UUIDs do not match." >&2
+    exit 1
+}
 if [[ "$dry_run" == true ]]; then
     /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $public_key" "$info_path"
     expected_public_key="$public_key"
@@ -332,7 +362,7 @@ sparkle_components=(
 # The Dock loads this plug-in to draw the chosen App icon on a pinned tile.
 nested_components=(
     "${sparkle_components[@]}"
-    "$app_path/Contents/PlugIns/BetterTileDockTile.docktileplugin"
+    "$plugin_path"
 )
 for nested in "${nested_components[@]}"; do
     [[ -e "$nested" ]] || {
@@ -350,6 +380,10 @@ codesign --verify --deep --strict "$app_path"
 # Validate the final signed executable, after Xcode's strip step and signing.
 [[ "$(dwarfdump --uuid "$app_path/Contents/MacOS/BetterTile" | awk '{print $2, $3}')" == "$dsym_uuid" ]] || {
     echo "Signed executable no longer matches the dSYM UUID." >&2
+    exit 1
+}
+[[ "$(dwarfdump --uuid "$plugin_executable" | awk '{print $2, $3}')" == "$plugin_dsym_uuid" ]] || {
+    echo "Signed Dock tile plug-in no longer matches its dSYM UUID." >&2
     exit 1
 }
 [[ "$(codesign -dvv "$app_path" 2>&1 | sed -n 's/^Identifier=//p')" == "com.lmckarma.BetterTile" ]] || {
@@ -489,6 +523,7 @@ cp "$work_dir/$dmg_name" "$work_dir/$checksum_name" "$work_dir/$stable_dmg_name"
     "$work_dir/$stable_checksum_name" "$appcast_path" "$artifact_dir/"
 cp "$notes_path" "$artifact_dir/$notes_name"
 ditto "$dsym_path" "$artifact_dir/BetterTile.app.dSYM"
+ditto "$plugin_dsym_path" "$artifact_dir/BetterTileDockTile.docktileplugin.dSYM"
 if [[ -d "$work_dir/notarization" ]]; then
     mkdir -p "$artifact_dir/notarization"
     cp "$work_dir"/notarization/*.json "$artifact_dir/notarization/" 2>/dev/null || true

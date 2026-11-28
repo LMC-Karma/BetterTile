@@ -145,7 +145,10 @@ the proposal fits BetterTile. Cover scope, fallback behavior, compatibility
 testing, security, privacy, distribution, and maintenance. Get maintainer
 approval before implementation.
 
-BetterTile accepts no SIP workaround or code injection. Changes to
+BetterTile accepts no SIP workaround or code injection. Code that macOS itself
+loads through a public extension point, such as a Dock tile plug-in, is not
+code injection, but each one needs maintainer approval and a disclosure entry.
+Changes to
 dependencies, networking, permissions, privileged components, user data,
 distribution, and architecture also need the review defined in `SECURITY.md`.
 Record the disclosure in `docs/SECURITY_DISCLOSURES.md`.

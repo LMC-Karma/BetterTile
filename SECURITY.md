@@ -96,7 +96,14 @@ explanation before the system prompt appears. See
 
 BetterTile uses public Apple APIs by default. Two rules are permanent:
 
-- Do not inject code into other processes.
+- Do not inject code into other processes. Code that macOS itself loads through
+  a public, documented extension point, such as a Dock tile plug-in
+  (`NSDockTilePlugIn`), is not code injection. Each such extension point needs
+  maintainer approval and an entry in the security disclosures. One is approved:
+  the Dock tile plug-in, which keeps a pinned Dock tile on the chosen App icon
+  while BetterTile is not running. It reads only the `BetterTileAppIcon`
+  preference and one bundled icon image. See
+  [Dock tile plug-in](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
 - Do not bypass System Integrity Protection.
 
 A small set of read-only private observations is approved for macOS 26. They

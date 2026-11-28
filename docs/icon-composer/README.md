@@ -67,9 +67,12 @@ trust when the Dock restarts. Until it launches again, the tile shows the
 bundle's primary icon, not the custom Finder icon. A notarized release passes
 the assessment, so the Dock is expected to trust it at its start. That case
 still needs a manual check with a notarized build. Without a
-saved choice the plug-in leaves the Dock's own icon. With a saved choice,
-including Dark, the tile shows a static image, like the running app's Dock
-icon.
+saved choice the plug-in leaves the Dock's own icon. With a saved choice the
+tile shows a static image of that icon. For Classic and Ice Blue this matches
+the running app's Dock icon. For Dark the running app shows the
+system-rendered icon, but the pinned tile shows a static Dark image while
+BetterTile is not running. That image does not follow the macOS Clear or
+Tinted icon styles.
 
 ### Finder metadata and signature checks
 

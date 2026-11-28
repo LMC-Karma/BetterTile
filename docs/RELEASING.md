@@ -41,10 +41,13 @@ The script uses `xcodebuild build` with Release deployment postprocessing;
 archive/export is not needed. Xcode generates the dSYM before stripping.
 The script checks that the arm64 executable and dSYM UUIDs match, then retains
 `BetterTile.app.dSYM` beside the DMG in the versioned artifact directory.
-The dSYM is not inside the app or DMG and is not uploaded by the script.
-Keep it privately with the exact release artifacts and source commit for crash
-analysis. The dSYM contains full symbols and absolute source paths. Never
-upload it to GitHub or attach it to a release; the script retains it locally
+It does the same for the Dock tile plug-in and retains
+`BetterTileDockTile.docktileplugin.dSYM`. The plug-in must carry the app's
+version and build. The dSYMs are not inside the app or DMG and are not uploaded
+by the script.
+Keep them privately with the exact release artifacts and source commit for crash
+analysis. A dSYM contains full symbols and absolute source paths. Never
+upload one to GitHub or attach it to a release; the script retains them locally
 only.
 
 Check the UUID in a crash report's Binary Images section against both files:
@@ -199,6 +202,8 @@ Only the finished, inspectable artifacts are copied back into
 - `BetterTile-<version>-beta.md` (the release notes as published)
 - `appcast.xml`
 - `BetterTile.app.dSYM` (local symbols; not a published asset)
+- `BetterTileDockTile.docktileplugin.dSYM` (local symbols for the Dock tile
+  plug-in; not a published asset)
 - `notarization/` (Apple's submission results and logs, when notarized; not
   published assets)
 

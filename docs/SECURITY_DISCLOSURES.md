@@ -968,11 +968,19 @@ verification. Release packaging retains its existing strict checks. No
 permission, private API, dependency, telemetry, or network request is added.
 See [icon validation and limits](icon-composer/README.md#finder-metadata-and-signature-checks).
 
+### Dock tile plug-in
+
 The Dock keeps the picture of a pinned tile that it read at its own start, and
 ignores later Finder icon changes. The app therefore embeds a Dock tile plug-in,
 `Contents/PlugIns/BetterTileDockTile.docktileplugin`, through the public
-`NSDockTilePlugIn` API. The Dock loads it in its own helper process for a pinned
-BetterTile tile, and only after macOS trusts the app (after its first launch).
+`NSDockTilePlugIn` API. macOS loads it in the Dock's helper process for a pinned
+BetterTile tile. [SECURITY.md](../SECURITY.md#private-apis) does not count code
+that macOS loads through a public extension point as code injection; the
+maintainer approves each one. In the tested Debug build, signed for
+development, the Dock connected the plug-in only after the app's first launch
+since the Dock started. The behavior of a notarized build at login is not yet
+verified. The plug-in stays loaded while BetterTile is not running, and after
+the app is deleted until the Dock restarts. It has no setting to turn it off.
 The plug-in reads the `BetterTileAppIcon` preference and one icon image from
 the app bundle. It writes nothing, opens no network connection, and needs no
 permission. Without a saved choice it leaves the Dock's own icon. After each

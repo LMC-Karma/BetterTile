@@ -235,9 +235,23 @@ func dockTileDrawsTheSavedChoice(rawValue: String) {
     #expect(info["NSDockTilePlugIn"] as? String == "BetterTileDockTile.docktileplugin")
     let project = try String(contentsOf: root.appendingPathComponent("BetterTile.xcodeproj/project.pbxproj"), encoding: .utf8)
     #expect(project.components(separatedBy: "WRAPPER_EXTENSION = docktileplugin;").count == 3)
-    #expect(project.components(separatedBy: "INFOPLIST_KEY_NSPrincipalClass = BetterTileDockTilePlugIn;").count == 3)
+    // Debug and Release use different class names, so one Dock helper can load both plug-ins.
+    #expect(project.components(separatedBy: "INFOPLIST_KEY_NSPrincipalClass = BetterTileDebugDockTilePlugIn;").count == 2)
+    #expect(project.components(separatedBy: "INFOPLIST_KEY_NSPrincipalClass = BetterTileDockTilePlugIn;").count == 2)
     #expect(project.contains("dstSubfolderSpec = 13;"))
     #expect(project.contains("BetterTileDockTile.docktileplugin in Embed PlugIns"))
     let source = try String(contentsOf: root.appendingPathComponent("Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift"), encoding: .utf8)
+    #expect(source.contains("@objc(BetterTileDebugDockTilePlugIn)"))
     #expect(source.contains("@objc(BetterTileDockTilePlugIn)"))
+}
+
+/// The app and the plug-in read one version from the project-level settings, so a release cannot
+/// ship a plug-in with an old version.
+@Test(.appTestApplication) func appAndDockTilePlugInShareOneVersion() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let project = try String(contentsOf: root.appendingPathComponent("BetterTile.xcodeproj/project.pbxproj"), encoding: .utf8)
+    // One value for each project configuration (Debug and Release), none for a target.
+    #expect(project.components(separatedBy: "MARKETING_VERSION = ").count == 3)
+    #expect(project.components(separatedBy: "CURRENT_PROJECT_VERSION = ").count == 3)
 }
