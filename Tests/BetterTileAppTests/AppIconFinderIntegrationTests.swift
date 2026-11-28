@@ -83,3 +83,71 @@ import Testing
     #expect(try signedContents() == originalContents)
     try expectCodesignSuccess(["--verify", "--deep", "--strict"])
 }
+
+/// Ghostty issue 13557 on a real, disposable bundle: a Finder icon set outside BetterTile after a
+/// reset survives the next launch with Dark saved. Uses real `NSWorkspace.setIcon` and the real
+/// icon digest.
+@Test(.appTestApplication, .enabled(if: ProcessInfo.processInfo.environment["BETTERTILE_TEST_FINDER_ICON"] == "1"))
+@MainActor func finderIconSetOutsideBetterTileSurvivesResetAndRelaunch() throws {
+    let fileManager = FileManager.default
+    let root = fileManager.temporaryDirectory.appendingPathComponent("BetterTile-Icon-\(UUID().uuidString)")
+    defer { try? fileManager.removeItem(at: root) }
+    let app = root.appendingPathComponent("Probe.app")
+    let contents = app.appendingPathComponent("Contents")
+    try fileManager.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+    try PropertyListSerialization.data(fromPropertyList: [
+        "CFBundleIdentifier": "com.lmckarma.BetterTile.icon-test",
+        "CFBundleExecutable": "Probe",
+        "CFBundlePackageType": "APPL",
+        "CFBundleVersion": "20",
+    ], format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+    let bundle = try #require(Bundle(url: app))
+    let defaults = MemoryDefaults()
+    func square(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 128, height: 128), flipped: false) { rect in
+            color.setFill()
+            rect.fill()
+            return true
+        }
+    }
+    func apply(_ style: AppIconStyle?) -> Bool {
+        AppIconStyle.apply(style, defaults: defaults, finderIcon: .live(bundle: bundle),
+                           updateFinder: { $0.updateFinderIcon(at: app, loadImage: { _ in square(.systemBlue) }) },
+                           updateDock: { _ in }, notifyDockTile: {})
+    }
+    let iconFile = app.appendingPathComponent("Icon\r").path
+
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    #expect(apply(.ice))
+    #expect(fileManager.fileExists(atPath: iconFile))
+    let record = try #require(AppIconStyle.FinderIconRecord(stored: defaults.object(forKey: AppIconStyle.finderIconRecordKey)))
+    #expect(record.digest != nil)
+    #expect(record.build == "20")
+
+    // Reset to Default: Dark is saved and removes BetterTile's own icon.
+    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+    #expect(apply(.dark))
+    #expect(!fileManager.fileExists(atPath: iconFile))
+
+    // The user sets an icon in Finder, then BetterTile launches twice with Dark saved.
+    #expect(NSWorkspace.shared.setIcon(square(.systemRed), forFile: app.path, options: []))
+    let userDigest = AppIconStyle.FinderIconState.live(bundle: bundle).digest()
+    #expect(userDigest != nil)
+    #expect(apply(nil))
+    #expect(apply(nil))
+    #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == userDigest)
+
+    // An explicit Dark pick also leaves the user's icon.
+    #expect(apply(.dark))
+    #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == userDigest)
+
+    // Ice over the user's icon, then the user's icon again: a launch keeps it, and Dark too.
+    #expect(apply(.ice))
+    #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() != userDigest)
+    #expect(NSWorkspace.shared.setIcon(square(.systemRed), forFile: app.path, options: []))
+    let secondUserDigest = AppIconStyle.FinderIconState.live(bundle: bundle).digest()
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    #expect(apply(nil))
+    #expect(apply(.dark))
+    #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == secondUserDigest)
+}

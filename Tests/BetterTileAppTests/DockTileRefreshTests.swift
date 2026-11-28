@@ -27,36 +27,60 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
 @Test(.appTestApplication) @MainActor func dockTileRegistersForChangesBeforeTheFirstRead() {
     let notifications = FakeNotifications()
     var changeDuringFirstReadArrives = false
+    var choice: String? = "AppIconIce"
     var refresh: DockTileRefresh?
     refresh = DockTileRefresh(
-        redraw: {
-            notifications.log.append("redraw")
+        read: {
+            notifications.log.append("read")
             // The app saves a new choice while the plug-in reads the old one. The observer must
             // already exist, so this change causes a second read.
-            if notifications.log.filter({ $0 == "redraw" }).count == 1 {
+            if notifications.log.filter({ $0 == "read" }).count == 1 {
                 changeDuringFirstReadArrives = notifications.handlers[changed] != nil
             }
+            return choice
         },
+        show: { notifications.log.append("show \($0 ?? "nil")") },
         observe: notifications.observe,
         stopObserving: notifications.stopObserving
     )
     refresh?.follow(bundleIdentifier: "com.lmckarma.BetterTile")
-    #expect(notifications.log == ["observe \(changed.rawValue)", "redraw"])
+    #expect(notifications.log == ["observe \(changed.rawValue)", "read", "show AppIconIce"])
     #expect(changeDuringFirstReadArrives)
 
+    choice = "AppIcon"
     notifications.handlers[changed]?()
-    #expect(notifications.log.last == "redraw")
-    #expect(notifications.log.filter { $0 == "redraw" }.count == 2)
+    #expect(notifications.log.suffix(2) == ["read", "show AppIcon"])
     refresh = nil
+}
+
+/// The app posts a change at each launch. An unchanged choice must not load an image or redraw.
+@Test(.appTestApplication) @MainActor func dockTileRedrawsOnlyWhenTheChoiceChanges() {
+    let notifications = FakeNotifications()
+    var choice: String? = "AppIconIce"
+    var shown: [String?] = []
+    let refresh = DockTileRefresh(read: { choice }, show: { shown.append($0) },
+                                  observe: notifications.observe, stopObserving: notifications.stopObserving)
+    refresh.follow(bundleIdentifier: "com.lmckarma.BetterTile")
+    notifications.handlers[changed]?()
+    notifications.handlers[changed]?()
+    #expect(shown == ["AppIconIce"])
+    // No saved choice gives the tile back to the Dock once.
+    choice = nil
+    notifications.handlers[changed]?()
+    notifications.handlers[changed]?()
+    #expect(shown == ["AppIconIce", nil])
+    choice = "AppIconDark"
+    notifications.handlers[changed]?()
+    #expect(shown == ["AppIconIce", nil, "AppIconDark"])
 }
 
 @Test(.appTestApplication) @MainActor func dockTileStopsFollowingWhenDetached() {
     let notifications = FakeNotifications()
-    var redraws = 0
-    let refresh = DockTileRefresh(redraw: { redraws += 1 }, observe: notifications.observe,
-                                  stopObserving: notifications.stopObserving)
+    var shows = 0
+    let refresh = DockTileRefresh(read: { "AppIconIce" }, show: { _ in shows += 1 },
+                                  observe: notifications.observe, stopObserving: notifications.stopObserving)
     refresh.follow(bundleIdentifier: "com.lmckarma.BetterTile")
-    // A new tile replaces the old observer instead of adding a second one.
+    // A new tile replaces the old observer instead of adding a second one, and gets its picture.
     refresh.follow(bundleIdentifier: "com.lmckarma.BetterTile")
     #expect(notifications.log == [
         "observe \(changed.rawValue)", "stop \(changed.rawValue)", "observe \(changed.rawValue)",
@@ -64,7 +88,28 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
     refresh.follow(bundleIdentifier: nil)
     #expect(notifications.log.last == "stop \(changed.rawValue)")
     #expect(notifications.handlers.isEmpty)
-    #expect(redraws == 2)
+    #expect(shows == 2)
+}
+
+/// The real observer moves the handler to the main thread.
+@Test(.appTestApplication) func dockTileObserverRunsTheHandlerOnTheMainThread() async {
+    let name = Notification.Name("com.lmckarma.BetterTile.tests.\(UUID().uuidString).appIconChanged")
+    let ranOnMainThread = await withCheckedContinuation { continuation in
+        Task { @MainActor in
+            nonisolated(unsafe) var observer: NSObjectProtocol?
+            observer = DockTileRefresh.observeDistributedNotification(name) {
+                if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
+                observer = nil
+                continuation.resume(returning: isOnMainThread())
+            }
+            // Post from another thread: the handler must still run on the main thread.
+            Task.detached {
+                DistributedNotificationCenter.default().postNotificationName(
+                    name, object: nil, userInfo: nil, deliverImmediately: true)
+            }
+        }
+    }
+    #expect(ranOnMainThread)
 }
 
 @Test(.appTestApplication) func dockTileEntryPointMovesWorkToTheMainQueue() async {
@@ -82,7 +127,7 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
 }
 
 @Test(.appTestApplication) @MainActor func dockTileEntryPointDefersWorkCalledOnTheMainThread() {
-    var enqueued: [@Sendable () -> Void] = []
+    var enqueued: [@MainActor @Sendable () -> Void] = []
     var ran = false
     DockTileRefresh.onMainQueue(enqueue: { enqueued.append($0) }) { ran = true }
     // Even on the main thread the work waits for the main queue; nothing checks isolation inline.
@@ -94,11 +139,40 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
 
 /// The plug-in class has no actor isolation of its own, so the helper's call cannot trap.
 @Test(.appTestApplication) func dockTilePlugInEntryPointIsNonisolated() throws {
-    let root = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let source = try String(contentsOf: root.appendingPathComponent("Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift"), encoding: .utf8)
+    let source = try plugInSource("Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift")
     #expect(source.contains("nonisolated func setDockTile(_ dockTile: NSDockTile?)"))
     #expect(source.contains("DockTileRefresh.onMainQueue"))
     #expect(!source.contains("@preconcurrency"))
     #expect(!source.contains("@MainActor\nfinal class"))
+    // The same tile again does nothing, so a call from the Dock cannot start a redraw loop.
+    #expect(source.contains("if let dockTile, dockTile === tile { return }"))
+}
+
+/// The Dock's helper hosts other apps' plug-ins too. Code that it runs has no trap.
+@Test(.appTestApplication, arguments: [
+    "Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift",
+    "Sources/BetterTileApp/DockTileRefresh.swift",
+    "Sources/BetterTileApp/AppIconStyle.swift",
+])
+func dockTilePlugInCodeHasNoTrap(path: String) throws {
+    let code = try plugInSource(path)
+        .split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        .joined(separator: "\n")
+    for trap in ["assumeIsolated", "fatalError", "precondition", "assert", "try!", "as!", "!.", "![", "!)", "unowned"] {
+        #expect(!code.contains(trap), "\(path) contains \(trap)")
+    }
+}
+
+/// Codex's plug-in had a `dockTile` property. Its Objective-C setter is `setDockTile:`, the entry
+/// point, and a call into it can recurse until the Dock's helper crashes (openai/codex#27776).
+@Test(.appTestApplication) func dockTilePlugInHasNoDockTileProperty() throws {
+    let source = try plugInSource("Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift")
+    #expect(!source.contains("var dockTile"))
+    #expect(!source.contains("let dockTile:"))
+}
+
+private func plugInSource(_ path: String) throws -> String {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
 }

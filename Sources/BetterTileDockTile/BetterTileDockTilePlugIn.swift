@@ -11,6 +11,10 @@ import AppKit
 /// process. The plug-in reads one preference of the app and one image from the app bundle. It
 /// writes nothing, opens no network connection, and needs no permission.
 ///
+/// The helper also hosts other apps' plug-ins, so this class keeps little state and has no code
+/// that can trap. Every failure gives the tile back to the Dock (`contentView = nil`). The class
+/// declares no `dockTile` property: its setter would be `setDockTile:`, the entry point itself.
+///
 /// Debug and Release use different Objective-C class names, so one Dock helper can load both.
 #if DEBUG
 @objc(BetterTileDebugDockTilePlugIn)
@@ -19,6 +23,7 @@ import AppKit
 #endif
 final class BetterTileDockTilePlugIn: NSObject, NSDockTilePlugIn, @unchecked Sendable {
     // Main queue only. The entry point moves every call there before it touches this state.
+    @MainActor private var tile: NSDockTile?
     @MainActor private var refresh: DockTileRefresh?
 
     nonisolated func setDockTile(_ dockTile: NSDockTile?) {
@@ -29,32 +34,52 @@ final class BetterTileDockTilePlugIn: NSObject, NSDockTilePlugIn, @unchecked Sen
     }
 
     @MainActor private func attach(_ dockTile: NSDockTile?) {
+        // The same tile again already follows the choice. Doing nothing also means that no call
+        // from the Dock can start a loop of redraws.
+        if let dockTile, dockTile === tile { return }
         refresh?.stop()
         refresh = nil
-        guard let dockTile, let app = Self.appBundle(), let identifier = app.bundleIdentifier else { return }
-        let refresh = DockTileRefresh { Self.draw(on: dockTile, app: app, identifier: identifier) }
+        tile = dockTile
+        guard let dockTile else { return }
+        guard let app = Self.appURL(), let identifier = Bundle(url: app)?.bundleIdentifier else {
+            Self.show(nil, on: dockTile, app: nil)
+            return
+        }
+        // Keep the app's location and identifier, not a bundle or an image. The image loads only
+        // when the choice changes.
+        let refresh = DockTileRefresh(
+            read: { Self.savedResourceName(identifier: identifier) },
+            show: { Self.show($0, on: dockTile, app: app) }
+        )
         self.refresh = refresh
         refresh.follow(bundleIdentifier: identifier)
     }
 
     /// The app that contains this plug-in: BetterTile.app/Contents/PlugIns/<plug-in>.
-    private static func appBundle() -> Bundle? {
+    private static func appURL() -> URL? {
         let url = Bundle(for: BetterTileDockTilePlugIn.self).bundleURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        return url.pathExtension == "app" ? Bundle(url: url) : nil
+        return url.pathExtension == "app" ? url : nil
     }
 
-    @MainActor private static func draw(on dockTile: NSDockTile, app: Bundle, identifier: String) {
+    private static func savedResourceName(identifier: String) -> String? {
         CFPreferencesAppSynchronize(identifier as CFString)
         let stored = CFPreferencesCopyAppValue(AppIconStyle.defaultsKey as CFString, identifier as CFString) as? String
-        if let name = AppIconStyle.dockTileResourceName(storedValue: stored), let image = app.image(forResource: name) {
-            let view = NSImageView(image: image)
+        return AppIconStyle.dockTileResourceName(storedValue: stored)
+    }
+
+    @MainActor private static func show(_ name: String?, on dockTile: NSDockTile, app: URL?) {
+        if let name, let app, let image = Bundle(url: app)?.image(forResource: name) {
+            // A view the size of the tile, not of the image. It replaces, and so releases, the
+            // previous view and image.
+            let view = NSImageView(frame: NSRect(origin: .zero, size: dockTile.size))
             view.imageScaling = .scaleProportionallyUpOrDown
+            view.image = image
             dockTile.contentView = view
         } else {
-            // No saved choice, or a missing picture: the Dock shows the app bundle's icon.
+            // No saved choice, or a missing app or picture: the Dock shows the app bundle's icon.
             dockTile.contentView = nil
         }
         dockTile.display()

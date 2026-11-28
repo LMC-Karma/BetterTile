@@ -3375,7 +3375,9 @@ final class BetterTileModel {
     private func applyDockPolicy() {
         guard !isShutDown else { return }
         NSApp.setActivationPolicy(configuration.showDockIcon ? .regular : .accessory)
-        if configuration.showDockIcon { AppIconStyle.apply() }
+        // Launch already applied the Finder icon and told the Dock tile plug-in. A new Dock icon
+        // needs only the running app's picture.
+        if configuration.showDockIcon { AppIconStyle.selected().showInDock() }
     }
 
     func installWorkspaceTriggers(center: NotificationCenter = .default,

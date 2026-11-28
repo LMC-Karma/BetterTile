@@ -4,6 +4,7 @@
 import AppKit
 import BetterTileCore
 import BetterTileMacOS
+import CryptoKit
 import os
 import Sparkle
 import SwiftUI
@@ -113,30 +114,162 @@ extension AppIconStyle {
     @MainActor
     var image: NSImage? { Bundle.main.image(forResource: resourceName) }
 
+    /// Applies `style`, a pick in Settings or Reset, or the saved choice when `style` is nil (launch).
+    /// Returns false only when a needed Finder icon write fails.
     @MainActor
     @discardableResult
     static func apply(
         _ style: Self? = nil,
         defaults: UserDefaults = .standard,
+        finderIcon: FinderIconState = .live(),
         updateFinder: @MainActor (Self) -> Bool = { $0.updateFinderIcon() },
-        updateDock: @MainActor (Self) -> Void = { selected in
-            // nil restores the system-rendered primary Icon Composer icon.
-            NSApp.applicationIconImage = selected == defaultStyle ? nil : selected.image
-            NSApp.dockTile.display()
-        },
+        updateDock: @MainActor (Self) -> Void = { $0.showInDock() },
         notifyDockTile: @MainActor () -> Void = { postChangedNotification() }
     ) -> Bool {
         let selected = style ?? selected(in: defaults)
         // A fresh install already has the primary icon. Only an explicit or saved
         // choice should replace an icon the user may have set outside BetterTile.
         let updatesFinder = style != nil || defaults.string(forKey: defaultsKey) != nil
-        let finderUpdated = !updatesFinder || updateFinder(selected)
+        let finderUpdated = !updatesFinder
+            || updateFinderIfNeeded(selected, explicit: style != nil, defaults: defaults,
+                                    finderIcon: finderIcon, updateFinder: updateFinder)
         // Clear the Finder override first so the Dock cannot pick up the old icon.
         updateDock(selected)
         // The Dock keeps the picture of a pinned tile that it read at its own start. Only the
         // Dock tile plug-in can change that picture while BetterTile is not running.
         notifyDockTile()
         return finderUpdated
+    }
+
+    /// Shows this icon on the running app's Dock tile. Nil restores the system-rendered primary
+    /// Icon Composer icon.
+    @MainActor
+    func showInDock() {
+        NSApp.applicationIconImage = self == Self.defaultStyle ? nil : image
+        NSApp.dockTile.display()
+    }
+
+    // MARK: Finder icon record
+
+    /// Records the Finder icon that BetterTile wrote last: the style, the app build and path, and a
+    /// digest of the icon data. The next launch skips the same write, and Dark or Reset removes
+    /// only an icon that BetterTile wrote.
+    static let finderIconRecordKey = "BetterTileFinderIconRecord"
+
+    struct FinderIconRecord: Equatable {
+        var style: String
+        var build: String
+        var path: String
+        /// The digest of the icon data after the write. Nil when the data could not be read.
+        var digest: String?
+
+        init(style: String, build: String, path: String, digest: String?) {
+            self.style = style
+            self.build = build
+            self.path = path
+            self.digest = digest
+        }
+
+        init?(stored: Any?) {
+            guard let values = stored as? [String: String],
+                  let style = values["style"], let build = values["build"], let path = values["path"]
+            else { return nil }
+            self.init(style: style, build: build, path: path, digest: values["digest"])
+        }
+
+        var stored: [String: String] {
+            var values = ["style": style, "build": build, "path": path]
+            values["digest"] = digest
+            return values
+        }
+    }
+
+    /// The app bundle's custom Finder icon as BetterTile sees it.
+    struct FinderIconState {
+        var path: String
+        var build: String
+        /// True when the bundle has a custom Finder icon (`Icon\r`). A file check only.
+        var hasCustomIcon: @MainActor () -> Bool
+        /// A digest of the custom icon data, or nil without one. Reads about 0.5 MB.
+        var digest: @MainActor () -> String?
+
+        static func live(bundle: Bundle = .main) -> Self {
+            let path = bundle.bundleURL.path
+            let iconPath = (path as NSString).appendingPathComponent("Icon\r")
+            return Self(
+                path: path,
+                build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+                hasCustomIcon: { FileManager.default.fileExists(atPath: iconPath) },
+                digest: {
+                    // Finder keeps the icon in the resource fork of `Icon\r`.
+                    guard let data = try? Data(contentsOf: URL(fileURLWithPath: iconPath + "/..namedfork/rsrc")),
+                          !data.isEmpty
+                    else { return nil }
+                    return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                }
+            )
+        }
+    }
+
+    enum FinderIconAction: Equatable {
+        /// Leave the Finder icon as it is.
+        case keep
+        /// Write the selected alternate icon.
+        case write
+        /// Remove the icon that BetterTile wrote.
+        case clear
+    }
+
+    /// Decides the Finder icon write. `explicit` is a pick in Settings or Reset; otherwise this is a
+    /// launch with a saved choice.
+    @MainActor
+    static func finderIconAction(
+        for selected: Self, explicit: Bool, record: FinderIconRecord?, finderIcon: FinderIconState
+    ) -> FinderIconAction {
+        if selected == defaultStyle {
+            // Remove only an icon that BetterTile wrote and that nobody replaced since then. A
+            // record without a digest falls back to the record alone.
+            guard let record, finderIcon.hasCustomIcon() else { return .keep }
+            guard let digest = record.digest else { return .clear }
+            return finderIcon.digest() == digest ? .clear : .keep
+        }
+        if explicit { return .write }
+        // A launch of the same build at the same place, with an icon still in place, has nothing to
+        // write. An icon that the user set since then stays. An update or a new copy has no icon,
+        // so the write runs again.
+        if let record, record.style == selected.rawValue, record.build == finderIcon.build,
+           record.path == finderIcon.path, finderIcon.hasCustomIcon() {
+            return .keep
+        }
+        return .write
+    }
+
+    @MainActor
+    private static func updateFinderIfNeeded(
+        _ selected: Self, explicit: Bool, defaults: UserDefaults, finderIcon: FinderIconState,
+        updateFinder: @MainActor (Self) -> Bool
+    ) -> Bool {
+        let record = FinderIconRecord(stored: defaults.object(forKey: finderIconRecordKey))
+        switch finderIconAction(for: selected, explicit: explicit, record: record, finderIcon: finderIcon) {
+        case .keep:
+            // With Dark, a kept icon is not BetterTile's: forget the record so that a later Dark or
+            // Reset never removes it.
+            if selected == defaultStyle, record != nil {
+                defaults.removeObject(forKey: finderIconRecordKey)
+            }
+            return true
+        case .write:
+            guard updateFinder(selected) else { return false }
+            let written = FinderIconRecord(style: selected.rawValue, build: finderIcon.build,
+                                           path: finderIcon.path, digest: finderIcon.digest())
+            defaults.set(written.stored, forKey: finderIconRecordKey)
+            return true
+        case .clear:
+            // On failure keep the record, so the next launch tries again.
+            guard updateFinder(selected) else { return false }
+            defaults.removeObject(forKey: finderIconRecordKey)
+            return true
+        }
     }
 
     /// Tells the Dock tile plug-in to read the stored choice again. The choice itself stays in user
