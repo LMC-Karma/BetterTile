@@ -313,8 +313,7 @@ struct MenuBarIconPicker: View {
     var body: some View {
         HStack(alignment: .top, spacing: SettingsSpacing.s2) {
             ForEach(MenuBarIconStyle.allCases) { style in
-                PictureChoice(style.title, isSelected: selected == style, titleAlignment: .center,
-                              action: { select(style) }) {
+                PictureChoice(style.title, isSelected: selected == style, action: { select(style) }) {
                     Image(nsImage: MenuBarIconImage.image(style: style, updateAvailable: false))
                         .renderingMode(.template)
                         .foregroundStyle(.primary)
