@@ -146,7 +146,7 @@ final class BetterTileModel {
     var requestedSettingsDestination: SettingsDestination?
     var openSettings: () -> Void = {}
     /// Shows or hides the BetterTile status items. The app delegate owns them.
-    var setMenuBarIconVisible: (Bool) -> Void = { _ in }
+    var setMenuBarItemsVisible: (MenuBarItemVisibility) -> Void = { _ in }
 
     private let system: any BetterTileWindowSystem
     #if DEBUG
@@ -3344,7 +3344,7 @@ final class BetterTileModel {
             applyDockPolicy()
         }
         if changes.contains(.menuBarIcon) {
-            setMenuBarIconVisible(configuration.showMenuBarIcon)
+            setMenuBarItemsVisible(MenuBarItemVisibility(configuration))
         }
         if !changes.isDisjoint(with: [.divider, .bentoGeometry, .linkedResize]) {
             refreshDividerBoundaries()

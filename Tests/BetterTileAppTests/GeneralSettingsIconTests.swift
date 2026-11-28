@@ -53,8 +53,8 @@ import Testing
         #expect(result == succeeds)
         #expect(rawValue == "dark")
         #expect(choices == [.dark])
+        // Show menu bar icon lives on the Menu Bar page now, so General's reset leaves it off.
         var expected = original
-        expected.showMenuBarIcon = true
         expected.showDockIcon = false
         #expect(model.configuration == expected)
         #expect(GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: rawValue))

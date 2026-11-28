@@ -247,13 +247,24 @@ struct SettingsSeparator: View {
 /// A button keeps its own label.
 struct SettingsRow<Control: View>: View {
     private let title: String
-    private let caption: String?
+    private let caption: Text?
+    private let hint: String?
     private let control: Control
     @Namespace private var accessibilityNamespace
 
     init(_ title: String, caption: String? = nil, @ViewBuilder control: () -> Control) {
         self.title = title
+        self.caption = caption.map { Text($0) }
+        hint = caption
+        self.control = control()
+    }
+
+    /// A caption with styled parts, such as an inline symbol. `hint` is the plain text that
+    /// assistive technology reads instead, so a decorative symbol never reaches the hint.
+    init(_ title: String, caption: Text, hint: String, @ViewBuilder control: () -> Control) {
+        self.title = title
         self.caption = caption
+        self.hint = hint
         self.control = control()
     }
 
@@ -264,7 +275,7 @@ struct SettingsRow<Control: View>: View {
                     .font(SettingsFont.body)
                     .accessibilityLabeledPair(role: .label, id: "title", in: accessibilityNamespace)
                 if let caption {
-                    Text(caption)
+                    caption
                         .font(SettingsFont.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -273,7 +284,7 @@ struct SettingsRow<Control: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             control
                 .accessibilityLabeledPair(role: .content, id: "title", in: accessibilityNamespace)
-                .accessibilityHint(caption.map { Text($0) } ?? Text(verbatim: ""))
+                .accessibilityHint(hint.map { Text($0) } ?? Text(verbatim: ""))
         }
         .padding(.vertical, 6)
         .padding(.horizontal, SettingsSpacing.s3)
@@ -349,6 +360,7 @@ struct PictureChoice<Thumbnail: View>: View {
     private let badge: String?
     private let isSelected: Bool
     private let thumbnailHeight: CGFloat?
+    private let titleAlignment: HorizontalAlignment
     private let accessory: AnyView?
     private let action: () -> Void
     private let thumbnail: Thumbnail
@@ -357,6 +369,7 @@ struct PictureChoice<Thumbnail: View>: View {
     ///   - detail: A second line, for example "Thin · 4 pt" or "3 pt · 48 pt".
     ///   - badge: A short pill after the title, for example "Today".
     ///   - thumbnailHeight: A fixed picture height. Nil keeps the 16:10 picture.
+    ///   - titleAlignment: Where the title sits under the picture.
     ///   - accessory: Extra badges after the title. They move under it when the line is too narrow.
     init(
         _ title: String,
@@ -364,6 +377,7 @@ struct PictureChoice<Thumbnail: View>: View {
         badge: String? = nil,
         isSelected: Bool,
         thumbnailHeight: CGFloat? = nil,
+        titleAlignment: HorizontalAlignment = .leading,
         accessory: AnyView? = nil,
         action: @escaping () -> Void,
         @ViewBuilder thumbnail: () -> Thumbnail
@@ -373,6 +387,7 @@ struct PictureChoice<Thumbnail: View>: View {
         self.badge = badge
         self.isSelected = isSelected
         self.thumbnailHeight = thumbnailHeight
+        self.titleAlignment = titleAlignment
         self.accessory = accessory
         self.action = action
         self.thumbnail = thumbnail()
@@ -398,7 +413,7 @@ struct PictureChoice<Thumbnail: View>: View {
                                 .padding(-4)
                         }
                     }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: titleAlignment, spacing: 1) {
                     // The badge moves under the title when both do not fit on one line.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: SettingsSpacing.s1) { titleText; badgeView; accessory }
@@ -415,8 +430,8 @@ struct PictureChoice<Thumbnail: View>: View {
                     }
                 }
                 .font(SettingsFont.caption)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(titleAlignment == .center ? .center : .leading)
+                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: titleAlignment, vertical: .center))
             }
             .padding(4)
             .contentShape(Rectangle())

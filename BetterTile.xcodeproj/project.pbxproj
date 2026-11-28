@@ -44,6 +44,7 @@
 		5A0A0000000000000000B002 /* GeneralSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F002 /* GeneralSettings.swift */; };
 		5A0A0000000000000000B003 /* WindowLayoutSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F003 /* WindowLayoutSettings.swift */; };
 		5A0A0000000000000000B004 /* MenuBarSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F004 /* MenuBarSettings.swift */; };
+		5A0A0000000000000000B007 /* MenuBarIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F007 /* MenuBarIcon.swift */; };
 		5A0A0000000000000000B005 /* SnapZoneSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F005 /* SnapZoneSettings.swift */; };
 		5A0A0000000000000000B006 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F006 /* LaunchAtLogin.swift */; };
 		10000000000000000000000A /* LayoutWheelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* LayoutWheelSettings.swift */; };
@@ -109,6 +110,7 @@
 		5A0A0000000000000000F002 /* GeneralSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettings.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F003 /* WindowLayoutSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayoutSettings.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F004 /* MenuBarSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarSettings.swift; sourceTree = "<group>"; };
+		5A0A0000000000000000F007 /* MenuBarIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIcon.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F005 /* SnapZoneSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapZoneSettings.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F006 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
 		20000000000000000000000C /* LayoutWheelSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutWheelSettings.swift; sourceTree = "<group>"; };
@@ -183,6 +185,7 @@
 				5A0A0000000000000000F003 /* WindowLayoutSettings.swift */,
 				A2F000000000000000000002 /* ShortcutsSettings.swift */,
 				5A0A0000000000000000F004 /* MenuBarSettings.swift */,
+				5A0A0000000000000000F007 /* MenuBarIcon.swift */,
 				5A0A0000000000000000F005 /* SnapZoneSettings.swift */,
 				5A0A0000000000000000F006 /* LaunchAtLogin.swift */,
 				B3B000000000000000000002 /* AppGroupsSection.swift */,
@@ -334,6 +337,7 @@
 				5A0A0000000000000000B003 /* WindowLayoutSettings.swift in Sources */,
 				A2F000000000000000000001 /* ShortcutsSettings.swift in Sources */,
 				5A0A0000000000000000B004 /* MenuBarSettings.swift in Sources */,
+				5A0A0000000000000000B007 /* MenuBarIcon.swift in Sources */,
 				5A0A0000000000000000B005 /* SnapZoneSettings.swift in Sources */,
 				5A0A0000000000000000B006 /* LaunchAtLogin.swift in Sources */,
 				B3B000000000000000000001 /* AppGroupsSection.swift in Sources */,

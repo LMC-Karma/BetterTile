@@ -2624,6 +2624,20 @@ capture. It only changes how BetterTile's own windows participate in a
 screenshot or recording that the user starts. Capture tools and macOS versions
 can differ in how they honor AppKit's sharing type.
 
+Settings → Menu Bar owns the status items. `showMenuBarIcon` shows both items.
+`showRepairMenuBarItem` shows the Repair Layout item beside the BetterTile item;
+it defaults to true, including when the key is missing, and needs no schema
+bump. Both items are created at launch with their autosave names, and the app
+delegate changes only `isVisible`, so AppKit keeps each item's saved position.
+Repair Layout stays in the menu panel either way. The icon style is a user
+default, `BetterTileMenuBarIcon` (`classic`, `filled`, `outline`, `small`,
+`framed`); a missing or unknown value means `classic`, so no migration runs.
+`MenuBarIconImage` draws the template image for the status item and the
+Settings tiles. An available update adds a separate `systemBlue` dot view on
+the status button, because a template image cannot keep a color. The drawn
+styles clear a circle under the dot. Debug builds show the dot only with the
+`--diagnostic-menu-bar-update-dot` launch argument.
+
 Schema 12 configurations gain a nested `layoutWheel.appearance` value with
 `surfacePreset`, `surfaceStrengths`, and `size`. This additive change needs no
 schema bump: missing fields migrate by presence. Reset Layout Wheel restores the complete wheel configuration. Appearance-only

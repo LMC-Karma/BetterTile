@@ -36,12 +36,17 @@ import Testing
     @Test func menuBarIconSettingReachesTheStatusItems() {
         let model = makeModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
-        var visibility: [Bool] = []
-        model.setMenuBarIconVisible = { visibility.append($0) }
+        var visibility: [MenuBarItemVisibility] = []
+        model.setMenuBarItemsVisible = { visibility.append($0) }
         model.updateConfiguration { $0.showMenuBarIcon = false }
         model.updateConfiguration { $0.showDockIcon = false }
         model.updateConfiguration { $0.showMenuBarIcon = true }
-        #expect(visibility == [false, true])
+        model.updateConfiguration { $0.showRepairMenuBarItem = false }
+        model.updateConfiguration { $0.showMenuBarIcon = false }
+        model.updateConfiguration { $0.showRepairMenuBarItem = true }
+        model.updateConfiguration { $0.showMenuBarIcon = true }
+        #expect(visibility.map(\.main) == [false, true, true, false, false, true])
+        #expect(visibility.map(\.repair) == [false, true, false, false, false, true])
     }
 
     @Test func requestingAccessibilityRemembersThatMacOSShowedItsPrompt() {
@@ -288,13 +293,13 @@ import Testing
             ((view as? NSSwitch).map { [$0] } ?? []) + view.subviews.flatMap(switches)
         }
         func captureToggle() -> NSSwitch? {
-            // Startup orders Launch at login, menu bar icon, Dock icon, then capture.
+            // Startup orders Launch at login, Dock icon, then capture.
             // Like the Launch at login tests above, address the native switches by
             // their page position; SwiftUI owns the row's separate title element.
             let ordered = switches(host.view).sorted {
                 $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY
             }
-            return ordered.count >= 4 ? ordered[3] : nil
+            return ordered.count >= 3 ? ordered[2] : nil
         }
         try await waitForSettingsUI("the capture toggle", in: host.view) { captureToggle() != nil }
         let toggle = try #require(captureToggle())
