@@ -968,6 +968,18 @@ verification. Release packaging retains its existing strict checks. No
 permission, private API, dependency, telemetry, or network request is added.
 See [icon validation and limits](icon-composer/README.md#finder-metadata-and-signature-checks).
 
+The Dock keeps the picture of a pinned tile that it read at its own start, and
+ignores later Finder icon changes. The app therefore embeds a Dock tile plug-in,
+`Contents/PlugIns/BetterTileDockTile.docktileplugin`, through the public
+`NSDockTilePlugIn` API. The Dock loads it in its own helper process for a pinned
+BetterTile tile, and only after macOS trusts the app (after its first launch).
+The plug-in reads the `BetterTileAppIcon` preference and one icon image from
+the app bundle. It writes nothing, opens no network connection, and needs no
+permission. Without a saved choice it leaves the Dock's own icon. After each
+icon change the app posts a distributed notification,
+`<bundle identifier>.appIconChanged`, that carries no data; the plug-in then
+reads the preference again. The release script signs the plug-in with the app.
+
 ## Distribution
 
 Since 0.7.0, public beta builds are signed with the maintainer's Developer ID

@@ -109,40 +109,7 @@ enum ColorModePreference: String, CaseIterable, Identifiable {
     }
 }
 
-enum AppIconStyle: String, CaseIterable, Identifiable {
-    static let defaultsKey = "BetterTileAppIcon"
-    static let defaultStyle: Self = .dark
-
-    case classic
-    case ice
-    case dark
-
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .classic: "Classic"
-        case .ice: "Ice Blue"
-        case .dark: "Dark"
-        }
-    }
-
-    var resourceName: String {
-        let name = switch self {
-        case .classic: "AppIcon"
-        case .ice: "AppIconIce"
-        case .dark: "AppIconDark"
-        }
-#if DEBUG
-        return name + "Debug"
-#else
-        return name
-#endif
-    }
-
-    static func selected(in defaults: UserDefaults = .standard) -> Self {
-        defaults.string(forKey: defaultsKey).flatMap(Self.init(rawValue:)) ?? defaultStyle
-    }
-
+extension AppIconStyle {
     @MainActor
     var image: NSImage? { Bundle.main.image(forResource: resourceName) }
 
@@ -156,7 +123,8 @@ enum AppIconStyle: String, CaseIterable, Identifiable {
             // nil restores the system-rendered primary Icon Composer icon.
             NSApp.applicationIconImage = selected == defaultStyle ? nil : selected.image
             NSApp.dockTile.display()
-        }
+        },
+        notifyDockTile: @MainActor () -> Void = { postChangedNotification() }
     ) -> Bool {
         let selected = style ?? selected(in: defaults)
         // A fresh install already has the primary icon. Only an explicit or saved
@@ -165,7 +133,24 @@ enum AppIconStyle: String, CaseIterable, Identifiable {
         let finderUpdated = !updatesFinder || updateFinder(selected)
         // Clear the Finder override first so the Dock cannot pick up the old icon.
         updateDock(selected)
+        // The Dock keeps the picture of a pinned tile that it read at its own start. Only the
+        // Dock tile plug-in can change that picture while BetterTile is not running.
+        notifyDockTile()
         return finderUpdated
+    }
+
+    /// Tells the Dock tile plug-in to read the stored choice again. The choice itself stays in user
+    /// defaults; the notification carries no data.
+    static func postChangedNotification(
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        post: (Notification.Name) -> Void = {
+            DistributedNotificationCenter.default().postNotificationName($0, object: nil, userInfo: nil, deliverImmediately: true)
+        }
+    ) {
+        guard let bundleIdentifier else { return }
+        // The plug-in runs in another process. Finish the defaults write before it reads.
+        CFPreferencesAppSynchronize(bundleIdentifier as CFString)
+        post(changedNotificationName(bundleIdentifier: bundleIdentifier))
     }
 
     @MainActor

@@ -329,9 +329,14 @@ sparkle_components=(
     "$sparkle_versions/Autoupdate"
     "$sparkle_versions"
 )
-for nested in "${sparkle_components[@]}"; do
+# The Dock loads this plug-in to draw the chosen App icon on a pinned tile.
+nested_components=(
+    "${sparkle_components[@]}"
+    "$app_path/Contents/PlugIns/BetterTileDockTile.docktileplugin"
+)
+for nested in "${nested_components[@]}"; do
     [[ -e "$nested" ]] || {
-        echo "Expected Sparkle component is missing: $nested" >&2
+        echo "Expected nested component is missing: $nested" >&2
         exit 1
     }
     # Sparkle documents preserving the Downloader service's entitlements.
@@ -356,9 +361,9 @@ if [[ "$signing_identity" != "-" ]]; then
         echo "Signed application does not satisfy the pinned Developer ID requirement." >&2
         exit 1
     }
-    for nested in "${sparkle_components[@]}"; do
+    for nested in "${nested_components[@]}"; do
         codesign --verify --requirement "=$nested_signing_requirement" "$nested" || {
-            echo "Sparkle component is not signed by the pinned Developer ID team: $nested" >&2
+            echo "Nested component is not signed by the pinned Developer ID team: $nested" >&2
             exit 1
         }
     done

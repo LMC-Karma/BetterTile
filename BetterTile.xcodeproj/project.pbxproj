@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D7C100000000000000000001 /* AppIconStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7C200000000000000000001 /* AppIconStyle.swift */; };
+		D7C100000000000000000002 /* AppIconStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7C200000000000000000001 /* AppIconStyle.swift */; };
+		D7C100000000000000000003 /* BetterTileDockTilePlugIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7C200000000000000000002 /* BetterTileDockTilePlugIn.swift */; };
+		D7C100000000000000000004 /* BetterTileDockTile.docktileplugin in Embed PlugIns */ = {isa = PBXBuildFile; fileRef = D7C200000000000000000003 /* BetterTileDockTile.docktileplugin */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B3A000000000000000000021 /* SavedLayoutPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A000000000000000000022 /* SavedLayoutPreferences.swift */; };
 		B3A000000000000000000011 /* SavedLayoutTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A000000000000000000012 /* SavedLayoutTransfer.swift */; };
 		B3B000000000000000000001 /* AppGroupsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3B000000000000000000002 /* AppGroupsSection.swift */; };
@@ -72,7 +76,34 @@
 		BB7100000000000000000002 /* LayoutWheelSettingsPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7200000000000000000002 /* LayoutWheelSettingsPreview.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		D7C800000000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 600000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D7C500000000000000000001;
+			remoteInfo = BetterTileDockTile;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D7C400000000000000000003 /* Embed PlugIns */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D7C100000000000000000004 /* BetterTileDockTile.docktileplugin in Embed PlugIns */,
+			);
+			name = "Embed PlugIns";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		D7C200000000000000000001 /* AppIconStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconStyle.swift; sourceTree = "<group>"; };
+		D7C200000000000000000002 /* BetterTileDockTilePlugIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterTileDockTilePlugIn.swift; sourceTree = "<group>"; };
+		D7C200000000000000000003 /* BetterTileDockTile.docktileplugin */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BetterTileDockTile.docktileplugin; sourceTree = BUILT_PRODUCTS_DIR; };
 		B3A000000000000000000022 /* SavedLayoutPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutPreferences.swift; sourceTree = "<group>"; };
 		B3A000000000000000000012 /* SavedLayoutTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutTransfer.swift; sourceTree = "<group>"; };
 		B3B000000000000000000002 /* AppGroupsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroupsSection.swift; sourceTree = "<group>"; };
@@ -151,6 +182,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D7C400000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -159,6 +197,7 @@
 			children = (
 				200000000000000000000005 /* Package.swift */,
 				400000000000000000000002 /* BetterTileApp */,
+				D7C300000000000000000001 /* BetterTileDockTile */,
 				200000000000000000000012 /* AppIconDark.icon */,
 				200000000000000000000013 /* AppIconDarkDebug.icon */,
 				200000000000000000000010 /* AppIconIce.icon */,
@@ -178,6 +217,7 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000001 /* BetterTileApp.swift */,
+				D7C200000000000000000001 /* AppIconStyle.swift */,
 				200000000000000000000002 /* BetterTileModel.swift */,
 				200000000000000000000003 /* SettingsShell.swift */,
 				5A0A0000000000000000F001 /* SettingsStyle.swift */,
@@ -238,8 +278,18 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000004 /* BetterTile.app */,
+				D7C200000000000000000003 /* BetterTileDockTile.docktileplugin */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		D7C300000000000000000001 /* BetterTileDockTile */ = {
+			isa = PBXGroup;
+			children = (
+				D7C200000000000000000002 /* BetterTileDockTilePlugIn.swift */,
+			);
+			name = BetterTileDockTile;
+			path = Sources/BetterTileDockTile;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -252,10 +302,12 @@
 				300000000000000000000002 /* Sources */,
 				300000000000000000000001 /* Frameworks */,
 				300000000000000000000003 /* Resources */,
+				D7C400000000000000000003 /* Embed PlugIns */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D7C800000000000000000001 /* PBXTargetDependency */,
 			);
 			name = BetterTile;
 			packageProductDependencies = (
@@ -266,6 +318,22 @@
 			productName = BetterTile;
 			productReference = 200000000000000000000004 /* BetterTile.app */;
 			productType = "com.apple.product-type.application";
+		};
+		D7C500000000000000000001 /* BetterTileDockTile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D7C600000000000000000001 /* Build configuration list for PBXNativeTarget "BetterTileDockTile" */;
+			buildPhases = (
+				D7C400000000000000000001 /* Sources */,
+				D7C400000000000000000002 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BetterTileDockTile;
+			productName = BetterTileDockTile;
+			productReference = D7C200000000000000000003 /* BetterTileDockTile.docktileplugin */;
+			productType = "com.apple.product-type.bundle";
 		};
 /* End PBXNativeTarget section */
 
@@ -278,6 +346,9 @@
 				LastUpgradeCheck = 2660;
 				TargetAttributes = {
 					500000000000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					D7C500000000000000000001 = {
 						CreatedOnToolsVersion = 26.0;
 					};
 				};
@@ -301,6 +372,7 @@
 			projectRoot = "";
 			targets = (
 				500000000000000000000001 /* BetterTile */,
+				D7C500000000000000000001 /* BetterTileDockTile */,
 			);
 		};
 /* End PBXProject section */
@@ -330,6 +402,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000000000000000000001 /* BetterTileApp.swift in Sources */,
+				D7C100000000000000000001 /* AppIconStyle.swift in Sources */,
 				100000000000000000000002 /* BetterTileModel.swift in Sources */,
 				100000000000000000000003 /* SettingsShell.swift in Sources */,
 				5A0A0000000000000000B001 /* SettingsStyle.swift in Sources */,
@@ -383,7 +456,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D7C400000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D7C100000000000000000002 /* AppIconStyle.swift in Sources */,
+				D7C100000000000000000003 /* BetterTileDockTilePlugIn.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D7C800000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D7C500000000000000000001 /* BetterTileDockTile */;
+			targetProxy = D7C800000000000000000002 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A00000000000000000000001 /* Debug */ = {
@@ -533,6 +623,44 @@
 			};
 			name = Release;
 		};
+		D7C700000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 20;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSPrincipalClass = BetterTileDockTilePlugIn;
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lmckarma.BetterTile.debug.DockTile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				WRAPPER_EXTENSION = docktileplugin;
+			};
+			name = Debug;
+		};
+		D7C700000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 20;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSPrincipalClass = BetterTileDockTilePlugIn;
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lmckarma.BetterTile.DockTile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRIP_STYLE = "non-global";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				WRAPPER_EXTENSION = docktileplugin;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -550,6 +678,15 @@
 			buildConfigurations = (
 				A00000000000000000000003 /* Debug */,
 				A00000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D7C600000000000000000001 /* Build configuration list for PBXNativeTarget "BetterTileDockTile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D7C700000000000000000001 /* Debug */,
+				D7C700000000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

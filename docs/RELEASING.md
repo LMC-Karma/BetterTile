@@ -86,7 +86,8 @@ signs the bundle itself, inside-out:
 3. `Sparkle.framework/Versions/B/Updater.app`
 4. `Sparkle.framework/Versions/B/Autoupdate`
 5. `Sparkle.framework/Versions/B`
-6. `BetterTile.app`
+6. `PlugIns/BetterTileDockTile.docktileplugin` (the Dock tile plug-in)
+7. `BetterTile.app`
 
 then verifies with `codesign --verify --deep --strict`, both on disk and again
 on the copy inside the mounted DMG.

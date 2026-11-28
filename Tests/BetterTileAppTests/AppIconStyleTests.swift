@@ -23,7 +23,7 @@ import Testing
     let result = AppIconStyle.apply(defaults: defaults, updateFinder: { _ in
         Issue.record("A fresh install must preserve an external Finder icon")
         return false
-    }, updateDock: { dockChoices.append($0) })
+    }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
     #expect(result)
     #expect(dockChoices == [.dark])
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
@@ -42,9 +42,10 @@ import Testing
     }, updateDock: { style in
         #expect(style == expected)
         operations.append("Dock")
-    })
+    }, notifyDockTile: { operations.append("Dock tile") })
     #expect(result)
-    #expect(operations == ["Finder", "Dock"])
+    // The Dock tile plug-in reads the choice after the Finder icon and the running Dock icon change.
+    #expect(operations == ["Finder", "Dock", "Dock tile"])
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == rawValue)
 }
 
@@ -56,7 +57,7 @@ import Testing
     let result = AppIconStyle.apply(style, defaults: defaults, updateFinder: {
         finderChoices.append($0)
         return true
-    }, updateDock: { dockChoices.append($0) })
+    }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
     #expect(result)
     #expect(finderChoices == [style])
     #expect(dockChoices == [style])
@@ -70,7 +71,7 @@ import Testing
     let result = AppIconStyle.apply(.ice, defaults: defaults, updateFinder: {
         finderChoices.append($0)
         return false
-    }, updateDock: { dockChoices.append($0) })
+    }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
     #expect(!result)
     #expect(finderChoices == [.ice])
     #expect(dockChoices == [.ice])
@@ -193,4 +194,50 @@ import Testing
             }
         }
     }
+}
+
+@Test(.appTestApplication) @MainActor func freshInstallStillNotifiesTheDockTileWithoutAChoice() {
+    let defaults = MemoryDefaults()
+    var notifications = 0
+    AppIconStyle.apply(defaults: defaults, updateFinder: { _ in true }, updateDock: { _ in },
+                       notifyDockTile: { notifications += 1 })
+    #expect(notifications == 1)
+}
+
+@Test(.appTestApplication) func dockTileKeepsTheBundleIconWithoutASavedChoice() {
+    #expect(AppIconStyle.dockTileResourceName(storedValue: nil) == nil)
+}
+
+@Test(.appTestApplication, arguments: ["classic", "ice", "dark", "unknown-future-icon"])
+func dockTileDrawsTheSavedChoice(rawValue: String) {
+    // A saved choice, the default Dark included, replaces a Dock picture that may be stale.
+    let expected = (AppIconStyle(rawValue: rawValue) ?? .defaultStyle).resourceName
+    #expect(AppIconStyle.dockTileResourceName(storedValue: rawValue) == expected)
+}
+
+@Test(.appTestApplication) func dockTileNotificationNamesStaySeparatePerVariant() {
+    var posted: [Notification.Name] = []
+    AppIconStyle.postChangedNotification(bundleIdentifier: "com.lmckarma.BetterTile.debug") { posted.append($0) }
+    AppIconStyle.postChangedNotification(bundleIdentifier: "com.lmckarma.BetterTile") { posted.append($0) }
+    AppIconStyle.postChangedNotification(bundleIdentifier: nil) { posted.append($0) }
+    #expect(posted.map(\.rawValue) == [
+        "com.lmckarma.BetterTile.debug.appIconChanged",
+        "com.lmckarma.BetterTile.appIconChanged",
+    ])
+}
+
+/// The Dock loads the plug-in only when every name matches: the app's Info.plist key, the embedded
+/// bundle's file name and principal class, and the Objective-C class name in the source.
+@Test(.appTestApplication) func dockTilePlugInIsDeclaredAndEmbedded() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let info = try #require(NSDictionary(contentsOf: root.appendingPathComponent("Sources/BetterTileApp/Info.plist")))
+    #expect(info["NSDockTilePlugIn"] as? String == "BetterTileDockTile.docktileplugin")
+    let project = try String(contentsOf: root.appendingPathComponent("BetterTile.xcodeproj/project.pbxproj"), encoding: .utf8)
+    #expect(project.components(separatedBy: "WRAPPER_EXTENSION = docktileplugin;").count == 3)
+    #expect(project.components(separatedBy: "INFOPLIST_KEY_NSPrincipalClass = BetterTileDockTilePlugIn;").count == 3)
+    #expect(project.contains("dstSubfolderSpec = 13;"))
+    #expect(project.contains("BetterTileDockTile.docktileplugin in Embed PlugIns"))
+    let source = try String(contentsOf: root.appendingPathComponent("Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift"), encoding: .utf8)
+    #expect(source.contains("@objc(BetterTileDockTilePlugIn)"))
 }

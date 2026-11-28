@@ -50,6 +50,27 @@ the same error if that write fails. Without a saved choice, Reset leaves the
 Finder icon alone. BetterTile never requests elevated access or edits the app's
 signed `Contents` directory.
 
+### Pinned Dock tile
+
+A pinned Dock tile keeps the picture that the Dock read at its own start. A
+live check on macOS 27.0.1 showed that it ignores later Finder icon changes,
+`NSWorkspace.noteFileSystemChanged`, a new bundle modification date, and
+`LSRegisterURL`. Without help, the tile showed the old icon after every quit,
+at every launch until the app redrew it, and after the app was replaced, until
+the next login. The app's Dock tile plug-in (`BetterTileDockTile`, public
+`NSDockTilePlugIn`) draws the saved choice on the tile while BetterTile is not
+running. The app posts `<bundle identifier>.appIconChanged` after each change,
+and the plug-in redraws. The Dock connects the plug-in only after macOS trusts
+the app ("trusted for binding"). A Debug build signed for development fails
+the Gatekeeper assessment. It becomes trusted when it launches, and loses that
+trust when the Dock restarts. Until it launches again, the tile shows the
+bundle's primary icon, not the custom Finder icon. A notarized release passes
+the assessment, so the Dock is expected to trust it at its start. That case
+still needs a manual check with a notarized build. Without a
+saved choice the plug-in leaves the Dock's own icon. With a saved choice,
+including Dark, the tile shows a static image, like the running app's Dock
+icon.
+
 ### Finder metadata and signature checks
 
 An isolated signed test app on macOS 27.0.1 confirmed that custom Finder icons
