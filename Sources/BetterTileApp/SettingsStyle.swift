@@ -360,7 +360,6 @@ struct PictureChoice<Thumbnail: View>: View {
     private let badge: String?
     private let isSelected: Bool
     private let thumbnailHeight: CGFloat?
-    private let titleAlignment: HorizontalAlignment
     private let accessory: AnyView?
     private let action: () -> Void
     private let thumbnail: Thumbnail
@@ -369,7 +368,6 @@ struct PictureChoice<Thumbnail: View>: View {
     ///   - detail: A second line, for example "Thin · 4 pt" or "3 pt · 48 pt".
     ///   - badge: A short pill after the title, for example "Today".
     ///   - thumbnailHeight: A fixed picture height. Nil keeps the 16:10 picture.
-    ///   - titleAlignment: Where the title sits under the picture.
     ///   - accessory: Extra badges after the title. They move under it when the line is too narrow.
     init(
         _ title: String,
@@ -377,7 +375,6 @@ struct PictureChoice<Thumbnail: View>: View {
         badge: String? = nil,
         isSelected: Bool,
         thumbnailHeight: CGFloat? = nil,
-        titleAlignment: HorizontalAlignment = .leading,
         accessory: AnyView? = nil,
         action: @escaping () -> Void,
         @ViewBuilder thumbnail: () -> Thumbnail
@@ -387,7 +384,6 @@ struct PictureChoice<Thumbnail: View>: View {
         self.badge = badge
         self.isSelected = isSelected
         self.thumbnailHeight = thumbnailHeight
-        self.titleAlignment = titleAlignment
         self.accessory = accessory
         self.action = action
         self.thumbnail = thumbnail()
@@ -413,7 +409,7 @@ struct PictureChoice<Thumbnail: View>: View {
                                 .padding(-4)
                         }
                     }
-                VStack(alignment: titleAlignment, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1) {
                     // The badge moves under the title when both do not fit on one line.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: SettingsSpacing.s1) { titleText; badgeView; accessory }
@@ -430,8 +426,8 @@ struct PictureChoice<Thumbnail: View>: View {
                     }
                 }
                 .font(SettingsFont.caption)
-                .multilineTextAlignment(titleAlignment == .center ? .center : .leading)
-                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: titleAlignment, vertical: .center))
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(4)
             .contentShape(Rectangle())
