@@ -149,16 +149,6 @@ struct GeneralSettings: View {
                         .disabled(launchAtLoginState == .unavailable)
                 }
             }
-            SettingsRow(
-                "Show menu bar icon",
-                caption: model.configuration.showMenuBarIcon
-                    ? nil
-                    : "To open Settings, open BetterTile again from Finder or Spotlight."
-            ) {
-                Toggle("Show menu bar icon", isOn: configurationBinding(\.showMenuBarIcon))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-            }
             SettingsRow("Show Dock icon", caption: "Also lists BetterTile in Cmd-Tab.") {
                 Toggle("Show Dock icon", isOn: configurationBinding(\.showDockIcon))
                     .labelsHidden()
@@ -369,8 +359,7 @@ struct GeneralSettings: View {
     }
 
     static func startupIsAtDefault(configuration: BetterTileConfiguration, iconRawValue: String) -> Bool {
-        configuration.showMenuBarIcon
-            && !configuration.showDockIcon
+        !configuration.showDockIcon
             && !configuration.showsOverlaysInScreenRecordings
             && (AppIconStyle(rawValue: iconRawValue) ?? .defaultStyle) == .defaultStyle
     }
@@ -380,7 +369,6 @@ struct GeneralSettings: View {
         applyAppIcon: (AppIconStyle) -> Bool
     ) -> Bool {
         model.updateConfiguration {
-            $0.showMenuBarIcon = true
             $0.showDockIcon = false
             $0.showsOverlaysInScreenRecordings = false
         }

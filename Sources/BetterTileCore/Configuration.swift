@@ -122,6 +122,9 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
     /// The BetterTile status items in the menu bar. With this and the Dock icon off,
     /// reopening the app (Finder, Spotlight, `open`) shows Settings.
     public var showMenuBarIcon: Bool
+    /// The separate Repair Layout status item. It shows only while `showMenuBarIcon` is on.
+    /// Repair Layout stays in the menu panel either way.
+    public var showRepairMenuBarItem: Bool
     public var snappingEnabled: Bool
     public var linkedResizeEnabled: Bool
     public var defaultTabbedPreset: TabbedPreset = .single
@@ -174,6 +177,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         showDockIcon: Bool = false,
         showsOverlaysInScreenRecordings: Bool = false,
         showMenuBarIcon: Bool = true,
+        showRepairMenuBarItem: Bool = true,
         snappingEnabled: Bool = true,
         linkedResizeEnabled: Bool = true,
         defaultLayoutMode: LayoutMode = .manual,
@@ -207,6 +211,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         self.showDockIcon = showDockIcon
         self.showsOverlaysInScreenRecordings = showsOverlaysInScreenRecordings
         self.showMenuBarIcon = showMenuBarIcon
+        self.showRepairMenuBarItem = showRepairMenuBarItem
         self.snappingEnabled = snappingEnabled
         self.linkedResizeEnabled = linkedResizeEnabled
         self.defaultLayoutMode = defaultLayoutMode
@@ -241,7 +246,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, setupCompletionVersion
         case macOSTilingRecommendationAcknowledged, stageManagerRecommendationAcknowledged, accessibilityPromptRequested
-        case showDockIcon, showMenuBarIcon, showsOverlaysInScreenRecordings, snappingEnabled, linkedResizeEnabled
+        case showDockIcon, showMenuBarIcon, showRepairMenuBarItem, showsOverlaysInScreenRecordings, snappingEnabled, linkedResizeEnabled
         case defaultTabbedPreset
         case keepsDesktopLayoutsAcrossDisplays
         case tabbedEntryPlacement
@@ -290,6 +295,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         showsOverlaysInScreenRecordings = try container.decodeIfPresent(Bool.self, forKey: .showsOverlaysInScreenRecordings) ?? false
         // Configurations saved before this setting existed keep the menu bar icon.
         showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
+        // Configurations saved before this setting existed keep the Repair Layout item.
+        showRepairMenuBarItem = try container.decodeIfPresent(Bool.self, forKey: .showRepairMenuBarItem) ?? true
         snappingEnabled = try container.decodeIfPresent(Bool.self, forKey: .snappingEnabled) ?? true
         // Keep pre-existing installs off when their saved configuration
         // predates this key; only a configuration created from scratch defaults on.
@@ -408,6 +415,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         try container.encode(showDockIcon, forKey: .showDockIcon)
         try container.encode(showsOverlaysInScreenRecordings, forKey: .showsOverlaysInScreenRecordings)
         try container.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
+        try container.encode(showRepairMenuBarItem, forKey: .showRepairMenuBarItem)
         try container.encode(snappingEnabled, forKey: .snappingEnabled)
         try container.encode(linkedResizeEnabled, forKey: .linkedResizeEnabled)
         try container.encode(defaultLayoutMode, forKey: .defaultLayoutMode)
@@ -596,7 +604,8 @@ public struct ConfigurationChangeSet: OptionSet, Hashable, Sendable {
         if old.showDockIcon != new.showDockIcon {
             changes.insert(.activationPolicy)
         }
-        if old.showMenuBarIcon != new.showMenuBarIcon {
+        if old.showMenuBarIcon != new.showMenuBarIcon
+            || old.showRepairMenuBarItem != new.showRepairMenuBarItem {
             changes.insert(.menuBarIcon)
         }
         if old.doubleClickTitleBarToMaximize != new.doubleClickTitleBarToMaximize {

@@ -196,6 +196,7 @@ func invalidGlassStrengthIsRejected(strength: Double) {
         ([], { $0.stageManagerRecommendationAcknowledged = true }),
         ([.layoutWheel], { $0.layoutWheel.levelCount = .two }),
         ([.menuBarIcon], { $0.showMenuBarIcon.toggle() }),
+        ([.menuBarIcon], { $0.showRepairMenuBarItem.toggle() }),
         ([], { $0.accessibilityPromptRequested = true }),
     ]
 
@@ -501,6 +502,30 @@ func invalidGlassStrengthIsRejected(strength: Double) {
     hidden.showMenuBarIcon = false
     let decoded = try ConfigurationStore.decode(JSONEncoder().encode(hidden))
     #expect(!decoded.showMenuBarIcon)
+    #expect(decoded == hidden)
+    #expect(ConfigurationChangeSet.between(missing, hidden) == [.menuBarIcon])
+}
+
+@Test func repairMenuBarItemIsOnForEarlierConfigurationsAndRoundTrips() throws {
+    #expect(BetterTileConfiguration().showRepairMenuBarItem)
+    // A schema 12 file written before the setting existed keeps the Repair Layout item.
+    let missing = try ConfigurationStore.decode(Data(#"{"schemaVersion":12,"showMenuBarIcon":true}"#.utf8))
+    #expect(missing.showRepairMenuBarItem)
+    // Older schemas migrate with the item on as well.
+    let older = try ConfigurationStore.decode(JSONSerialization.data(withJSONObject: ["schemaVersion": 7]))
+    #expect(older.showRepairMenuBarItem)
+    // The setting is independent of Show menu bar icon.
+    let iconOff = try ConfigurationStore.decode(Data(#"{"schemaVersion":12,"showMenuBarIcon":false}"#.utf8))
+    #expect(iconOff.showRepairMenuBarItem)
+    var hidden = missing
+    hidden.showRepairMenuBarItem = false
+    let encoded = try JSONEncoder().encode(hidden)
+    let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    #expect(object["showRepairMenuBarItem"] as? Bool == false)
+    #expect(object["schemaVersion"] as? Int == 12)
+    let decoded = try ConfigurationStore.decode(encoded)
+    #expect(!decoded.showRepairMenuBarItem)
+    #expect(decoded.showMenuBarIcon)
     #expect(decoded == hidden)
     #expect(ConfigurationChangeSet.between(missing, hidden) == [.menuBarIcon])
 }

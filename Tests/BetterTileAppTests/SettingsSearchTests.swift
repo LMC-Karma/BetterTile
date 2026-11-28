@@ -69,7 +69,7 @@ import Testing
 
 @Test(.appTestApplication, arguments: [
     (SettingsDestination.general, [
-        "Startup", "Launch at login", "Show menu bar icon", "Show Dock icon", "App icon", "Show overlays in screen recordings",
+        "Startup", "Launch at login", "Show Dock icon", "App icon", "Show overlays in screen recordings",
         "Appearance", "BetterTile appearance", "Keyboard", "Setup Assistant",
         "Updates", "Automatically check for updates", "BetterTile updates", "Development details",
         "Compatibility", "Enhanced accessibility", "Privacy", "What BetterTile can see", "About", "Version",
@@ -92,6 +92,7 @@ import Testing
         "Sub-menus", "Reset appearance",
     ]),
     (.applicationRules, ["Enabled", "Participation", "Matching live windows"]),
+    (.menuBar, ["Menu bar icons", "Show menu bar icon", "Icon style", "Show Repair Layout icon"]),
 ])
 func everyVisibleRowLabelFindsItsPage(destination: SettingsDestination, labels: [String]) {
     for label in labels {

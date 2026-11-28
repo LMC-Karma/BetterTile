@@ -20,7 +20,7 @@ enum ApplicationWindowPresentation {
     }
 }
 
-private enum BetterTileVariant {
+enum BetterTileVariant {
     static var displayName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "BetterTile"
     }
@@ -255,6 +255,9 @@ enum MenuPanelMetrics {
     static let scrollContentInset: CGFloat = 12
     static let tileHeight: CGFloat = 60
     static let gap: CGFloat = 7
+    /// The header row height beside the BetterTile mark: the earlier symbol's 21.5 pt, rounded up so
+    /// the 16 pt mark sits 3 pt from the top, on whole pixels at 1x and 2x.
+    static let headerMarkRowHeight: CGFloat = 22
     static let tileWidth = (width - padding * 2 - gap) / 2
     static let maximumActionHeight: CGFloat = 328
     static let columns = [
@@ -311,6 +314,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var menuPanel: MenuPanelController<BetterTileMenuPanel>?
     private var statusItem: NSStatusItem!
     private var repairStatusItem: NSStatusItem!
+    private var updateDot: MenuBarUpdateDotView?
+    private var renderedMenuBarIconStyle: MenuBarIconStyle?
+    private var menuBarIconStyleObserver: (any NSObjectProtocol)?
     private var settingsWindow: NSWindow?
     private var setupWindow: NSWindow?
     private var globalDismissMonitor: Any?
@@ -339,11 +345,14 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         AppIconStyle.apply()
         installMainMenu()
         createStatusItems()
-#if !DEBUG
+#if DEBUG
+        renderStatusItem()
+#else
         renderUpdateIndicator()
 #endif
-        model.setMenuBarIconVisible = { [weak self] in self?.setStatusItemsVisible($0) }
-        setStatusItemsVisible(model.configuration.showMenuBarIcon)
+        observeMenuBarIconStyle()
+        model.setMenuBarItemsVisible = { [weak self] in self?.setStatusItemsVisible($0) }
+        setStatusItemsVisible(MenuBarItemVisibility(model.configuration))
 #if !DEBUG
         // Start the release updater only after the status item exists: its
         // delegate callbacks drive the update-available indicator.
@@ -482,11 +491,10 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         main.behavior = []
         statusItem = main
         guard let mainButton = main.button else { return }
-#if DEBUG
-        mainButton.image = Self.statusImage(availableUpdate: nil)
-#else
-        mainButton.image = Self.statusImage(availableUpdate: updatePresentation.state.availableUpdate)
-#endif
+        let dot = MenuBarUpdateDotView(frame: .zero)
+        dot.isHidden = true
+        mainButton.addSubview(dot)
+        updateDot = dot
         mainButton.target = self
         mainButton.action = #selector(statusItemClicked)
         MenuPanelStatusButton.configure(mainButton)
@@ -505,20 +513,44 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         repairButton.toolTip = "Repair Layout"
     }
 
-    private static func statusImage(availableUpdate: AvailableUpdate?) -> NSImage? {
-        let updateAvailable = availableUpdate != nil
-        var configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        if updateAvailable {
-            configuration = configuration.applying(.init(hierarchicalColor: .systemBlue))
+    /// The version of an update that is ready, or nil. Debug builds never show an update, except
+    /// with `--diagnostic-menu-bar-update-dot`, which shows the dot for a live check.
+    private var availableUpdateVersion: String? {
+#if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--diagnostic-menu-bar-update-dot") ? "0.0.0" : nil
+#else
+        updatePresentation.state.availableUpdate?.displayVersion
+#endif
+    }
+
+    /// Draws the status item from the chosen icon style and the update state.
+    private func renderStatusItem() {
+        guard let button = statusItem?.button else { return }
+        let style = MenuBarIconStyle.selected()
+        let version = availableUpdateVersion
+        let description = MenuBarIconImage.accessibilityDescription(updateVersion: version)
+        button.image = MenuBarIconImage.image(style: style, updateAvailable: version != nil, description: description)
+        button.contentTintColor = nil
+        button.toolTip = description
+        button.setAccessibilityLabel(description)
+        if let updateDot {
+            updateDot.isHidden = version == nil
+            button.layoutSubtreeIfNeeded()
+            updateDot.place(on: button)
         }
-        let image = NSImage(
-            systemSymbolName: updateAvailable ? "arrow.down.circle.fill" : "rectangle.3.group",
-            accessibilityDescription: availableUpdate.map {
-                "BetterTile update available, version \($0.displayVersion)"
-            } ?? BetterTileVariant.displayName
-        )?.withSymbolConfiguration(configuration)
-        image?.isTemplate = !updateAvailable
-        return image
+        renderedMenuBarIconStyle = style
+    }
+
+    /// Settings → Menu Bar writes the style to user defaults. Redraw the status item at once.
+    private func observeMenuBarIconStyle() {
+        menuBarIconStyleObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, MenuBarIconStyle.selected() != self.renderedMenuBarIconStyle else { return }
+                self.renderStatusItem()
+            }
+        }
     }
 
     @objc private func statusItemClicked() {
@@ -532,10 +564,11 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     /// Show menu bar icon off hides both status items. Settings stays reachable by reopening the app.
-    private func setStatusItemsVisible(_ visible: Bool) {
-        if !visible { closePopover() }
-        statusItem?.isVisible = visible
-        repairStatusItem?.isVisible = visible
+    /// Hiding only changes visibility, so AppKit keeps each item's saved position for its autosave name.
+    private func setStatusItemsVisible(_ visibility: MenuBarItemVisibility) {
+        if !visibility.main { closePopover() }
+        statusItem?.isVisible = visibility.main
+        repairStatusItem?.isVisible = visibility.repair
     }
 
     private func showPopover() {
@@ -867,14 +900,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     private func renderUpdateIndicator() {
-        let update = updatePresentation.state.availableUpdate
-        let description = update.map {
-            "BetterTile update available, version \($0.displayVersion)"
-        } ?? BetterTileVariant.displayName
-        statusItem.button?.image = Self.statusImage(availableUpdate: update)
-        statusItem.button?.contentTintColor = nil
-        statusItem.button?.toolTip = description
-        statusItem.button?.setAccessibilityLabel(description)
+        renderStatusItem()
         configureUpdateMenuItem(mainUpdateMenuItem)
     }
 
@@ -1150,9 +1176,9 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "rectangle.split.2x1")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(.tint)
+                // The row keeps about the height of the earlier 20 pt symbol, so the panel below barely moves.
+                BrandPaneMark()
+                    .frame(height: MenuPanelMetrics.headerMarkRowHeight)
                 Text("BetterTile").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 Text(model.activeLayoutMode.title)

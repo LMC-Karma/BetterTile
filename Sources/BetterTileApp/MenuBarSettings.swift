@@ -98,6 +98,7 @@ struct MenuBarSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
+                MenuBarIconsGroup(model: model)
                 HStack(alignment: .top, spacing: SettingsSpacing.s6) {
                     actionCatalog
                         .frame(maxWidth: .infinity, alignment: .top)
@@ -231,6 +232,119 @@ struct MenuBarSettings: View {
         AccessibilityNotification.Announcement(
             "\(action.title), position \(index + 1) of \(actions.count)"
         ).post()
+    }
+}
+
+/// The "Menu bar icons" group at the top of the Menu Bar page: the BetterTile icon, its style,
+/// and the Repair Layout icon. While the BetterTile icon is off, the other two rows are disabled
+/// and keep their values for when it comes back.
+struct MenuBarIconsGroup: View {
+    @Bindable var model: BetterTileModel
+    @AppStorage(MenuBarIconStyle.defaultsKey) private var styleRawValue = MenuBarIconStyle.defaultStyle.rawValue
+
+    static let hiddenIconCaption = "To open Settings, open BetterTile again from Finder or Spotlight."
+    static let styleHint = "A blue dot means an update is ready."
+    static let repairCaption = "One click repairs the current layout. Repair Layout stays in the menu either way."
+
+    private var showsIcon: Bool { model.configuration.showMenuBarIcon }
+
+    var body: some View {
+        SettingsGroup("Menu bar icons") {
+            SettingsRow("Show menu bar icon", caption: showsIcon ? nil : Self.hiddenIconCaption) {
+                Toggle("Show menu bar icon", isOn: configurationBinding(\.showMenuBarIcon))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            styleRow
+                .disabled(!showsIcon)
+                .opacity(showsIcon ? 1 : Self.disabledOpacity)
+            SettingsRow("Show Repair Layout icon", caption: Self.repairCaption) {
+                HStack(spacing: SettingsSpacing.s3) {
+                    RepairIconPreview(isOn: model.configuration.showRepairMenuBarItem)
+                    Toggle("Show Repair Layout icon", isOn: configurationBinding(\.showRepairMenuBarItem))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+            }
+            .disabled(!showsIcon)
+            .opacity(showsIcon ? 1 : Self.disabledOpacity)
+        }
+    }
+
+    static let disabledOpacity = 0.5
+
+    /// Tiles beside the label; under it when the row is too narrow, for example with longer text.
+    private var styleRow: some View {
+        ViewThatFits(in: .horizontal) {
+            SettingsRow("Icon style", caption: Self.styleCaption, hint: Self.styleHint) {
+                MenuBarIconPicker(selectedRawValue: $styleRawValue)
+            }
+            VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+                SettingsRow("Icon style", caption: Self.styleCaption, hint: Self.styleHint) { EmptyView() }
+                MenuBarIconPicker(selectedRawValue: $styleRawValue)
+                    .padding(.leading, SettingsSpacing.s3 - 4)
+                    .padding(.bottom, SettingsSpacing.s2)
+            }
+        }
+    }
+
+    /// "A blue dot ● means an update is ready." The dot is the status item's colour.
+    static var styleCaption: Text {
+        let dot = Text(Image(systemName: "circle.fill"))
+            .font(.system(size: 7))
+            .foregroundColor(Color(nsColor: .systemBlue))
+            .baselineOffset(1.5)
+        return Text("A blue dot \(dot) means an update is ready.")
+    }
+
+    private func configurationBinding(_ keyPath: WritableKeyPath<BetterTileConfiguration, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { model.configuration[keyPath: keyPath] },
+            set: { value in model.updateConfiguration { $0[keyPath: keyPath] = value } }
+        )
+    }
+}
+
+/// The five menu bar icon styles as picture choices, laid out like the App icon row in General.
+struct MenuBarIconPicker: View {
+    @Binding var selectedRawValue: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SettingsSpacing.s2) {
+            ForEach(MenuBarIconStyle.allCases) { style in
+                PictureChoice(style.title, isSelected: selected == style, titleAlignment: .center,
+                              action: { select(style) }) {
+                    Image(nsImage: MenuBarIconImage.image(style: style, updateAvailable: false))
+                        .renderingMode(.template)
+                        .foregroundStyle(.primary)
+                }
+                .frame(width: 84)
+                .help("Use the \(style.title) icon in the menu bar")
+            }
+        }
+    }
+
+    var selected: MenuBarIconStyle {
+        MenuBarIconStyle(rawValue: selectedRawValue) ?? .defaultStyle
+    }
+
+    func select(_ style: MenuBarIconStyle) {
+        selectedRawValue = style.rawValue
+    }
+}
+
+/// The Repair Layout status item's glyph at its real size, in a small well beside the switch.
+private struct RepairIconPreview: View {
+    let isOn: Bool
+
+    var body: some View {
+        Image(systemName: "arrow.triangle.2.circlepath")
+            .font(.system(size: 12, weight: .semibold))
+            .opacity(isOn ? 1 : 0.35)
+            .frame(width: 32, height: 22)
+            .background(SettingsColor.fill, in: .settings(SettingsRadius.control))
+            .overlay(RoundedRectangle.settings(SettingsRadius.control).strokeBorder(SettingsColor.groupBorder, lineWidth: 0.5))
+            .accessibilityHidden(true)
     }
 }
 
