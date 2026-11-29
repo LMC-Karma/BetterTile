@@ -107,6 +107,8 @@ jobs:
         run: Tools/tests/release-notarize-test.sh
       - name: Test release bundled licenses
         run: Tools/tests/release-bundle-test.sh
+      - name: Test release app version reader
+        run: Tools/tests/release-version-test.sh
       - name: Test release Layout Wheel shader check
         run: Tools/tests/release-shader-test.sh
 
@@ -203,6 +205,14 @@ jobs:
         run: Tools/tests/release-workspace-test.sh
       - name: Test release dry-run key
         run: Tools/tests/release-dry-run-key-test.sh
+      # Also check the plug-in that the Release build above produced: the CI
+      # compiler can differ from the maintainer's.
+      - name: Test release Dock tile plug-in check
+        run: |
+          products="$(xcodebuild -project BetterTile.xcodeproj -scheme BetterTile -configuration Release -showBuildSettings 2>/dev/null \
+            | awk -F ' = ' '/^ *BUILT_PRODUCTS_DIR = / { print $2; exit }')"
+          Tools/tests/release-dock-tile-test.sh \
+            "$products/BetterTile.app/Contents/PlugIns/BetterTileDockTile.docktileplugin/Contents/MacOS/BetterTileDockTile"
       - name: Set up Metal Toolchain
         uses: ./.github/actions/setup-metal
       - name: Build release

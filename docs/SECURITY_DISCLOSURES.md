@@ -950,23 +950,76 @@ checks.
 ## App icon customization
 
 The App icon picker saves a local `BetterTileAppIcon` preference and changes
-BetterTile's Dock and Finder icons through public AppKit APIs. A Finder
-override writes generated icon data and Finder metadata at the running app
-bundle's root. It requires a writable app and never requests elevation. A
-failed write is reported in Settings when the user selects an icon, or resets
-Startup to its default while an icon choice is saved; the saved choice remains
-available for the Dock and for the next launch. A fresh install, and a reset
-without a saved choice, do not replace a custom icon the user set outside
-BetterTile.
+BetterTile's Dock and Finder icons through public AppKit APIs. A Finder override
+writes generated icon data and Finder metadata at the running app bundle's root.
+It requires a writable app and never requests elevation. A failed write is
+reported in Settings when the user selects an icon, or resets Startup to its
+default while an icon choice is saved; the saved choice remains available for
+the Dock and for the next launch. After writing a custom Finder icon, BetterTile
+records the style, app build, and bundle path in the local
+`BetterTileFinderIconRecord` preference. It includes a SHA-256 digest when it
+can read the written icon data. On launch, BetterTile skips rewriting a saved
+alternate icon when the record matches the style, build, and path and a custom
+icon is still present. When BetterTile launches with Classic or Ice Blue saved,
+it replaces an existing custom Finder icon only if the record names the current
+bundle path and the icon's digest matches. Selecting Dark, launching with Dark
+saved, or Reset clears a custom icon only if its digest matches the record.
+Selecting Classic or Ice Blue in Settings can replace an icon the user set in
+Finder. The record stays on the Mac.
 
-This operation does not change the executable, Info.plist, signed resources,
-or signing identity, and does not re-sign the app. Ordinary signature
-verification passes in the isolated integration test. Strict signature
-verification rejects the Finder metadata while a custom icon is active;
-selecting the default Dark icon clears the override and restores strict
-verification. Release packaging retains its existing strict checks. No
-permission, private API, dependency, telemetry, or network request is added.
-See [icon validation and limits](icon-composer/README.md#finder-metadata-and-signature-checks).
+This operation does not change the executable, Info.plist, signed resources, or
+signing identity, and does not re-sign the app. Ordinary signature verification
+passes in the isolated integration test. In that test, strict signature
+verification failed with BetterTile's Finder override in place and passed after
+a direct call to `AppIconStyle.dark.updateFinderIcon` removed it. Release
+packaging retains its existing strict checks. No permission, private API,
+dependency, telemetry, or network request is added. See [icon validation and
+limits](icon-composer/README.md#finder-metadata-and-signature-checks).
+
+### Dock tile plug-in
+
+A pinned Dock tile can keep showing a cached icon after the app's Finder icon
+changes. BetterTile therefore bundles
+`Contents/PlugIns/BetterTileDockTile.docktileplugin`. The Dock loads it through
+AppKit's public `NSDockTilePlugIn` extension point. Once loaded and attached to
+a pinned tile, it can draw the chosen App icon while BetterTile is closed or
+while it runs with Show Dock icon off. Under the [code injection rule in
+SECURITY.md](../SECURITY.md#private-apis), a macOS process that loads a
+BetterTile plug-in into itself through a public, documented macOS extension
+point is not code injection. The maintainer approved this one.
+
+The plug-in reads the app's bundle identifier, the `BetterTileAppIcon`
+preference, and the matching bundled image when needed. If there is no saved
+choice or the image cannot load, the Dock supplies the icon. BetterTile posts a
+local distributed notification named `<bundle identifier>.appIconChanged` when
+it applies an icon, including at launch. The notification carries no payload.
+The plug-in then rereads the preference and redraws if the choice changed or
+the last draw failed. It sets no preferences, opens no network connection, and
+needs no permission.
+
+In development-signed Debug checks, the Dock sometimes loaded the plug-in
+before BetterTile launched and sometimes waited until it launched. After one
+app bundle replacement and Dock restart, the tile showed the primary icon until
+BetterTile launched. Login behavior for a notarized build is not yet verified.
+
+The Dock can host plug-ins from several apps in one helper process. A crash in
+that process can interrupt every plug-in it hosts. In the Debug check on macOS
+27.0.1, BetterTile's plug-in ran in a helper process of its own, with a memory
+footprint of about 12 MB. The plug-in stayed loaded in that helper after the app
+was moved to the Trash, until the Dock restarted. macOS showed a "Dock Tile
+Extension Added" notification at first load. BetterTile has no switch of its own
+for the plug-in. To turn it off, open System Settings → General → Login Items &
+Extensions. Under Extensions, select By App. Click the info button next to
+BetterTile, then turn off Dock Tile. In the Debug check, the pinned tile then
+showed the primary icon while BetterTile was closed. Security tools that list
+login persistence, such as KnockKnock, also list Dock tile plug-ins.
+
+A source test checks BetterTile's plug-in code for constructs that can trap,
+such as force unwraps and assertions. The release script signs the embedded
+plug-in. It stops the release if the plug-in binary refers to a Swift isolation
+check, assertion, `fatalError` or `try!` failure symbol, or contains a trap
+instruction (`brk` or `udf` on arm64, `ud2` on x86_64). These checks cover
+BetterTile's code, not the system frameworks that the helper also runs.
 
 ## Distribution
 

@@ -86,7 +86,10 @@ BetterTileApp  →  BetterTileMacOS  →  BetterTileCore
 ## Security limits
 
 Use public Apple APIs by default. BetterTile accepts no SIP workaround or code
-injection.
+injection. A macOS process that loads a BetterTile plug-in into itself through a
+public, documented macOS extension point, such as the Dock tile plug-in, is not
+code injection. Each use of such an extension point to load a BetterTile plug-in
+needs maintainer approval and a security disclosure entry. See `SECURITY.md`.
 
 Get maintainer approval through a written design discussion before implementing
 a private API. Follow the review, fallback, test, and disclosure rules in

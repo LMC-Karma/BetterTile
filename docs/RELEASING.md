@@ -41,10 +41,20 @@ The script uses `xcodebuild build` with Release deployment postprocessing;
 archive/export is not needed. Xcode generates the dSYM before stripping.
 The script checks that the arm64 executable and dSYM UUIDs match, then retains
 `BetterTile.app.dSYM` beside the DMG in the versioned artifact directory.
-The dSYM is not inside the app or DMG and is not uploaded by the script.
-Keep it privately with the exact release artifacts and source commit for crash
-analysis. The dSYM contains full symbols and absolute source paths. Never
-upload it to GitHub or attach it to a release; the script retains it locally
+It does the same for the Dock tile plug-in and retains
+`BetterTileDockTile.docktileplugin.dSYM`. The plug-in must carry the app's
+version and build. The script stops when `nm` shows that the plug-in binary
+refers to a Swift isolation check, an assertion, `fatalError` or a `try!`
+failure, when its Objective-C class list lacks the Release principal class
+`BetterTileDockTilePlugIn`, or when `otool -tv` shows any trap instruction
+(`brk` or `udf` on arm64, `ud2` on x86_64) in an architecture of the binary.
+Force unwraps, array indexes and integer overflow compile to such inline traps
+without a symbol. A source test also checks the plug-in code for those
+constructs, so a fault shows up in every test run. The dSYMs are not inside the app or DMG and
+are not uploaded by the script.
+Keep them privately with the exact release artifacts and source commit for crash
+analysis. A dSYM contains full symbols and absolute source paths. Never
+upload one to GitHub or attach it to a release; the script retains them locally
 only.
 
 Check the UUID in a crash report's Binary Images section against both files:
@@ -86,7 +96,8 @@ signs the bundle itself, inside-out:
 3. `Sparkle.framework/Versions/B/Updater.app`
 4. `Sparkle.framework/Versions/B/Autoupdate`
 5. `Sparkle.framework/Versions/B`
-6. `BetterTile.app`
+6. `PlugIns/BetterTileDockTile.docktileplugin` (the Dock tile plug-in)
+7. `BetterTile.app`
 
 then verifies with `codesign --verify --deep --strict`, both on disk and again
 on the copy inside the mounted DMG.
@@ -198,6 +209,8 @@ Only the finished, inspectable artifacts are copied back into
 - `BetterTile-<version>-beta.md` (the release notes as published)
 - `appcast.xml`
 - `BetterTile.app.dSYM` (local symbols; not a published asset)
+- `BetterTileDockTile.docktileplugin.dSYM` (local symbols for the Dock tile
+  plug-in; not a published asset)
 - `notarization/` (Apple's submission results and logs, when notarized; not
   published assets)
 

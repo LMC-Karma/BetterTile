@@ -20,32 +20,48 @@ import Testing
 @Test(.appTestApplication) @MainActor func freshInstallPreservesAnExternalFinderIcon() {
     let defaults = MemoryDefaults()
     var dockChoices: [AppIconStyle] = []
-    let result = AppIconStyle.apply(defaults: defaults, updateFinder: { _ in
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon(digest: "user").state, updateFinder: { _ in
         Issue.record("A fresh install must preserve an external Finder icon")
         return false
-    }, updateDock: { dockChoices.append($0) })
+    }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
     #expect(result)
     #expect(dockChoices == [.dark])
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
 }
 
-@Test(.appTestApplication, arguments: ["classic", "ice", "dark", "unknown-future-icon"])
+@Test(.appTestApplication, arguments: ["classic", "ice"])
 @MainActor func launchReappliesASavedIconChoice(rawValue: String) {
     let defaults = MemoryDefaults()
     defaults.set(rawValue, forKey: AppIconStyle.defaultsKey)
     let expected = AppIconStyle(rawValue: rawValue) ?? .defaultStyle
     var operations: [String] = []
-    let result = AppIconStyle.apply(defaults: defaults, updateFinder: { style in
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon().state, updateFinder: { style in
         #expect(style == expected)
         operations.append("Finder")
         return true
     }, updateDock: { style in
         #expect(style == expected)
         operations.append("Dock")
-    })
+    }, notifyDockTile: { operations.append("Dock tile") })
     #expect(result)
-    #expect(operations == ["Finder", "Dock"])
+    // The Dock tile plug-in reads the choice after the Finder icon and the running Dock icon change.
+    #expect(operations == ["Finder", "Dock", "Dock tile"])
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == rawValue)
+}
+
+/// Ghostty issue 13557: a saved Dark choice erased the user's own Finder icon at every launch.
+@Test(.appTestApplication, arguments: ["dark", "unknown-future-icon"])
+@MainActor func launchWithSavedDarkLeavesAFinderIconThatBetterTileDidNotWrite(rawValue: String) {
+    let defaults = MemoryDefaults()
+    defaults.set(rawValue, forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon(digest: "user")
+    var operations: [String] = []
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: finder.state, updateFinder: { _ in
+        Issue.record("Dark must not remove an icon that BetterTile did not write")
+        return false
+    }, updateDock: { _ in operations.append("Dock") }, notifyDockTile: { operations.append("Dock tile") })
+    #expect(result)
+    #expect(operations == ["Dock", "Dock tile"])
 }
 
 @Test(.appTestApplication, arguments: AppIconStyle.allCases)
@@ -53,10 +69,14 @@ import Testing
     let defaults = MemoryDefaults()
     var finderChoices: [AppIconStyle] = []
     var dockChoices: [AppIconStyle] = []
-    let result = AppIconStyle.apply(style, defaults: defaults, updateFinder: {
+    // A custom icon that BetterTile wrote is in place, so Dark removes it.
+    let finder = FakeFinderIcon(digest: "ours")
+    defaults.set(AppIconStyle.FinderIconRecord(style: "ice", build: finder.build, path: finder.path, digest: "ours").stored,
+                 forKey: AppIconStyle.finderIconRecordKey)
+    let result = AppIconStyle.apply(style, defaults: defaults, finderIcon: finder.state, updateFinder: {
         finderChoices.append($0)
         return true
-    }, updateDock: { dockChoices.append($0) })
+    }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
     #expect(result)
     #expect(finderChoices == [style])
     #expect(dockChoices == [style])
@@ -67,10 +87,10 @@ import Testing
     defaults.set("classic", forKey: AppIconStyle.defaultsKey)
     var finderChoices: [AppIconStyle] = []
     var dockChoices: [AppIconStyle] = []
-    let result = AppIconStyle.apply(.ice, defaults: defaults, updateFinder: {
+    let result = AppIconStyle.apply(.ice, defaults: defaults, finderIcon: FakeFinderIcon().state, updateFinder: {
         finderChoices.append($0)
         return false
-    }, updateDock: { dockChoices.append($0) })
+    }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
     #expect(!result)
     #expect(finderChoices == [.ice])
     #expect(dockChoices == [.ice])
@@ -193,4 +213,401 @@ import Testing
             }
         }
     }
+}
+
+@Test(.appTestApplication) @MainActor func freshInstallStillNotifiesTheDockTileWithoutAChoice() {
+    let defaults = MemoryDefaults()
+    var notifications = 0
+    AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon().state, updateFinder: { _ in true }, updateDock: { _ in },
+                       notifyDockTile: { notifications += 1 })
+    #expect(notifications == 1)
+}
+
+@Test(.appTestApplication) func dockTileKeepsTheBundleIconWithoutASavedChoice() {
+    #expect(AppIconStyle.dockTileResourceName(storedValue: nil) == nil)
+}
+
+@Test(.appTestApplication, arguments: ["classic", "ice", "dark", "unknown-future-icon"])
+func dockTileDrawsTheSavedChoice(rawValue: String) {
+    // A saved choice, the default Dark included, replaces a Dock picture that may be stale.
+    let expected = (AppIconStyle(rawValue: rawValue) ?? .defaultStyle).resourceName
+    #expect(AppIconStyle.dockTileResourceName(storedValue: rawValue) == expected)
+}
+
+@Test(.appTestApplication) func dockTileNotificationNamesStaySeparatePerVariant() {
+    var posted: [Notification.Name] = []
+    AppIconStyle.postChangedNotification(bundleIdentifier: "com.lmckarma.BetterTile.debug") { posted.append($0) }
+    AppIconStyle.postChangedNotification(bundleIdentifier: "com.lmckarma.BetterTile") { posted.append($0) }
+    AppIconStyle.postChangedNotification(bundleIdentifier: nil) { posted.append($0) }
+    #expect(posted.map(\.rawValue) == [
+        "com.lmckarma.BetterTile.debug.appIconChanged",
+        "com.lmckarma.BetterTile.appIconChanged",
+    ])
+}
+
+/// The Dock loads the plug-in only when every name matches: the app's Info.plist key, the embedded
+/// bundle's file name and principal class, and the Objective-C class name in the source.
+@Test(.appTestApplication) func dockTilePlugInIsDeclaredAndEmbedded() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let info = try #require(NSDictionary(contentsOf: root.appendingPathComponent("Sources/BetterTileApp/Info.plist")))
+    #expect(info["NSDockTilePlugIn"] as? String == "BetterTileDockTile.docktileplugin")
+    let project = try String(contentsOf: root.appendingPathComponent("BetterTile.xcodeproj/project.pbxproj"), encoding: .utf8)
+    #expect(project.components(separatedBy: "WRAPPER_EXTENSION = docktileplugin;").count == 3)
+    // Debug and Release use different class names, so one Dock helper can load both plug-ins.
+    #expect(project.components(separatedBy: "INFOPLIST_KEY_NSPrincipalClass = BetterTileDebugDockTilePlugIn;").count == 2)
+    #expect(project.components(separatedBy: "INFOPLIST_KEY_NSPrincipalClass = BetterTileDockTilePlugIn;").count == 2)
+    #expect(project.contains("dstSubfolderSpec = 13;"))
+    #expect(project.contains("BetterTileDockTile.docktileplugin in Embed PlugIns"))
+    let source = try String(contentsOf: root.appendingPathComponent("Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift"), encoding: .utf8)
+    #expect(source.contains("@objc(BetterTileDebugDockTilePlugIn)"))
+    #expect(source.contains("@objc(BetterTileDockTilePlugIn)"))
+}
+
+/// The app and the plug-in read one version from the project-level settings, so a release cannot
+/// ship a plug-in with an old version.
+@Test(.appTestApplication) func appAndDockTilePlugInShareOneVersion() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let project = try String(contentsOf: root.appendingPathComponent("BetterTile.xcodeproj/project.pbxproj"), encoding: .utf8)
+    // One value for each project configuration (Debug and Release), none for a target.
+    #expect(project.components(separatedBy: "MARKETING_VERSION = ").count == 3)
+    #expect(project.components(separatedBy: "CURRENT_PROJECT_VERSION = ").count == 3)
+}
+
+// MARK: Finder icon record
+
+/// A Finder icon on a pretend app bundle. `digest` is nil without a custom icon.
+@MainActor final class FakeFinderIcon {
+    var path = "/Applications/BetterTile.app"
+    var build = "20"
+    var digest: String?
+    /// False when the icon exists but its data cannot be read.
+    var readable = true
+    var writes: [AppIconStyle] = []
+    var succeeds = true
+
+    init(digest: String? = nil) { self.digest = digest }
+
+    var state: AppIconStyle.FinderIconState {
+        AppIconStyle.FinderIconState(path: path, build: build,
+                                     hasCustomIcon: { self.digest != nil },
+                                     digest: { self.readable ? self.digest : nil })
+    }
+
+    /// Writes like `updateFinderIcon`: an alternate puts BetterTile's icon in place, Dark removes it.
+    func update(_ style: AppIconStyle) -> Bool {
+        writes.append(style)
+        guard succeeds else { return false }
+        digest = style == .defaultStyle ? nil : "betterTile-\(style.rawValue)"
+        return true
+    }
+
+    @discardableResult
+    func apply(_ style: AppIconStyle? = nil, defaults: UserDefaults) -> Bool {
+        AppIconStyle.apply(style, defaults: defaults, finderIcon: state, updateFinder: update,
+                           updateDock: { _ in }, notifyDockTile: {})
+    }
+}
+
+private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord? {
+    AppIconStyle.FinderIconRecord(stored: defaults.object(forKey: AppIconStyle.finderIconRecordKey))
+}
+
+@Test(.appTestApplication) @MainActor func finderIconWriteStoresARecordOfWhatBetterTileWrote() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    #expect(finder.apply(.ice, defaults: defaults))
+    #expect(record(in: defaults) == AppIconStyle.FinderIconRecord(
+        style: "ice", build: "20", path: "/Applications/BetterTile.app", digest: "betterTile-ice"))
+}
+
+/// Launch and the Dock policy both apply the icon. Only the first launch of a build writes Finder.
+@Test(.appTestApplication) @MainActor func launchSkipsTheFinderWriteWhenTheSameIconIsInPlace() {
+    let defaults = MemoryDefaults()
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon()
+    finder.apply(defaults: defaults)
+    finder.apply(defaults: defaults)
+    finder.apply(defaults: defaults)
+    #expect(finder.writes == [.ice])
+}
+
+@Test(.appTestApplication) @MainActor func launchWritesAgainAfterAnUpdateOrANewCopy() {
+    let defaults = MemoryDefaults()
+    defaults.set("classic", forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon()
+    finder.apply(defaults: defaults)
+    // An update replaces the bundle: a new build without the custom icon.
+    finder.build = "21"
+    finder.digest = nil
+    finder.apply(defaults: defaults)
+    // A fresh copy of the same build has no custom icon either.
+    finder.digest = nil
+    finder.apply(defaults: defaults)
+    #expect(finder.writes == [.classic, .classic, .classic])
+    #expect(record(in: defaults)?.build == "21")
+}
+
+@Test(.appTestApplication) @MainActor func launchKeepsAFinderIconThatTheUserSetOverBetterTilesIcon() {
+    let defaults = MemoryDefaults()
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon()
+    finder.apply(defaults: defaults)
+    finder.digest = "user"
+    finder.apply(defaults: defaults)
+    #expect(finder.writes == [.ice])
+    // Dark later removes nothing: the icon in place is not BetterTile's.
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice])
+    #expect(finder.digest == "user")
+    #expect(record(in: defaults) == nil)
+}
+
+@Test(.appTestApplication) @MainActor func anExplicitPickWritesEvenWhenTheSameIconIsInPlace() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.digest = "user"
+    finder.apply(.ice, defaults: defaults)
+    #expect(finder.writes == [.ice, .ice])
+    #expect(finder.digest == "betterTile-ice")
+}
+
+@Test(.appTestApplication) @MainActor func darkRemovesOnlyTheIconThatBetterTileWrote() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.classic, defaults: defaults)
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.classic, .dark])
+    #expect(finder.digest == nil)
+    #expect(record(in: defaults) == nil)
+}
+
+@Test(.appTestApplication) @MainActor func darkWithoutARecordLeavesTheFinderIconAlone() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon(digest: "user")
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes.isEmpty)
+    #expect(finder.digest == "user")
+}
+
+@Test(.appTestApplication) @MainActor func darkForgetsARecordWhenTheIconIsGone() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    // Sparkle replaced the bundle, then the user set an icon before the next BetterTile launch.
+    finder.digest = nil
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(record(in: defaults) == nil)
+    finder.digest = "user"
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice])
+}
+
+@Test(.appTestApplication) @MainActor func aFailedClearKeepsTheRecordSoTheNextLaunchTriesAgain() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.succeeds = false
+    #expect(!finder.apply(.dark, defaults: defaults))
+    #expect(record(in: defaults) != nil)
+    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+    finder.succeeds = true
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice, .dark, .dark])
+    #expect(finder.digest == nil)
+    #expect(record(in: defaults) == nil)
+}
+
+@Test(.appTestApplication) @MainActor func aFailedWriteKeepsTheEarlierRecord() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.succeeds = false
+    #expect(!finder.apply(.classic, defaults: defaults))
+    #expect(record(in: defaults)?.style == "ice")
+}
+
+/// A record without a digest (the icon data could not be read after the write) cannot prove that
+/// the icon in place is BetterTile's. Dark keeps a replacement that the user set since then.
+@Test(.appTestApplication) @MainActor func darkKeepsAUserIconWhenTheRecordHasNoDigest() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon(digest: "user")
+    defaults.set(AppIconStyle.FinderIconRecord(style: "ice", build: "20", path: finder.path, digest: nil).stored,
+                 forKey: AppIconStyle.finderIconRecordKey)
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes.isEmpty)
+    #expect(finder.digest == "user")
+    // The record can never prove ownership, so it goes.
+    #expect(record(in: defaults) == nil)
+}
+
+/// An icon that cannot be read now may still be BetterTile's. Dark keeps the icon and the record,
+/// so a later Dark or Reset can still remove it.
+@Test(.appTestApplication) @MainActor func darkKeepsTheRecordWhenTheCurrentIconCannotBeRead() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.readable = false
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice])
+    #expect(record(in: defaults)?.digest == "betterTile-ice")
+    finder.readable = true
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice, .dark])
+    #expect(finder.digest == nil)
+    #expect(record(in: defaults) == nil)
+}
+
+/// The app was moved, or this is a second copy: the record names another path. A matching digest
+/// still proves that the icon in place is BetterTile's, so Dark removes it. The record stays,
+/// because another copy at the recorded path may still use it.
+@Test(.appTestApplication) @MainActor func darkRemovesBetterTilesOwnIconAtAnotherPathAndKeepsTheRecord() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    finder.digest = "betterTile-ice"
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice, .dark])
+    #expect(finder.digest == nil)
+    #expect(record(in: defaults) == AppIconStyle.FinderIconRecord(
+        style: "ice", build: "20", path: "/Applications/BetterTile.app", digest: "betterTile-ice"))
+}
+
+/// A moved app with an icon that the user set: the digest does not match, so Dark keeps the icon.
+/// The record names another path, so it stays for that copy.
+@Test(.appTestApplication) @MainActor func darkKeepsAUserIconOnAMovedApp() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    finder.digest = "user"
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice])
+    #expect(finder.digest == "user")
+    #expect(record(in: defaults)?.path == "/Applications/BetterTile.app")
+}
+
+/// A moved app whose icon is gone (for example after an update), with another path's record: Dark
+/// writes nothing and leaves that record alone.
+@Test(.appTestApplication) @MainActor func darkLeavesAnotherPathsRecordWhenNoIconIsInPlace() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    finder.digest = nil
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice])
+    #expect(record(in: defaults)?.path == "/Applications/BetterTile.app")
+}
+
+/// A moved app keeps its Finder icon, but the record names the old path. A launch cannot prove
+/// that the icon in place is BetterTile's, so it keeps it.
+@Test(.appTestApplication) @MainActor func launchKeepsAUserIconOnAMovedApp() {
+    let defaults = MemoryDefaults()
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon()
+    finder.apply(defaults: defaults)
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    finder.digest = "user"
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice])
+    #expect(finder.digest == "user")
+}
+
+/// Defaults from before the record existed: a saved alternate and no record. A launch keeps a
+/// custom icon in place, because BetterTile cannot tell whether it wrote it.
+@Test(.appTestApplication, arguments: ["classic", "ice"])
+@MainActor func launchWithALegacyChoiceKeepsAnIconOfUnknownOwnership(rawValue: String) {
+    let defaults = MemoryDefaults()
+    defaults.set(rawValue, forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon(digest: "user")
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes.isEmpty)
+    #expect(finder.digest == "user")
+    #expect(record(in: defaults) == nil)
+}
+
+/// An update or a replacement bundle has no custom icon. A launch puts the saved alternate back,
+/// with or without a record from the earlier bundle.
+@Test(.appTestApplication) @MainActor func launchReappliesTheSavedAlternateOnAReplacementBundle() {
+    let defaults = MemoryDefaults()
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon()
+    #expect(finder.apply(defaults: defaults))
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    finder.build = "21"
+    finder.digest = nil
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice, .ice])
+    #expect(record(in: defaults) == AppIconStyle.FinderIconRecord(
+        style: "ice", build: "21", path: "/Users/me/Applications/BetterTile.app", digest: "betterTile-ice"))
+}
+
+/// A launch with a changed choice writes over an icon that BetterTile can prove it wrote, for
+/// example after an explicit pick could not write.
+@Test(.appTestApplication) @MainActor func launchReplacesBetterTilesOwnIconWithTheSavedChoice() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    defaults.set("classic", forKey: AppIconStyle.defaultsKey)
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice, .classic])
+    #expect(record(in: defaults)?.style == "classic")
+    // A user icon in the same situation stays.
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    finder.digest = "user"
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice, .classic])
+    #expect(finder.digest == "user")
+}
+
+/// An explicit pick of an alternate in Settings still writes over any icon.
+@Test(.appTestApplication) @MainActor func anExplicitPickWritesOverAnIconOfUnknownOwnership() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon(digest: "user")
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    #expect(finder.apply(.classic, defaults: defaults))
+    #expect(finder.writes == [.classic])
+    #expect(finder.digest == "betterTile-classic")
+}
+
+/// Ghostty issue 13557. Reset clears BetterTile's icon, the user then sets their own icon in Finder,
+/// and the next launch with Dark saved must keep it.
+@Test(.appTestApplication) @MainActor func aFinderIconSetAfterResetSurvivesTheNextLaunch() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+    finder.apply(.ice, defaults: defaults)
+    // Reset to Default saves Dark and applies it.
+    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.digest == nil)
+    finder.digest = "user"
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.digest == "user")
+    #expect(finder.writes == [.ice, .dark])
+}
+
+@Test(.appTestApplication) func finderIconRecordIgnoresAnIncompleteStoredValue() {
+    #expect(AppIconStyle.FinderIconRecord(stored: nil) == nil)
+    #expect(AppIconStyle.FinderIconRecord(stored: ["style": "ice"]) == nil)
+    #expect(AppIconStyle.FinderIconRecord(stored: "ice") == nil)
+    let full = AppIconStyle.FinderIconRecord(style: "ice", build: "20", path: "/A.app", digest: nil)
+    #expect(AppIconStyle.FinderIconRecord(stored: full.stored) == full)
+}
+
+/// The Dock policy runs after launch and when Show Dock icon turns on. It must not write Finder or
+/// post a second change: launch already did both.
+@Test(.appTestApplication) func dockPolicyOnlyShowsTheIconInTheDock() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let source = try String(contentsOf: root.appendingPathComponent("Sources/BetterTileApp/BetterTileModel.swift"), encoding: .utf8)
+    let start = try #require(source.range(of: "private func applyDockPolicy()"))
+    let body = source[start.upperBound...].prefix(600)
+    #expect(body.contains("AppIconStyle.selected().showInDock()"))
+    #expect(!body.contains("AppIconStyle.apply("))
 }

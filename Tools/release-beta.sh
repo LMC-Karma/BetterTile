@@ -238,8 +238,71 @@ fi
 # from an unrelated build of this project.
 build_settings="$(xcodebuild -project BetterTile.xcodeproj -scheme BetterTile \
     -configuration Release -derivedDataPath "$settings_derived_data" -showBuildSettings)"
-project_version="$(awk -F ' = ' '/^[[:space:]]*MARKETING_VERSION = / { print $2; exit }' <<< "$build_settings")"
-project_build="$(awk -F ' = ' '/^[[:space:]]*CURRENT_PROJECT_VERSION = / { print $2; exit }' <<< "$build_settings")"
+# The settings can list more than one target. Read only the app target's block.
+app_build_setting() {
+    awk -F ' = ' -v key="$1" '
+        /^Build settings for action [^ ]+ and target / { in_app = ($0 ~ / and target BetterTile:$/); next }
+        in_app && $1 ~ ("^[[:space:]]*" key "$") { print $2; exit }
+    ' <<< "$build_settings"
+}
+# The Dock can host other apps' Dock tile plug-ins in the same helper process, so
+# a trap in this plug-in could stop them too. Refuse a plug-in binary that refers to a
+# Swift isolation check, assertion, fatalError or try! failure symbol, or whose
+# Objective-C class list lacks the
+# expected principal class (a Release build with the Debug class name would fail
+# to load without a message). The class list is runtime metadata: a Release
+# build keeps it even though its class symbol is not exported. An optimized
+# build compiles force unwraps, array bounds and integer overflow to inline trap
+# instructions with no symbol, so the check also refuses any trap instruction
+# (brk or udf on arm64, ud2 on x86_64) in each architecture of the binary. A
+# source test (DockTileRefreshTests) keeps those constructs out of the plug-in
+# code, so a failure shows up before a release build.
+check_dock_tile_plugin_binary() {
+    local executable="$1" principal_class="${2:-BetterTileDockTilePlugIn}"
+    local traps='swift_task_(isCurrentExecutor|checkIsolated|reportUnexpectedExecutor)|dispatch_assert_queue|_assertionFailure|_fatalErrorMessage|swift_unexpectedError'
+    local undefined classes archs architecture instruction disassembly count
+    local -a architectures
+    undefined="$(nm -u "$executable")" && classes="$(otool -oV "$executable")" &&
+        archs="$(lipo -archs "$executable")" || {
+        echo "Cannot read the Dock tile plug-in's symbols." >&2
+        return 1
+    }
+    if grep -Eq "$traps" <<< "$undefined"; then
+        echo "Dock tile plug-in refers to an isolation check or assertion symbol:" >&2
+        grep -E "$traps" <<< "$undefined" >&2
+        return 1
+    fi
+    read -r -a architectures <<< "$archs"
+    if [[ ${#architectures[@]} -eq 0 ]]; then
+        echo "Dock tile plug-in has no architecture." >&2
+        return 1
+    fi
+    for architecture in "${architectures[@]}"; do
+        case "$architecture" in
+            arm64*) instruction='brk|udf' ;;
+            x86_64*) instruction='ud2' ;;
+            *)
+                echo "Dock tile plug-in has an unexpected architecture: $architecture." >&2
+                return 1
+                ;;
+        esac
+        disassembly="$(otool -arch "$architecture" -tv "$executable")" || {
+            echo "Cannot disassemble the Dock tile plug-in ($architecture)." >&2
+            return 1
+        }
+        count="$(grep -Ec "[[:space:]]($instruction)([[:space:]]|\$)" <<< "$disassembly" || true)"
+        [[ "$count" == 0 ]] || {
+            echo "Dock tile plug-in contains $count trap instructions ($architecture)." >&2
+            return 1
+        }
+    done
+    grep -Eq "^ +name +0x[0-9a-f]+ ${principal_class}\$" <<< "$classes" || {
+        echo "Dock tile plug-in principal class $principal_class is missing." >&2
+        return 1
+    }
+}
+project_version="$(app_build_setting MARKETING_VERSION)"
+project_build="$(app_build_setting CURRENT_PROJECT_VERSION)"
 [[ "$project_version" == "$version" ]] || {
     echo "Project marketing version is $project_version, expected $version." >&2
     exit 1
@@ -290,6 +353,30 @@ dsym_uuid="$(dwarfdump --uuid "$dsym_path" | awk '{print $2, $3}')"
     echo "Release executable and dSYM UUIDs do not match." >&2
     exit 1
 }
+# The Dock tile plug-in takes its version from the project, like the app. Keep
+# its dSYM with the app's dSYM for crash reports from the Dock's helper.
+plugin_path="$app_path/Contents/PlugIns/BetterTileDockTile.docktileplugin"
+plugin_executable="$plugin_path/Contents/MacOS/BetterTileDockTile"
+plugin_dsym_path="$derived_data/Build/Products/Release/BetterTileDockTile.docktileplugin.dSYM"
+[[ -f "$plugin_executable" && -d "$plugin_dsym_path" ]] || {
+    echo "Release Dock tile plug-in or its dSYM was not produced." >&2
+    exit 1
+}
+[[ "$(lipo -archs "$plugin_executable")" == arm64 ]] || {
+    echo "Release Dock tile plug-in must contain only arm64." >&2
+    exit 1
+}
+check_dock_tile_plugin_binary "$plugin_executable" || exit 1
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plugin_path/Contents/Info.plist")" == "$version" \
+    && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plugin_path/Contents/Info.plist")" == "$project_build" ]] || {
+    echo "Dock tile plug-in version does not match the app version." >&2
+    exit 1
+}
+plugin_dsym_uuid="$(dwarfdump --uuid "$plugin_dsym_path" | awk '{print $2, $3}')"
+[[ -n "$plugin_dsym_uuid" && "$(dwarfdump --uuid "$plugin_executable" | awk '{print $2, $3}')" == "$plugin_dsym_uuid" ]] || {
+    echo "Dock tile plug-in executable and dSYM UUIDs do not match." >&2
+    exit 1
+}
 if [[ "$dry_run" == true ]]; then
     /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $public_key" "$info_path"
     expected_public_key="$public_key"
@@ -329,9 +416,14 @@ sparkle_components=(
     "$sparkle_versions/Autoupdate"
     "$sparkle_versions"
 )
-for nested in "${sparkle_components[@]}"; do
+# The Dock loads this plug-in to draw the chosen App icon on a pinned tile.
+nested_components=(
+    "${sparkle_components[@]}"
+    "$plugin_path"
+)
+for nested in "${nested_components[@]}"; do
     [[ -e "$nested" ]] || {
-        echo "Expected Sparkle component is missing: $nested" >&2
+        echo "Expected nested component is missing: $nested" >&2
         exit 1
     }
     # Sparkle documents preserving the Downloader service's entitlements.
@@ -347,6 +439,10 @@ codesign --verify --deep --strict "$app_path"
     echo "Signed executable no longer matches the dSYM UUID." >&2
     exit 1
 }
+[[ "$(dwarfdump --uuid "$plugin_executable" | awk '{print $2, $3}')" == "$plugin_dsym_uuid" ]] || {
+    echo "Signed Dock tile plug-in no longer matches its dSYM UUID." >&2
+    exit 1
+}
 [[ "$(codesign -dvv "$app_path" 2>&1 | sed -n 's/^Identifier=//p')" == "com.lmckarma.BetterTile" ]] || {
     echo "Signed bundle identifier does not match the Accessibility grant identity." >&2
     exit 1
@@ -356,9 +452,9 @@ if [[ "$signing_identity" != "-" ]]; then
         echo "Signed application does not satisfy the pinned Developer ID requirement." >&2
         exit 1
     }
-    for nested in "${sparkle_components[@]}"; do
+    for nested in "${nested_components[@]}"; do
         codesign --verify --requirement "=$nested_signing_requirement" "$nested" || {
-            echo "Sparkle component is not signed by the pinned Developer ID team: $nested" >&2
+            echo "Nested component is not signed by the pinned Developer ID team: $nested" >&2
             exit 1
         }
     done
@@ -484,6 +580,7 @@ cp "$work_dir/$dmg_name" "$work_dir/$checksum_name" "$work_dir/$stable_dmg_name"
     "$work_dir/$stable_checksum_name" "$appcast_path" "$artifact_dir/"
 cp "$notes_path" "$artifact_dir/$notes_name"
 ditto "$dsym_path" "$artifact_dir/BetterTile.app.dSYM"
+ditto "$plugin_dsym_path" "$artifact_dir/BetterTileDockTile.docktileplugin.dSYM"
 if [[ -d "$work_dir/notarization" ]]; then
     mkdir -p "$artifact_dir/notarization"
     cp "$work_dir"/notarization/*.json "$artifact_dir/notarization/" 2>/dev/null || true
