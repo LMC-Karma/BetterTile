@@ -460,14 +460,44 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     #expect(record(in: defaults) == nil)
 }
 
-/// Two copies share one preferences domain. Dark in a second copy must not act on the first copy's
-/// record: it keeps the second copy's own icon and leaves the record for the first copy.
-@Test(.appTestApplication) @MainActor func darkIgnoresARecordOfAnotherCopy() {
+/// The app was moved, or this is a second copy: the record names another path. A matching digest
+/// still proves that the icon in place is BetterTile's, so Dark removes it. The record stays,
+/// because another copy at the recorded path may still use it.
+@Test(.appTestApplication) @MainActor func darkRemovesBetterTilesOwnIconAtAnotherPathAndKeepsTheRecord() {
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon()
     finder.apply(.ice, defaults: defaults)
     finder.path = "/Users/me/Applications/BetterTile.app"
     finder.digest = "betterTile-ice"
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice, .dark])
+    #expect(finder.digest == nil)
+    #expect(record(in: defaults) == AppIconStyle.FinderIconRecord(
+        style: "ice", build: "20", path: "/Applications/BetterTile.app", digest: "betterTile-ice"))
+}
+
+/// A moved app with an icon that the user set: the digest does not match, so Dark keeps the icon.
+/// The record names another path, so it stays for that copy.
+@Test(.appTestApplication) @MainActor func darkKeepsAUserIconOnAMovedApp() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    finder.digest = "user"
+    #expect(finder.apply(.dark, defaults: defaults))
+    #expect(finder.writes == [.ice])
+    #expect(finder.digest == "user")
+    #expect(record(in: defaults)?.path == "/Applications/BetterTile.app")
+}
+
+/// A moved app whose icon is gone (for example after an update), with another path's record: Dark
+/// writes nothing and leaves that record alone.
+@Test(.appTestApplication) @MainActor func darkLeavesAnotherPathsRecordWhenNoIconIsInPlace() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.apply(.ice, defaults: defaults)
+    finder.path = "/Users/me/Applications/BetterTile.app"
+    finder.digest = nil
     #expect(finder.apply(.dark, defaults: defaults))
     #expect(finder.writes == [.ice])
     #expect(record(in: defaults)?.path == "/Applications/BetterTile.app")

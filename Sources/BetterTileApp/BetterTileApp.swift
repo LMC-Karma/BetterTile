@@ -225,10 +225,11 @@ extension AppIconStyle {
     /// Decides the Finder icon write. `explicit` is a pick in Settings or Reset; otherwise this is a
     /// launch with a saved choice.
     ///
-    /// BetterTile changes an existing custom icon only when it can prove that it wrote that icon:
-    /// the record names this bundle path and its digest matches the icon in place. An icon of
-    /// unknown ownership (a record without a digest, a record of another copy, an unreadable icon,
-    /// an icon from before the record existed) stays.
+    /// BetterTile changes an existing custom icon only when it can prove that it wrote that icon.
+    /// Dark and Reset remove an icon whose digest matches the record, at any path: the data is
+    /// BetterTile's own, also on a moved app. A passive launch also needs the record to name this
+    /// bundle path. An icon of unknown ownership (a record without a digest, an unreadable icon, an
+    /// icon from before the record existed, another copy's record on a passive launch) stays.
     @MainActor
     static func finderIconAction(
         for selected: Self, explicit: Bool, record: FinderIconRecord?, finderIcon: FinderIconState
@@ -236,15 +237,16 @@ extension AppIconStyle {
         if selected == defaultStyle {
             // Dark, Reset, or a launch with Dark saved: remove only BetterTile's own icon.
             guard let record else { return .keep }
-            // The record belongs to another copy of the app. That copy may still need it.
-            guard record.path == finderIcon.path else { return .keep }
-            // No icon left (for example after an update): nothing to remove, nothing to remember.
-            guard finderIcon.hasCustomIcon() else { return .forget }
+            // A record of another path may belong to another copy of the app, which may still need
+            // it. Only this path's record is forgotten.
+            let notOurs: FinderIconAction = record.path == finderIcon.path ? .forget : .keep
+            // No icon left (for example after an update): nothing to remove.
+            guard finderIcon.hasCustomIcon() else { return notOurs }
             // Without a digest the record cannot prove ownership.
-            guard let recorded = record.digest else { return .forget }
+            guard let recorded = record.digest else { return notOurs }
             // An icon that cannot be read now may still be BetterTile's. Keep both for a later try.
             guard let current = finderIcon.digest() else { return .keep }
-            return current == recorded ? .clear : .forget
+            return current == recorded ? .clear : notOurs
         }
         if explicit { return .write }
         // A passive launch with a saved alternate. An update or a replacement bundle has no custom
@@ -282,7 +284,10 @@ extension AppIconStyle {
         case .clear:
             // On failure keep the record, so the next launch tries again.
             guard updateFinder(selected) else { return false }
-            defaults.removeObject(forKey: finderIconRecordKey)
+            // A record of another path stays: another copy of the app may still use it.
+            if record?.path == finderIcon.path {
+                defaults.removeObject(forKey: finderIconRecordKey)
+            }
             return true
         }
     }

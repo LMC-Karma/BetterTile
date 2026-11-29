@@ -45,17 +45,18 @@ custom icon set outside BetterTile alone. After each Finder write, BetterTile
 saves a record in the local `BetterTileFinderIconRecord` preference: the
 style, the app's build and path, and a SHA-256 digest of the icon data that it
 wrote. BetterTile changes an existing custom icon only when it can prove that
-it wrote it: the record names this app path and its digest matches the icon in
-place. A launch with a saved Classic or Ice Blue choice writes when the bundle
+it wrote it: the record's digest matches the icon in place, and for a launch
+with a saved Classic or Ice Blue choice the record also names this app path. A launch with a saved Classic or Ice Blue choice writes when the bundle
 has no custom icon, for example after an update replaced the app. When a custom
 icon is in place, the launch keeps it, unless it is BetterTile's own icon of
 another style or build. An icon of unknown ownership stays: an icon set in
 Finder, an icon on a moved app, or an icon from before the record existed. An
 explicit pick of Classic or Ice Blue in Settings always writes. Selecting Dark,
 Reset to Default in Startup, and a launch with Dark saved remove the custom
-icon only when its digest matches the record. They keep any other icon. They
-forget the record when the icon is not BetterTile's, and keep it when the icon
-data cannot be read now or the record names another copy of the app. Finder updates
+icon only when its digest matches the record, also on a moved app. They keep
+any other icon. They forget a record of this app path when the icon is not
+BetterTile's, and keep the record when the icon data cannot be read now or the
+record names another path, where another copy of the app may still use it. Finder updates
 require a writable app bundle. A failed write keeps the saved choice and Dock
 behavior; Settings shows an error after a failed selection or Reset. A failed
 removal keeps the record, so the next launch tries again. BetterTile never
