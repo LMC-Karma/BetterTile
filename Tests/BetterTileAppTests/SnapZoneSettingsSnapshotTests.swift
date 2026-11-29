@@ -117,7 +117,7 @@ struct SnapActivationScreenTests {
         defer { window.close() }
         for _ in 0 ..< 20 where frames.value.count < 4 {
             host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01)) // real-time: lets AppKit run one layout pass so SwiftUI delivers the frame preference
         }
         let pictures = frames.value.sorted { $0.minX < $1.minX }
         try #require(pictures.count == 4, "Narrow, Standard, Wide and Custom")
