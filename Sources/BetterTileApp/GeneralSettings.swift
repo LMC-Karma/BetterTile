@@ -155,9 +155,7 @@ struct GeneralSettings: View {
             }
             SettingsRow(
                 "App icon",
-                caption: model.configuration.showDockIcon
-                    ? "Changes BetterTile’s icon in the Dock and Finder."
-                    : "Changes BetterTile’s icon in Finder. Turn on Show Dock icon above to display it in the Dock."
+                caption: Self.appIconCaption(showDockIcon: model.configuration.showDockIcon)
             ) {
                 AppIconPicker(
                     selectedRawValue: $appIconRawValue,
@@ -424,6 +422,18 @@ struct GeneralSettings: View {
     }
 }
 
+extension GeneralSettings {
+    /// The App icon row's caption. A pinned Dock icon can show an older icon after BetterTile
+    /// quits, and, with Show Dock icon off, also while it runs.
+    static func appIconCaption(showDockIcon: Bool) -> String {
+        showDockIcon
+            ? "Changes BetterTile’s icon in Finder. The Dock shows your choice while BetterTile is running. "
+                + "While BetterTile is closed, a pinned Dock icon can still show the old image."
+            : "Changes BetterTile’s icon in Finder. Turn on Show Dock icon to show your choice in the Dock while "
+                + "BetterTile is running. A pinned Dock icon can still show the old image."
+    }
+}
+
 /// The three app icon choices, shown as picture choices in the App icon row.
 struct AppIconPicker: View {
     @Binding var selectedRawValue: String
@@ -449,7 +459,7 @@ struct AppIconPicker: View {
                         .padding(SettingsSpacing.s1)
                     }
                     .frame(width: 84)
-                    .help("Use the \(style.title) icon in the Dock and Finder")
+                    .help("Select the \(style.title) app icon")
                 }
             }
             if finderIconUpdateFailed {

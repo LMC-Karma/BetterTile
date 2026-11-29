@@ -14,6 +14,17 @@ import Testing
         #expect(!GeneralSettings.startupIsAtDefault(configuration: configuration, iconRawValue: "classic"))
     }
 
+    /// The caption separates the running Dock icon from a pinned Dock icon, which can keep an older
+    /// image while BetterTile is closed. It promises no refresh at login or after a re-pin.
+    @Test func appIconCaptionExplainsThePinnedDockIcon() {
+        #expect(GeneralSettings.appIconCaption(showDockIcon: true)
+            == "Changes BetterTile’s icon in Finder. The Dock shows your choice while BetterTile is running. "
+            + "While BetterTile is closed, a pinned Dock icon can still show the old image.")
+        #expect(GeneralSettings.appIconCaption(showDockIcon: false)
+            == "Changes BetterTile’s icon in Finder. Turn on Show Dock icon to show your choice in the Dock while "
+            + "BetterTile is running. A pinned Dock icon can still show the old image.")
+    }
+
     @Test(arguments: AppIconStyle.allCases)
     func selectionKeepsChoiceOnFinderFailureAndAllowsRetry(style: AppIconStyle) {
         var rawValue = "dark"
