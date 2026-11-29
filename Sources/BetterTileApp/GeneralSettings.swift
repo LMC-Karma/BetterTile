@@ -423,10 +423,10 @@ struct GeneralSettings: View {
 }
 
 extension GeneralSettings {
-    /// The App icon row's caption. The Dock tile plug-in shows the choice on a pinned Dock icon,
-    /// but only on a tile pinned after BetterTile had the plug-in: the Dock decides that when the
-    /// tile is pinned. Keep in Dock appears only on the running Dock icon, so a re-pin needs
-    /// Show Dock icon on.
+    /// The App icon row's caption. An older pin can keep a stale image after an upgrade. Removing
+    /// and re-pinning BetterTile lets the Dock use the plug-in. After a Dock restart, the tile can
+    /// keep its last image until BetterTile launches again. Keep in Dock appears only on the
+    /// running Dock icon, so a re-pin needs Show Dock icon on.
     static func appIconCaption(showDockIcon: Bool) -> String {
         showDockIcon
             ? "Changes BetterTile’s icon in Finder and in the Dock. If a pinned Dock icon keeps an old image, "
