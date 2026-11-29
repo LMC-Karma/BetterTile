@@ -36,19 +36,32 @@ Selecting an icon does not change Dock visibility.
 The picker loads icons from Xcode's compiled asset catalog. The public AppKit
 `NSApplication.applicationIconImage` API changes the running app's Dock icon.
 The public `NSWorkspace.setIcon(_:forFile:options:)` API sets a custom Finder
-icon on the running app's bundle. Selecting Dark removes that custom icon and
-restores the built-in icon in Finder and the Dock. Dock behavior follows
+icon on the running app's bundle. Selecting Dark removes the custom icon that
+BetterTile wrote and restores the built-in icon in Finder and the Dock. Dock behavior follows
 [Apple's documented Dock icon behavior](https://developer.apple.com/documentation/appkit/nsapplication/applicationiconimage).
 
 An explicit or saved icon choice updates Finder. A fresh install leaves any
-custom icon set outside BetterTile alone. Launch reapplies a saved choice,
-including after an update replaces the app. Finder updates require a writable
-app bundle. A failed write keeps the saved choice and Dock behavior; Settings
-shows an error after a failed selection. Reset to Default in Startup selects
-Dark and removes the custom Finder icon when an icon choice is saved, and shows
-the same error if that write fails. Without a saved choice, Reset leaves the
-Finder icon alone. BetterTile never requests elevated access or edits the app's
-signed `Contents` directory.
+custom icon set outside BetterTile alone. After each Finder write, BetterTile
+saves a record in the local `BetterTileFinderIconRecord` preference: the
+style, the app's build and path, and a SHA-256 digest of the icon data that it
+wrote. Launch reapplies a saved Classic or Ice Blue choice only when the record
+does not match this build at this path, or when the bundle has no custom icon,
+for example after an update replaced the app. A launch of the same build skips
+the write, so an icon that the user set in Finder since then stays. Selecting
+Dark, Reset to Default in Startup, and a launch with Dark saved remove the
+custom icon only when its digest matches the record. They leave an icon that
+the user set outside BetterTile, and then forget the record. Finder updates
+require a writable app bundle. A failed write keeps the saved choice and Dock
+behavior; Settings shows an error after a failed selection or Reset. A failed
+removal keeps the record, so the next launch tries again. BetterTile never
+requests elevated access or edits the app's signed `Contents` directory.
+
+On one Mac with Ice Blue saved and Show Dock icon on, the launch-time icon work
+took about 197 ms on the main thread before this record (82 to 86 ms at launch
+and 113 to 115 ms again 500 ms later for the Dock policy; four launches). With
+the record it took about 93 ms on the first launch of a new copy and about
+11 ms on later launches. The Dock policy now changes only the running app's
+Dock icon.
 
 ### Pinned Dock tile
 
@@ -60,19 +73,32 @@ at every launch until the app redrew it, and after the app was replaced, until
 the next login. The app's Dock tile plug-in (`BetterTileDockTile`, public
 `NSDockTilePlugIn`) draws the saved choice on the tile while BetterTile is not
 running. The app posts `<bundle identifier>.appIconChanged` after each change,
-and the plug-in redraws. The Dock connects the plug-in only after macOS trusts
-the app ("trusted for binding"). A Debug build signed for development fails
-the Gatekeeper assessment. It becomes trusted when it launches, and loses that
-trust when the Dock restarts. Until it launches again, the tile shows the
-bundle's primary icon, not the custom Finder icon. A notarized release passes
-the assessment, so the Dock is expected to trust it at its start. That case
-still needs a manual check with a notarized build. Without a
+and the plug-in redraws. It loads an image only when the saved choice
+changes, and has no timer. The Dock connects the plug-in only after macOS
+trusts the app ("trusted for binding"). A Debug build signed for development
+fails the Gatekeeper assessment. It becomes trusted when it launches. After a
+later Dock restart, one check found it untrusted and another found it still
+trusted. While it is untrusted, the tile shows the bundle's primary icon, not
+the custom Finder icon. A notarized release passes the assessment, so the Dock
+is expected to trust it at its start. That case still needs a manual check with
+a notarized build. Without a
 saved choice the plug-in leaves the Dock's own icon. With a saved choice the
 tile shows a static image of that icon. For Classic and Ice Blue this matches
 the running app's Dock icon. For Dark the running app shows the
 system-rendered icon, but the pinned tile shows a static Dark image while
 BetterTile is not running. That image does not follow the macOS Clear or
 Tinted icon styles.
+
+macOS lists the plug-in in System Settings → General → Login Items &
+Extensions → Extensions, as "BetterTile — Dock Tile". When the Dock first loads
+it, macOS shows the notification "Dock Tile Extension Added". BetterTile has no
+switch of its own. With the Dock Tile switch off, the pinned tile shows the
+bundle's primary icon while BetterTile is not running; turning it on again
+restores the saved choice. Observed with the Debug build on macOS 27.0.1.
+
+Some places ignore the custom icon. On macOS 27.0.1 a Finder alias of the app
+shows the bundle's primary icon; a symbolic link shows the custom icon. The
+Cmd-Tab switcher and Stage Manager were not checked.
 
 ### Finder metadata and signature checks
 

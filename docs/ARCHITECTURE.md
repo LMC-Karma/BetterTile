@@ -65,7 +65,8 @@ and keeps a pinned tile on the chosen App icon. It compiles
 `Sources/BetterTileApp/AppIconStyle.swift`,
 `Sources/BetterTileApp/DockTileRefresh.swift`, and its own file, and links no
 package library. Its entry point is nonisolated and moves each call to the main
-queue. Debug and Release use different Objective-C class names, so one Dock
+queue without an actor isolation check, because the Dock's helper process also
+hosts other apps' plug-ins and a failed check would stop it. Debug and Release use different Objective-C class names, so one Dock
 helper can load both. Both targets take their version and build from the
 project-level settings.
 

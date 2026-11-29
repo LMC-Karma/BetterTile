@@ -957,7 +957,12 @@ failed write is reported in Settings when the user selects an icon, or resets
 Startup to its default while an icon choice is saved; the saved choice remains
 available for the Dock and for the next launch. A fresh install, and a reset
 without a saved choice, do not replace a custom icon the user set outside
-BetterTile.
+BetterTile. After each Finder write the app saves a local
+`BetterTileFinderIconRecord` preference with the style, the app's build and
+path, and a SHA-256 digest of the written icon data. A later launch of the same
+build skips the write, and Dark or Reset removes a custom icon only when its
+digest matches that record, so an icon the user set in Finder stays. The record
+never leaves the Mac.
 
 This operation does not change the executable, Info.plist, signed resources,
 or signing identity, and does not re-sign the app. Ordinary signature
@@ -980,13 +985,23 @@ maintainer approves each one. In the tested Debug build, signed for
 development, the Dock connected the plug-in only after the app's first launch
 since the Dock started. The behavior of a notarized build at login is not yet
 verified. The plug-in stays loaded while BetterTile is not running, and after
-the app is deleted until the Dock restarts. It has no setting to turn it off.
-The plug-in reads the `BetterTileAppIcon` preference and one icon image from
-the app bundle. It writes nothing, opens no network connection, and needs no
+the app is deleted until the Dock restarts. In the tested Debug build the Dock
+ran it in a helper process of its own, with a memory footprint of about 12 MB.
+BetterTile has no switch for the plug-in. macOS lists it in System Settings →
+General → Login Items & Extensions → Extensions as a Dock Tile extension of
+BetterTile, and shows a "Dock Tile Extension Added" notification when the Dock
+first loads it. Turning that switch off stops the plug-in; the pinned tile then
+shows the bundle's primary icon while BetterTile is not running. This was
+observed with the Debug build on macOS 27.0.1. Security tools that list login
+persistence, such as KnockKnock, also list Dock tile plug-ins. The plug-in
+reads the `BetterTileAppIcon` preference and one icon image from the app
+bundle. It writes nothing, opens no network connection, and needs no
 permission. Without a saved choice it leaves the Dock's own icon. After each
 icon change the app posts a distributed notification,
 `<bundle identifier>.appIconChanged`, that carries no data; the plug-in then
-reads the preference again. The release script signs the plug-in with the app.
+reads the preference again and redraws only when the choice changed. Its code
+has no actor isolation check or other trap that could stop the Dock's shared
+helper. The release script signs the plug-in with the app.
 
 ## Distribution
 
