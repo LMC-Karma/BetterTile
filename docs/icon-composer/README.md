@@ -44,8 +44,8 @@ An explicit or saved icon choice updates Finder. A fresh install leaves any
 custom icon set outside BetterTile alone. After each Finder write, BetterTile
 saves a record in the local `BetterTileFinderIconRecord` preference: the
 style, the app's build and path, and a SHA-256 digest of the icon data that it
-wrote. BetterTile changes an existing custom icon only when it can prove that
-it wrote it: the record's digest matches the icon in place, and for a launch
+wrote. On a launch, with Dark, and with Reset, BetterTile changes an existing
+custom icon only when it can prove that it wrote it: the record's digest matches the icon in place, and for a launch
 with a saved Classic or Ice Blue choice the record also names this app path. A launch with a saved Classic or Ice Blue choice writes when the bundle
 has no custom icon, for example after an update replaced the app. When a custom
 icon is in place, the launch keeps it, unless it is BetterTile's own icon of
@@ -92,14 +92,15 @@ saved choice the plug-in leaves the Dock's own icon. With a saved choice the
 tile shows a static image of that icon. For Classic and Ice Blue this matches
 the running app's Dock icon. For Dark the running app shows the
 system-rendered icon, but the pinned tile shows a static Dark image while
-BetterTile is not running. That image does not follow the macOS Clear or
+BetterTile is not running, and while it runs with Show Dock icon off. That image does not follow the macOS Clear or
 Tinted icon styles.
 
 macOS lists the plug-in in System Settings → General → Login Items &
 Extensions → Extensions, as "BetterTile — Dock Tile". When the Dock first loads
 it, macOS shows the notification "Dock Tile Extension Added". BetterTile has no
 switch of its own. With the Dock Tile switch off, the pinned tile shows the
-bundle's primary icon while BetterTile is not running; turning it on again
+bundle's primary icon while BetterTile is not running or runs with Show Dock
+icon off; turning it on again
 restores the saved choice. Observed with the Debug build on macOS 27.0.1.
 
 Some places ignore the custom icon. On macOS 27.0.1 a Finder alias of the app

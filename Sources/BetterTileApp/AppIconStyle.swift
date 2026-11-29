@@ -44,8 +44,8 @@ enum AppIconStyle: String, CaseIterable, Identifiable {
         storedValue.flatMap(Self.init(rawValue:)) ?? defaultStyle
     }
 
-    /// The picture a pinned Dock tile shows while BetterTile is not running. Nil means no choice is
-    /// saved: the Dock then keeps the icon it reads from the app bundle, like before.
+    /// The picture a pinned Dock tile shows while BetterTile is not running, or runs with Show Dock
+    /// icon off. Nil means no choice is saved: the Dock then keeps the icon it reads from the app bundle, like before.
     static func dockTileResourceName(storedValue: String?) -> String? {
         storedValue.map { selected(storedValue: $0).resourceName }
     }

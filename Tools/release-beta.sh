@@ -273,6 +273,10 @@ check_dock_tile_plugin_binary() {
         return 1
     fi
     read -r -a architectures <<< "$archs"
+    if [[ ${#architectures[@]} -eq 0 ]]; then
+        echo "Dock tile plug-in has no architecture." >&2
+        return 1
+    fi
     for architecture in "${architectures[@]}"; do
         case "$architecture" in
             arm64*) instruction='brk|udf' ;;
