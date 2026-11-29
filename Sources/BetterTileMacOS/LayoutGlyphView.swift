@@ -45,6 +45,14 @@ extension LayoutGlyphDrawing {
             return path
         }
     }
+
+    /// Every part in one path, so a single stroke covers each pixel once. Settings draws the icons
+    /// in `.secondary`, which is partly transparent: parts stroked one at a time darken where they meet.
+    func combinedCGPath() -> CGPath {
+        let combined = CGMutablePath()
+        for path in cgPaths() { combined.addPath(path) }
+        return combined
+    }
 }
 
 /// A layout or mode icon, stroked in the current foreground style.
@@ -72,7 +80,7 @@ public struct LayoutGlyphView: View {
                                     displayScale: Double(displayScale), numbered: numbered)
         Canvas { context, _ in
             let style = StrokeStyle(lineWidth: CGFloat(drawing.strokeWidth), lineCap: .round, lineJoin: .round)
-            for path in drawing.cgPaths() { context.stroke(Path(path), with: .foreground, style: style) }
+            context.stroke(Path(drawing.combinedCGPath()), with: .foreground, style: style)
             for number in drawing.numbers {
                 let text = context.resolve(
                     Text(number.text).font(.system(size: CGFloat(number.fontSize), weight: .semibold))
@@ -149,10 +157,8 @@ public extension LayoutGlyph {
         context.setLineWidth(CGFloat(art.strokeWidth))
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        for path in art.cgPaths() {
-            context.addPath(path)
-            context.strokePath()
-        }
+        context.addPath(art.combinedCGPath())
+        context.strokePath()
     }
 
     /// The same template image as a SwiftUI `Image`, for menu items and segmented pickers.

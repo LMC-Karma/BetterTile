@@ -156,12 +156,15 @@ changed arrangement.
 Snap Zones settings keeps zone selection directly below the diagram, followed
 by Activation area. Activation area offers picture choices: Narrow (3-point
 edge, 48-point corner reach), Standard (5 and 69, the default), Wide (12 and
-120), and Custom. Custom shows two steppers: Edge, from 1 to 40 points, and
-Reach, the total corner reach on each axis from the display edge. Reach stays
-between edge + 16 and edge + 160 points. When an edge change pushes reach out
-of that range, reach moves with it and the caption says so. Values apply live
-across displays. Reset to Default restores Standard; assignment defaults have
-their own Reset to Default.
+120), and Custom. Each preset picture is a small screen with a menu bar, edge
+bands and corner squares, grey until chosen. The pictures exaggerate the bands
+so the presets compare at a glance; the caption states the current values in
+one sentence. Custom shows two steppers: Edge width, from 1 to 40 points, and
+Corner reach, the side of each corner square from the display edge. Corner
+reach stays between edge width + 16 and edge width + 160 points. When an edge
+change pushes corner reach out of that range, corner reach moves with it and
+the caption says so. Values apply live across displays. Standard is the
+default; the screen edge actions have their own Reset to Default.
 
 Configuration stores `snapEdgeActivationDistance` and
 `snapCornerActivationSize` (the corner extension, so reach = edge + extension)
@@ -172,9 +175,8 @@ extension, for a 69-point corner reach. The diagram draws the bands at display
 scale, clipped by its stage, and highlights the selected zone. An edge band is
 at least 4 points thick so that it stays visible, and a corner is never thinner
 than its edge band. At this minimum, Narrow, Standard, and Wide edges can look
-the same; their corners still differ. The picture-choice thumbnails exaggerate
-the bands, for comparison. The diagram does not draw an overlay on a real
-display.
+the same; their corners still differ. The caption gives the exact values. The
+diagram does not draw an overlay on a real display.
 
 `SnapZoneDetector` tests corners before edges against full display bounds.
 Placement uses the work area, which excludes the menu bar and reserved Dock
