@@ -29,7 +29,7 @@ enum AppIconStyle: String, CaseIterable, Identifiable {
         case .dark: "AppIconDark"
         }
 #if DEBUG
-        return name + "Debug"
+        return "\(name)Debug"
 #else
         return name
 #endif
@@ -54,6 +54,6 @@ enum AppIconStyle: String, CaseIterable, Identifiable {
     /// then reads the stored choice again. The name carries the bundle identifier, so Debug and
     /// Release tiles never react to each other.
     static func changedNotificationName(bundleIdentifier: String) -> Notification.Name {
-        Notification.Name(bundleIdentifier + ".appIconChanged")
+        Notification.Name("\(bundleIdentifier).appIconChanged")
     }
 }

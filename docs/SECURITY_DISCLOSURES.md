@@ -981,10 +981,12 @@ ignores later Finder icon changes. The app therefore embeds a Dock tile plug-in,
 `NSDockTilePlugIn` API. macOS loads it in the Dock's helper process for a pinned
 BetterTile tile. [SECURITY.md](../SECURITY.md#private-apis) does not count code
 that macOS loads through a public extension point as code injection; the
-maintainer approves each one. Two runs of the Debug build, signed for
-development, differed. In the first run the Dock connected the plug-in only
-after the app's first launch since the Dock started. In the final run the Dock
-loaded the plug-in before any launch. The behavior of a notarized build at
+maintainer approves each one. Runs of the Debug build, signed for development,
+differed. In the first run the Dock connected the plug-in only after the app's
+first launch since the Dock started. In the second run the Dock loaded the
+plug-in before any launch. In a later run, after the app bundle was replaced,
+the tile showed the primary icon after a Dock restart until BetterTile
+launched. The behavior of a notarized build at
 login is not yet verified. The plug-in stays loaded while BetterTile is not running, and after
 the app is deleted until the Dock restarts. In the tested Debug build the Dock
 ran it in a helper process of its own, with a memory footprint of about 12 MB.
@@ -1001,10 +1003,12 @@ permission. Without a saved choice it leaves the Dock's own icon. After each
 icon change the app posts a distributed notification,
 `<bundle identifier>.appIconChanged`, that carries no data; the plug-in then
 reads the preference again and redraws only when the choice changed. Its own
-code has no isolation check or trap. This covers BetterTile's Swift code, not
-the system frameworks that the helper also runs. The release script signs the
-plug-in with the app, and stops when the plug-in's binary refers to a Swift
-isolation check or trap.
+code has no isolation check, assertion, force unwrap, array index or
+arithmetic that can trap. This covers BetterTile's Swift code, not the system
+frameworks that the helper also runs. A source test checks the plug-in code
+for these constructs. The release script signs the plug-in with the app, and
+stops when the plug-in's binary refers to a Swift isolation check, an
+assertion, `fatalError` or a `try!` failure.
 
 ## Distribution
 

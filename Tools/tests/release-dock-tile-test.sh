@@ -2,6 +2,8 @@
 # Exercise only the release tool's Dock tile plug-in binary check against small
 # fixture bundles. Never execute the release entrypoint, build the app, sign,
 # or publish. Needs macOS with the Xcode command-line tools (clang, nm, otool).
+# Usage: release-dock-tile-test.sh [BUILT_PLUGIN_EXECUTABLE]
+# With an argument, also check a plug-in binary that a Release build produced.
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 release_script="$script_dir/../release-beta.sh"
@@ -40,6 +42,11 @@ build clean BetterTileDockTilePlugIn
 build executor-check BetterTileDockTilePlugIn swift_task_isCurrentExecutor
 build unexpected-executor BetterTileDockTilePlugIn swift_task_reportUnexpectedExecutor
 build queue-assert BetterTileDockTilePlugIn dispatch_assert_queue
+build check-isolated BetterTileDockTilePlugIn swift_task_checkIsolated
+# Swift's assertion, fatal-error and try! entry points as Swift 6 names them.
+build assertion BetterTileDockTilePlugIn '$ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV_SSAHSus6UInt32VtF'
+build fatal-error BetterTileDockTilePlugIn '$ss18_fatalErrorMessage__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF'
+build unexpected-error BetterTileDockTilePlugIn swift_unexpectedError
 build debug-class BetterTileDebugDockTilePlugIn
 
 failures=0
@@ -60,9 +67,22 @@ expect "accepts a plug-in without isolation checks or traps" pass clean
 expect "rejects an executor isolation check" fail executor-check
 expect "rejects an unexpected-executor report" fail unexpected-executor
 expect "rejects a dispatch queue assertion" fail queue-assert
+expect "rejects a checked isolation call" fail check-isolated
+expect "rejects an assertion or precondition" fail assertion
+expect "rejects a fatal error" fail fatal-error
+expect "rejects a try! failure" fail unexpected-error
 expect "rejects a Release plug-in with the Debug class name" fail debug-class
 expect "accepts the Debug class when asked for it" pass debug-class BetterTileDebugDockTilePlugIn
 expect "rejects a missing binary" fail missing
+
+if [[ $# -gt 0 ]]; then
+    if output="$(check_dock_tile_plugin_binary "$1" 2>&1)"; then
+        echo "ok: accepts the built plug-in $1"
+    else
+        echo "not ok: the built plug-in $1 ($output)" >&2
+        failures=$((failures + 1))
+    fi
+fi
 
 if [[ "$failures" -eq 0 ]]; then
     echo "release Dock tile plug-in tests passed"

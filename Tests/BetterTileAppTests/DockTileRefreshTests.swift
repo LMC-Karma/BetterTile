@@ -181,17 +181,70 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
 }
 
 /// The Dock's helper hosts other apps' plug-ins too. Code that it runs has no trap.
+///
+/// The release script's binary check sees isolation checks and assertion symbols only. An
+/// optimized build turns a force unwrap, an array index, an integer overflow or a failed
+/// conversion into an inline trap instruction with no symbol, so this source check is the guard
+/// for those constructs. The plug-in code has none of them, and no arithmetic at all.
 @Test(.appTestApplication, arguments: [
     "Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift",
     "Sources/BetterTileApp/DockTileRefresh.swift",
     "Sources/BetterTileApp/AppIconStyle.swift",
 ])
 func dockTilePlugInCodeHasNoTrap(path: String) throws {
-    let code = try plugInSource(path)
-        .split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-        .joined(separator: "\n")
-    for trap in ["assumeIsolated", "fatalError", "precondition", "assert", "try!", "as!", "!.", "![", "!)", "unowned"] {
-        #expect(!code.contains(trap), "\(path) contains \(trap)")
+    let found = trapProneConstructs(in: try plugInSource(path))
+    #expect(found.isEmpty, "\(path) contains \(found)")
+}
+
+/// Each trap-prone construct is found, and the safe forms that the plug-in uses are not.
+@Test(.appTestApplication, arguments: [
+    "let a = b!", "let a = b!.c", "f(b!)", "let a = b! ", "let a = f()!", "let a = c[0]!",
+    "var a: String!", "let a = b as! C", "try! f()", "let a = b.unsafelyUnwrapped",
+    "dispatchPrecondition(condition: .onQueue(.main))", "precondition(a)", "preconditionFailure()",
+    "assert(a)", "assertionFailure()", "fatalError()", "MainActor.assumeIsolated { }",
+    "unowned let a = b", "let a = c[0]", "let a = f()[0]", "let a = c?[0]",
+    "let a = b + 1", "let a = b - 1", "let a = b * 2", "let a = b / 2", "let a = b % 2", "a += 1",
+    "a -= 1", "a *= 2", "for i in 0..<n { }", "for i in 0...n { }", "let a = Int(b)", "let a = UInt32(b)",
+    "c.removeFirst()", "c.removeLast()", "unsafeBitCast(a, to: B.self)", "unsafeDowncast(a, to: B.self)",
+    "let a = b // fine\nlet c = d!",
+])
+func trapCheckFindsEachTrapProneConstruct(code: String) {
+    #expect(!trapProneConstructs(in: code).isEmpty, "not found in: \(code)")
+}
+
+@Test(.appTestApplication, arguments: [
+    "if a != b { }", "guard !flag else { return }", "{ [weak self] in }", "{ [self] in }",
+    "func f() -> Void", "nonisolated(unsafe) let a = b", "let a: String?? = nil",
+    "let a = b ?? c", "let a = b?.c", "// a comment with b! and c[0] + 1", "let a = b &+ 1",
+    "let a = \"\\(b)Debug\"", "let a: [String: Int] = [:]",
+])
+func trapCheckAcceptsTheSafeFormsThatThePlugInUses(code: String) {
+    #expect(trapProneConstructs(in: code).isEmpty, "\(trapProneConstructs(in: code)) in: \(code)")
+}
+
+/// Code that can stop the process with a trap. Comments are ignored. String literals are not, so
+/// an exclamation mark in a string also fails; the plug-in code has none.
+private func trapProneConstructs(in source: String) -> [String] {
+    let code = source.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+        // Drop comments: a whole comment line, or the rest of a line after `//`.
+        line.range(of: "//").map { line[..<$0.lowerBound] } ?? line
+    }.joined(separator: "\n")
+    let patterns: [(String, String)] = [
+        ("force unwrap, implicitly unwrapped type, try! or as!", #"[A-Za-z0-9_)\]]!(?!=)"#),
+        ("isolation check", #"assumeIsolated"#),
+        ("fatalError", #"fatalError"#),
+        ("precondition", #"[Pp]recondition"#),
+        ("assertion", #"\bassert"#),
+        ("unsafe unwrap or cast", #"unsafelyUnwrapped|unsafeBitCast|unsafeDowncast"#),
+        ("unowned reference", #"\bunowned\b"#),
+        ("subscript", #"[A-Za-z0-9_)\]?]\["#),
+        ("arithmetic", #"\s[-+*/%]=?\s"#),
+        ("range", #"\.\.[.<]"#),
+        ("integer conversion", #"\bU?Int(8|16|32|64)?\("#),
+        ("removeFirst or removeLast", #"\.remove(First|Last)\("#),
+    ]
+    return patterns.compactMap { name, pattern in
+        code.range(of: pattern, options: .regularExpression) == nil ? nil : name
     }
 }
 
