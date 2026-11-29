@@ -96,16 +96,24 @@ explanation before the system prompt appears. See
 
 BetterTile uses public Apple APIs by default. Two rules are permanent:
 
-- Do not inject code into other processes. Code that macOS itself loads through
-  a public, documented extension point, such as a Dock tile plug-in
-  (`NSDockTilePlugIn`), is not code injection. Each such extension point needs
-  maintainer approval and an entry in the security disclosures. One is approved:
-  the Dock tile plug-in, which keeps a pinned Dock tile on the chosen App icon
-  while BetterTile is not running, and also while it runs with Show Dock icon
-  off. It reads only the `BetterTileAppIcon`
-  preference and one bundled icon image. See
-  [Dock tile plug-in](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
+- Do not inject code into other processes.
 - Do not bypass System Integrity Protection.
+
+Code injection means placing executable code in another process by any route
+other than a public, documented macOS extension point through which that process
+loads the code itself. Each use of such an extension point to load a BetterTile
+plug-in needs maintainer approval and a security disclosure entry.
+
+One plug-in is approved. The Dock loads BetterTile's Dock tile plug-in through
+AppKit's `NSDockTilePlugIn` extension point. Once the Dock attaches the plug-in
+to BetterTile's pinned Dock tile, the plug-in can show the saved App icon while
+BetterTile is closed or runs with Show Dock icon off. It reads the app's bundle
+identifier, the `BetterTileAppIcon` preference, and the matching bundled icon
+image. It sets no preferences, opens no network connection, and needs no
+permission. To turn it off, open System Settings → General → Login Items &
+Extensions. Under Extensions, select By App. Click the info button next to
+BetterTile, then turn off Dock Tile. See the [Dock tile plug-in
+disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
 
 A small set of read-only private observations is approved for macOS 26. They
 join Accessibility windows to window IDs, read stated minimum window sizes, and

@@ -245,8 +245,8 @@ app_build_setting() {
         in_app && $1 ~ ("^[[:space:]]*" key "$") { print $2; exit }
     ' <<< "$build_settings"
 }
-# The Dock's helper process also hosts other apps' Dock tile plug-ins, so a trap
-# in this plug-in would stop them too. Refuse a plug-in binary that refers to a
+# The Dock can host other apps' Dock tile plug-ins in the same helper process, so
+# a trap in this plug-in could stop them too. Refuse a plug-in binary that refers to a
 # Swift isolation check, assertion, fatalError or try! failure symbol, or whose
 # Objective-C class list lacks the
 # expected principal class (a Release build with the Debug class name would fail

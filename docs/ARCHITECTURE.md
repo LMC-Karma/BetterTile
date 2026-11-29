@@ -62,14 +62,13 @@ or scheme.
 The only other target is `BetterTileDockTile`, a Dock tile plug-in that the app
 embeds in `Contents/PlugIns`. The Dock loads it and keeps a pinned tile on the
 chosen App icon while BetterTile is not running, and also while it runs with
-Show Dock icon off. It compiles
-`Sources/BetterTileApp/AppIconStyle.swift`,
+Show Dock icon off. It compiles `Sources/BetterTileApp/AppIconStyle.swift`,
 `Sources/BetterTileApp/DockTileRefresh.swift`, and its own file, and links no
 package library. Its entry point is nonisolated and moves each call to the main
-queue without an actor isolation check, because the Dock's helper process also
-hosts other apps' plug-ins and a failed check would stop it. Debug and Release use different Objective-C class names, so one Dock
-helper can load both. Both targets take their version and build from the
-project-level settings.
+queue without an actor isolation check, because the Dock can host several apps'
+plug-ins in one helper process and a failed check would stop all of them. Debug
+and Release use different Objective-C class names, so one Dock helper can load
+both. Both targets take their version and build from the project-level settings.
 
 There is deliberately **no updater service type and no updater API in
 BetterTileCore**. Sparkle is an application-lifecycle integration in the same

@@ -6,9 +6,10 @@ import Foundation
 /// Keeps the Dock tile plug-in's picture on the saved App icon choice. The plug-in compiles this
 /// file, and the Swift package compiles it so that tests can check it without the Dock.
 ///
-/// The Dock's helper process hosts the plug-ins of many apps. A fault here stops it for all of
-/// them, so this code has no isolation check, force unwrap or other trap. It does work only when
-/// the Dock attaches a tile or the app posts a change: no timer, no polling.
+/// The Dock can host several apps' plug-ins in one helper process. A fault here can stop all of
+/// them, so this code avoids isolation checks, force unwraps and other known trap patterns. A
+/// source test and a release binary check enforce this. It does work only when the Dock attaches a
+/// tile or the app posts a change: no timer, no polling.
 @MainActor
 final class DockTileRefresh {
     typealias Observe = @MainActor (Notification.Name, @escaping @MainActor @Sendable () -> Void) -> NSObjectProtocol
@@ -70,7 +71,8 @@ final class DockTileRefresh {
 
     /// Runs `work` on the main queue. Apple documents no thread for the calls that the Dock's
     /// helper makes into a plug-in. The work goes to the main queue as it is: Swift emits no
-    /// isolation check for a main-actor function passed to the main queue, so nothing can trap.
+    /// isolation check for a main-actor function passed to the main queue, so this call adds no isolation
+    /// check.
     nonisolated static func onMainQueue(
         enqueue: (@escaping @MainActor @Sendable () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
         _ work: @escaping @MainActor @Sendable () -> Void

@@ -43,8 +43,8 @@ BetterTile wrote and restores the built-in icon in Finder and the Dock. Dock beh
 An explicit or saved icon choice updates Finder. A fresh install leaves any
 custom icon set outside BetterTile alone. After each Finder write, BetterTile
 saves a record in the local `BetterTileFinderIconRecord` preference: the
-style, the app's build and path, and a SHA-256 digest of the icon data that it
-wrote. On a launch, with Dark, and with Reset, BetterTile changes an existing
+style, the app's build and path, and, when it can read the written icon data, a
+SHA-256 digest of it. On a launch, with Dark, and with Reset, BetterTile changes an existing
 custom icon only when it can prove that it wrote it: the record's digest matches the icon in place, and for a launch
 with a saved Classic or Ice Blue choice the record also names this app path. A launch with a saved Classic or Ice Blue choice writes when the bundle
 has no custom icon, for example after an update replaced the app. When a custom
@@ -71,8 +71,8 @@ Dock icon.
 
 ### Pinned Dock tile
 
-A pinned Dock tile keeps the picture that the Dock read at its own start. A
-live check on macOS 27.0.1 showed that it ignores later Finder icon changes,
+In a live check on macOS 27.0.1, a pinned Dock tile kept the picture that the
+Dock read at its own start. It ignored later Finder icon changes,
 `NSWorkspace.noteFileSystemChanged`, a new bundle modification date, and
 `LSRegisterURL`. Without help, the tile showed the old icon after every quit,
 at every launch until the app redrew it, and after the app was replaced, until

@@ -6,15 +6,17 @@ import AppKit
 /// Draws the chosen App icon on BetterTile's pinned Dock tile while BetterTile is not running,
 /// and also while it runs with Show Dock icon off.
 ///
-/// macOS keeps the picture of a pinned Dock tile that it read when the Dock started. It ignores
-/// later Finder icon changes, so without this plug-in a pinned tile shows an old icon after each
-/// quit until the next login. The Dock loads this public `NSDockTilePlugIn` in its own helper
-/// process. The plug-in reads one preference of the app and one image from the app bundle. It
-/// writes nothing, opens no network connection, and needs no permission.
+/// A pinned Dock tile can keep showing a cached icon after the Finder icon changes. The Dock
+/// loads this plug-in in a helper process through AppKit's public `NSDockTilePlugIn` extension
+/// point. The plug-in reads the app's bundle identifier, one preference of the app, and the
+/// matching image from the app bundle. It sets no preferences, opens no network connection, and
+/// needs no permission.
 ///
-/// The helper also hosts other apps' plug-ins, so this class keeps little state and has no code
-/// that can trap. Every failure gives the tile back to the Dock (`contentView = nil`). The class
-/// declares no `dockTile` property: its setter would be `setDockTile:`, the entry point itself.
+/// The Dock can host several apps' plug-ins in one helper process, so this class keeps little
+/// state. A source test and a release binary check look for known trap patterns. If there is no
+/// saved choice, or the plug-in cannot identify the app or load the image, it sets
+/// `contentView = nil` so the Dock supplies the icon. The class declares no `dockTile` property: its setter would be `setDockTile:`, the
+/// entry point itself.
 ///
 /// Debug and Release use different Objective-C class names, so one Dock helper can load both.
 #if DEBUG

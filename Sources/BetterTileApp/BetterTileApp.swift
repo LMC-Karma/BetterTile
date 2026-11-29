@@ -135,8 +135,7 @@ extension AppIconStyle {
                                     finderIcon: finderIcon, updateFinder: updateFinder)
         // Clear the Finder override first so the Dock cannot pick up the old icon.
         updateDock(selected)
-        // The Dock keeps the picture of a pinned tile that it read at its own start. Only the
-        // Dock tile plug-in can change that picture while BetterTile is not running.
+        // Notify the plug-in so it can refresh a pinned Dock tile that still shows a cached icon.
         notifyDockTile()
         return finderUpdated
     }
