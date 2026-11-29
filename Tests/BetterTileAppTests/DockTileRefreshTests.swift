@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import BetterTileApp
 
-@MainActor private final class FakeNotifications {
+/// Not actor-isolated: `stopObserving` runs where the observation is released.
+private final class FakeNotifications: @unchecked Sendable {
     var log: [String] = []
     var handlers: [Notification.Name: @MainActor () -> Void] = [:]
 
@@ -39,7 +40,7 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
             }
             return choice
         },
-        show: { notifications.log.append("show \($0 ?? "nil")") },
+        show: { notifications.log.append("show \($0 ?? "nil")"); return true },
         observe: notifications.observe,
         stopObserving: notifications.stopObserving
     )
@@ -58,7 +59,7 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
     let notifications = FakeNotifications()
     var choice: String? = "AppIconIce"
     var shown: [String?] = []
-    let refresh = DockTileRefresh(read: { choice }, show: { shown.append($0) },
+    let refresh = DockTileRefresh(read: { choice }, show: { shown.append($0); return true },
                                   observe: notifications.observe, stopObserving: notifications.stopObserving)
     refresh.follow(bundleIdentifier: "com.lmckarma.BetterTile")
     notifications.handlers[changed]?()
@@ -77,7 +78,7 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
 @Test(.appTestApplication) @MainActor func dockTileStopsFollowingWhenDetached() {
     let notifications = FakeNotifications()
     var shows = 0
-    let refresh = DockTileRefresh(read: { "AppIconIce" }, show: { _ in shows += 1 },
+    let refresh = DockTileRefresh(read: { "AppIconIce" }, show: { _ in shows += 1; return true },
                                   observe: notifications.observe, stopObserving: notifications.stopObserving)
     refresh.follow(bundleIdentifier: "com.lmckarma.BetterTile")
     // A new tile replaces the old observer instead of adding a second one, and gets its picture.
@@ -89,6 +90,37 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
     #expect(notifications.log.last == "stop \(changed.rawValue)")
     #expect(notifications.handlers.isEmpty)
     #expect(shows == 2)
+}
+
+/// A picture that could not be loaded (for example while an update replaces the bundle) is not
+/// remembered as shown, so the next change notification tries again.
+@Test(.appTestApplication) @MainActor func dockTileRetriesAPictureThatFailedToLoad() {
+    let notifications = FakeNotifications()
+    var loads = 0
+    var loadable = false
+    let refresh = DockTileRefresh(read: { "AppIconIce" }, show: { _ in loads += 1; return loadable },
+                                  observe: notifications.observe, stopObserving: notifications.stopObserving)
+    refresh.follow(bundleIdentifier: "com.lmckarma.BetterTile")
+    #expect(loads == 1)
+    loadable = true
+    notifications.handlers[changed]?()
+    #expect(loads == 2)
+    // Drawn now: the same choice again costs nothing.
+    notifications.handlers[changed]?()
+    #expect(loads == 2)
+}
+
+/// A `DockTileRefresh` released without `stop()` still removes its observer.
+@Test(.appTestApplication) @MainActor func dockTileRemovesItsObserverWhenReleasedWithoutStop() {
+    let notifications = FakeNotifications()
+    var refresh: DockTileRefresh? = DockTileRefresh(
+        read: { "AppIconIce" }, show: { _ in true },
+        observe: notifications.observe, stopObserving: notifications.stopObserving)
+    refresh?.follow(bundleIdentifier: "com.lmckarma.BetterTile")
+    #expect(notifications.handlers.count == 1)
+    refresh = nil
+    #expect(notifications.log.last == "stop \(changed.rawValue)")
+    #expect(notifications.handlers.isEmpty)
 }
 
 /// The real observer moves the handler to the main thread.

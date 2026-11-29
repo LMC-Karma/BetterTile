@@ -45,8 +45,9 @@ final class BetterTileDockTilePlugIn: NSObject, NSDockTilePlugIn, @unchecked Sen
             Self.show(nil, on: dockTile, app: nil)
             return
         }
-        // Keep the app's location and identifier, not a bundle or an image. The image loads only
-        // when the choice changes.
+        // This object keeps the app's location and identifier, not a bundle or an image. Foundation
+        // still caches the `Bundle(url:)` object for the life of the helper process. The image
+        // loads only when the choice changes.
         let refresh = DockTileRefresh(
             read: { Self.savedResourceName(identifier: identifier) },
             show: { Self.show($0, on: dockTile, app: app) }
@@ -70,7 +71,11 @@ final class BetterTileDockTilePlugIn: NSObject, NSDockTilePlugIn, @unchecked Sen
         return AppIconStyle.dockTileResourceName(storedValue: stored)
     }
 
-    @MainActor private static func show(_ name: String?, on dockTile: NSDockTile, app: URL?) {
+    /// Returns true when the tile shows what was asked: the picture, or the Dock's own icon for nil.
+    /// False when the picture could not be loaded, so that the next change notification tries again.
+    @MainActor @discardableResult
+    private static func show(_ name: String?, on dockTile: NSDockTile, app: URL?) -> Bool {
+        var drawn = name == nil
         if let name, let app, let image = Bundle(url: app)?.image(forResource: name) {
             // A view the size of the tile, not of the image. It replaces, and so releases, the
             // previous view and image.
@@ -78,10 +83,12 @@ final class BetterTileDockTilePlugIn: NSObject, NSDockTilePlugIn, @unchecked Sen
             view.imageScaling = .scaleProportionallyUpOrDown
             view.image = image
             dockTile.contentView = view
+            drawn = true
         } else {
             // No saved choice, or a missing app or picture: the Dock shows the app bundle's icon.
             dockTile.contentView = nil
         }
         dockTile.display()
+        return drawn
     }
 }

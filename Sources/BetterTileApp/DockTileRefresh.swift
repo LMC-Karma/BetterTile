@@ -15,19 +15,21 @@ final class DockTileRefresh {
 
     /// Reads the picture to show: an image resource name, or nil for the Dock's own icon.
     private let read: @MainActor () -> String?
-    /// Shows a picture on the tile. Nil gives the tile back to the Dock.
-    private let show: @MainActor (String?) -> Void
+    /// Shows a picture on the tile. Nil gives the tile back to the Dock. Returns false when the
+    /// picture could not be drawn.
+    private let show: @MainActor (String?) -> Bool
     private let observe: Observe
-    private let stopObserving: @MainActor (NSObjectProtocol) -> Void
-    private var observer: NSObjectProtocol?
-    /// The picture on the tile now. `.none` means nothing is shown yet.
+    /// Removes an observer. It can run on any thread, because a release can happen on any thread.
+    private let stopObserving: @Sendable (NSObjectProtocol) -> Void
+    private var observation: Observation?
+    /// The picture on the tile now. `.none` means nothing is shown yet, or the last draw failed.
     private var shown: String??
 
     init(
         read: @escaping @MainActor () -> String?,
-        show: @escaping @MainActor (String?) -> Void,
+        show: @escaping @MainActor (String?) -> Bool,
         observe: @escaping Observe = DockTileRefresh.observeDistributedNotification,
-        stopObserving: @escaping @MainActor (NSObjectProtocol) -> Void = {
+        stopObserving: @escaping @Sendable (NSObjectProtocol) -> Void = {
             DistributedNotificationCenter.default().removeObserver($0)
         }
     ) {
@@ -43,17 +45,16 @@ final class DockTileRefresh {
         guard let bundleIdentifier else { return }
         // Register before the first read. Otherwise a choice that the app saves between the read
         // and the registration leaves the tile on the old picture until the next change.
-        observer = observe(AppIconStyle.changedNotificationName(bundleIdentifier: bundleIdentifier)) { [weak self] in
+        let token = observe(AppIconStyle.changedNotificationName(bundleIdentifier: bundleIdentifier)) { [weak self] in
             self?.refresh()
         }
+        observation = Observation(token: token, remove: stopObserving)
         refresh()
     }
 
     func stop() {
-        if let observer {
-            stopObserving(observer)
-        }
-        observer = nil
+        // Releasing the observation removes the observer.
+        observation = nil
         shown = nil
     }
 
@@ -62,8 +63,9 @@ final class DockTileRefresh {
     private func refresh() {
         let name = read()
         guard shown != .some(name) else { return }
-        shown = .some(name)
-        show(name)
+        // Remember only a picture that is on the tile. A failed image load, for example while an
+        // update replaces the bundle, is tried again on the next change notification.
+        shown = show(name) ? .some(name) : .none
     }
 
     /// Runs `work` on the main queue. Apple documents no thread for the calls that the Dock's
@@ -84,5 +86,22 @@ final class DockTileRefresh {
         DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: nil) { _ in
             onMainQueue(handler)
         }
+    }
+}
+
+/// Owns one notification observer and removes it when released. `DockTileRefresh.stop()` releases
+/// it; so does a release of the `DockTileRefresh` without `stop()`. A class without actor
+/// isolation, so its release runs on any thread with no isolation check.
+private final class Observation {
+    private let token: NSObjectProtocol
+    private let remove: @Sendable (NSObjectProtocol) -> Void
+
+    init(token: NSObjectProtocol, remove: @escaping @Sendable (NSObjectProtocol) -> Void) {
+        self.token = token
+        self.remove = remove
+    }
+
+    deinit {
+        remove(token)
     }
 }
