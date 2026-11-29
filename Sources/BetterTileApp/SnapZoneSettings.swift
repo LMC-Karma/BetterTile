@@ -115,31 +115,22 @@ struct ZoneSettings: View {
         showsCustomActivation ? nil : SnapZonePreset.matching(activation)
     }
 
+    /// Chooses a preset, or Custom for nil. Custom keeps the current values and shows the steppers.
+    private func chooseActivation(_ preset: SnapZonePreset?) {
+        reachAdjustment = nil
+        showsCustomActivation = preset == nil
+        if let preset { setActivation(preset.activation) }
+    }
+
     private var activationControls: some View {
         Section {
-            SettingsRow("Activation area", caption: "Edge width · corner reach. Same on every display.") {
-                HStack(alignment: .top, spacing: SettingsSpacing.s2) {
-                    ForEach(SnapZonePreset.allCases) { preset in
-                        PictureChoice(preset.title,
-                                      detail: "\(preset.activation.edge.formatted()) pt · \(preset.activation.reach.formatted()) pt",
-                                      isSelected: selectedPreset == preset, action: {
-                            showsCustomActivation = false
-                            reachAdjustment = nil
-                            setActivation(preset.activation)
-                        }) { SnapActivationThumbnail(preset: preset) }
-                    }
-                    PictureChoice("Custom", detail: "\(activation.edge.formatted()) pt · \(activation.reach.formatted()) pt",
-                                  isSelected: selectedPreset == nil, action: {
-                        showsCustomActivation = true
-                        reachAdjustment = nil
-                    }) { SnapActivationThumbnail(preset: nil) }
-                }
-                .frame(width: 344)
+            SettingsRow("Activation area", caption: activationSentence) {
+                SnapActivationChoices(selectedPreset: selectedPreset, choose: chooseActivation)
                 .padding(.vertical, SettingsSpacing.s2)
             }
             if selectedPreset == nil {
                 VStack(spacing: 0) {
-                    StepperRow("Edge width", caption: "How close to a display edge the pointer must be. 1 to 40 pt.",
+                    StepperRow("Edge width", caption: "Distance from a screen edge. 1 to 40 pt.",
                                value: Binding(get: { activation.edge }, set: { changeEdge($0) }),
                                in: SnapZoneDetector.edgeActivationRange, unit: "pt")
                     Divider().padding(.horizontal, SettingsSpacing.s3)
@@ -154,14 +145,33 @@ struct ZoneSettings: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         } footer: {
-            Text("Choose Custom to adjust the edge width and corner reach. Settings apply live.")
+            Text("Same on every display.")
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selectedPreset == nil)
     }
 
+    /// Whole points, as the steppers show them. A hand-edited fractional value is kept, only rounded here.
+    static func points(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0)))
+    }
+
+    /// The note after an edge change moved corner reach. Nil when the reach shown in whole points did not change.
+    static func reachAdjustment(from previous: Double, to next: Double) -> String? {
+        guard points(next) != points(previous) else { return nil }
+        return "Corner reach \(next > previous ? "rose" : "fell") to \(points(next)) pt."
+    }
+
+    /// The live values, so the row explains itself without the diagram above it. It states the zone
+    /// geometry only: a zone whose action is Disabled still has this size.
+    private var activationSentence: String {
+        "Edge zones are \(Self.points(activation.edge)) pt wide. "
+            + "Corner zones are \(Self.points(activation.reach)) × \(Self.points(activation.reach)) pt."
+    }
+
     private var reachCaption: String {
         let range = activation.reachRange
-        let caption = "From the display edge. \(range.lowerBound.formatted()) to \(range.upperBound.formatted()) pt (edge + 16 to edge + 160)."
+        let caption = "Side of each corner square. \(Self.points(range.lowerBound)) to "
+            + "\(Self.points(range.upperBound)) pt at this edge width."
         return reachAdjustment.map { caption + " " + $0 } ?? caption
     }
 
@@ -169,8 +179,7 @@ struct ZoneSettings: View {
         showsCustomActivation = true
         let previous = activation
         let next = previous.settingEdge(edge)
-        reachAdjustment = next.reach == previous.reach ? nil
-            : "Reach \(next.reach > previous.reach ? "rose" : "fell") to \(next.reach.formatted()) pt."
+        reachAdjustment = Self.reachAdjustment(from: previous.reach, to: next.reach)
         setActivation(next)
     }
 
@@ -201,27 +210,121 @@ struct ZoneSettings: View {
     }
 }
 
-private struct SnapActivationThumbnail: View {
-    let preset: SnapZonePreset?
+/// A small screen for one Activation area preset: a menu bar, crisp edge bands and soft corner
+/// squares. The bands are exaggerated so the presets compare at a glance; the caption gives the
+/// exact values. Grey until chosen, then the accent colour.
+struct SnapActivationScreen: View {
+    let preset: SnapZonePreset
+    let isSelected: Bool
+
+    @Environment(\.displayScale) private var displayScale
+
+    /// Each picture is 96 × 60 pt. `PictureChoice` pads each choice for its selection ring, so the
+    /// spacing subtracts that padding to leave 12 pt between the pictures themselves.
+    static let pictureWidth: CGFloat = 96
+    static let choiceSpacing = SettingsSpacing.s3 - 2 * PictureChoiceMetrics.padding
+    static let rowWidth = 4 * (pictureWidth + 2 * PictureChoiceMetrics.padding) + 3 * choiceSpacing
+    /// The rounding of each corner square's inner corner, the one that faces the middle of the screen.
+    static let cornerRadius: CGFloat = 2
+    /// The menu bar reaches below the widest edge band, so every preset still reads as a screen.
+    static let menuBarHeight: CGFloat = 8
+
+    /// Edge band and corner square sizes in points. Each preset is larger than the one before.
+    nonisolated static func bands(for preset: SnapZonePreset) -> (edge: CGFloat, corner: CGFloat) {
+        switch preset {
+        case .narrow: (1.5, 11)
+        case .standard: (2.5, 15)
+        case .wide: (5, 22)
+        }
+    }
 
     var body: some View {
-        GeometryReader { proxy in
-            // Picture choices exaggerate the bands so each preset reads at a glance.
-            let edge: CGFloat = preset == .narrow ? 2 : preset == .wide ? 12 : 5
-            let reach: CGFloat = preset == .narrow ? 10 : preset == .wide ? 32 : 20
-            ZStack {
-                SettingsColor.indigo.opacity(0.18)
-                SnapActivationBands(edge: edge, reach: reach, selectedArea: nil, dashed: preset == nil)
-                if preset == nil {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 24))
-                        .foregroundStyle(.primary)
+        Canvas { context, size in
+            // Whole device pixels keep the bands crisp on 1x and Retina displays.
+            let scale = max(displayScale, 1)
+            func snapped(_ value: CGFloat) -> CGFloat { max(1, (value * scale).rounded()) / scale }
+            let (edgeSize, cornerSize) = Self.bands(for: preset)
+            let edge = snapped(edgeSize)
+            let corner = snapped(cornerSize)
+            let width = size.width, height = size.height
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(colors: [SettingsColor.snapScreenTop, SettingsColor.snapScreenBottom]),
+                startPoint: .zero, endPoint: CGPoint(x: width, y: height)))
+            // The menu bar sits between the top corner squares and under the top band.
+            let menuBar = CGRect(x: corner, y: edge, width: width - 2 * corner,
+                                 height: max(0, snapped(Self.menuBarHeight) - edge))
+            context.fill(Path(menuBar), with: .color(SettingsColor.snapScreenMenuBar))
+            // Slightly below full accent, so the selection ring stays the strongest line.
+            let line: Color = isSelected ? .accentColor.opacity(0.8) : SettingsColor.snapZoneLine
+            // The chosen picture's corner squares carry more colour, so its thin bands read as
+            // zones and not as a second outline inside the selection ring.
+            let soft: Color = isSelected ? .accentColor.opacity(0.45) : SettingsColor.snapZoneFill
+            let squares: [(CGRect, inner: UnitPoint)] = [
+                (CGRect(x: 0, y: 0, width: corner, height: corner), .bottomTrailing),
+                (CGRect(x: width - corner, y: 0, width: corner, height: corner), .bottomLeading),
+                (CGRect(x: 0, y: height - corner, width: corner, height: corner), .topTrailing),
+                (CGRect(x: width - corner, y: height - corner, width: corner, height: corner), .topLeading),
+            ]
+            let r = Self.cornerRadius
+            for (rect, inner) in squares {
+                let shape = UnevenRoundedRectangle(
+                    topLeadingRadius: inner == .topLeading ? r : 0, bottomLeadingRadius: inner == .bottomLeading ? r : 0,
+                    bottomTrailingRadius: inner == .bottomTrailing ? r : 0, topTrailingRadius: inner == .topTrailing ? r : 0,
+                    style: .continuous)
+                context.fill(shape.path(in: rect), with: .color(soft))
+            }
+            for band in [
+                CGRect(x: corner, y: 0, width: width - 2 * corner, height: edge),
+                CGRect(x: corner, y: height - edge, width: width - 2 * corner, height: edge),
+                CGRect(x: 0, y: corner, width: edge, height: height - 2 * corner),
+                CGRect(x: width - edge, y: corner, width: edge, height: height - 2 * corner),
+            ] { context.fill(Path(band), with: .color(line)) }
+        }
+        .reportsSnapActivationPictureFrame()
+        .accessibilityHidden(true)
+    }
+}
+
+/// The Activation area's four picture choices: Narrow, Standard, Wide and Custom.
+struct SnapActivationChoices: View {
+    let selectedPreset: SnapZonePreset?
+    let choose: (SnapZonePreset?) -> Void
+
+    static let coordinateSpace = "SnapActivationChoices"
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SnapActivationScreen.choiceSpacing) {
+            ForEach(SnapZonePreset.allCases) { preset in
+                PictureChoice(preset.title, isSelected: selectedPreset == preset, action: { choose(preset) }) {
+                    SnapActivationScreen(preset: preset, isSelected: selectedPreset == preset)
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .clipShape(.settings(SettingsRadius.inner))
+            PictureChoice("Custom", isSelected: selectedPreset == nil, action: { choose(nil) }) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 18))
+                    .foregroundStyle(selectedPreset == nil ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .reportsSnapActivationPictureFrame()
+                    .accessibilityHidden(true)
+            }
         }
-        .accessibilityHidden(true)
+        .frame(width: SnapActivationScreen.rowWidth)
+        .coordinateSpace(.named(Self.coordinateSpace))
+    }
+}
+
+/// Where each picture is drawn inside `SnapActivationChoices`. Tests read it to check the real size.
+struct SnapActivationPictureFrames: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
+}
+
+private extension View {
+    func reportsSnapActivationPictureFrame() -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: SnapActivationPictureFrames.self,
+                                   value: [proxy.frame(in: .named(SnapActivationChoices.coordinateSpace))])
+        })
     }
 }
 
@@ -480,7 +583,6 @@ struct SnapActivationBands: View {
     let edge: CGFloat
     let reach: CGFloat
     let selectedArea: SnapArea?
-    var dashed = false
 
     /// The diagram's bands at display scale. An edge band is at least 4 points thick so that it stays visible.
     nonisolated static func diagram(
@@ -496,15 +598,11 @@ struct SnapActivationBands: View {
             ForEach(SnapArea.allCases) { area in
                 let rect = band(for: area, in: proxy.size)
                 RoundedRectangle.settings(SettingsRadius.mini)
-                    .fill(dashed ? Color.clear : Color.accentColor.opacity(opacity(for: area)))
+                    .fill(Color.accentColor.opacity(opacity(for: area)))
                     .overlay {
                         if selectedArea == area {
                             RoundedRectangle.settings(SettingsRadius.mini)
                                 .strokeBorder(Color.accentColor, lineWidth: 1)
-                        }
-                        if dashed {
-                            RoundedRectangle.settings(SettingsRadius.mini)
-                                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
                         }
                     }
                     .frame(width: rect.width, height: rect.height)
@@ -519,7 +617,8 @@ struct SnapActivationBands: View {
         if selectedArea == area { return 0.9 }
         let corner = ![SnapArea.top, .bottom, .left, .right].contains(area)
         if selectedArea == nil { return corner ? 0.35 : 0.8 }
-        return corner ? 0.12 : 0.18
+        // A dimmed corner stays visible next to the selected zone, so corner size still reads.
+        return corner ? 0.22 : 0.18
     }
 
     /// A corner is never thinner than the edge band beside it, as on a real display.

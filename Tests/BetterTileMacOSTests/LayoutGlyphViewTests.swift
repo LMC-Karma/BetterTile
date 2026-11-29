@@ -394,3 +394,47 @@ struct LayoutGlyphNumberFitTests {
         #expect(widest < narrowest - stroke - 2, "Digit width \(widest) in \(narrowest - stroke) pt")
     }
 }
+
+/// Settings draws the icons in `.secondary`, which is partly transparent. Where two parts of an icon
+/// meet, such as Tabbed's tab lines and its window outline, a part stroked on its own darkens the join.
+@MainActor
+@Suite(.macOSTestApplication)
+struct LayoutGlyphTranslucentJoinTests {
+    private static let alpha = 0.5
+    private static let pixels = 104
+
+    /// The highest alpha in the bitmap. A one-pass stroke never exceeds the colour's own alpha.
+    private func maximumAlpha(_ bitmap: NSBitmapImageRep) -> Double {
+        var result = 0.0
+        for y in 0 ..< bitmap.pixelsHigh {
+            for x in 0 ..< bitmap.pixelsWide { result = max(result, bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) }
+        }
+        return result
+    }
+
+    private func blankBitmap() throws -> NSBitmapImageRep {
+        try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Self.pixels, pixelsHigh: Self.pixels, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+    }
+
+    @Test(arguments: LayoutGlyph.all)
+    func coreGraphicsStrokeCompositesJoinsOnce(glyph: LayoutGlyph) throws {
+        let bitmap = try blankBitmap()
+        let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap)).cgContext
+        glyph.stroke(in: context, origin: .zero, canvasSize: CGFloat(Self.pixels),
+                     color: CGColor(gray: 0, alpha: Self.alpha), flipped: false)
+        #expect(maximumAlpha(bitmap) <= Self.alpha + 0.02, "\(glyph.title) darkens where its parts meet")
+    }
+
+    @Test(arguments: LayoutGlyph.all)
+    func swiftUIViewCompositesJoinsOnce(glyph: LayoutGlyph) throws {
+        let renderer = ImageRenderer(content: LayoutGlyphView(glyph, size: CGFloat(Self.pixels))
+            .foregroundStyle(Color.black.opacity(Self.alpha)))
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        #expect(maximumAlpha(bitmap) <= Self.alpha + 0.02, "\(glyph.title) darkens where its parts meet")
+    }
+}

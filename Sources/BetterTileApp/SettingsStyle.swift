@@ -91,6 +91,13 @@ enum SettingsColor {
     static let gray = Color(nsColor: .systemGray)
     static let yellow = Color(nsColor: .systemYellow)
 
+    // The small screens in the Activation area pictures.
+    static let snapScreenTop = Color(light: srgb(0xDFE4EC), dark: srgb(0x3A4250))
+    static let snapScreenBottom = Color(light: srgb(0xC9D0DB), dark: srgb(0x2B2F38))
+    static let snapScreenMenuBar = Color(light: srgb(0xFFFFFF, 0.6), dark: srgb(0xFFFFFF, 0.16))
+    static let snapZoneLine = Color(light: srgb(0x000000, 0.42), dark: srgb(0xFFFFFF, 0.4))
+    static let snapZoneFill = Color(light: srgb(0x000000, 0.16), dark: srgb(0xFFFFFF, 0.14))
+
     /// The tinted accent background of an information notice. It follows the user's accent color.
     static let accentSoft = Color(nsColor: NSColor(name: nil) { appearance in
         NSColor.controlAccentColor.withAlphaComponent(appearance.isDark ? 0.2 : 0.12)
@@ -347,6 +354,12 @@ struct GroupFooter: View {
 
 // MARK: - Choices and values
 
+/// Shared measurements of `PictureChoice`.
+enum PictureChoiceMetrics {
+    /// Space around each choice. The 2 pt selection ring draws inside it, after a 2 pt gap from the picture.
+    static let padding: CGFloat = 4
+}
+
 /// One choice in a set of picture choices. Picture choices replace sliders for a few discrete values.
 /// The title, an optional detail line, and an optional badge sit left aligned under the thumbnail.
 struct PictureChoice<Thumbnail: View>: View {
@@ -429,7 +442,7 @@ struct PictureChoice<Thumbnail: View>: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(4)
+            .padding(PictureChoiceMetrics.padding)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
