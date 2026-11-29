@@ -18,14 +18,19 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # build NAME CLASS [UNDEFINED_SYMBOL]: an arm64 Mach-O bundle that defines an
-# Objective-C class and, optionally, calls one undefined function.
+# Objective-C class and, optionally, calls one undefined function. FIXTURE_ARCHS
+# (default arm64) and FIXTURE_CODE (extra C code) change the fixture.
 build() {
-    local name="$1" class="$2" symbol="${3:-}" call=""
+    local name="$1" class="$2" symbol="${3:-}" call="" architecture
+    local -a architectures=()
     if [[ -n "$symbol" ]]; then
         # An assembler name avoids a clash with the SDK's own declaration.
         call="extern void bettertile_fixture_symbol(void) __asm__(\"_$symbol\");
 void bettertile_fixture_call(void) { bettertile_fixture_symbol(); }"
     fi
+    for architecture in ${FIXTURE_ARCHS:-arm64}; do
+        architectures+=(-arch "$architecture")
+    done
     cat > "$work/$name.m" <<EOF
 #import <Foundation/Foundation.h>
 @interface $class : NSObject
@@ -33,8 +38,9 @@ void bettertile_fixture_call(void) { bettertile_fixture_symbol(); }"
 @implementation $class
 @end
 $call
+${FIXTURE_CODE:-}
 EOF
-    xcrun clang -arch arm64 -bundle -fobjc-arc -framework Foundation \
+    xcrun clang "${architectures[@]}" -bundle -fobjc-arc -framework Foundation \
         -Wl,-undefined,dynamic_lookup -o "$work/$name" "$work/$name.m"
 }
 
@@ -48,6 +54,13 @@ build assertion BetterTileDockTilePlugIn '$ss17_assertionFailure__4file4line5fla
 build fatal-error BetterTileDockTilePlugIn '$ss18_fatalErrorMessage__4file4line5flagss5NeverOs12StaticStringV_A2HSus6UInt32VtF'
 build unexpected-error BetterTileDockTilePlugIn swift_unexpectedError
 build debug-class BetterTileDebugDockTilePlugIn
+# A force unwrap, array index or overflow compiles to a trap instruction with no
+# symbol: brk on arm64, ud2 on x86_64.
+trap_code='void bettertile_fixture_trap(void) { __builtin_trap(); }'
+FIXTURE_CODE="$trap_code" build trap-arm64 BetterTileDockTilePlugIn
+FIXTURE_ARCHS='arm64 x86_64' build universal BetterTileDockTilePlugIn
+FIXTURE_ARCHS=x86_64 FIXTURE_CODE="$trap_code" build trap-x86_64 BetterTileDockTilePlugIn
+FIXTURE_ARCHS='arm64 x86_64' FIXTURE_CODE="$trap_code" build trap-universal BetterTileDockTilePlugIn
 
 failures=0
 # expect DESCRIPTION pass|fail FIXTURE [CLASS]
@@ -73,6 +86,10 @@ expect "rejects a fatal error" fail fatal-error
 expect "rejects a try! failure" fail unexpected-error
 expect "rejects a Release plug-in with the Debug class name" fail debug-class
 expect "accepts the Debug class when asked for it" pass debug-class BetterTileDebugDockTilePlugIn
+expect "rejects an arm64 trap instruction" fail trap-arm64
+expect "accepts a universal plug-in without trap instructions" pass universal
+expect "rejects an x86_64 trap instruction" fail trap-x86_64
+expect "rejects a trap instruction in a universal plug-in" fail trap-universal
 expect "rejects a missing binary" fail missing
 
 if [[ $# -gt 0 ]]; then

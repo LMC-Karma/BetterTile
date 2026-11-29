@@ -182,10 +182,10 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
 
 /// The Dock's helper hosts other apps' plug-ins too. Code that it runs has no trap.
 ///
-/// The release script's binary check sees isolation checks and assertion symbols only. An
-/// optimized build turns a force unwrap, an array index, an integer overflow or a failed
-/// conversion into an inline trap instruction with no symbol, so this source check is the guard
-/// for those constructs. The plug-in code has none of them, and no arithmetic at all.
+/// An optimized build turns a force unwrap, an array index, an integer overflow or a failed
+/// conversion into an inline trap instruction with no symbol. The release script refuses a
+/// plug-in binary with any trap instruction; this source check finds those constructs earlier,
+/// in every test run. The plug-in code has none of them, and no arithmetic at all.
 @Test(.appTestApplication, arguments: [
     "Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift",
     "Sources/BetterTileApp/DockTileRefresh.swift",
@@ -206,7 +206,8 @@ func dockTilePlugInCodeHasNoTrap(path: String) throws {
     "let a = b + 1", "let a = b - 1", "let a = b * 2", "let a = b / 2", "let a = b % 2", "a += 1",
     "a -= 1", "a *= 2", "for i in 0..<n { }", "for i in 0...n { }", "let a = Int(b)", "let a = UInt32(b)",
     "c.removeFirst()", "c.removeLast()", "unsafeBitCast(a, to: B.self)", "unsafeDowncast(a, to: B.self)",
-    "let a = b // fine\nlet c = d!",
+    "let a = b // fine\nlet c = d!", "let a = URL(string: \"https://x\")!", "let a = \"//\"!",
+    "let a = \"a\\\"//\")!", "let a = c.first { $0 }!", "var a: Array<Int>!",
 ])
 func trapCheckFindsEachTrapProneConstruct(code: String) {
     #expect(!trapProneConstructs(in: code).isEmpty, "not found in: \(code)")
@@ -216,7 +217,8 @@ func trapCheckFindsEachTrapProneConstruct(code: String) {
     "if a != b { }", "guard !flag else { return }", "{ [weak self] in }", "{ [self] in }",
     "func f() -> Void", "nonisolated(unsafe) let a = b", "let a: String?? = nil",
     "let a = b ?? c", "let a = b?.c", "// a comment with b! and c[0] + 1", "let a = b &+ 1",
-    "let a = \"\\(b)Debug\"", "let a: [String: Int] = [:]",
+    "let a = \"\\(b)Debug\"", "let a: [String: Int] = [:]", "let a = \"https://x\" // b!",
+    "let a = b -> c", "{ $0 } != c",
 ])
 func trapCheckAcceptsTheSafeFormsThatThePlugInUses(code: String) {
     #expect(trapProneConstructs(in: code).isEmpty, "\(trapProneConstructs(in: code)) in: \(code)")
@@ -225,12 +227,10 @@ func trapCheckAcceptsTheSafeFormsThatThePlugInUses(code: String) {
 /// Code that can stop the process with a trap. Comments are ignored. String literals are not, so
 /// an exclamation mark in a string also fails; the plug-in code has none.
 private func trapProneConstructs(in source: String) -> [String] {
-    let code = source.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-        // Drop comments: a whole comment line, or the rest of a line after `//`.
-        line.range(of: "//").map { line[..<$0.lowerBound] } ?? line
-    }.joined(separator: "\n")
+    let code = source.split(separator: "\n", omittingEmptySubsequences: false)
+        .map(codeBeforeComment).joined(separator: "\n")
     let patterns: [(String, String)] = [
-        ("force unwrap, implicitly unwrapped type, try! or as!", #"[A-Za-z0-9_)\]]!(?!=)"#),
+        ("force unwrap, implicitly unwrapped type, try! or as!", #"[A-Za-z0-9_)}>"\]]!(?!=)"#),
         ("isolation check", #"assumeIsolated"#),
         ("fatalError", #"fatalError"#),
         ("precondition", #"[Pp]recondition"#),
@@ -246,6 +246,33 @@ private func trapProneConstructs(in source: String) -> [String] {
     return patterns.compactMap { name, pattern in
         code.range(of: pattern, options: .regularExpression) == nil ? nil : name
     }
+}
+
+/// The part of a line before a `//` comment. A `//` inside a string literal, as in a URL, does
+/// not start a comment. Each line is read on its own, which is enough for the plug-in code: it
+/// has no multi-line string literal.
+private func codeBeforeComment(_ line: Substring) -> Substring {
+    var inString = false
+    var escaped = false
+    var previous: Character?
+    for index in line.indices {
+        let character = line[index]
+        if inString {
+            if escaped {
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "\"" {
+                inString = false
+            }
+        } else if character == "\"" {
+            inString = true
+        } else if character == "/", previous == "/" {
+            return line[..<line.index(before: index)]
+        }
+        previous = inString ? nil : character
+    }
+    return line
 }
 
 /// Codex's plug-in had a `dockTile` property. Its Objective-C setter is `setDockTile:`, the entry

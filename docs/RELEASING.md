@@ -45,10 +45,12 @@ It does the same for the Dock tile plug-in and retains
 `BetterTileDockTile.docktileplugin.dSYM`. The plug-in must carry the app's
 version and build. The script stops when `nm` shows that the plug-in binary
 refers to a Swift isolation check, an assertion, `fatalError` or a `try!`
-failure, or when its Objective-C class list lacks the Release principal class
-`BetterTileDockTilePlugIn`. Force unwraps, array indexes and integer overflow
-compile to inline traps without a symbol, so a source test checks the plug-in
-code for those constructs instead. The dSYMs are not inside the app or DMG and
+failure, when its Objective-C class list lacks the Release principal class
+`BetterTileDockTilePlugIn`, or when `otool -tv` shows any trap instruction
+(`brk` or `udf` on arm64, `ud2` on x86_64) in an architecture of the binary.
+Force unwraps, array indexes and integer overflow compile to such inline traps
+without a symbol. A source test also checks the plug-in code for those
+constructs, so a fault shows up in every test run. The dSYMs are not inside the app or DMG and
 are not uploaded by the script.
 Keep them privately with the exact release artifacts and source commit for crash
 analysis. A dSYM contains full symbols and absolute source paths. Never

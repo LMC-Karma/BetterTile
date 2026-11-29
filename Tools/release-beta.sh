@@ -253,13 +253,17 @@ app_build_setting() {
 # to load without a message). The class list is runtime metadata: a Release
 # build keeps it even though its class symbol is not exported. An optimized
 # build compiles force unwraps, array bounds and integer overflow to inline trap
-# instructions with no symbol; a source test (DockTileRefreshTests) keeps those
-# constructs out of the plug-in code.
+# instructions with no symbol, so the check also refuses any trap instruction
+# (brk or udf on arm64, ud2 on x86_64) in each architecture of the binary. A
+# source test (DockTileRefreshTests) keeps those constructs out of the plug-in
+# code, so a failure shows up before a release build.
 check_dock_tile_plugin_binary() {
     local executable="$1" principal_class="${2:-BetterTileDockTilePlugIn}"
     local traps='swift_task_(isCurrentExecutor|checkIsolated|reportUnexpectedExecutor)|dispatch_assert_queue|_assertionFailure|_fatalErrorMessage|swift_unexpectedError'
-    local undefined classes
-    undefined="$(nm -u "$executable")" && classes="$(otool -oV "$executable")" || {
+    local undefined classes archs architecture instruction disassembly count
+    local -a architectures
+    undefined="$(nm -u "$executable")" && classes="$(otool -oV "$executable")" &&
+        archs="$(lipo -archs "$executable")" || {
         echo "Cannot read the Dock tile plug-in's symbols." >&2
         return 1
     }
@@ -268,6 +272,26 @@ check_dock_tile_plugin_binary() {
         grep -E "$traps" <<< "$undefined" >&2
         return 1
     fi
+    read -r -a architectures <<< "$archs"
+    for architecture in "${architectures[@]}"; do
+        case "$architecture" in
+            arm64*) instruction='brk|udf' ;;
+            x86_64*) instruction='ud2' ;;
+            *)
+                echo "Dock tile plug-in has an unexpected architecture: $architecture." >&2
+                return 1
+                ;;
+        esac
+        disassembly="$(otool -arch "$architecture" -tv "$executable")" || {
+            echo "Cannot disassemble the Dock tile plug-in ($architecture)." >&2
+            return 1
+        }
+        count="$(grep -Ec "[[:space:]]($instruction)([[:space:]]|\$)" <<< "$disassembly" || true)"
+        [[ "$count" == 0 ]] || {
+            echo "Dock tile plug-in contains $count trap instructions ($architecture)." >&2
+            return 1
+        }
+    done
     grep -Eq "^ +name +0x[0-9a-f]+ ${principal_class}\$" <<< "$classes" || {
         echo "Dock tile plug-in principal class $principal_class is missing." >&2
         return 1

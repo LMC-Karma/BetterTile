@@ -987,8 +987,9 @@ first launch since the Dock started. In the second run the Dock loaded the
 plug-in before any launch. In a later run, after the app bundle was replaced,
 the tile showed the primary icon after a Dock restart until BetterTile
 launched. The behavior of a notarized build at
-login is not yet verified. The plug-in stays loaded while BetterTile is not running, and after
-the app is deleted until the Dock restarts. In the tested Debug build the Dock
+login is not yet verified. The plug-in draws a pinned tile while BetterTile is
+not running, and also while it runs with Show Dock icon off. It stays loaded
+after the app is deleted until the Dock restarts. In the tested Debug build the Dock
 ran it in a helper process of its own, with a memory footprint of about 12 MB.
 BetterTile has no switch for the plug-in. macOS lists it in System Settings →
 General → Login Items & Extensions → Extensions as a Dock Tile extension of
@@ -1008,7 +1009,7 @@ arithmetic that can trap. This covers BetterTile's Swift code, not the system
 frameworks that the helper also runs. A source test checks the plug-in code
 for these constructs. The release script signs the plug-in with the app, and
 stops when the plug-in's binary refers to a Swift isolation check, an
-assertion, `fatalError` or a `try!` failure.
+assertion, `fatalError` or a `try!` failure, or contains any trap instruction.
 
 ## Distribution
 
