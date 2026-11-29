@@ -155,9 +155,7 @@ struct GeneralSettings: View {
             }
             SettingsRow(
                 "App icon",
-                caption: model.configuration.showDockIcon
-                    ? "Changes BetterTile’s icon in the Dock and Finder."
-                    : "Changes BetterTile’s icon in Finder and on a pinned Dock tile. Turn on Show Dock icon above to show it in the Dock while BetterTile runs."
+                caption: Self.appIconCaption(showDockIcon: model.configuration.showDockIcon)
             ) {
                 AppIconPicker(
                     selectedRawValue: $appIconRawValue,
@@ -424,6 +422,20 @@ struct GeneralSettings: View {
     }
 }
 
+extension GeneralSettings {
+    /// The App icon row's caption. The Dock tile plug-in shows the choice on a pinned Dock icon,
+    /// but only on a tile pinned after BetterTile had the plug-in: the Dock decides that when the
+    /// tile is pinned. Keep in Dock appears only on the running Dock icon, so a re-pin needs
+    /// Show Dock icon on.
+    static func appIconCaption(showDockIcon: Bool) -> String {
+        showDockIcon
+            ? "Changes BetterTile’s icon in Finder and in the Dock. If a pinned Dock icon keeps an old image, "
+                + "quit BetterTile and remove it from the Dock, then open BetterTile and choose Options › Keep in Dock."
+            : "Changes BetterTile’s icon in Finder and on a pinned Dock icon. If a pinned Dock icon keeps an old "
+                + "image, turn on Show Dock icon above to pin BetterTile again."
+    }
+}
+
 /// The three app icon choices, shown as picture choices in the App icon row.
 struct AppIconPicker: View {
     @Binding var selectedRawValue: String
@@ -449,7 +461,7 @@ struct AppIconPicker: View {
                         .padding(SettingsSpacing.s1)
                     }
                     .frame(width: 84)
-                    .help("Use the \(style.title) icon in the Dock and Finder")
+                    .help("Select the \(style.title) app icon")
                 }
             }
             if finderIconUpdateFailed {

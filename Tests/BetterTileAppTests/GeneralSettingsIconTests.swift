@@ -14,6 +14,17 @@ import Testing
         #expect(!GeneralSettings.startupIsAtDefault(configuration: configuration, iconRawValue: "classic"))
     }
 
+    /// The caption tells a user with an older pin how to pin BetterTile again. Keep in Dock needs
+    /// the running Dock icon, so with Show Dock icon off the caption points to that switch first.
+    @Test func appIconCaptionExplainsThePinnedDockIcon() {
+        #expect(GeneralSettings.appIconCaption(showDockIcon: true)
+            == "Changes BetterTile’s icon in Finder and in the Dock. If a pinned Dock icon keeps an old image, "
+            + "quit BetterTile and remove it from the Dock, then open BetterTile and choose Options › Keep in Dock.")
+        #expect(GeneralSettings.appIconCaption(showDockIcon: false)
+            == "Changes BetterTile’s icon in Finder and on a pinned Dock icon. If a pinned Dock icon keeps an old "
+            + "image, turn on Show Dock icon above to pin BetterTile again.")
+    }
+
     @Test(arguments: AppIconStyle.allCases)
     func selectionKeepsChoiceOnFinderFailureAndAllowsRetry(style: AppIconStyle) {
         var rawValue = "dark"
