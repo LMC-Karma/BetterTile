@@ -245,6 +245,30 @@ app_build_setting() {
         in_app && $1 ~ ("^[[:space:]]*" key "$") { print $2; exit }
     ' <<< "$build_settings"
 }
+# The Dock's helper process also hosts other apps' Dock tile plug-ins, so a trap
+# in this plug-in would stop them too. Refuse a plug-in binary that refers to a
+# Swift isolation check or trap, or whose Objective-C class list lacks the
+# expected principal class (a Release build with the Debug class name would fail
+# to load without a message). The class list is runtime metadata: a Release
+# build keeps it even though its class symbol is not exported.
+check_dock_tile_plugin_binary() {
+    local executable="$1" principal_class="${2:-BetterTileDockTilePlugIn}"
+    local traps='swift_task_(isCurrentExecutor|checkIsolated|reportUnexpectedExecutor)|dispatch_assert_queue|_assertionFailure|_fatalErrorMessage|swift_unexpectedError'
+    local undefined classes
+    undefined="$(nm -u "$executable")" && classes="$(otool -oV "$executable")" || {
+        echo "Cannot read the Dock tile plug-in's symbols." >&2
+        return 1
+    }
+    if grep -Eq "$traps" <<< "$undefined"; then
+        echo "Dock tile plug-in refers to an isolation check or trap:" >&2
+        grep -E "$traps" <<< "$undefined" >&2
+        return 1
+    fi
+    grep -Eq "^ +name +0x[0-9a-f]+ ${principal_class}\$" <<< "$classes" || {
+        echo "Dock tile plug-in principal class $principal_class is missing." >&2
+        return 1
+    }
+}
 project_version="$(app_build_setting MARKETING_VERSION)"
 project_build="$(app_build_setting CURRENT_PROJECT_VERSION)"
 [[ "$project_version" == "$version" ]] || {
@@ -310,6 +334,7 @@ plugin_dsym_path="$derived_data/Build/Products/Release/BetterTileDockTile.dockti
     echo "Release Dock tile plug-in must contain only arm64." >&2
     exit 1
 }
+check_dock_tile_plugin_binary "$plugin_executable" || exit 1
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plugin_path/Contents/Info.plist")" == "$version" \
     && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plugin_path/Contents/Info.plist")" == "$project_build" ]] || {
     echo "Dock tile plug-in version does not match the app version." >&2

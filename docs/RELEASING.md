@@ -43,7 +43,9 @@ The script checks that the arm64 executable and dSYM UUIDs match, then retains
 `BetterTile.app.dSYM` beside the DMG in the versioned artifact directory.
 It does the same for the Dock tile plug-in and retains
 `BetterTileDockTile.docktileplugin.dSYM`. The plug-in must carry the app's
-version and build. The dSYMs are not inside the app or DMG and are not uploaded
+version and build. The script stops when `nm` shows that the plug-in binary
+refers to a Swift isolation check or trap, or when its Objective-C class list
+lacks the Release principal class `BetterTileDockTilePlugIn`. The dSYMs are not inside the app or DMG and are not uploaded
 by the script.
 Keep them privately with the exact release artifacts and source commit for crash
 analysis. A dSYM contains full symbols and absolute source paths. Never

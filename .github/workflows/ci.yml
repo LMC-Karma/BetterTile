@@ -205,6 +205,8 @@ jobs:
         run: Tools/tests/release-workspace-test.sh
       - name: Test release dry-run key
         run: Tools/tests/release-dry-run-key-test.sh
+      - name: Test release Dock tile plug-in check
+        run: Tools/tests/release-dock-tile-test.sh
       - name: Set up Metal Toolchain
         uses: ./.github/actions/setup-metal
       - name: Build release
