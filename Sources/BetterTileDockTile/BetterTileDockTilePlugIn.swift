@@ -3,7 +3,8 @@
 
 import AppKit
 
-/// Draws the chosen App icon on BetterTile's Dock tile while BetterTile is not running.
+/// Draws the chosen App icon on BetterTile's pinned Dock tile while BetterTile is not running,
+/// and also while it runs with Show Dock icon off.
 ///
 /// macOS keeps the picture of a pinned Dock tile that it read when the Dock started. It ignores
 /// later Finder icon changes, so without this plug-in a pinned tile shows an old icon after each

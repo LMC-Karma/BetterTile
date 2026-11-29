@@ -227,9 +227,10 @@ extension AppIconStyle {
     ///
     /// BetterTile changes an existing custom icon only when it can prove that it wrote that icon.
     /// Dark and Reset remove an icon whose digest matches the record, at any path: the data is
-    /// BetterTile's own, also on a moved app. A passive launch also needs the record to name this
-    /// bundle path. An icon of unknown ownership (a record without a digest, an unreadable icon, an
-    /// icon from before the record existed, another copy's record on a passive launch) stays.
+    /// BetterTile's own, also on a moved app. A launch with a saved alternate also needs the record
+    /// to name this bundle path. An icon of unknown ownership (a record without a digest, an
+    /// unreadable icon, an icon from before the record existed, another copy's record on a passive
+    /// launch) stays.
     @MainActor
     static func finderIconAction(
         for selected: Self, explicit: Bool, record: FinderIconRecord?, finderIcon: FinderIconState

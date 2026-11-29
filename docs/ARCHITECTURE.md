@@ -60,8 +60,9 @@ observers. This keeps one window manager active without adding another target
 or scheme.
 
 The only other target is `BetterTileDockTile`, a Dock tile plug-in that the app
-embeds in `Contents/PlugIns`. The Dock loads it while BetterTile is not running
-and keeps a pinned tile on the chosen App icon. It compiles
+embeds in `Contents/PlugIns`. The Dock loads it and keeps a pinned tile on the
+chosen App icon while BetterTile is not running, and also while it runs with
+Show Dock icon off. It compiles
 `Sources/BetterTileApp/AppIconStyle.swift`,
 `Sources/BetterTileApp/DockTileRefresh.swift`, and its own file, and links no
 package library. Its entry point is nonisolated and moves each call to the main

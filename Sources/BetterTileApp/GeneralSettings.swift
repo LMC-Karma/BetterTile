@@ -157,7 +157,7 @@ struct GeneralSettings: View {
                 "App icon",
                 caption: model.configuration.showDockIcon
                     ? "Changes BetterTile’s icon in the Dock and Finder."
-                    : "Changes BetterTile’s icon in Finder. Turn on Show Dock icon above to display it in the Dock."
+                    : "Changes BetterTile’s icon in Finder and on a pinned Dock tile. Turn on Show Dock icon above to show it in the Dock while BetterTile runs."
             ) {
                 AppIconPicker(
                     selectedRawValue: $appIconRawValue,
