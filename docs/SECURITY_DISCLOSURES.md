@@ -1053,7 +1053,11 @@ never automatic.
 
 Release builds contain only arm64 code for BetterTile and require macOS 26.0
 or later. Sparkle's appcast hardware requirement keeps Intel installations on
-the last compatible universal release. Sparkle's embedded helpers remain
+the last compatible universal release. Before a release is created, the release
+script requires the current public feed and checks that the generated feed
+keeps every earlier item unchanged and the universal build without a hardware
+requirement, so a failed or empty feed read cannot remove Intel installations'
+update path. Sparkle's embedded helpers remain
 universal. The release executable is stripped before signing. Its matching
 dSYM stays beside the local release artifacts, outside the app and DMG; it
 contains full symbols and source paths and is not uploaded by the script.
