@@ -132,6 +132,9 @@ archive_dir="$work_dir/appcast-input"
 stage_dir="$work_dir/dmg-root"
 appcast_path="$work_dir/appcast.xml"
 published_appcast_path="$work_dir/published-appcast.xml"
+# The last release that runs on Intel Macs (0.5.2). It stays in the feed with no
+# hardware requirement; see docs/RELEASING.md, "Supported Macs".
+last_universal_build=15
 
 trap 'release_cleanup "$work_dir" "$mount_dir"' EXIT
 
@@ -314,8 +317,54 @@ project_build="$(app_build_setting CURRENT_PROJECT_VERSION)"
 
 mkdir -p "$archive_dir"
 
-prepare_appcast_input "$feed_url" "$version" "$project_build" "$dry_run" \
+# Publication requires the existing feed unless BETTERTILE_FIRST_RELEASE=1. It
+# reads that feed from the exact Latest release by tag, not through the
+# releases/latest redirect, so a stale cached copy cannot hide newer items.
+# >>> prior feed source
+# BetterTile's first release is long past: no publication after the last
+# universal build may declare itself the first release.
+if [[ "$dry_run" == false && "${BETTERTILE_FIRST_RELEASE:-}" == 1 ]] && (( project_build > last_universal_build )); then
+    echo "BETTERTILE_FIRST_RELEASE is set, but build $project_build follows published releases; unset it." >&2
+    exit 1
+fi
+# Publication reads the prior feed from the exact Latest release by tag, not
+# through the cached releases/latest redirect, and pins GitHub's digest of that
+# asset and the list of releases, so the final check before publication can
+# tell whether any of them changed while the release was built.
+input_feed_url="$feed_url"
+latest_tag=""
+prior_feed_digest=""
+releases_at_start=""
+if [[ "$dry_run" == false && "${BETTERTILE_FIRST_RELEASE:-}" != 1 ]]; then
+    latest_tag="$(gh api "repos/$repo/releases/latest" --jq .tag_name)"
+    [[ "$latest_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta$ ]] || {
+        echo "Cannot resolve the Latest release tag (got '$latest_tag')." >&2
+        exit 1
+    }
+    prior_feed_digest="$(gh api "repos/$repo/releases/tags/$latest_tag" \
+        --jq '.assets[] | select(.name == "appcast.xml") | .digest')"
+    [[ "$prior_feed_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+        echo "Cannot read the digest of $latest_tag's appcast.xml (got '$prior_feed_digest')." >&2
+        exit 1
+    }
+    releases_at_start="$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name')" || {
+        echo "Cannot list the published releases." >&2
+        exit 1
+    }
+    releases_at_start="$(printf '%s\n' "$releases_at_start" | sort)"
+    [[ -n "$releases_at_start" ]] || { echo "Cannot list the published releases." >&2; exit 1; }
+    input_feed_url="https://github.com/$repo/releases/download/$latest_tag/appcast.xml"
+fi
+prepare_appcast_input "$input_feed_url" "$version" "$project_build" "$dry_run" \
     "$published_appcast_path" "$archive_dir/appcast.xml"
+if [[ -n "$prior_feed_digest" ]]; then
+    downloaded_digest="sha256:$(shasum -a 256 "$published_appcast_path" | cut -d' ' -f1)"
+    [[ "$downloaded_digest" == "$prior_feed_digest" ]] || {
+        echo "The downloaded appcast does not match GitHub's digest for $latest_tag." >&2
+        exit 1
+    }
+fi
+# <<< prior feed source
 
 echo "Running tests and builds..."
 "$script_dir/test.sh" "$work_dir/tests.log"
@@ -572,6 +621,13 @@ grep -q "$release_url_prefix$dmg_name" "$appcast_path"
 appcast_contains_build "$appcast_path" "$project_build"
 appcast_contains_version "$appcast_path" "$version"
 validate_arm64_appcast "$appcast_path" "$project_build"
+# The release replaces the public feed. Keep every published item, and the last
+# universal build for Intel Macs. Only a declared first release has nothing to
+# keep; a missing prior feed otherwise fails here.
+if [[ "$dry_run" == false && "${BETTERTILE_FIRST_RELEASE:-}" != 1 ]]; then
+    validate_appcast_retains_prior "$published_appcast_path" "$appcast_path" "$project_build"
+    validate_appcast_keeps_universal "$appcast_path" "$last_universal_build"
+fi
 
 # Retain only the finished, inspectable artifacts. DerivedData and the disk
 # image staging tree stay in the temporary directory and are discarded.
@@ -591,6 +647,40 @@ if [[ "$dry_run" == true ]]; then
     echo "Dry run complete; nothing was published."
     exit 0
 fi
+
+# >>> publication recheck
+# The feed was read from the Latest release at the start. Publish only if that
+# release is still Latest, its appcast is unchanged, and no other release
+# (draft included) appeared meanwhile. Run one release at a time. Each value
+# is read first, so a failed read is reported as such.
+if [[ -n "$latest_tag" ]]; then
+    recheck_latest="$(gh api "repos/$repo/releases/latest" --jq .tag_name)" || {
+        echo "Cannot read the Latest release before publication; rerun the release." >&2
+        exit 1
+    }
+    recheck_digest="$(gh api "repos/$repo/releases/tags/$latest_tag" \
+        --jq '.assets[] | select(.name == "appcast.xml") | .digest')" || {
+        echo "Cannot read $latest_tag's appcast digest before publication; rerun the release." >&2
+        exit 1
+    }
+    recheck_releases="$(gh api "repos/$repo/releases" --paginate --jq '.[].tag_name')" || {
+        echo "Cannot list the releases before publication; rerun the release." >&2
+        exit 1
+    }
+    [[ "$recheck_latest" == "$latest_tag" ]] || {
+        echo "The Latest release changed during validation; rerun the release." >&2
+        exit 1
+    }
+    [[ "$recheck_digest" == "$prior_feed_digest" ]] || {
+        echo "$latest_tag's appcast changed during validation; rerun the release." >&2
+        exit 1
+    }
+    [[ "$(printf '%s\n' "$recheck_releases" | sort)" == "$releases_at_start" ]] || {
+        echo "Another release appeared during validation; publish one release at a time." >&2
+        exit 1
+    }
+fi
+# <<< publication recheck
 
 gh release create "$tag" "$work_dir/$dmg_name" "$work_dir/$checksum_name" "$work_dir/$stable_dmg_name" \
     "$work_dir/$stable_checksum_name" "$appcast_path" --repo "$repo" --target "$release_commit" --latest \
