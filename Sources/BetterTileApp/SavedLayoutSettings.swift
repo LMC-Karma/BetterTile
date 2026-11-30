@@ -190,19 +190,22 @@ struct SavedLayoutSettings: View {
 
     private var pageContents: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
+            HStack(alignment: .firstTextBaseline) {
                 SettingsPageHeader(title: "Saved Layouts", subtitle: "Bring your apps back into place.")
                 Spacer(minLength: 12)
                 if !isEmptyLibrary {
                     VStack(alignment: .trailing, spacing: 6) {
                         HStack(spacing: 8) { newLayoutButton(prominent: false); saveCurrentButton(prominent: false) }
+                        // No vertical fixedSize: measured at zero width it reports one word per line,
+                        // which made the page about 900 pt tall at its minimum.
                         Text("New Layout starts empty. Save Current Layout copies the On: screen.")
                             .font(SettingsFont.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.trailing).lineLimit(2)
                     }
                 }
             }
-            .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 16)
+            .padding(.horizontal, SettingsSpacing.s6).padding(.top, SettingsPageHeader.topInset)
+            .padding(.bottom, SettingsSpacing.s2)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     notices
@@ -239,8 +242,9 @@ struct SavedLayoutSettings: View {
                     }
                     privacyDetails
                 }
-                .padding(.horizontal, 24).padding(.bottom, 20)
+                .padding(.horizontal, SettingsSpacing.s6).padding(.top, SettingsSpacing.s3).padding(.bottom, SettingsSpacing.s5)
             }
+            .modifier(SettingsScrollEdgeFade())
         }
     }
 

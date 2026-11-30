@@ -39,7 +39,8 @@ import SwiftUI
         model: BetterTileModel,
         openSetup: @escaping () -> Void,
         selection: SettingsDestination = .general,
-        search: String = ""
+        search: String = "",
+        layoutEditor: SavedLayoutEditor = SavedLayoutEditor()
     ) -> SettingsView {
 #if !DEBUG
         SettingsView(
@@ -49,10 +50,12 @@ import SwiftUI
             checkForUpdates: {},
             openSetup: openSetup,
             selection: selection,
-            search: search
+            search: search,
+            layoutEditor: layoutEditor
         )
 #else
-        SettingsView(model: model, openSetup: openSetup, selection: selection, search: search)
+        SettingsView(model: model, openSetup: openSetup, selection: selection, search: search,
+                     layoutEditor: layoutEditor)
 #endif
     }
 

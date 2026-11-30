@@ -396,6 +396,19 @@ enum MenuPanelMetrics {
     /// the 16 pt mark sits 3 pt from the top, on whole pixels at 1x and 2x.
     static let headerMarkRowHeight: CGFloat = 22
     static let tileWidth = (width - padding * 2 - gap) / 2
+    /// The two tile columns and the gap between them.
+    static let gridWidth = tileWidth * 2 + gap
+
+    /// The document margins beside the tile grid in a scroll view whose clip view is `clipWidth` wide.
+    /// With overlay scrollers the clip is the full 328 pt and each side keeps `scrollContentInset`, so
+    /// the tiles line up with the panel's other content. A legacy scroller takes 13 pt from the clip;
+    /// the leading margin then gives up the missing point and the trailing margin goes to zero, so
+    /// both columns stay whole and nothing can scroll sideways.
+    static func gutters(clipWidth: CGFloat) -> (leading: CGFloat, trailing: CGFloat) {
+        let spare = max(0, clipWidth - gridWidth)
+        let leading = min(scrollContentInset, spare)
+        return (leading, spare - leading)
+    }
     static let maximumActionHeight: CGFloat = 328
     static let columns = [
         GridItem(.fixed(tileWidth), spacing: gap),
@@ -903,6 +916,10 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             let window = NSWindow(contentViewController: host)
             window.title = "\(BetterTileVariant.displayName) Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            // The page header names the page; the title stays for the Window menu and Mission Control.
+            // A transparent title bar keeps an empty bar from banding the top of the page column.
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
             // Full-size content includes the 52 pt title bar, so these keep
             // the usable page area at 980 × 640 minimum and 1060 × 760 initially.
             window.contentMinSize = NSSize(width: 980, height: 692)
@@ -2168,48 +2185,89 @@ struct MenuPanelScrollView<Content: View>: NSViewRepresentable {
     }
 }
 
-/// A transparent AppKit scroll view with only a small overlay scroller that hides between scrolls.
+/// A transparent AppKit scroll view with a small scroller that hides between scrolls.
 /// The menu panel's action area and the Menu Bar page's reorder grid both use it.
+///
+/// It scrolls only up and down. It keeps the scroller style macOS chooses, so "Show scroll bars:
+/// Always" still shows a scroller. A legacy scroller narrows the clip view, so each user lays its
+/// fixed-width tiles out again from `clipWidthChanged`.
 class ChromelessScrollView: NSScrollView {
+    /// Called after tiling whenever the clip view's width changes, for example when macOS switches
+    /// between overlay and legacy scrollers.
+    var clipWidthChanged: ((CGFloat) -> Void)?
+    private var tiledClipWidth: CGFloat?
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        contentView = VerticalOnlyClipView()
         drawsBackground = false
         borderType = .noBorder
         hasHorizontalScroller = false
         hasVerticalScroller = true
         autohidesScrollers = true
         automaticallyAdjustsContentInsets = false
-        scrollerStyle = .overlay
+        horizontalScrollElasticity = .none
         verticalScroller?.controlSize = .small
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func tile() {
+        super.tile()
+        let width = contentView.bounds.width
+        guard width > 0, width != tiledClipWidth else { return }
+        tiledClipWidth = width
+        clipWidthChanged?(width)
+    }
+}
+
+/// A clip view that keeps its horizontal origin at zero, so sideways scrolling cannot shift the document.
+final class VerticalOnlyClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var bounds = super.constrainBoundsRect(proposedBounds)
+        bounds.origin.x = 0
+        return bounds
+    }
+
+    /// `scroll(to:)` moves the origin without asking `constrainBoundsRect(_:)`.
+    override func scroll(to newOrigin: NSPoint) {
+        super.scroll(to: NSPoint(x: 0, y: newOrigin.y))
+    }
 }
 
 final class MenuPanelScrollHost<Content: View>: ChromelessScrollView {
     private let host: NSHostingView<AnyView>
-    private static var documentWidth: CGFloat {
-        MenuPanelMetrics.width - MenuPanelMetrics.padding * 2 + MenuPanelMetrics.scrollContentInset * 2
-    }
+    private var content: Content
+    /// The width the document fills: the clip view's width once tiled, the overlay width before.
+    private var documentWidth = MenuPanelMetrics.gridWidth + MenuPanelMetrics.scrollContentInset * 2
 
     init(content: Content) {
-        host = NSHostingView(rootView: Self.document(content))
+        self.content = content
+        host = NSHostingView(rootView: AnyView(EmptyView()))
         super.init(frame: .zero)
         documentView = host
-        update(content: content)
+        clipWidthChanged = { [weak self] width in
+            guard let self else { return }
+            documentWidth = width
+            layOutDocument()
+        }
+        layOutDocument()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    private static func document(_ content: Content) -> AnyView {
-        AnyView(content
-            .frame(width: MenuPanelMetrics.width - MenuPanelMetrics.padding * 2)
-            .padding(.horizontal, MenuPanelMetrics.scrollContentInset))
+    func update(content: Content) {
+        self.content = content
+        layOutDocument()
     }
 
-    func update(content: Content) {
-        host.rootView = Self.document(content)
-        host.setFrameSize(NSSize(width: Self.documentWidth, height: host.fittingSize.height))
+    private func layOutDocument() {
+        let gutters = MenuPanelMetrics.gutters(clipWidth: documentWidth)
+        host.rootView = AnyView(content
+            .frame(width: MenuPanelMetrics.gridWidth)
+            .padding(.leading, gutters.leading)
+            .padding(.trailing, gutters.trailing))
+        host.setFrameSize(NSSize(width: max(documentWidth, MenuPanelMetrics.gridWidth), height: host.fittingSize.height))
     }
 }
 
