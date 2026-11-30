@@ -33,7 +33,8 @@ supported. Sparkle 2.10.1 generates
 app's executable. The release script rejects an appcast that lacks this element
 on the new build. Intel users stay on the last compatible universal build;
 Sparkle filters out the Apple silicon release. Retain that universal item and
-its download in the production feed. The minimum system version remains macOS 26.0. Debug build settings
+its download in the production feed. Publication stops if the generated feed
+drops it or any other earlier item; see [Publish](#publish). The minimum system version remains macOS 26.0. Debug build settings
 are unchanged.
 
 The Release build produces a stripped executable and `BetterTile.app.dSYM`.
@@ -262,8 +263,9 @@ BETTERTILE_SIGNING_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" \
 A notarized dry run submits the build to Apple but publishes nothing. Use it
 before the first release after a signing or notarization change. Dry runs fetch the
 public appcast read-only and reject already published versions or build
-numbers. They keep that feed separate from their generated test appcast so
-production entries are not signed with the disposable key. Never publish their
+numbers. A dry run continues when no feed exists. Dry runs keep the feed
+separate from their generated test appcast so production entries are not
+signed with the disposable key. Never publish their
 appcast or DMG. The finished artifacts are
 copied to `.build/beta-release/v<version>-beta/` for inspection; the temporary
 working directory is removed.
@@ -302,6 +304,38 @@ The command refuses to publish unless `main` is clean and matches
 `origin/main`, the project version is correct and newer than the existing feed,
 the tag and release are unused, GitHub CLI authentication works, the EdDSA key
 matches the public key in the app, and all validation succeeds.
+
+Each release replaces the public `appcast.xml`, so the new feed must carry
+every earlier item. Before it builds, the script asks GitHub which release is
+Latest and reads that release's own `appcast.xml` by tag, not through the
+cached `releases/latest` redirect, so a stale copy cannot hide newer items. It
+checks the downloaded bytes against GitHub's digest of that asset and stops if
+the read fails. Just before publication it checks that the same release is
+still Latest, that its `appcast.xml` digest is unchanged, and that no other
+release (a draft included) appeared. Publish one release at a time. An HTTP
+404, or a feed with no items, also stops publication, because a feed built
+from the new DMG alone would drop every earlier update, including the
+universal item that Intel Macs need. After Sparkle generates the new feed, the
+script confirms that it holds exactly the published items plus the new one,
+that each published item is unchanged (Sparkle copies items whose archives it
+was not given), and that the new build is newer than every published build. It
+also confirms that the last universal build (0.5.2, build 15) is present
+without a hardware requirement, even if the feed it read was out of date.
+Otherwise it stops before it creates the release.
+
+Only the very first release has no earlier feed. Declare it explicitly:
+
+```sh
+BETTERTILE_FIRST_RELEASE=1 \
+  BETTERTILE_SIGNING_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" \
+  Tools/release-beta.sh 0.1.0 path/to/notes.md
+```
+
+Set the variable only on that one command line, as above; never export it.
+A publication refuses it when a feed already exists and for any build after
+the last universal build (15), so it cannot be used for BetterTile again. Dry
+runs ignore the variable and accept a missing or empty feed, because they
+never merge production items.
 
 Publication creates the tag at the exact commit validated before packaging.
 If remote `main` advances during validation, the tag still names the source
