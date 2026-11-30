@@ -150,6 +150,10 @@ extension EnvironmentValues {
 
 /// The title and subtitle at the top of a settings page.
 struct SettingsPageHeader: View {
+    /// The space above the page title, below the title bar. The sidebar's BetterTile name uses it
+    /// too, so the two share a baseline.
+    static let topInset: CGFloat = 12
+
     let title: String
     let subtitle: String
 
@@ -172,6 +176,24 @@ struct SettingsPageHeader: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A short fade from the page background along the top of a scrolling page. Content scrolled up to
+/// the page header softens into it instead of being cut flat. At rest every page's first content sits
+/// below the fade.
+struct SettingsScrollEdgeFade: ViewModifier {
+    static let height: CGFloat = 10
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            LinearGradient(colors: [Color(nsColor: .windowBackgroundColor),
+                                    Color(nsColor: .windowBackgroundColor).opacity(0)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.height)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 

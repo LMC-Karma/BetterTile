@@ -407,6 +407,14 @@ struct MenuActionCollection: NSViewRepresentable {
             coordinator.move(coordinator.displayed[index], by: offset, in: view)
         }
         scroll.documentView = view
+        // Two fixed-width columns must still fit when a legacy scroller narrows the clip view.
+        scroll.clipWidthChanged = { [weak layout] width in
+            guard let layout else { return }
+            let gutters = MenuPanelMetrics.gutters(clipWidth: width)
+            layout.sectionInset.left = gutters.leading
+            layout.sectionInset.right = gutters.trailing
+            layout.invalidateLayout()
+        }
         return scroll
     }
 

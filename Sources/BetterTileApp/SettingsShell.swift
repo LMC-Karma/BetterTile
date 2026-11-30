@@ -93,6 +93,15 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         }
     }
 
+    /// True when the page's content scrolls up to the shell's page header. Saved Layouts draws its
+    /// own header and fade; Per-App Rules starts with a fixed list that must not fade.
+    var scrollsUnderTheShellHeader: Bool {
+        switch self {
+        case .savedLayouts, .applicationRules: false
+        default: true
+        }
+    }
+
     /// Window Layout is also found by the title of every Tabbed preset.
     private static let tabbedPresetTerms = TabbedPreset.allCases.map { $0.title.lowercased() }.joined(separator: " ")
 }
@@ -129,7 +138,7 @@ struct SettingsView: View {
     @State private var page: SettingsDestination
     @State private var lookupPhrase: String
     /// One editor for the whole life of the window, so an unsaved draft survives page changes.
-    @State private var layoutEditor = SavedLayoutEditor()
+    @State private var layoutEditor: SavedLayoutEditor
     @FocusState private var finderHasFocus: Bool
 
 #if DEBUG
@@ -137,12 +146,14 @@ struct SettingsView: View {
         model: BetterTileModel,
         openSetup: @escaping () -> Void,
         selection: SettingsDestination = .general,
-        search: String = ""
+        search: String = "",
+        layoutEditor: SavedLayoutEditor = SavedLayoutEditor()
     ) {
         self.model = model
         self.openSetup = openSetup
         _page = State(initialValue: selection)
         _lookupPhrase = State(initialValue: search)
+        _layoutEditor = State(initialValue: layoutEditor)
     }
 #else
     init(
@@ -152,7 +163,8 @@ struct SettingsView: View {
         checkForUpdates: @escaping () -> Void,
         openSetup: @escaping () -> Void,
         selection: SettingsDestination = .general,
-        search: String = ""
+        search: String = "",
+        layoutEditor: SavedLayoutEditor = SavedLayoutEditor()
     ) {
         self.model = model
         self.updatePresentation = updatePresentation
@@ -161,6 +173,7 @@ struct SettingsView: View {
         self.openSetup = openSetup
         _page = State(initialValue: selection)
         _lookupPhrase = State(initialValue: search)
+        _layoutEditor = State(initialValue: layoutEditor)
     }
 #endif
 
@@ -222,11 +235,7 @@ struct SettingsView: View {
 
     private var sidebarColumn: some View {
         VStack(spacing: 0) {
-            Label("BetterTile", systemImage: "rectangle.split.2x1")
-                .font(.system(size: 14, weight: .semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 20)
+            SettingsSidebarBrand()
             SettingsFinderBox(focus: $finderHasFocus, phrase: $lookupPhrase)
             List(selection: $page) {
                 ForEach(shownGroups) { group in
@@ -280,12 +289,17 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if page != .savedLayouts {
                         SettingsPageHeader(destination: page)
-                            .padding(.horizontal, 24)
-                            .padding(.top, 24)
-                            .padding(.bottom, 16)
+                            .padding(.horizontal, SettingsSpacing.s6)
+                            .padding(.top, SettingsPageHeader.topInset)
+                            // Scrolled content stops this far below the description.
+                            .padding(.bottom, SettingsSpacing.s2)
                     }
+                    // A zero minimum keeps a page's own minimum size out of the window's layout. Without
+                    // it, a page that measures taller than the window pushes the whole split view up
+                    // under the title bar, and its top can no longer be reached.
                     pageContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                        .modifier(ScrollEdgeFadeIfScrolling(isOn: page.scrollsUnderTheShellHeader))
                 }
             }
         }
@@ -330,6 +344,14 @@ struct SettingsView: View {
     }
 }
 
+private struct ScrollEdgeFadeIfScrolling: ViewModifier {
+    let isOn: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isOn { content.modifier(SettingsScrollEdgeFade()) } else { content }
+    }
+}
+
 /// A titled run of pages in the sidebar.
 private struct SidebarGroup: Identifiable {
     let heading: String
@@ -349,6 +371,24 @@ private struct SidebarGroup: Identifiable {
     func narrowed(to phrase: String) -> SidebarGroup? {
         let kept = members.filter { $0.matchesSearch(phrase) }
         return kept.isEmpty ? nil : SidebarGroup(heading: heading, members: kept)
+    }
+}
+
+/// The BetterTile mark and name at the top of the sidebar, as in the menu bar panel's header.
+struct SettingsSidebarBrand: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            BrandPaneMark()
+            Text("BetterTile")
+                .font(.system(size: 15, weight: .semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18)
+        // 4 pt less than the page header's inset puts this 15 pt name on the same baseline as the
+        // 22 pt page title beside it (measured within 1 pt at 2x).
+        .padding(.top, SettingsPageHeader.topInset - 4)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .combine)
     }
 }
 

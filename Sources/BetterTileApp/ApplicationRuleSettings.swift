@@ -152,6 +152,7 @@ struct ApplicationRuleSettings: View {
             StatusMessage(model: model)
         }
         .padding(.horizontal, SettingsSpacing.s6)
+        .padding(.top, SettingsSpacing.s3)
         .padding(.bottom, SettingsSpacing.s6)
         .font(SettingsFont.body)
         .settingsPickerPanel(isPresented: Binding(get: { sheet != nil }, set: { if !$0 { sheet = nil } }),

@@ -2140,8 +2140,9 @@ func aFocusPartitionReportsPlacementFailureAfterThePeersReturn(fromWheel: Bool) 
     let scroll = MenuPanelScrollHost(content: Color.clear.frame(height: 600))
     scroll.frame = CGRect(x: 0, y: 0, width: 328, height: 200)
     scroll.layoutSubtreeIfNeeded()
+    scroll.scrollerStyle = .overlay
+    scroll.tile()
     let document = try #require(scroll.documentView)
-    #expect(scroll.scrollerStyle == .overlay)
     #expect(!scroll.hasHorizontalScroller)
     #expect(scroll.contentSize.width == 328)
     #expect(document.frame.width == 328)
@@ -2149,6 +2150,80 @@ func aFocusPartitionReportsPlacementFailureAfterThePeersReturn(fromWheel: Bool) 
     scroll.update(content: Color.clear.frame(height: 700))
     #expect(scroll.documentView === document)
     #expect(document.frame.height == 700)
+}
+
+/// macOS switches every scroll view to legacy scrollers when a mouse connects or when "Show scroll
+/// bars" is Always. The 13 pt legacy scroller narrows the clip view. The action grid must keep the
+/// user's scroller, fit both tile columns in the narrower clip, and never slide sideways.
+@Test(.appTestApplication) @MainActor func menuScrollHostKeepsLegacyScrollersWithoutSlidingSideways() throws {
+    let scroll = MenuPanelScrollHost(content: Color.clear.frame(height: 600))
+    scroll.frame = CGRect(x: 0, y: 0, width: 328, height: 200)
+    scroll.scrollerStyle = .legacy // What AppKit does on NSScroller.preferredScrollerStyleDidChangeNotification.
+    scroll.tile()
+    scroll.layoutSubtreeIfNeeded()
+    let document = try #require(scroll.documentView)
+    #expect(scroll.scrollerStyle == .legacy)
+    #expect(scroll.contentSize.width < 328)
+    #expect(document.frame.width == scroll.contentSize.width)
+    #expect(scroll.contentView is VerticalOnlyClipView)
+    scroll.contentView.scroll(to: NSPoint(x: 13, y: 40))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    #expect(scroll.contentView.bounds.origin == NSPoint(x: 0, y: 40))
+    #expect(scroll.horizontalScrollElasticity == .none)
+}
+
+/// The Menu Bar page's reorder grid shares the panel's fixed tile width. Across a switch to legacy
+/// scrollers and back it keeps two columns inside the clip, never slides sideways, and still
+/// scrolls down to its last tile.
+@Test(.appTestApplication) @MainActor func menuCollectionKeepsTwoColumnsAcrossScrollerStyles() throws {
+    _ = NSApplication.shared
+    let actions = WindowAction.menuBarDefaultOrder
+    let host = NSHostingView(rootView:
+        MenuActionCollection(actions: actions, shortcuts: [], commit: { _, _ in })
+            .frame(width: 328, height: 328))
+    let window = OffscreenTestWindow(contentRect: CGRect(x: 0, y: 0, width: 328, height: 328),
+                                     styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let found = view as? T { return found }
+        return view.subviews.lazy.compactMap { first(type, in: $0) }.first
+    }
+    let scroll = try #require(first(ChromelessScrollView.self, in: host))
+    let view = try #require(first(MenuReorderCollectionView.self, in: host))
+    let layout = try #require(view.collectionViewLayout)
+    let last = IndexPath(item: actions.count - 1, section: 0)
+    for style in [NSScroller.Style.overlay, .legacy, .overlay] {
+        scroll.scrollerStyle = style
+        scroll.tile()
+        host.layoutSubtreeIfNeeded()
+        view.layoutSubtreeIfNeeded()
+        let clipWidth = scroll.contentSize.width
+        let left = try #require(layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame)
+        let right = try #require(layout.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))?.frame)
+        #expect(left.minY == right.minY, "\(style): the first two tiles share a row")
+        #expect(left.minX >= 0, "\(style)")
+        #expect(right.maxX <= clipWidth + 0.001, "\(style): \(right.maxX) in a \(clipWidth) pt clip")
+        scroll.contentView.scroll(to: NSPoint(x: 13, y: 0))
+        #expect(scroll.contentView.bounds.origin.x == 0, "\(style)")
+        let bottom = try #require(layout.layoutAttributesForItem(at: last)?.frame)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom.maxY - scroll.contentSize.height))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(scroll.documentVisibleRect.contains(bottom), "\(style): the last tile is reachable")
+        scroll.contentView.scroll(to: .zero)
+    }
+    #expect(scroll.scrollerStyle == .overlay)
+}
+
+@Test func menuGridGuttersKeepBothColumnsWhole() {
+    let overlay = MenuPanelMetrics.gutters(clipWidth: 328)
+    #expect(overlay.leading == MenuPanelMetrics.scrollContentInset)
+    #expect(overlay.trailing == MenuPanelMetrics.scrollContentInset)
+    let legacy = MenuPanelMetrics.gutters(clipWidth: 315)
+    #expect(legacy.leading + MenuPanelMetrics.gridWidth + legacy.trailing == 315)
+    #expect(legacy.leading == 11)
+    #expect(legacy.trailing == 0)
+    #expect(MenuPanelMetrics.gutters(clipWidth: 200) == (0, 0))
 }
 
 @Test(.appTestApplication, arguments: [260.0, 400.0, 619.0, 620.0, 900.0])
