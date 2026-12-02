@@ -1,5 +1,6 @@
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
 import SwiftUI
 import Testing
 @testable import BetterTileApp
@@ -29,12 +30,16 @@ import Testing
         let editor = SavedLayoutEditor(files: .init(directory: FileManager.default.temporaryDirectory))
         let layout = SavedLayoutCanvas.presetLayout(.focus, panes: [])
         let actual = SavedLayoutSettings(editor: editor).shapeMenu(layout)
-        let expected = Menu { Button("Main + 2") {} } label: {
-            Text("Main + 2").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                .padding(.horizontal, 7).padding(.vertical, 1).fixedSize()
+        // The revamp chip: a small bordered capsule with the shape's layout icon, its name, and the pop-up chevron.
+        let expected = Button {} label: {
+            HStack(spacing: 5) {
+                LayoutGlyphView(.layout(.focus), size: CGFloat(LayoutGlyph.canvasSize(besideSymbolSize: 11)))
+                Text("Main + 2").font(.system(size: 12, weight: .medium))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(SettingsColor.text2)
+            }
         }
-        .menuStyle(.button).buttonStyle(.borderless).controlSize(.small).fixedSize()
-        .background(Color(nsColor: .tertiarySystemFill), in: Capsule())
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).fixedSize()
         try compare(actual, expected, dark: dark, name: "shape-menu")
     }
 
@@ -50,13 +55,15 @@ import Testing
             Spacer(minLength: 0)
             Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Connected").font(.system(size: 11)).foregroundStyle(target ? Color.accentColor : .secondary)
+            Text("Connected").font(.system(size: 11)).foregroundStyle(target ? Color.accentColor : SavedLayoutStage.secondaryInk)
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
+        .foregroundStyle(SavedLayoutStage.ink)
         .padding(8).frame(width: width, height: 80, alignment: .bottomLeading)
-        .background(target ? Color.accentColor.opacity(0.14) : Color(nsColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(SavedLayoutStage.window, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(target ? SettingsColor.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(target ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: 1.5))
+            .strokeBorder(target ? Color.accentColor : SavedLayoutStage.windowRim, lineWidth: target ? 1.5 : 1))
         try compare(actual, expected, dark: dark, name: "display-name-inset-\(target ? "target" : "secondary")")
     }
 

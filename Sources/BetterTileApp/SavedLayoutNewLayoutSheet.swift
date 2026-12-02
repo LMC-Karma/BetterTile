@@ -112,52 +112,47 @@ struct SavedLayoutNewLayoutSheet: View {
     let onContinue: (SavedLayoutNewSetup) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("New Layout").font(SettingsFont.title)
-            Text("Start from an empty arrangement and choose the apps.")
+        VStack(alignment: .leading, spacing: SettingsSpacing.s4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("New Layout").font(SettingsFont.sheetTitle).foregroundStyle(SettingsColor.text1)
+                Text("Start from an empty arrangement and choose the apps.")
+                    .font(SettingsFont.control).foregroundStyle(SettingsColor.text2)
+            }
             SettingsGroup {
-                VStack(spacing: 0) {
-                    SettingsRow("Layout name") {
-                        TextField("Layout name", text: $setup.name).textFieldStyle(.roundedBorder).frame(width: 280)
-                    }
-                    SettingsSeparator()
-                    SettingsRow("Mode") { LayoutModePicker("Mode", selection: $setup.mode).fixedSize() }
+                SettingsRow("Layout name") {
+                    TextField("Layout name", text: $setup.name).savedLayoutWell().frame(width: 250)
                 }
+                SettingsRow("Mode") { LayoutModePicker("Mode", selection: $setup.mode).fixedSize() }
             }
             if setup.showsPresets {
-                SettingsGroup {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Starting arrangement").font(SettingsFont.body.weight(.semibold))
-                        HStack(spacing: 8) {
-                            ForEach(TabbedPreset.allCases, id: \.self) { preset in
-                                Button { setup.preset = preset } label: {
-                                    VStack(spacing: 6) {
-                                        LayoutGlyphView(.layout(preset), size: 56).frame(height: 44)
-                                        Text(SavedLayoutCanvas.shape(SavedLayoutCanvas.presetLayout(preset, panes: [])).name)
-                                            .font(SettingsFont.caption).lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity).padding(8)
-                                    .background(SettingsColor.fill, in: RoundedRectangle.settings(SettingsRadius.inner))
-                                    .overlay(RoundedRectangle.settings(SettingsRadius.inner)
-                                        .strokeBorder(setup.preset == preset ? Color.accentColor : Color.clear, lineWidth: 2))
-                                }.buttonStyle(.plain)
+                // Picture tiles, as today's starting arrangements, in the shared choice style.
+                SettingsGroup("Starting arrangement") {
+                    HStack(alignment: .top, spacing: SettingsSpacing.s2) {
+                        ForEach(TabbedPreset.allCases, id: \.self) { preset in
+                            PictureChoice(SavedLayoutCanvas.shape(SavedLayoutCanvas.presetLayout(preset, panes: [])).name,
+                                          isSelected: setup.preset == preset, action: { setup.preset = preset }) {
+                                LayoutGlyphView(.layout(preset), size: 36)
                             }
                         }
-                    }.padding(12)
+                    }
+                    .padding(SettingsSpacing.s3)
                 }
             } else {
                 Text("Add apps on the canvas, then set each window’s position and size.")
-                    .foregroundStyle(.secondary)
+                    .font(SettingsFont.body).foregroundStyle(SettingsColor.text2)
+                    .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
-            Text(setup.nameIssue ?? "Next: add apps on the canvas. This creates a draft. It does not save or apply a layout.")
-                .font(SettingsFont.caption).foregroundStyle(.secondary)
-            HStack {
-                Spacer()
+            HStack(alignment: .center, spacing: SettingsSpacing.s2) {
+                Text(setup.nameIssue ?? "Next: add apps on the canvas. This creates a draft. It does not save or apply a layout.")
+                    .font(SettingsFont.caption).foregroundStyle(setup.nameIssue == nil ? SettingsColor.text2 : SettingsColor.problem)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
                 Button("Continue to Apps") { onContinue(setup) }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(setup.nameIssue != nil)
             }
+            .buttonBorderShape(.capsule)
         }.font(SettingsFont.body).padding(20).frame(width: 560).interactiveDismissDisabled()
     }
 }

@@ -7,11 +7,6 @@ import BetterTileMacOS
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Saved-layout headings and artwork are separate roles from status-card values.
-private enum SavedLayoutFont {
-    static let layoutTitle = Font.system(size: 15, weight: .semibold)
-}
-
 struct SavedLayoutSettings: View {
     @Bindable var editor: SavedLayoutEditor
     /// Nil only in previews and tests that edit layouts without a running model.
@@ -53,6 +48,9 @@ struct SavedLayoutSettings: View {
     @State private var shapeMenuAnchor = AnchoredMenu()
     @FocusState private var nameFocused: Bool
     @State private var applications: [String: ApplicationChoice] = [:]
+    /// The palette's running and installed apps, read while editing. Names fall back to them, as on the canvas,
+    /// so an app the canvas names never reads "An app that is not installed" in the side card.
+    @State var paletteApplications: [String: ApplicationChoice] = [:]
     @State private var applicationsResolved = false
     /// Apply state for this page. Created once the model's applier exists.
     @State private var ownedSession: SavedLayoutApplySession?
@@ -116,9 +114,26 @@ struct SavedLayoutSettings: View {
         .onChange(of: editor.entries) { model?.savedLayoutActions.checkForChanges() }
         .task { initializePage() }
         .task(id: preferenceAppIDs) { resolvePageApplications() }
-        // Every row on this page, its inspector, and its sheets keeps today's 36 pt row until the Saved Layouts
-        // lane restyles the page.
-        .environment(\.settingsRowDensity, .unrestyled)
+        .task(id: isEditing) {
+            guard isEditing else { return }
+            paletteApplications = await Self.paletteApplications(paletteSource)
+        }
+    }
+
+    /// The palette's running and installed apps by bundle ID.
+    static func paletteApplications(_ source: SavedLayoutPaletteSource) async -> [String: ApplicationChoice] {
+        let running = source.running()
+        return applicationIndex(running + (await source.installed()))
+    }
+
+    /// Apps by bundle ID. The first app listed for an ID wins.
+    static func applicationIndex(_ apps: [ApplicationChoice]) -> [String: ApplicationChoice] {
+        apps.reduce(into: [:]) { result, app in if result[app.id] == nil { result[app.id] = app } }
+    }
+
+    /// The page's own lookup, then the palette's apps.
+    private var knownApplications: [String: ApplicationChoice] {
+        applications.merging(paletteApplications) { resolved, _ in resolved }
     }
 
     private var observedPage: some View {
@@ -193,24 +208,20 @@ struct SavedLayoutSettings: View {
 
     private var pageContents: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            // The header actions sit in the header row, centred on the title and subtitle. Their caption
+            // moves under the layout cards.
+            HStack(alignment: .center) {
                 SettingsPageHeader(title: "Saved Layouts", subtitle: "Bring your apps back into place.")
                 Spacer(minLength: 12)
                 if !isEmptyLibrary {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        HStack(spacing: 8) { newLayoutButton(prominent: false); saveCurrentButton(prominent: false) }
-                        // No vertical fixedSize: measured at zero width it reports one word per line,
-                        // which made the page about 900 pt tall at its minimum.
-                        Text("New Layout starts empty. Save Current Layout copies the On: screen.")
-                            .font(SettingsFont.caption).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing).lineLimit(2)
-                    }
+                    HStack(spacing: SettingsSpacing.s2) { newLayoutButton(prominent: false); saveCurrentButton(prominent: false) }
+                        .buttonBorderShape(.capsule)
                 }
             }
             .padding(.horizontal, SettingsSpacing.s6).padding(.top, SettingsPageHeader.topInset)
             .padding(.bottom, SettingsSpacing.s2)
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: SavedLayoutPageMetrics.sectionSpacing) {
                     notices
                     if let model, model.savedLayoutActionFile != nil,
                        model.savedLayoutApplier?.lastDocument != editor.document {
@@ -219,7 +230,7 @@ struct SavedLayoutSettings: View {
                     if isEmptyLibrary {
                         firstUse
                     } else {
-                        if !isEditing { layoutStrip }
+                        if !isEditing { layoutStrip } else { headerActionsCaption }
                         if let document = editor.document {
                             if isEditing {
                                 editorArea(document).disabled(editor.hasInvalidSource || isApplying)
@@ -234,9 +245,8 @@ struct SavedLayoutSettings: View {
                                     DisplayTriggerCard(editor: editor, store: displayTriggers, model: model, onApply: { display in
                                         if let document = editor.document { apply(document, on: display) }
                                     })
-                                    .padding(.top, 12)
                                 }
-                                .font(SettingsFont.body.weight(.semibold))
+                                .disclosureGroupStyle(SavedLayoutSectionDisclosureStyle())
                             }
                         }
                     }
@@ -262,12 +272,14 @@ struct SavedLayoutSettings: View {
         if let error = editor.libraryError { status(error, warning: true) }
         editorMessageNotice
         if editor.hasInvalidSource {
-            HStack {
+            HStack(spacing: SettingsSpacing.s2) {
                 if let rejected = editor.rejectedURL {
                     Button("Reload Rejected File") { request(.reload(rejected)) }
                 }
                 Button("Return to Last Valid Layout") { editor.returnToLastValid() }
             }
+            .buttonBorderShape(.capsule)
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
         }
     }
 
@@ -281,26 +293,38 @@ struct SavedLayoutSettings: View {
     var isEmptyLibrary: Bool { editor.document == nil && editor.entries.isEmpty }
 
     private var firstUse: some View {
-        SettingsGroup {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Create your first layout").font(SettingsFont.headline)
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        newLayoutButton(prominent: true)
-                        Text("Build your own arrangement").font(SettingsFont.body.weight(.semibold))
-                        Text("Start empty, choose a mode and shape, then add apps.")
-                            .font(SettingsFont.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 8) {
-                        saveCurrentButton(prominent: false)
-                        Text("Keep what is on screen").font(SettingsFont.body.weight(.semibold))
-                        Text("Copy the apps and positions on this desktop.")
-                            .font(SettingsFont.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+        SettingsGroup("Create your first layout") {
+            HStack(alignment: .top, spacing: SavedLayoutPageMetrics.firstUseGap) {
+                firstUseChoice(title: "Build your own arrangement", detail: "Start empty, choose a mode and shape, then add apps.") {
+                    newLayoutButton(prominent: true)
                 }
+                firstUseChoice(title: "Keep what is on screen", detail: "Copy the apps and positions on this desktop.") {
+                    saveCurrentButton(prominent: false)
+                }
+            }
+            .padding(SavedLayoutPageMetrics.firstUseGap)
+            HStack {
                 Button("Import JSON…", action: importFile)
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        }.font(SettingsFont.body)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            .frame(minHeight: SettingsMetrics.rowMinHeight)
+        }
+        .buttonBorderShape(.capsule)
+        .font(SettingsFont.body)
+    }
+
+    /// One of the two ways to start: a tile with its title, caption, and button, as today.
+    private func firstUseChoice<Action: View>(title: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
+        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            action()
+            Text(title).font(SettingsFont.headline).foregroundStyle(SettingsColor.text1).padding(.top, SettingsSpacing.s1)
+            Text(detail).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(SavedLayoutPageMetrics.firstUseTilePadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SettingsColor.neutralChoice, in: RoundedRectangle.settings(SettingsRadius.tile))
     }
 
     var canCreate: Bool { !isApplying }
@@ -315,15 +339,20 @@ struct SavedLayoutSettings: View {
     // MARK: Layout cards
 
     private var layoutStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Layouts").font(SettingsFont.headline)
+        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            HStack(spacing: SettingsSpacing.s3) {
+                Text("Layouts").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(editor.entries.count) \(editor.entries.count == 1 ? "layout" : "layouts") · A–Z").font(SettingsFont.caption).foregroundStyle(.secondary)
+                Text("\(editor.entries.count) \(editor.entries.count == 1 ? "layout" : "layouts") · A–Z")
+                    .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                 TextField("Find a layout", text: $search)
-                    .textFieldStyle(.roundedBorder).frame(maxWidth: 190)
+                    .savedLayoutWell(search: true)
+                    .frame(maxWidth: SavedLayoutPageMetrics.searchWidth)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), alignment: .top)], alignment: .leading, spacing: 10) {
+            .padding(.leading, SettingsMetrics.groupEdgeInset)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: SavedLayoutPageMetrics.cardMinWidth), spacing: SettingsSpacing.s2, alignment: .top)],
+                      alignment: .leading, spacing: SettingsSpacing.s2) {
                     if editor.url == nil, let document = editor.document {
                         layoutCard(document: document, name: document.name, url: nil, selected: true)
                     }
@@ -335,11 +364,22 @@ struct SavedLayoutSettings: View {
                                    url: url, selected: open)
                     }
             }
-            .padding(2)
             if filteredEntries.isEmpty, !search.isEmpty {
-                Text("No layouts match “\(search)”.").font(SettingsFont.body).foregroundStyle(.secondary)
+                Text("No layouts match “\(search)”.").font(SettingsFont.body).foregroundStyle(SettingsColor.text2)
+                    .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
+            headerActionsCaption
         }
+    }
+
+    /// The caption of the header's New Layout and Save Current Layout. It sits under the layout cards, and at the
+    /// top of the editor while the cards are hidden, so it stays in view whenever the two buttons are.
+    private var headerActionsCaption: some View {
+        // No vertical fixedSize: measured at zero width it reports one word per line.
+        Text("New Layout starts empty. Save Current Layout copies the On: screen.")
+            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+            .lineLimit(2)
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
     }
 
     var filteredEntries: [URL] {
@@ -352,32 +392,41 @@ struct SavedLayoutSettings: View {
             guard let url, !selected else { return }
             request(.open(url))
         } label: {
-            SettingsGroup {
-                HStack(spacing: 10) {
-                    Group {
-                        if let document { SavedLayoutThumbnail(document: document) }
-                        else { Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary) }
-                    }.frame(width: 42, height: 30)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(name).font(SettingsFont.body.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 6) {
-                            Text(cardSummary(document, unsaved: url == nil || (selected && editor.isDirty), problem: url.flatMap { editor.entryProblems[$0] }))
-                                .font(SettingsFont.caption).foregroundStyle(.secondary).lineLimit(document == nil ? 3 : 1)
-                            if hasAutomaticApply(url) {
-                                Label("Auto", systemImage: "bolt.fill").font(SettingsFont.caption).foregroundStyle(Color.accentColor)
-                            }
-                        }
+            // A choice tile: neutral at rest, the soft accent fill and ring when open.
+            HStack(spacing: 10) {
+                Group {
+                    if let document { SavedLayoutThumbnail(document: document, isSelected: selected) }
+                    else {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12))
+                            .foregroundStyle(SettingsColor.attention)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(SettingsColor.well, in: RoundedRectangle.settings(SettingsRadius.thumbnail))
                     }
-                    Spacer(minLength: 0)
+                }.frame(width: SavedLayoutPageMetrics.cardThumbnail.width, height: SavedLayoutPageMetrics.cardThumbnail.height)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(SettingsFont.body.weight(.semibold)).foregroundStyle(SettingsColor.text1)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(cardSummary(document, unsaved: url == nil || (selected && editor.isDirty), problem: url.flatMap { editor.entryProblems[$0] }))
+                        .font(SettingsFont.caption)
+                        .foregroundStyle(document == nil ? SettingsColor.attention : SettingsColor.text2)
+                        .lineLimit(document == nil ? 3 : 1)
                 }
-                .padding(12).frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-                .background(selected ? Color.accentColor.opacity(0.10) : Color.clear)
+                Spacer(minLength: 0)
             }
-            .overlay(RoundedRectangle.settings(SavedLayoutMetrics.panelRadius)
-                .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1))
-            .contentShape(Rectangle())
+            .padding(.vertical, SettingsSpacing.s2).padding(.leading, SettingsSpacing.s2)
+            .padding(.trailing, hasAutomaticApply(url) ? SavedLayoutPageMetrics.autoBadgeWidth : 10)
+            .frame(maxWidth: .infinity, minHeight: SavedLayoutPageMetrics.cardMinHeight, alignment: .leading)
+            .overlay(alignment: .topTrailing) {
+                // Automatic Apply sits in the top corner, as a small accent label.
+                if hasAutomaticApply(url) {
+                    Label("Auto", systemImage: "bolt.fill").labelStyle(SavedLayoutTightLabelStyle())
+                        .font(SettingsFont.small.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.top, SettingsSpacing.s2).padding(.trailing, 10)
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsChoiceButtonStyle(isSelected: selected))
         .help(name)
         .accessibilityLabel(name + (selected ? ", open" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -509,7 +558,7 @@ struct SavedLayoutSettings: View {
     @ViewBuilder private var displayPicker: some View {
         if showsDisplayPicker {
             HStack(spacing: 6) {
-                Text("On:")
+                Text("On:").foregroundStyle(SettingsColor.text2)
                 Menu {
                     Picker("Screen", selection: Binding(get: { target.selection }, set: { choice in
                         switch choice {
@@ -532,12 +581,21 @@ struct SavedLayoutSettings: View {
                     .pickerStyle(.inline).labelsHidden()
                 } label: { Text(pickerName) }
                 .menuStyle(.borderedButton)
+                .buttonBorderShape(.capsule)
             }
             .fixedSize().disabled(isApplying)
             .help(target.unavailableReason ?? "Choose a screen or follow the focused window for the next Apply.")
         } else {
-            Text("On: " + pickerName).font(SettingsFont.body).fixedSize()
+            Text("On: " + pickerName).font(SettingsFont.body).foregroundStyle(SettingsColor.text2).fixedSize()
         }
+    }
+
+    /// The round More button that opens the layout's file menu, on the page and in the editor.
+    private var fileMenuButton: some View {
+        Menu { fileMenuItems } label: { Image(systemName: "ellipsis") }
+            .menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.circle)
+            .menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Layout file actions")
     }
 
     private func selectedLayout(_ document: SavedLayoutDocument) -> some View {
@@ -547,23 +605,28 @@ struct SavedLayoutSettings: View {
                 return (slot.id, state)
             }
         }) : [:]
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: SettingsSpacing.s3) {
+            // An Apply blocker is one notice directly above the title row and its Apply button.
+            if let reason = target.unavailableReason, !creation.isDraft, !isApplying {
+                NoticeBanner(.warning, title: reason).settingsFrameProbe("apply-blocker")
+            }
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(document.name).font(SettingsFont.headline).lineLimit(2).help(document.name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(document.name).font(SettingsFont.itemTitle).foregroundStyle(SettingsColor.text1)
+                        .lineLimit(2).help(document.name)
                     Text("Fills the current desktop of one screen.")
-                        .font(SettingsFont.caption).foregroundStyle(.secondary)
-                    if owns { Text(targetContext(document)).font(SettingsFont.caption).foregroundStyle(.secondary) }
+                        .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                    if owns { Text(targetContext(document)).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2) }
                 }
                 Spacer(minLength: 8)
-                Menu { fileMenuItems } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .disabled(isApplying)
+                fileMenuButton.disabled(isApplying)
                 if !creation.isDraft {
                     displayPicker
                     if isApplying {
-
-                        Text(applyingStatus(document)).font(SettingsFont.body)
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small).accessibilityHidden(true)
+                            Text(applyingStatus(document)).font(SettingsFont.body).foregroundStyle(SettingsColor.text2)
+                        }
                     } else {
                         Button("Apply") { apply(document) }
                             .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -572,17 +635,17 @@ struct SavedLayoutSettings: View {
                     }
                 }
             }
-            if let reason = target.unavailableReason, !creation.isDraft, !isApplying {
-                Text(reason).font(SettingsFont.caption).foregroundStyle(.secondary)
-            }
+            .buttonBorderShape(.capsule)
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+            .settingsFrameProbe("layout-title-row")
             if creation.isDraft {
                 Text("Add apps to the draft, then save. No windows change until you choose Apply.")
-                    .font(SettingsFont.caption).foregroundStyle(.secondary)
+                    .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
             } else if editing {
                 HStack {
-                    Text("Changes stay in the draft until you save.").font(SettingsFont.caption).foregroundStyle(.secondary)
+                    Text("Changes stay in the draft until you save.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                     Spacer()
-                    Button("Done Editing") { editing = false }
+                    Button("Done Editing") { editing = false }.buttonBorderShape(.capsule)
                 }
             } else {
                 SettingsGroup {
@@ -590,11 +653,12 @@ struct SavedLayoutSettings: View {
                         HStack {
                             Label("Layout preview", systemImage: "display")
                             Spacer()
-                            Text("\(document.mode.title) · \(SavedLayoutUpdateMapping.panes(document).count) panes")
-                        }.font(SettingsFont.caption).foregroundStyle(.secondary)
+                            let panes = SavedLayoutUpdateMapping.panes(document).count
+                            Text("\(document.mode.title) · \(panes) \(panes == 1 ? "pane" : "panes")")
+                        }.font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                         ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 16) {
-                                previewArtwork(document, states: states, owns: owns).frame(width: 300)
+                            HStack(alignment: .top, spacing: SavedLayoutPageMetrics.previewGap) {
+                                previewArtwork(document, states: states, owns: owns).frame(width: SavedLayoutPageMetrics.previewWidth)
                                 applyPlanLines.frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
                             }
                             VStack(alignment: .leading, spacing: 12) {
@@ -602,33 +666,49 @@ struct SavedLayoutSettings: View {
                                 applyPlanLines
                             }
                         }
-                        HStack {
-                            Text("Apps and positions are saved. Documents and tabs inside apps are not.")
-                                .font(SettingsFont.caption).foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            Button("Edit Layout") { editing = true }
-                                .disabled(isApplying || editor.hasInvalidSource)
-                        }
-                    }.padding(12)
+                    }
+                    .padding(.top, 10).padding(.horizontal, SettingsSpacing.s3).padding(.bottom, SettingsSpacing.s3)
+                    HStack {
+                        Text("Apps and positions are saved. Documents and tabs inside apps are not.")
+                            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                        Spacer(minLength: 8)
+                        Button("Edit Layout") { editing = true }
+                            .buttonBorderShape(.capsule)
+                            .disabled(isApplying || editor.hasInvalidSource)
+                    }
+                    .padding(.horizontal, SettingsMetrics.rowInset).padding(.vertical, 6)
+                    .frame(minHeight: SettingsMetrics.rowMinHeight)
                 }
             }
             layoutSwitches(document)
             if editor.isDirty, !creation.isDraft {
-                HStack { Spacer(); Button("Save Changes") { _ = editor.save() }.disabled(editor.hasInvalidSource) }
+                HStack {
+                    Spacer()
+                    Button("Save Changes") { _ = editor.save() }.disabled(editor.hasInvalidSource)
+                        .controlSize(.small).buttonBorderShape(.capsule)
+                        .padding(.trailing, SettingsMetrics.groupEdgeInset)
+                }
             }
             if !creation.isDraft {
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(pageStatus(document, states: states)).font(SettingsFont.body.weight(.semibold))
-                        Text(pageDetail(document)).font(SettingsFont.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: SettingsSpacing.s2) {
+                            if isApplying { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                            Text(pageStatus(document, states: states)).font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                        }
+                        Text(pageDetail(document)).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    if showsUndoApply(document) { Button("Undo Apply") { session?.undo() }.disabled(isApplying) }
-
+                    if showsUndoApply(document) {
+                        Button("Undo Apply") { session?.undo() }.disabled(isApplying).buttonBorderShape(.capsule)
+                            .settingsFrameProbe("undo-apply")
+                    }
                 }
+                .padding(.top, SettingsSpacing.s1)
+                .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
-            if let problem = session?.problem { NoticeBanner(.warning, title: problem) }
+            if let problem = session?.problem { NoticeBanner(.warning, title: problem).settingsFrameProbe("apply-problem") }
         }.font(SettingsFont.body)
     }
     private func previewArtwork(_ document: SavedLayoutDocument, states: [String: SavedLayoutSlotStatus], owns: Bool) -> some View {
@@ -646,41 +726,52 @@ struct SavedLayoutSettings: View {
 
     @ViewBuilder private var applyPlanLines: some View {
         if !isApplying, let presentation = planPresentation {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Now on " + (target.name(for: target.selectionID) ?? targetName))
-                    .font(SettingsFont.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsOverline("Now on " + (target.name(for: target.selectionID) ?? targetName))
                 ForEach(Array(presentation.lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(SettingsFont.body).fixedSize(horizontal: false, vertical: true)
+                    Text(line).font(SettingsFont.control).foregroundStyle(SettingsColor.text1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(Array(presentation.issues.enumerated()), id: \.offset) { _, issue in
-                    Text(issue.message).font(SettingsFont.caption).foregroundStyle(.secondary)
+                    Text(issue.message).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                 }
             }
         }
         if let problem = pagePlan.problem, target.unavailableReason == nil {
-            Text(problem).font(SettingsFont.caption).foregroundStyle(.secondary)
+            Text(problem).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
         }
     }
 
-    private func layoutSwitches(_ document: SavedLayoutDocument) -> some View {
+    /// True when `applyPlanLines` draws anything, so the editor shows its plan group only with content.
+    var showsPlanLines: Bool {
+        (!isApplying && planPresentation != nil) || (pagePlan.problem != nil && target.unavailableReason == nil)
+    }
+
+    /// The layout's switches. The editor draws them with small switches, as its other controls are small.
+    private func layoutSwitches(_ document: SavedLayoutDocument, compact: Bool = false) -> some View {
         SettingsGroup {
             if document.mode == .bento {
                 SettingsRow("Add extra windows as panes") {
                     Toggle("", isOn: Binding(get: { document.extraWindows == .addAsPanes },
                         set: { on in editor.edit { $0.extraWindows = on ? .addAsPanes : .float } })).labelsHidden()
                 }
-                SettingsSeparator()
             }
             SettingsRow("Keep this layout for new windows") {
                 Toggle("", isOn: Binding(get: { document.keepForNewWindows },
                     set: { on in editor.edit { $0.keepForNewWindows = on } })).labelsHidden()
             }
-        }.toggleStyle(.switch).controlSize(.small)
+        }.toggleStyle(.switch).controlSize(compact ? .small : .regular)
+    }
+
+    /// Apply cannot run: Accessibility access is off, or the chosen screen is not connected. The page then says so
+    /// instead of "Ready to apply"; the notice above the title row or the detail line gives the reason.
+    var isApplyBlocked: Bool {
+        model?.hasAccessibilityPermission == false || target.unavailableReason != nil
     }
 
     func pageStatus(_ document: SavedLayoutDocument, states: [String: SavedLayoutSlotStatus]) -> String {
         if isApplying, session?.isStarting == true || model?.savedLayoutApplier?.isRunning == false { return "Applying…" }
-        guard ownsSelection(document) else { return "Ready to apply" }
+        guard ownsSelection(document) else { return isApplyBlocked ? "Not available" : "Ready to apply" }
         if isApplying { return "Applying…" }
         if states.values.contains(where: { SavedLayoutPagePreview.needsRecovery($0) }) { return "Some windows need attention" }
         if let run = session?.run {
@@ -729,27 +820,35 @@ struct SavedLayoutSettings: View {
             overlayAppearance: model?.configuration.overlayAppearance ?? .init(),
             dividerThickness: model?.configuration.dividerThickness ?? 6,
             paletteSource: paletteSource,
-            header: AnyView(VStack(alignment: .leading, spacing: 10) {
-                titleRow(document)
-                Text("Fills the current desktop of one screen.").font(SettingsFont.caption).foregroundStyle(.secondary)
+            header: AnyView(VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+                VStack(alignment: .leading, spacing: 2) {
+                    titleRow(document)
+                    Text("Fills the current desktop of one screen.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                }
+                .padding(.horizontal, SettingsMetrics.groupEdgeInset)
                 modeRow(document)
-                layoutSwitches(document)
+                layoutSwitches(document, compact: true)
             }),
             side: AnyView(sideCard(document)),
-            accessory: AnyView(applyPlanLines),
+            accessory: showsPlanLines ? AnyView(SettingsGroup {
+                VStack(alignment: .leading, spacing: 0) { applyPlanLines }
+                    .padding(.horizontal, SettingsMetrics.rowInset).padding(.vertical, SettingsSpacing.s3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }) : nil,
             interaction: canvasInteraction, appGroups: appGroups
         )
     }
 
     private func titleRow(_ document: SavedLayoutDocument) -> some View {
         HStack(spacing: 8) {
-            Text(document.name).font(SavedLayoutFont.layoutTitle).lineLimit(1).truncationMode(.tail)
+            Text(document.name).font(SettingsFont.itemTitle).foregroundStyle(SettingsColor.text1)
+                .lineLimit(1).truncationMode(.tail)
                 .help(document.name).textSelection(.enabled)
             if document.mode != .manual, let layout = document.layout { shapeMenu(layout) }
-            Spacer(minLength: 8)
             if editor.isDirty || editor.url == nil {
-                SettingsPill(editor.url == nil ? "Not saved yet" : "Unsaved changes")
+                SettingsPill(editor.url == nil ? "Not saved yet" : "Unsaved changes", tint: SettingsColor.attention)
             }
+            Spacer(minLength: 8)
             if creation.isDraft {
                 Button("Cancel") { request(.cancelDraft) }
                 Button("Save Layout") {
@@ -759,20 +858,19 @@ struct SavedLayoutSettings: View {
                 .disabled(editor.hasInvalidSource)
             } else {
                 Button("Done Editing") { editing = false }
+                // Save is the editor's one primary button. Apply is not shown while editing.
                 Button("Save") {
                     if editor.url == nil { showName(.saveAs) } else { editor.save() }
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(editor.hasInvalidSource || !(editor.isDirty || editor.url == nil))
                 .keyboardShortcut("s", modifiers: .command)
             }
-            Menu {
-                fileMenuItems
-            } label: { Image(systemName: "ellipsis.circle") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("Layout file actions")
+            fileMenuButton
         }
+        .buttonBorderShape(.capsule)
         .font(SettingsFont.body)
-        .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+        .frame(minHeight: SettingsMetrics.controlHeight + SettingsSpacing.s2)
     }
 
     /// The five preset shapes, each with its layout icon as a template image (1.265 times the 14 pt menu size).
@@ -787,28 +885,25 @@ struct SavedLayoutSettings: View {
         }
     }
 
-    /// The shape tag doubles as the preset chooser. The chip is drawn by the same borderless SwiftUI
-    /// `Menu` as before, so it keeps its pill and system chevron. A SwiftUI `Menu` drops item images, so
-    /// the chip ignores the pointer and a clear button above it pops an AppKit menu whose items carry
-    /// the layout icons.
+    /// The shape chip doubles as the preset chooser: a small capsule with the shape's layout icon, its name,
+    /// and the pop-up chevron. A SwiftUI `Menu` drops item images, so the chip is a button that pops an
+    /// AppKit menu whose items carry the layout icons, with the current shape checked.
     func shapeMenu(_ layout: SavedLayoutNode) -> some View {
         let shape = SavedLayoutCanvas.shape(layout)
-        return Menu {
-            Button(shape.name) {}
+        return Button {
+            shapeMenuAnchor.show(Self.shapeMenuItems(current: shape.name) { request(.preset($0)) })
         } label: {
-            SettingsPill(shape.name)
+            HStack(spacing: 5) {
+                if let preset = shape.preset {
+                    LayoutGlyphView(.layout(preset), size: CGFloat(LayoutGlyph.canvasSize(besideSymbolSize: 11)))
+                        .accessibilityHidden(true)
+                }
+                Text(shape.name).font(SettingsFont.control.weight(.medium))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(SettingsColor.text2).accessibilityHidden(true)
+            }
         }
-        .menuStyle(.button).buttonStyle(.borderless).controlSize(.small).fixedSize()
-        .allowsHitTesting(false)
-        .focusable(false)
-        // Borderless Menu labels discard their background. Paint the chip on the control.
-        .background(SettingsColor.fill, in: Capsule())
-        .overlay {
-            Button {
-                shapeMenuAnchor.show(Self.shapeMenuItems(current: shape.name) { request(.preset($0)) })
-            } label: { Color.clear.contentShape(Capsule()) }
-            .buttonStyle(.plain)
-        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).fixedSize()
         .background { AnchoredMenuView(anchor: shapeMenuAnchor) }
         .help("Shape: \(shape.name). Choose a preset shape.")
         .accessibilityLabel("Shape: \(shape.name)")
@@ -858,9 +953,10 @@ struct SavedLayoutSettings: View {
                 .popover(isPresented: $showKeyboard, arrowEdge: .bottom) { SavedLayoutKeyboardHelp() }
                 .accessibilityLabel("Keyboard shortcuts")
         }
-        .buttonStyle(.borderless)
+        // Undo, Redo, and Keyboard are small round icon buttons, like the page's More button.
+        .buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.small)
         .font(SettingsFont.body)
-        .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+        .frame(minHeight: SettingsMetrics.controlHeight + SettingsSpacing.s2)
     }
 
     private var sidePreferencePopover: some View {
@@ -875,59 +971,74 @@ struct SavedLayoutSettings: View {
 
     // MARK: Side card
 
+    /// The 200 pt card beside the canvas. Each block is one section of the group, so the group draws a
+    /// hairline between blocks. Every block starts with an overline, as in the approved design.
     @ViewBuilder private func sideCard(_ document: SavedLayoutDocument) -> some View {
         SettingsGroup {
-            VStack(alignment: .leading, spacing: 10) {
-                if document.mode == .manual {
-                    manualCard(document)
-                } else {
+            if document.mode == .manual {
+                manualCard(document)
+            } else {
+                let pane = selectedPane(document)
+                sideSection {
                     proportionsCard(document)
-                    if let pane = selectedPane(document) {
+                    if let pane {
                         Button("Edit preferences…") {
                             if let id = editor.preferenceSlot(in: pane) { preferenceRequest = .init(slotID: id) }
                         }.background { sidePreferencePopover }
                     }
-                    if document.mode == .tabbed, let pane = selectedPane(document),
-                       case let .group(groupID) = pane.node {
-                        SettingsSeparator().padding(.horizontal, -SettingsMetrics.rowInset)
-                        Text("Tabs").font(SettingsFont.body.weight(.medium))
-                        ForEach(SavedLayoutCanvasGeometry.slotIDs(in: pane.node, document: document), id: \.self) {
-                            slotRow($0, group: groupID)
+                }
+                if document.mode == .tabbed, let pane, case let .group(groupID) = pane.node {
+                    sideSection {
+                        SettingsOverline("Tabs")
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(SavedLayoutCanvasGeometry.slotIDs(in: pane.node, document: document), id: \.self) {
+                                slotRow($0, group: groupID)
+                            }
                         }
                     }
-                    if let pane = selectedPane(document) {
-                        SettingsSeparator().padding(.horizontal, -SettingsMetrics.rowInset)
-                        paneActions(pane, document: document)
-                    }
-                    SettingsSeparator().padding(.horizontal, -SettingsMetrics.rowInset)
+                }
+                if let pane {
+                    sideSection { paneActions(pane, document: document) }
+                }
+                sideSection {
                     SettingsRow("Pane gap") {
-                        Stepper("\(document.paneGap.formatted(.number)) pt",
-                                value: Binding(get: { document.paneGap }, set: { gap in editor.edit { $0.paneGap = gap } }), in: 0...12)
-                            .fixedSize().accessibilityLabel("Pane gap in points")
+                        // Read the editor on every get, so the field shows the gap the layout kept.
+                        SettingsNumberField("Pane gap", value: Binding(get: { editor.document?.paneGap ?? document.paneGap },
+                            set: { gap in editor.edit { $0.paneGap = gap } }), in: 0...12, unit: "pt")
                     }
                     .padding(.horizontal, -SettingsMetrics.rowInset)
-                    if selectedPane(document) == nil {
-                        Button("Add Floating Window…") { floatPicker = true }.controlSize(.small)
-                            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.unrestyledRowMinHeight, alignment: .leading)
+                    if pane == nil {
+                        Button("Add Floating Window…") { floatPicker = true }
                     }
+                    if let help = sideCardHelp(document) { sideHelp(help) }
                 }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } footer: {
-            if document.mode == .manual {
-                if editor.selectedRectangle == nil || !(document.windows + document.floats).contains(where: { $0.slot == editor.selectedRectangle }) {
-                    HelpText("Click an app in the palette to add a window, then select its rectangle to set its position and size.")
-                }
-            } else if !(selectedPane(document).map { pane in
-                guard let root = document.layout, pane.path.last != nil else { return false }
-                if case .split? = SavedLayoutCanvas.node(at: Array(pane.path.dropLast()), in: root) { return true }
-                return false
-            } ?? false) {
-                HelpText("Select a pane in a split to change its share. Or drag a divider on the canvas.")
             }
         }
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
         .font(SettingsFont.body)
+    }
+
+    /// One block of the side card.
+    private func sideSection<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: SettingsSpacing.s2) { content() }
+            .padding(SettingsSpacing.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sideHelp(_ text: String) -> some View {
+        Text(text).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The hint at the bottom of an Adaptive or Tabbed side card. Nil when the selected pane is in a split.
+    private func sideCardHelp(_ document: SavedLayoutDocument) -> String? {
+        let inSplit = selectedPane(document).map { pane in
+            guard let root = document.layout, pane.path.last != nil else { return false }
+            if case .split? = SavedLayoutCanvas.node(at: Array(pane.path.dropLast()), in: root) { return true }
+            return false
+        } ?? false
+        return inSplit ? nil : "Select a pane in a split to change its share. Or drag a divider on the canvas."
     }
 
     /// Split or remove the selected pane. A button that cannot run says why in its help.
@@ -936,16 +1047,8 @@ struct SavedLayoutSettings: View {
         let columns = reason(SavedLayoutCanvas.splitting(pane.path, axis: .vertical, in: document))
         let rows = reason(SavedLayoutCanvas.splitting(pane.path, axis: .horizontal, in: document))
         let removal = reason(SavedLayoutCanvas.removingPane(pane.path, from: document))
-        var removeButton: some View {
-            Button(role: .destructive) { editor.removePane(pane) } label: { Label("Remove Pane", systemImage: "trash") }
-                .fixedSize().controlSize(.small)
-                .disabled(removal != nil).help(removal ?? "Remove this pane").accessibilityLabel("Remove Pane")
-        }
-        var addButton: some View {
-            Button("Add Floating Window…") { floatPicker = true }.fixedSize().controlSize(.small)
-        }
-
-        var splitButtons: some View {
+        return VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            SettingsOverline("Pane")
             HStack(spacing: 6) {
                 Button { editor.split(pane, axis: .vertical) } label: { Text("Columns") }
                     .fixedSize()
@@ -953,22 +1056,11 @@ struct SavedLayoutSettings: View {
                 Button { editor.split(pane, axis: .horizontal) } label: { Text("Rows") }
                     .fixedSize()
                     .disabled(rows != nil).help(rows ?? "Split this pane into rows").accessibilityLabel("Split Rows")
-            }.controlSize(.small)
-        }
-        return VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                SettingsRow("Pane") { splitButtons }
-                    .padding(.horizontal, -SettingsMetrics.rowInset)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Pane").font(SettingsFont.body.weight(.medium))
-                    splitButtons.frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
-                }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: SettingsSpacing.s2) { removeButton; addButton }
-                VStack(alignment: .leading, spacing: SettingsSpacing.s2) { removeButton; addButton }
-            }
-            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.unrestyledRowMinHeight, alignment: .leading)
+            Button(role: .destructive) { editor.removePane(pane) } label: { Label("Remove Pane", systemImage: "trash") }
+                .fixedSize().foregroundStyle(removal == nil ? SettingsColor.problem : SettingsColor.text3)
+                .disabled(removal != nil).help(removal ?? "Remove this pane").accessibilityLabel("Remove Pane")
+            Button("Add Floating Window…") { floatPicker = true }.fixedSize()
         }
     }
 
@@ -976,19 +1068,17 @@ struct SavedLayoutSettings: View {
         SavedLayoutCanvasGeometry.panes(document).first { $0.id == editor.selectedPane }
     }
 
-    /// The selected pane's share of its split: a percent stepper and, for two-part splits, three presets.
+    /// The selected pane's share of its split: a percent field with a stepper and, for two-part splits, three presets.
     @ViewBuilder private func proportionsCard(_ document: SavedLayoutDocument) -> some View {
-        Text("Proportions").font(SettingsFont.body.weight(.medium))
+        SettingsOverline("Proportions")
         if let pane = selectedPane(document), let root = document.layout, let child = pane.path.last,
            case let .split(_, ratios, children)? = SavedLayoutCanvas.node(at: Array(pane.path.dropLast()), in: root) {
             let parent = Array(pane.path.dropLast())
             let share = ratios[child]
             SettingsRow("This pane", caption: children.indices.map { childName($0, in: children, document: document) }.joined(separator: "\n")) {
-                Stepper("\(Int((share * 100).rounded())) %", value: Binding(
-                    get: { (share * 100).rounded() },
-                    set: { editor.setRatio(path: parent, child: child, ratio: $0 / 100) }), in: 1...99, step: 5)
-                    .fixedSize()
-                    .accessibilityLabel("Share of this pane in percent")
+                SettingsNumberField("Share of this pane in percent",
+                                    value: Self.shareBinding(editor: editor, parent: parent, child: child, fallback: share),
+                                    in: 1...99, step: 5, unit: "%")
             }
             .padding(.horizontal, -SettingsMetrics.rowInset)
             if children.count == 2 {
@@ -1013,7 +1103,7 @@ struct SavedLayoutSettings: View {
                             }
                         }
                     }
-                }.controlSize(.small)
+                }
             }
         }
     }
@@ -1031,27 +1121,29 @@ struct SavedLayoutSettings: View {
 
     @ViewBuilder private func manualCard(_ document: SavedLayoutDocument) -> some View {
         if let id = editor.selectedRectangle, let rectangle = (document.windows + document.floats).first(where: { $0.slot == id }) {
-            Text("Position and size").font(SettingsFont.body.weight(.medium))
-            Button("Edit preferences…") { preferenceRequest = .init(slotID: id) }.background { sidePreferencePopover }
-            Text(appName(id)).font(SettingsFont.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text("Percent of work area").font(SettingsFont.caption).foregroundStyle(.secondary)
-            rectangleControls(rectangle)
-            let moveMenu = Menu("Move Slot To") {
-                Button("Deliberate Float") { editor.moveSlot(id, to: nil) }
-                if document.floats.contains(where: { $0.slot == id }) {
-                    Button("Manual Window") { editor.returnToManualWindow(id) }
+            sideSection {
+                SettingsOverline("Position and size")
+                Button("Edit preferences…") { preferenceRequest = .init(slotID: id) }.background { sidePreferencePopover }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(appName(id)).font(SettingsFont.caption.weight(.semibold)).foregroundStyle(SettingsColor.text1).lineLimit(1)
+                    Text("Percent of work area").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                 }
+                rectangleControls(rectangle)
+                Menu("Move Slot To") {
+                    Button("Deliberate Float") { editor.moveSlot(id, to: nil) }
+                    if document.floats.contains(where: { $0.slot == id }) {
+                        Button("Manual Window") { editor.returnToManualWindow(id) }
+                    }
+                }
+                .fixedSize().accessibilityLabel("Move app slot for \(appName(id))")
+                Button("Remove from Layout", role: .destructive) { editor.removeSlot(id) }.fixedSize()
+                    .foregroundStyle(SettingsColor.problem)
             }
-            .fixedSize().accessibilityLabel("Move app slot for \(appName(id))")
-            let removeButton = Button("Remove from Layout", role: .destructive) { editor.removeSlot(id) }
-                .fixedSize().controlSize(.small)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: SettingsSpacing.s2) { moveMenu; removeButton }
-                VStack(alignment: .leading, spacing: SettingsSpacing.s2) { moveMenu; removeButton }
-            }
-            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.unrestyledRowMinHeight, alignment: .leading)
         } else {
-            Text("Window").font(SettingsFont.body.weight(.medium))
+            sideSection {
+                SettingsOverline("Window")
+                sideHelp("Click an app in the palette to add a window, then select its rectangle to set its position and size.")
+            }
         }
     }
 
@@ -1149,9 +1241,15 @@ struct SavedLayoutSettings: View {
                 Text("Display bindings are saved separately in Display Triggers.json on this Mac: each bound display’s UUID, vendor, model, serial number, and name. They are never exported or sent anywhere. Remove a binding to delete it.")
                 Text(editor.url?.path ?? "Unsaved draft — save before quitting BetterTile.")
                     .textSelection(.enabled)
-            }.font(SettingsFont.caption).foregroundStyle(.secondary)
+            }
+            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, SettingsMetrics.rowInset).padding(.bottom, SettingsSpacing.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .disclosureGroupStyle(SavedLayoutRowDisclosureStyle())
         .font(SettingsFont.body)
+        .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
     }
 
     /// One tab of a Tabbed pane: which tab is selected, its order, and removal.
@@ -1159,7 +1257,8 @@ struct SavedLayoutSettings: View {
         HStack(spacing: 6) {
             if let value = editor.document?.groups.first(where: { $0.id == group }), let index = value.slots.firstIndex(of: id) {
                 Toggle(appName(id), isOn: Binding(get: { value.selected == id }, set: { if $0 { editor.selectTab(id, group: group) } }))
-                    .toggleStyle(.checkbox).lineLimit(1).help("Selected tab").accessibilityLabel("Selected tab: \(appName(id))")
+                    .toggleStyle(.checkbox).lineLimit(1).truncationMode(.tail)
+                    .help("Selected tab: \(tabHelp(id))").accessibilityLabel("Selected tab: \(appName(id))")
                 Spacer(minLength: 0)
                 Button { editor.moveTab(id, group: group, offset: -1) } label: { Image(systemName: "arrow.up") }
                     .disabled(index == 0).accessibilityLabel("Move \(appName(id)) earlier")
@@ -1170,11 +1269,14 @@ struct SavedLayoutSettings: View {
             }
         }
         .buttonStyle(.borderless).controlSize(.small)
-        .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+        .frame(minHeight: SavedLayoutPageMetrics.tabRowHeight)
+        // A test finds the row by the name it shows. The row is rebuilt when the name changes.
+        .settingsFrameProbe("tab-row-" + appName(id))
+        .id(appName(id))
     }
 
     private func rectangleControls(_ rectangle: SavedLayoutRectangle) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 0) {
             rectangleField("X", rectangle, \.x)
             rectangleField("Y", rectangle, \.y)
             rectangleField("Width", rectangle, \.width)
@@ -1183,19 +1285,55 @@ struct SavedLayoutSettings: View {
     }
     private func rectangleField(_ label: String, _ rectangle: SavedLayoutRectangle, _ key: WritableKeyPath<NormalizedRect, Double>) -> some View {
         SettingsRow(label) {
-            TextField(label, value: Binding(get: { rectangle.rect[keyPath: key] * 100 }, set: { percent in
-                var rect = rectangle.rect; rect[keyPath: key] = percent / 100
-                editor.setRectangle(rectangle.slot, rect: rect)
-            }), format: .number.precision(.fractionLength(0...2)))
-            .textFieldStyle(.roundedBorder).accessibilityLabel("\(label) percent of work area")
-            .frame(width: 80)
+            SettingsNumberField("\(label) percent of work area",
+                                value: Self.rectangleBinding(editor: editor, slot: rectangle.slot, key: key, fallback: rectangle.rect),
+                                in: 0...100, unit: "%", fractionDigits: 2)
         }
         .padding(.horizontal, -SettingsMetrics.rowInset)
     }
 
-    private func appName(_ slot: String) -> String {
-        guard let preference = editor.document?.slots.first(where: { $0.id == slot })?.prefer.first else { return "Any window" }
-        return SavedLayoutPreferencePresentation(preference, applications: applications, groups: appGroups).title
+    /// A pane's share of its split in percent. It reads the editor's value on every get, so after the editor
+    /// rejects or adjusts a typed share the field shows the share the layout kept.
+    static func shareBinding(editor: SavedLayoutEditor, parent: [Int], child: Int, fallback: Double) -> Binding<Double> {
+        Binding(get: {
+            guard let root = editor.document?.layout,
+                  case let .split(_, ratios, _)? = SavedLayoutCanvas.node(at: parent, in: root),
+                  ratios.indices.contains(child) else { return (fallback * 100).rounded() }
+            return (ratios[child] * 100).rounded()
+        }, set: { editor.setRatio(path: parent, child: child, ratio: $0 / 100) })
+    }
+
+    /// One edge or size of a Manual window in percent of the work area, read from the editor on every get.
+    static func rectangleBinding(editor: SavedLayoutEditor, slot: String, key: WritableKeyPath<NormalizedRect, Double>,
+                                 fallback: NormalizedRect) -> Binding<Double> {
+        func current() -> NormalizedRect {
+            guard let document = editor.document else { return fallback }
+            return (document.windows + document.floats).first { $0.slot == slot }?.rect ?? fallback
+        }
+        return Binding(get: { current()[keyPath: key] * 100 }, set: { percent in
+            var rect = current(); rect[keyPath: key] = percent / 100
+            editor.setRectangle(slot, rect: rect)
+        })
+    }
+
+    func appName(_ slot: String) -> String {
+        Self.slotName(slot, in: editor.document, applications: knownApplications, groups: appGroups)
+    }
+
+    /// A slot's name in the side card: its first preference, named from `applications`.
+    static func slotName(_ slot: String, in document: SavedLayoutDocument?, applications: [String: ApplicationChoice],
+                         groups: AppGroupsDocument) -> String {
+        guard let preference = document?.slots.first(where: { $0.id == slot })?.prefer.first else { return "Any window" }
+        return SavedLayoutPreferencePresentation(preference, applications: applications, groups: groups).title
+    }
+
+    /// A tab row's tooltip: the app's name, and its bundle ID when no app on this Mac matches it, so two tabs
+    /// of apps that are not installed stay distinguishable.
+    func tabHelp(_ slot: String) -> String {
+        let name = appName(slot)
+        guard case let .app(id)? = editor.document?.slots.first(where: { $0.id == slot })?.prefer.first,
+              knownApplications[id] == nil else { return name }
+        return "\(name) · \(id)"
     }
     private func status(_ message: String, warning: Bool) -> some View {
         NoticeBanner(warning ? .warning : .info, title: message).textSelection(.enabled)
@@ -1375,4 +1513,163 @@ struct SavedLayoutTargetWindowObserver: NSViewRepresentable {
 /// Retains section selection and pending edits across page value refreshes.
 @Observable @MainActor final class SavedLayoutAppGroupsIntegration {
     var section: AppGroupsSectionModel?
+}
+
+// MARK: - Saved Layouts styles
+
+/// Saved Layouts measurements on the shared Settings tokens.
+enum SavedLayoutPageMetrics {
+    /// The space between the page's sections.
+    static let sectionSpacing: CGFloat = 22
+    /// A layout card: at least 200 pt wide and 52 pt high, with a 42 × 30 pt thumbnail.
+    static let cardMinWidth: CGFloat = 200
+    static let cardMinHeight: CGFloat = 52
+    static let cardThumbnail = CGSize(width: 42, height: 30)
+    /// The room kept at a card's trailing edge for the Auto label.
+    static let autoBadgeWidth: CGFloat = 46
+    /// The Find a layout field.
+    static let searchWidth: CGFloat = 190
+    /// The layout preview beside the plan lines.
+    static let previewWidth: CGFloat = 300
+    static let previewGap: CGFloat = 14
+    /// A tab row in the side card.
+    static let tabRowHeight: CGFloat = 30
+    /// The first-use tiles.
+    static let firstUseGap: CGFloat = 6
+    static let firstUseTilePadding: CGFloat = 14
+}
+
+extension View {
+    /// A text field drawn as a capsule well, with a leading magnifying glass for a search field.
+    func savedLayoutWell(search: Bool = false) -> some View {
+        textFieldStyle(.plain)
+            .font(SettingsFont.control)
+            .padding(.leading, search ? 26 : 10).padding(.trailing, 10)
+            .frame(height: SettingsMetrics.controlHeight)
+            .background(SettingsColor.well, in: Capsule())
+            .overlay(alignment: .leading) {
+                if search {
+                    Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(SettingsColor.text2)
+                        .padding(.leading, 10)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .overlay(Capsule().strokeBorder(SettingsColor.controlBorder, lineWidth: 0.5))
+    }
+}
+
+/// A section that opens and closes: a chevron and a group-title label, with the content below it.
+struct SavedLayoutSectionDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: SettingsSpacing.s3) {
+            SavedLayoutDisclosureButton(isExpanded: configuration.$isExpanded) {
+                configuration.label.font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+            }
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+            if configuration.isExpanded { configuration.content }
+        }
+    }
+}
+
+/// A disclosure row inside a group: the row title with a chevron, and the content under it.
+struct SavedLayoutRowDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SavedLayoutDisclosureButton(isExpanded: configuration.$isExpanded) {
+                configuration.label.font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
+            }
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            .frame(minHeight: SettingsMetrics.rowMinHeight)
+            if configuration.isExpanded { configuration.content }
+        }
+    }
+}
+
+/// The chevron and label that open and close a disclosure.
+private struct SavedLayoutDisclosureButton<Label: View>: View {
+    @Binding var isExpanded: Bool
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button { withAnimation(.snappy(duration: 0.15)) { isExpanded.toggle() } } label: {
+            HStack(spacing: SettingsSpacing.s2) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(SettingsColor.text2)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 12)
+                    .accessibilityHidden(true)
+                label
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isExpanded ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// An icon and title with a 3 pt gap, for small inline labels such as Auto.
+struct SavedLayoutTightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) { configuration.icon; configuration.title }
+    }
+}
+
+/// The preview stage under the Saved Layouts preview and canvas: a painted sky-and-land picture in light
+/// appearance and a dusk picture in dark appearance, the same picture as Try a divider's stage. It is
+/// drawn, never read from the user's desktop picture. Windows on it are frosted panes with a light rim.
+enum SavedLayoutStage {
+    /// The stage corner radius: a stage inside a group uses the tile radius.
+    static let radius = SettingsRadius.tile
+    /// A pane or window on the editor canvas, 4 pt inside the stage: 12 - 4 = 8.
+    static let paneRadius = SettingsRadius.thumbnail
+    /// A window or pane on the stage.
+    static let window = dynamic(light: NSColor(white: 1, alpha: 0.6), dark: NSColor(white: 1, alpha: 0.17))
+    static let windowRim = dynamic(light: NSColor(white: 1, alpha: 0.96), dark: NSColor(white: 1, alpha: 0.48))
+    /// An empty pane: a faint fill with a light rim.
+    static let emptyWindow = Color.white.opacity(0.08)
+    static let emptyRim = Color.white.opacity(0.55)
+    /// The base of a small chip on the stage, such as a plan badge.
+    static let chip = dynamic(light: NSColor(white: 1, alpha: 0.82), dark: NSColor(srgbRed: 28 / 255, green: 32 / 255, blue: 38 / 255, alpha: 0.78))
+    /// Text on a stage window.
+    static let ink = dynamic(light: NSColor(white: 0, alpha: 0.8), dark: .white)
+    static let secondaryInk = dynamic(light: NSColor(white: 0, alpha: 0.6), dark: NSColor(white: 1, alpha: 0.76))
+
+    private static func dynamic(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+}
+
+/// The painted stage picture. See `SavedLayoutStage`.
+struct SavedLayoutStageBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static func rgb(_ hex: UInt32) -> Color {
+        Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+
+    var body: some View {
+        if colorScheme == .dark {
+            ZStack {
+                LinearGradient(stops: [
+                    .init(color: Self.rgb(0x55636F), location: 0), .init(color: Self.rgb(0x2B3A41), location: 0.48),
+                    .init(color: Self.rgb(0x152027), location: 0.74), .init(color: Self.rgb(0x0D1418), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Self.rgb(0x7D8FA1), .clear], center: UnitPoint(x: 0.18, y: 0), startRadius: 0, endRadius: 360)
+                RadialGradient(colors: [Self.rgb(0x1F4645), .clear], center: UnitPoint(x: 1, y: 1), startRadius: 0, endRadius: 300)
+            }
+        } else {
+            ZStack {
+                LinearGradient(stops: [
+                    .init(color: Self.rgb(0x76A8D8), location: 0), .init(color: Self.rgb(0xA9CBE8), location: 0.38),
+                    .init(color: Self.rgb(0xDDE9EF), location: 0.56), .init(color: Self.rgb(0xA2BF8E), location: 0.57),
+                    .init(color: Self.rgb(0x7AA071), location: 0.7), .init(color: Self.rgb(0x9FB8C2), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Color.white.opacity(0.9), .clear], center: UnitPoint(x: 0.28, y: 0), startRadius: 0, endRadius: 320)
+            }
+        }
+    }
 }

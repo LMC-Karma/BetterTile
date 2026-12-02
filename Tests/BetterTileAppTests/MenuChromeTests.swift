@@ -240,6 +240,13 @@ import Testing
         return unsafeBitCast(object.method(for: selector), to: Call.self)(object, selector)
     }
 
+    static func isEnabled(_ object: NSObject) -> Bool {
+        let selector = #selector(NSAccessibilityProtocol.isAccessibilityEnabled)
+        guard object.responds(to: selector) else { return false }
+        typealias Call = @convention(c) (NSObject, Selector) -> Bool
+        return unsafeBitCast(object.method(for: selector), to: Call.self)(object, selector)
+    }
+
     @discardableResult static func press(_ object: NSObject) -> Bool {
         let selector = NSSelectorFromString("accessibilityPerformPress")
         guard object.responds(to: selector) else { return false }

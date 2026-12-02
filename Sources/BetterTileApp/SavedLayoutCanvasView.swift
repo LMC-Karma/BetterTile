@@ -332,8 +332,9 @@ struct SavedLayoutCanvasView: View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: SavedLayoutMetrics.stageRadius, style: .continuous).fill(Color.primary.opacity(0.06))
-                RoundedRectangle(cornerRadius: SavedLayoutMetrics.stageRadius, style: .continuous).strokeBorder(Color(nsColor: .separatorColor))
+                // The canvas draws on the preview stage picture, like the page's layout preview.
+                SavedLayoutStageBackdrop().clipShape(.settings(SavedLayoutStage.radius))
+                RoundedRectangle.settings(SavedLayoutStage.radius).strokeBorder(Color.black.opacity(0.08))
                 SavedLayoutStageAnchor(presentation: .init(
                     document: shown, selectedPane: editor.selectedPane, selectedRectangle: editor.selectedRectangle,
                     applicationsResolved: resolved, installedIDs: installed.map(\.bundleIdentifier),
@@ -367,7 +368,7 @@ struct SavedLayoutCanvasView: View {
                            width: max(1, leaf.rect.width * size.width - 6), height: max(1, leaf.rect.height * size.height - 6))
         let selected = selectedLeaf?.id == leaf.id
         let badge = paneBadge(leaf)
-        let shape = RoundedRectangle(cornerRadius: SavedLayoutMetrics.paneRadius, style: .continuous)
+        let shape = RoundedRectangle.settings(SavedLayoutStage.paneRadius)
         let spoken = "Pane \(index + 1) of \(leaves.count): \(label(for: leaf)), \(sizeLabel(leaf.rect))"
         let traits: AccessibilityTraits = selected ? [.isButton, .isSelected] : .isButton
         return paneSurface(leaf, frame: frame, selected: selected, badge: badge)
@@ -399,16 +400,19 @@ struct SavedLayoutCanvasView: View {
         let held = bundles(in: leaf)
         let empty = SavedLayoutCanvas.slotIDs(in: leaf.node, document: shown).isEmpty
         let tiny = frame.width < 100 || frame.height < 70, micro = frame.width < 56 || frame.height < 46
-        let shape = RoundedRectangle(cornerRadius: SavedLayoutMetrics.paneRadius, style: .continuous)
-        let fill: Color = empty ? .clear : Color(nsColor: .textBackgroundColor)
-        let stroke: Color = selected ? .accentColor : Color(nsColor: .separatorColor)
-        let style = StrokeStyle(lineWidth: selected ? 2 : 1, dash: empty ? [4, 3] : [])
+        let shape = RoundedRectangle.settings(SavedLayoutStage.paneRadius)
+        // Frosted windows on the stage. An empty pane is a faint pane with a light rim; the selected pane
+        // gets the accent fill and a 2 pt accent ring.
+        let fill: Color = empty ? SavedLayoutStage.emptyWindow : SavedLayoutStage.window
+        let stroke: Color = selected ? .accentColor : (empty ? SavedLayoutStage.emptyRim : SavedLayoutStage.windowRim)
+        let style = StrokeStyle(lineWidth: selected ? 2 : (empty ? 1.5 : 1))
         ZStack(alignment: .topLeading) {
             shape.fill(fill)
-            if selected { shape.fill(Color.accentColor.opacity(empty ? 0.16 : 0.10)) }
+            if selected { shape.fill(Color.accentColor.opacity(empty ? 0.14 : 0.22)) }
             shape.strokeBorder(stroke, style: style)
             paneContent(leaf, held: held, selected: selected, tiny: tiny, micro: micro,
                         size: frame.size, detail: badge?.detail)
+                .foregroundStyle(SavedLayoutStage.ink)
                 .padding(SettingsSpacing.s2)
                 .opacity(badge?.dimmed == true ? 0.45 : 1)
             if let badge, !micro {
@@ -459,13 +463,13 @@ struct SavedLayoutCanvasView: View {
                 } label: { Label("Add preference", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.small)
             } else if !micro {
-                Text("Empty pane").font(SettingsFont.caption).foregroundStyle(.secondary)
+                Text("Empty pane").font(SettingsFont.caption).foregroundStyle(SavedLayoutStage.secondaryInk)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottomLeading) {
             if !tiny, size.height >= 144 {
-                Text(sizeLabel(leaf.rect)).font(SettingsFont.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                Text(sizeLabel(leaf.rect)).font(SettingsFont.caption.monospacedDigit()).foregroundStyle(SavedLayoutStage.secondaryInk).lineLimit(1)
                     .allowsHitTesting(false)
             }
         }
@@ -529,28 +533,30 @@ struct SavedLayoutCanvasView: View {
         let selected = editor.selectedRectangle == rectangle.slot
         let slot = shown.slots.first { $0.id == rectangle.slot }
         let tiny = frame.width < 100 || frame.height < 70
-        let shape = RoundedRectangle(cornerRadius: SavedLayoutMetrics.paneRadius, style: .continuous)
+        let shape = RoundedRectangle.settings(SavedLayoutStage.paneRadius)
         return Button {
             editor.selectedRectangle = rectangle.slot
             editor.selectedPane = nil
             openPreferences(rectangle.slot)
         } label: {
             ZStack(alignment: .topLeading) {
-                shape.fill(selected ? Color.accentColor.opacity(0.14) : Color(nsColor: .textBackgroundColor))
-                shape.strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor),
-                                   style: StrokeStyle(lineWidth: selected ? 2 : 1, dash: floating ? [4, 3] : []))
+                // A window is a frosted pane; a deliberate float keeps its dashed edge.
+                shape.fill(SavedLayoutStage.window)
+                if selected { shape.fill(Color.accentColor.opacity(0.22)) }
+                shape.strokeBorder(selected ? Color.accentColor : SavedLayoutStage.windowRim,
+                                   style: StrokeStyle(lineWidth: selected ? 2 : (floating ? 1.5 : 1), dash: floating ? [4, 3] : []))
                 if let slot {
                     SavedLayoutPreferenceLabel(preferences: slot.prefer, applications: knownApplications,
                         groups: appGroups, compact: tiny)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(alignment: .topLeading) {
-                            Text("Rectangle \(index + 1)").font(SettingsFont.caption).foregroundStyle(.secondary)
+                            Text("Rectangle \(index + 1)").font(SettingsFont.caption).foregroundStyle(SavedLayoutStage.secondaryInk)
                         }
                         .padding(SettingsSpacing.s2)
                 }
 
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(SavedLayoutStage.ink)
         }
         .buttonStyle(.plain)
         .frame(width: frame.width, height: frame.height)
@@ -905,38 +911,33 @@ struct SavedLayoutCanvasView: View {
         let columns = paletteColumns
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField("Search apps", text: $search)
-                        .textFieldStyle(.plain)
-                        .focused($searchFocused)
-                        .accessibilityLabel("Search apps")
-                }
-                .padding(.horizontal, 8).frame(height: 28)
-                .background(Color.primary.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.paneRadius, style: .continuous))
-                .frame(maxWidth: 240)
+                TextField("Search apps", text: $search)
+                    .focused($searchFocused)
+                    .accessibilityLabel("Search apps")
+                    .savedLayoutWell(search: true)
+                    .frame(maxWidth: 240)
                 HStack(spacing: 6) {
                     Circle().fill(Color.accentColor).frame(width: 6, height: 6).accessibilityHidden(true)
-                    Text(paletteHint).font(SettingsFont.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(paletteHint).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
             if columns.allSatisfy({ $0.1.isEmpty }), !search.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("No app named “\(search.trimmingCharacters(in: .whitespaces))”. Check the spelling.")
-                    .font(SettingsFont.body).foregroundStyle(.secondary).padding(.vertical, 8)
+                    .font(SettingsFont.body).foregroundStyle(SettingsColor.text2).padding(.vertical, 8)
             } else {
                 HStack(alignment: .top, spacing: 16) {
                     ForEach(columns, id: \.0) { title, apps in paletteColumn(title, apps) }
                 }
             }
         }
-        .padding(12)
+        .padding(.top, SettingsSpacing.s3).padding(.horizontal, SettingsMetrics.rowInset).padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsColor.group,
-                    in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.panelRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: SavedLayoutMetrics.panelRadius, style: .continuous)
-            .strokeBorder(dropping ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: dropping ? 2 : 1))
+        // The palette is a Settings group; a drop over it shows the accent ring.
+        .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
+        .overlay {
+            if dropping { RoundedRectangle.settings(SettingsRadius.group).strokeBorder(Color.accentColor, lineWidth: 2) }
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Space.root)) } action: { paletteFrame = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Apps")
@@ -960,9 +961,10 @@ struct SavedLayoutCanvasView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(title).fontWeight(.semibold)
+                Spacer(minLength: 0)
                 Text("\(apps.count)")
             }
-            .font(SettingsFont.caption).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.bottom, 2)
+            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).padding(.horizontal, 6).padding(.bottom, 2)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             ScrollView {
@@ -970,7 +972,7 @@ struct SavedLayoutCanvasView: View {
                     ForEach(apps) { paletteRow($0) }
                     if apps.isEmpty {
                         Text(title == "Running" ? "No running apps" : title == "Recent" ? "No recent apps" : "No matches")
-                            .font(SettingsFont.caption).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 6)
+                            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).padding(.horizontal, 6).padding(.vertical, 6)
                     }
                 }
             }
@@ -984,14 +986,14 @@ struct SavedLayoutCanvasView: View {
         let count = paletteSource.windowCount(app.id)
         return HStack(spacing: 8) {
             CanvasAppGlyph(url: app.url, size: SavedLayoutMetrics.rowIcon)
-            Text(app.name).font(SettingsFont.body).lineLimit(1).truncationMode(.tail)
+            Text(app.name).font(SettingsFont.control).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if used {
                 Image(systemName: "checkmark").font(SettingsFont.caption.weight(.semibold)).foregroundStyle(SettingsColor.green)
                     .accessibilityLabel("In this layout")
             } else if let count {
                 Text(count == 0 ? "No window here" : "\(count) \(count == 1 ? "window" : "windows")")
-                    .font(SettingsFont.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).lineLimit(1)
             }
         }
         .padding(.horizontal, 6)
@@ -1081,6 +1083,8 @@ struct SavedLayoutThumbnail: View {
 
     let document: SavedLayoutDocument
     var style: Style = .settings
+    /// The open layout's card draws its panes in the accent colour.
+    var isSelected = false
 
     var body: some View {
         switch style {
@@ -1103,7 +1107,8 @@ struct SavedLayoutThumbnail: View {
             for (rect, slot) in panes {
                 let frame = CGRect(x: rect.x * size.width + 2, y: rect.y * size.height + 2,
                                    width: max(1, rect.width * size.width - 4), height: max(1, rect.height * size.height - 4))
-                context.fill(Path(roundedRect: frame, cornerRadius: SavedLayoutMetrics.chipRadius), with: .color(.secondary.opacity(0.45)))
+                context.fill(Path(roundedRect: frame, cornerRadius: SavedLayoutMetrics.chipRadius),
+                             with: .color(isSelected ? Color.accentColor : SettingsColor.text3))
                 if let slot, let first = document.slots.first(where: { $0.id == slot })?.prefer.first {
                     let icon: NSImage? = switch first {
                     case let .app(bundle): icons[bundle] ?? nil
@@ -1119,8 +1124,10 @@ struct SavedLayoutThumbnail: View {
                 }
             }
         }
-        .padding(4)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.stageRadius, style: .continuous))
+        .padding(2)
+        // A recessed well in the thumbnail radius, as the card's picture.
+        .background(SettingsColor.well, in: RoundedRectangle.settings(SettingsRadius.thumbnail))
+        .overlay(RoundedRectangle.settings(SettingsRadius.thumbnail).strokeBorder(SettingsColor.controlBorder.opacity(0.4), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
 }
@@ -1146,6 +1153,8 @@ struct SavedLayoutPaneBadgeLabel: View {
         .padding(.horizontal, 6).frame(height: 20)
         .background(tint.opacity(badge.tone == .neutral ? 0.14 : 0.18),
                     in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.chipRadius, style: .continuous))
+        // A chip base keeps the tinted text readable over the stage picture.
+        .background(SavedLayoutStage.chip, in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.chipRadius, style: .continuous))
         .fixedSize()
     }
 }
@@ -1154,8 +1163,8 @@ struct SavedLayoutPaneBadgeLabel: View {
 private struct PaletteRowHover: View {
     @State private var hovering = false
     var body: some View {
-        RoundedRectangle(cornerRadius: SavedLayoutMetrics.paneRadius, style: .continuous)
-            .fill(hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear))
+        RoundedRectangle.settings(SettingsRadius.thumbnail)
+            .fill(hovering ? SettingsColor.neutralChoiceHover : .clear)
             .onHover { hovering = $0 }
     }
 }

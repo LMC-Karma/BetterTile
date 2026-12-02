@@ -131,6 +131,8 @@ final class AppGroupsSectionModel {
 }
 
 struct AppGroupsSection: View {
+    /// The group list column.
+    static let listWidth: CGFloat = 190
     @State private var model: AppGroupsSectionModel
     @State private var title = ""
     @State private var picker = false
@@ -147,34 +149,47 @@ struct AppGroupsSection: View {
     var body: some View {
         let _ = model.revision
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            HStack {
-                Text("App Groups").font(SettingsFont.headline)
-                Text("A layout pane can prefer a whole group").font(SettingsFont.caption).foregroundStyle(.secondary)
+            // The group title row: title, caption, and the file menu, on the group title inset.
+            HStack(spacing: SettingsSpacing.s3) {
+                Text("App Groups").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
+                Text("A layout pane can prefer a whole group").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                 Menu {
                     Button("Edit in Text Editor") { model.editFile() }.disabled(!model.store.fileExists)
                     Button("Reveal in Finder") { model.revealFile() }.disabled(!model.store.fileExists)
                     Button("Reload") { Task { await model.reload() } }
-                } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+                } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.small)
+                    .menuIndicator(.hidden).fixedSize()
             }
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             if let error = model.store.error {
-                Text("\(model.store.fileURL.path)\n\(error.localizedDescription)").font(SettingsFont.caption).foregroundStyle(SettingsColor.orange).textSelection(.enabled)
+                Text("\(model.store.fileURL.path)\n\(error.localizedDescription)").font(SettingsFont.caption).foregroundStyle(SettingsColor.attention).textSelection(.enabled)
+                    .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
-            if let message = model.message { Text(message).font(SettingsFont.caption).foregroundStyle(SettingsColor.red).textSelection(.enabled) }
+            if let message = model.message {
+                Text(message).font(SettingsFont.caption).foregroundStyle(SettingsColor.problem).textSelection(.enabled)
+                    .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+            }
             if model.store.document.groups.isEmpty {
                 VStack(spacing: 8) {
                     Text(model.store.fileExists ? "No App Groups" : "No suggested groups").font(SettingsFont.headline)
-                    Text("Add a group and choose apps to use in your layouts.").font(SettingsFont.caption).foregroundStyle(.secondary)
-                    Button("New Group", systemImage: "plus") { model.newGroup() }
+                    Text("Add a group and choose apps to use in your layouts.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                    Button("New Group", systemImage: "plus") { model.newGroup() }.buttonBorderShape(.capsule)
                 }.frame(maxWidth: .infinity).padding(24).disabled(!model.store.canSave)
-                    .background(SettingsColor.group, in: .settings(SettingsRadius.panel))
+                    .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
             } else {
                 HStack(spacing: 0) {
-                    groupList.frame(width: 210)
-                    Divider()
+                    // The list column has the neutral tint behind its glass pill, as the sidebar and the
+                    // Per-App Rules list do, so the selected group shows in light appearance too.
+                    groupList.frame(width: Self.listWidth)
+                        .background(SettingsColor.neutralChoiceHover)
+                    Rectangle().fill(SettingsColor.separator).frame(width: 1).accessibilityHidden(true)
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }.frame(height: 320).disabled(!model.store.canSave).background(SettingsColor.group, in: .settings(SettingsRadius.panel))
-                    .overlay(RoundedRectangle.settings(SettingsRadius.panel).stroke(SettingsColor.groupBorder))
+                }.frame(height: 320).disabled(!model.store.canSave)
+                    .clipShape(.settings(SettingsRadius.group))
+                    .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
             }
         }
         .font(SettingsFont.body)
@@ -218,28 +233,32 @@ struct AppGroupsSection: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(group.name).lineLimit(1)
                                     let count = model.layoutCount(for: group.name)
-                                    Text("\(group.apps.count) \(group.apps.count == 1 ? "app" : "apps") · \(count) \(count == 1 ? "layout" : "layouts")").font(SettingsFont.caption).foregroundStyle(.secondary)
-                                    if model.store.suggestedNames.contains(group.name) { Text("Suggested").font(SettingsFont.caption).foregroundStyle(.secondary) }
+                                    Text("\(group.apps.count) \(group.apps.count == 1 ? "app" : "apps") · \(count) \(count == 1 ? "layout" : "layouts")").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                                    if model.store.suggestedNames.contains(group.name) { Text("Suggested").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2) }
                                 }
                                 Spacer(minLength: 0)
                                 let problems = group.apps.filter { entry in
                                     guard let resolution = model.store.resolutions[entry] else { return false }
                                     if case .resolved = resolution { return false }; return true
                                 }.count
-                                if problems > 0 { Text("\(problems)").font(SettingsFont.caption).foregroundStyle(SettingsColor.orange) }
+                                if problems > 0 { Text("\(problems)").font(SettingsFont.caption).foregroundStyle(SettingsColor.attention) }
                             }.padding(8).contentShape(Rectangle())
-                                .background(model.selectedName == group.name ? SettingsColor.accentSoft : .clear, in: .settings(SettingsRadius.control))
+                                // A list row: the selected group floats as the glass pill.
+                                .settingsSelection(.navigation, isSelected: model.selectedName == group.name,
+                                                   in: RoundedRectangle.settings(SettingsRadius.tile))
                         }.buttonStyle(.plain)
+                        .settingsFrameProbe("app-group-\(group.name)")
                     }
                 }.padding(6)
             }
             Spacer(minLength: 0)
-            Divider()
-            HStack {
+            HStack(spacing: SettingsSpacing.s1) {
                 Button { model.newGroup() } label: { Image(systemName: "plus") }
                 Button { if let name = model.selectedName { model.requestRemoval(name) } } label: { Image(systemName: "minus") }.disabled(model.selectedName == nil)
                 Spacer()
-            }.buttonStyle(.borderless).padding(8)
+            }
+            .buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.small)
+            .padding(SettingsSpacing.s2)
         }
     }
 
@@ -247,15 +266,22 @@ struct AppGroupsSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if let group = model.selected {
                 TextField("Group name", text: $title).font(SettingsFont.statusValue).textFieldStyle(.plain)
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .background(SettingsColor.well, in: Capsule())
                     .onSubmit { model.requestRename(title) }
-                Text("The first app open on the desktop wins the pane.").font(SettingsFont.caption).foregroundStyle(.secondary)
+                Text("The first app open on the desktop wins the pane.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                    .padding(.horizontal, 2)
                 if model.store.suggestedNames.contains(group.name) {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack { Text("Suggested").foregroundStyle(.secondary); Spacer(); Button("Remove") { model.requestRemoval(group.name) }; Button("Keep") { model.keep(group.name) } }
-                        Text("Keep or Remove saves your App Groups. Other suggestions are kept.").foregroundStyle(.secondary)
-                    }.font(SettingsFont.caption)
+                        HStack { Text("Suggested").fontWeight(.semibold).foregroundStyle(SettingsColor.text1); Spacer(); Button("Remove") { model.requestRemoval(group.name) }; Button("Keep") { model.keep(group.name) } }
+                            .controlSize(.small).buttonBorderShape(.capsule)
+                        Text("Keep or Remove saves your App Groups. Other suggestions are kept.").foregroundStyle(SettingsColor.text2)
+                    }
+                    .font(SettingsFont.caption)
+                    .padding(.vertical, SettingsSpacing.s2).padding(.horizontal, SettingsSpacing.s3)
+                    .background(SettingsColor.accentSoft, in: RoundedRectangle.settings(SettingsRadius.tile))
                 }
-                Divider()
+                SettingsSeparator().padding(.horizontal, -SettingsMetrics.rowInset)
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Array(group.apps.enumerated()), id: \.offset) { index, entry in
@@ -274,8 +300,9 @@ struct AppGroupsSection: View {
                         Button("Save Resolved Apps") { model.perform { try model.store.saveResolvedApps() } }
                     }
                 }
-            } else { Text("Select a group").foregroundStyle(.secondary) }
-        }.padding(12)
+                .controlSize(.small).buttonBorderShape(.capsule)
+            } else { Text("Select a group").foregroundStyle(SettingsColor.text2) }
+        }.padding(.horizontal, 14).padding(.vertical, SettingsSpacing.s3)
     }
 
     private func app(for entry: AppGroupEntry) -> ApplicationChoice? {
@@ -285,7 +312,7 @@ struct AppGroupsSection: View {
     private func appRow(_ entry: AppGroupEntry, index: Int) -> some View {
         let resolution = model.store.resolutions[entry] ?? .notInstalled
         return HStack(spacing: 8) {
-            Text("\(index + 1)").font(SettingsFont.caption).foregroundStyle(.secondary).frame(width: 14)
+            Text("\(index + 1)").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).frame(width: 14)
             Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
             ApplicationChoiceIcon(url: app(for: entry)?.url, size: 24)
             VStack(alignment: .leading, spacing: 2) {
@@ -293,8 +320,8 @@ struct AppGroupsSection: View {
                 switch resolution {
                 case .resolved:
                     if entry.bundleID == nil, let name = entry.name { Text("Found from “\(name)” in the file").font(SettingsFont.caption).foregroundStyle(.secondary) }
-                case .ambiguous: Text("More than one match · skipped until chosen").font(SettingsFont.caption).foregroundStyle(SettingsColor.orange)
-                case .notInstalled: Text("Not installed · skipped").font(SettingsFont.caption).foregroundStyle(.secondary)
+                case .ambiguous: Text("More than one match · skipped until chosen").font(SettingsFont.caption).foregroundStyle(SettingsColor.attention)
+                case .notInstalled: Text("Not installed · skipped").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                 }
             }
             Spacer()

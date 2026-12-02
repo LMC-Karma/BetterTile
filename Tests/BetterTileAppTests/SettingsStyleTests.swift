@@ -292,6 +292,22 @@ import Testing
         #expect(edit.commit(current: 13.6, in: 1 ... 13.6, fractionDigits: 0) == 3)
     }
 
+    /// The owner can reject a committed value or keep another one. The field then shows the value the owner
+    /// kept, even when nothing changed, so a rejected entry never stays on screen.
+    @Test func aRejectedOrAdjustedCommitShowsTheKeptValue() {
+        var edit = SettingsNumberFieldEdit()
+        edit.show(40, fractionDigits: 0)
+        edit.type("0")
+        var stored = 40.0
+        edit.commit(current: stored, in: 0 ... 100, fractionDigits: 0) { _ in stored }
+        #expect(edit.text == "40")
+        #expect(!edit.isEdited)
+        edit.type("99")
+        edit.commit(current: stored, in: 0 ... 100, fractionDigits: 0) { typed in stored = min(typed, 80); return stored }
+        #expect(stored == 80)
+        #expect(edit.text == "80")
+    }
+
     @Test func typedNumbersAreClampedAndShownAsKept() {
         let range = 1.0 ... 40.0
         #expect(SettingsNumberField.commit("12", current: 5, in: range, fractionDigits: 0) == (12, "12"))

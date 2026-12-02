@@ -348,7 +348,8 @@ import Testing
     }
 }
 
-/// The Settings picture as it was before the menu style. Do not edit: it guards Settings output.
+/// The Settings card picture, frozen after the Settings revamp (recessed well, Text 3 panes). Edit it only
+/// with a deliberate change to the Settings picture: it guards Settings output against the menu style.
 private struct LegacySettingsThumbnail: View {
     let document: SavedLayoutDocument
 
@@ -366,7 +367,7 @@ private struct LegacySettingsThumbnail: View {
             for (rect, slot) in panes {
                 let frame = CGRect(x: rect.x * size.width + 2, y: rect.y * size.height + 2,
                                    width: max(1, rect.width * size.width - 4), height: max(1, rect.height * size.height - 4))
-                context.fill(Path(roundedRect: frame, cornerRadius: SavedLayoutMetrics.chipRadius), with: .color(.secondary.opacity(0.45)))
+                context.fill(Path(roundedRect: frame, cornerRadius: SavedLayoutMetrics.chipRadius), with: .color(SettingsColor.text3))
                 if let slot, let first = document.slots.first(where: { $0.id == slot })?.prefer.first {
                     let icon: NSImage? = switch first {
                     case let .app(bundle): icons[bundle] ?? nil
@@ -382,8 +383,9 @@ private struct LegacySettingsThumbnail: View {
                 }
             }
         }
-        .padding(4)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.stageRadius, style: .continuous))
+        .padding(2)
+        .background(SettingsColor.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsColor.controlBorder.opacity(0.4), lineWidth: 0.5))
         .accessibilityHidden(true)
     }
 }
