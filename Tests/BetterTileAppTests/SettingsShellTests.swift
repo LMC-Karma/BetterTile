@@ -168,7 +168,8 @@ import Testing
         let links = GeneralLinkActions(show: { opened.append($0) })
         links.openShortcuts()
         links.openSnapZones()
-        #expect(opened == [.shortcuts, .snapZones])
+        links.openWindowLayout()
+        #expect(opened == [.shortcuts, .snapZones, .windowLayout])
     }
 
     @Test func aRequestBeforeTheWindowExistsOpensThatPage() async throws {

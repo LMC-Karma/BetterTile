@@ -624,8 +624,6 @@ final class BetterTileModel {
     private(set) var paneGapRelayoutTask: Task<Void, Never>?
     private var paneGapRelayoutPending = false
     private var paneGapBeforeRelayout: Double?
-    private var paneGapEditChanged = false
-    private var isEditingPaneGap = false
     /// Keep ordinary event sweeps on the last published gap until the coalesced pass.
     private var paneGapForLayout: Double { paneGapBeforeRelayout ?? configuration.bentoInnerGap }
     var paneGapRelayoutSleep: (Duration) async throws -> Void = { try await BetterTileClock.live.sleep(for: $0) }
@@ -3095,27 +3093,12 @@ final class BetterTileModel {
             refreshSavedLayoutActions()
             if gapChanged {
                 if paneGapBeforeRelayout == nil { paneGapBeforeRelayout = previous.bentoInnerGap }
-                paneGapEditChanged = true
                 paneGapRelayoutPending = true
                 schedulePaneGapRelayout()
             }
             if presentationChanged { refreshActiveWindows(force: false) }
         } catch {
             statusMessage = error.localizedDescription
-        }
-    }
-
-    func paneGapEditingChanged(_ editing: Bool) {
-        guard !isShutDown else { return }
-        isEditingPaneGap = editing
-        if editing {
-            paneGapEditChanged = false
-        } else if paneGapEditChanged {
-            paneGapEditChanged = false
-            paneGapRelayoutPending = true
-            paneGapRelayoutTask?.cancel()
-            paneGapRelayoutTask = nil
-            if !applyPendingPaneGap() { schedulePaneGapRelayout() }
         }
     }
 
@@ -3131,7 +3114,7 @@ final class BetterTileModel {
     }
 
     private var canRelayoutPaneGap: Bool {
-        !isShutDown && (isEditingPaneGap || !primaryButtonIsPressed())
+        !isShutDown && !primaryButtonIsPressed()
             && !isStabilizingSpace && activeBentoDrag == nil && !dragSnap.isGestureActive
             && !dividerResize.isDragging && !linkedResize.isResizing
             && tabbedTasks.isEmpty && settlementTasks.isEmpty

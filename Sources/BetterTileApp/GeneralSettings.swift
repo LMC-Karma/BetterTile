@@ -17,6 +17,8 @@ struct GeneralSettings: View {
     let search: String
     let openShortcuts: () -> Void
     let openSnapZones: () -> Void
+    /// Opens Window Layout from the Default mode card.
+    var openWindowLayout: () -> Void = {}
     var launchAtLogin: any LaunchAtLoginService = SystemLaunchAtLogin.shared
     var applyAppIcon: (AppIconStyle) -> Bool = { AppIconStyle.apply($0) }
     @State private var launchAtLoginState: LaunchAtLoginState = .off
@@ -86,15 +88,46 @@ struct GeneralSettings: View {
         }
     }
 
+    /// The four status cards share the row in equal columns of at least 150 pt. Below 636 pt (four columns
+    /// and three gaps) they wrap into a 2 × 2 grid.
     private var statusCards: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 150), spacing: SettingsSpacing.s3, alignment: .top)],
-            spacing: SettingsSpacing.s3
-        ) {
-            accessibilityCard
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: SettingsSpacing.s3) {
+                statusCard(0) { accessibilityCard }
+                statusCard(1) { defaultModeCard }
+                statusCard(2) { updatesCard }
+                statusCard(3) { shortcutsCard }
+            }
+            Grid(horizontalSpacing: SettingsSpacing.s3, verticalSpacing: SettingsSpacing.s3) {
+                GridRow {
+                    statusCard(0) { accessibilityCard }
+                    statusCard(1) { defaultModeCard }
+                }
+                GridRow {
+                    statusCard(2) { updatesCard }
+                    statusCard(3) { shortcutsCard }
+                }
+            }
+        }
+    }
+
+    static let statusCardMinWidth: CGFloat = 150
+
+    private func statusCard(_ index: Int, @ViewBuilder card: () -> some View) -> some View {
+        card()
+            .frame(minWidth: Self.statusCardMinWidth, idealWidth: Self.statusCardMinWidth, maxWidth: .infinity)
+            .settingsFrameProbe("status card \(index)")
+    }
+
+    private var defaultModeCard: some View {
+        StatusCardLink(opens: "Window Layout", action: openWindowLayout) {
             StatusCard("Default mode", glyph: .mode(model.configuration.defaultLayoutMode), value: defaultModeTitle,
                        caption: "New desktops start here.", tint: .accentColor)
-            updatesCard
+        }
+    }
+
+    private var shortcutsCard: some View {
+        StatusCardLink(opens: "Shortcuts", action: openShortcuts) {
             StatusCard("Shortcuts", systemImage: "keyboard",
                        value: model.configuration.keyboardShortcutsEnabled ? "On" : "Off",
                        caption: "\(assignedShortcutCount) shortcuts set.", tint: SettingsColor.purple)
@@ -193,9 +226,7 @@ struct GeneralSettings: View {
                         Text(appearance.title).tag(appearance)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+                .settingsSegmented()
             }
         }
     }
@@ -214,19 +245,25 @@ struct GeneralSettings: View {
                 Text(".")
             }
             .font(SettingsFont.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, SettingsSpacing.s3)
+            .foregroundStyle(SettingsColor.text2)
+            .padding(.horizontal, SettingsMetrics.rowInset)
         }
     }
 
     private var updates: some View {
         SettingsGroup("Updates") {
 #if DEBUG
-            SettingsRow("BetterTile updates", caption: "Version \(installedVersion). Updates are unavailable in development builds.") {
-                EmptyView()
+            // One subview, so the label and the first row share a cell without a hairline between them.
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsOverline("Debug builds only")
+                    .padding(.horizontal, SettingsMetrics.rowInset)
+                    .padding(.top, SettingsSpacing.s3)
+                SettingsRow("BetterTile updates", caption: "Version \(installedVersion). Updates are unavailable in development builds.") {
+                    EmptyView()
+                }
             }
             SettingsRow("Development details", caption: "Use an Apple Development Personal Team for permission persistence across rebuilds.") {
-                Image(systemName: "hammer").foregroundStyle(.secondary)
+                Image(systemName: "hammer").foregroundStyle(SettingsColor.text2)
             }
 #else
             SettingsRow("Automatically check for updates") {
@@ -285,16 +322,17 @@ struct GeneralSettings: View {
                         + "or private entitlement."
                 )
                 .font(SettingsFont.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SettingsColor.text2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, SettingsSpacing.s1)
             } label: {
                 Text("What BetterTile can see")
+                    .foregroundStyle(SettingsColor.text1)
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, SettingsSpacing.s3)
-            .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+            .padding(.vertical, SettingsMetrics.rowVerticalPadding)
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            .frame(minHeight: SettingsMetrics.rowMinHeight)
         }
     }
 
@@ -302,7 +340,7 @@ struct GeneralSettings: View {
         SettingsGroup("About") {
             SettingsRow("Version") {
                 Text(installedVersion)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SettingsColor.text2)
                     .monospacedDigit()
                     .textSelection(.enabled)
             }
@@ -440,10 +478,10 @@ extension GeneralSettings {
 }
 
 /// The Result pills row: a segmented control with a caption for the chosen
-/// value. The control stays at the top of the row while the caption grows.
+/// value. It is a top-aligned `SettingsRow`, so the control stays level with the
+/// title while the value caption grows.
 struct ResultPillsRow: View {
     @Binding var selection: ResultPillVisibility
-    @Namespace private var accessibilityNamespace
 
     static let title = "Result pills"
     static let caption = "Short messages after a window action or Saved Layout, such as “Layout applied”."
@@ -459,41 +497,58 @@ struct ResultPillsRow: View {
     }
 
     var body: some View {
-        let valueCaption = Self.valueCaption(selection)
-        HStack(alignment: .top, spacing: SettingsSpacing.s3) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(Self.title)
-                    .font(SettingsFont.body)
-                    .accessibilityLabeledPair(role: .label, id: "title", in: accessibilityNamespace)
-                Text(Self.caption)
-                    .font(SettingsFont.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let valueCaption {
-                    Text(valueCaption)
-                        .font(SettingsFont.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        SettingsRow(
+            Self.title,
+            caption: Self.caption,
+            valueCaption: Self.valueCaption(selection),
+            controlAlignment: .top
+        ) {
             Picker(Self.title, selection: $selection) {
                 ForEach(ResultPillVisibility.allCases, id: \.self) { value in
                     Text(value.title).tag(value)
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityLabeledPair(role: .content, id: "title", in: accessibilityNamespace)
-            .accessibilityHint(Text([Self.caption, valueCaption].compactMap { $0 }.joined(separator: " ")))
+            .settingsSegmented()
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, SettingsSpacing.s3)
-        .frame(minHeight: SettingsMetrics.rowMinHeight)
-        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A status card that opens the page it summarises. The card keeps its look; a click, an Accessibility
+/// Press, or Space with keyboard navigation opens the page.
+struct StatusCardLink<Card: View>: View {
+    let opens: String
+    let action: () -> Void
+    @ViewBuilder let card: () -> Card
+
+    var body: some View {
+        Button(action: action) { card() }
+            .buttonStyle(StatusCardButtonStyle())
+            .help("Open \(opens)")
+            .accessibilityHint(Text("Opens \(opens)."))
+    }
+}
+
+/// A status card under the pointer takes the choice hover fill; while pressed, the stronger fill. Both are
+/// drawn between the card's surface and its text.
+private struct StatusCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        CardBody(label: configuration.label, isPressed: configuration.isPressed)
+    }
+
+    private struct CardBody: View {
+        let label: Configuration.Label
+        let isPressed: Bool
+        @State private var isHovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle.settings(SettingsRadius.group)
+            // The fill sits under the card's text, so the text keeps full contrast.
+            label
+                .environment(\.statusCardHighlight, isPressed ? SettingsColor.fillStrong
+                    : isHovered ? SettingsColor.neutralChoiceHover : nil)
+                .contentShape(shape)
+                .onHover { isHovered = $0 }
+        }
     }
 }
 

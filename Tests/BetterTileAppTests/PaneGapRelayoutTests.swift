@@ -52,7 +52,8 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     await task.value
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapCoalescesEachIntervalAndAppliesTheFinalRelease() async throws {
+/// Step edits, such as clicks on the Pane gap stepper, coalesce into one relayout per 75 ms interval.
+@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapCoalescesStepEditsIntoOneRelayoutPerInterval() async throws {
     _ = NSApplication.shared
     let system = paneGapSystem()
     let model = makeModel(system: system)
@@ -63,9 +64,6 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     try await waitForWindowEventsToDrain(model)
     let id = system.windows[0].id
     let baseline = system.frameWriteCounts[id, default: 0]
-    model.paneGapEditingChanged(true)
-    var buttonIsDown = true
-    model.primaryButtonIsPressed = { buttonIsDown }
     for gap in 2...6 { model.updateConfiguration { $0.bentoInnerGap = Double(gap) } }
     try #require(await waitFor { clock.intervals.count == 1 && clock.manual.pendingSleepCount == 1 })
     #expect(clock.intervals == [.milliseconds(75)])
@@ -84,16 +82,7 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     try #require(await waitFor { system.frameWriteCounts[id, default: 0] == baseline + 2 })
     try await waitForWindowEventsToDrain(model)
     #expect(actualPaneGap(system) == 10)
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    try #require(await waitFor { clock.intervals.count == 3 && clock.manual.pendingSleepCount == 1 })
-    buttonIsDown = false
-    model.paneGapEditingChanged(false)
-    #expect(actualPaneGap(system) == 12)
-    #expect(system.frameWriteCounts[id, default: 0] == baseline + 3)
-    clock.advance() // The cancelled interval cannot add another pass after release.
-    try await waitForWindowEventsToDrain(model)
-    #expect(system.frameWriteCounts[id, default: 0] == baseline + 3)
-    #expect(clock.intervals == Array(repeating: .milliseconds(75), count: 3))
+    #expect(clock.intervals == Array(repeating: .milliseconds(75), count: 2))
 }
 
 @MainActor private func actualPaneGap(_ system: FakeAppWindowSystem) -> Double {
@@ -110,10 +99,8 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     model.setActiveMode(.manual)
     let frames = system.windows.map(\.frame)
     let writes = system.frameWriteCounts
-    model.paneGapEditingChanged(true)
     model.updateConfiguration { $0.bentoInnerGap = 12 }
     try await finishPaneGapInterval(model, clock: manual)
-    model.paneGapEditingChanged(false)
     #expect(system.windows.map(\.frame) == frames)
     #expect(system.frameWriteCounts == writes)
 }
@@ -138,13 +125,12 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     try #require(model.dividerResize.isDragging)
     let frames = system.windows.map(\.frame)
     let writes = system.frameWriteCounts
-    model.paneGapEditingChanged(true)
     model.updateConfiguration { $0.bentoInnerGap = 6 }
     try #require(await waitFor { clock.intervals.count == 1 && clock.manual.pendingSleepCount == 1 })
     clock.advance()
     try #require(await waitFor { clock.intervals.count == 2 && clock.manual.pendingSleepCount == 1 })
     model.updateConfiguration { $0.bentoInnerGap = 12 }
-    model.paneGapEditingChanged(false)
+    clock.advance()
     try #require(await waitFor { clock.intervals.count == 3 && clock.manual.pendingSleepCount == 1 })
     clock.advance()
     try #require(await waitFor { clock.intervals.count == 4 && clock.manual.pendingSleepCount == 1 })
@@ -176,11 +162,9 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     let frames = system.windows.map(\.frame)
     let state = model.activeTabbedState
     let writes = system.frameWriteCounts
-    model.paneGapEditingChanged(true)
     model.updateConfiguration { $0.bentoInnerGap = 12 }
     try await finishPaneGapInterval(model, clock: manual)
-    model.paneGapEditingChanged(false)
-    // Final release applies synchronously; there must be no interval left to advance.
+    // The interval's pass ran; there must be no interval left to advance.
     #expect(model.paneGapRelayoutTask == nil)
     #expect(system.windows.map(\.frame) == frames)
     #expect(system.frameWriteCounts == writes)
@@ -228,33 +212,11 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     try #require(model.activeMode(for: second.id) == .manual)
     let writes = system.frameWriteCounts[untouched.id, default: 0]
     let manualFrame = system.windows.first { $0.id == untouched.id }?.frame
-    model.paneGapEditingChanged(true)
     model.updateConfiguration { $0.bentoInnerGap = 12 }
-    model.paneGapEditingChanged(false)
-    #expect(actualPaneGap(system) == 12)
+    try #require(await waitFor { actualPaneGap(system) == 12 })
+    try await waitForWindowEventsToDrain(model)
     #expect(system.windows.first { $0.id == untouched.id }?.frame == manualFrame)
     #expect(system.frameWriteCounts[untouched.id, default: 0] == writes)
-}
-
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapFinalReleaseReappliesTheLastCoalescedValue() async throws {
-    let system = paneGapSystem()
-    let model = makeModel(system: system)
-    let clock = PaneGapClock()
-    model.paneGapRelayoutSleep = { await clock.sleep($0) }
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try await waitForWindowEventsToDrain(model)
-    let id = system.windows[0].id
-    let writes = system.frameWriteCounts[id, default: 0]
-    model.paneGapEditingChanged(true)
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    try #require(await waitFor { clock.intervals.count == 1 && clock.manual.pendingSleepCount == 1 })
-    clock.advance()
-    try #require(await waitFor { system.frameWriteCounts[id, default: 0] == writes + 1 })
-    try await waitForWindowEventsToDrain(model)
-    model.paneGapEditingChanged(false)
-    #expect(actualPaneGap(system) == 12)
-    #expect(system.frameWriteCounts[id, default: 0] == writes + 2)
 }
 
 @Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapWaitsForUntrackedNativeWindowResize() async throws {
@@ -268,7 +230,7 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     let frames = system.windows.map(\.frame)
     let writes = system.frameWriteCounts
     // A native edge resize can own the button before a controller recognizes it,
-    // including when drag snapping is off. Only the Settings slider may bypass this.
+    // including when drag snapping is off. A held Pane gap stepper arrow waits the same way.
     var buttonIsDown = true
     model.primaryButtonIsPressed = { buttonIsDown }
     model.updateConfiguration { $0.bentoInnerGap = 12 }
@@ -282,7 +244,7 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     try #require(await waitFor { actualPaneGap(system) == 12 })
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapReleaseRetriesFailedInventoryOnTheNextRefresh() async throws {
+@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapRetriesFailedInventoryOnTheNextRefresh() async throws {
     _ = NSApplication.shared
     let system = paneGapSystem()
     let model = makeModel(system: system)
@@ -292,12 +254,13 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     model.setActiveMode(.bento)
     try await waitForWindowEventsToDrain(model)
     let previousGap = actualPaneGap(system)
-    model.paneGapEditingChanged(true)
     model.updateConfiguration { $0.bentoInnerGap = 12 }
     try #require(await waitFor { clock.intervals.count == 1 && clock.manual.pendingSleepCount == 1 })
     let sweeps = system.completeSweepCount
     system.failedVisibleWindowSweeps.insert(sweeps + 1)
-    model.paneGapEditingChanged(false)
+    let pending = try #require(model.paneGapRelayoutTask)
+    clock.advance()
+    await pending.value
     #expect(system.completeSweepCount == sweeps + 1)
     #expect(actualPaneGap(system) == previousGap)
     // A second failed inventory must retain the same request too.

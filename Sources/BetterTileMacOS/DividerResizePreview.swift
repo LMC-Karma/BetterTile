@@ -9,50 +9,55 @@ public struct DividerResizePreview: View {
     public var feedback: ResizeFeedbackMode
     public var paneGap: Double
     public var overlayAppearance: OverlayAppearance
+    /// The leading and trailing inset of the notes under the stage, so they line up with the text around it.
+    public var notesInset: CGFloat
+
+    /// The stage corner radius. It sits 6 pt inside an 18 pt Settings group, so 18 − 6 = 12.
+    static let stageCornerRadius: CGFloat = 12
+    /// The space between the stage edge and the sample windows, and their corner radius (12 − 8 = 4).
+    static let windowInset: CGFloat = 8
+    static let windowCornerRadius: CGFloat = 4
+    /// The space between a chip and the stage's top corner.
+    static let chipInset: CGFloat = 10
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var shape = DividerPreviewShape.plus
     @State private var position = CGPoint(x: 0.5, y: 0.5)
     @State private var committed = CGPoint(x: 0.5, y: 0.5)
     @State private var dragStart: CGPoint?
     @FocusState private var gripFocused: Bool
 
-    public init(thickness: Double, feedback: ResizeFeedbackMode, paneGap: Double, overlayAppearance: OverlayAppearance = .init()) {
+    public init(
+        thickness: Double, feedback: ResizeFeedbackMode, paneGap: Double, overlayAppearance: OverlayAppearance = .init(),
+        notesInset: CGFloat = 0
+    ) {
         self.thickness = thickness
         self.feedback = feedback
         self.paneGap = paneGap
         self.overlayAppearance = overlayAppearance
+        self.notesInset = notesInset
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Try a divider").fontWeight(.medium)
-                Spacer()
-                Picker("Divider shape", selection: $shape) {
-                    ForEach(DividerPreviewShape.allCases, id: \.self) { shape in
-                        Text(shape.rawValue).tag(shape)
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                Button("Reset", action: reset)
-            }
+        VStack(alignment: .leading, spacing: 8) {
             GeometryReader { proxy in
-                let bounds = BTRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
+                let inset = Self.windowInset
+                let bounds = BTRect(x: inset, y: inset,
+                                    width: max(1, proxy.size.width - inset * 2), height: max(1, proxy.size.height - inset * 2))
                 let sample = shape.sample(in: bounds, position: position, paneGap: paneGap)
                 let resting = shape.sample(in: bounds, position: committed, paneGap: paneGap)
                 let ghosting = dragStart != nil && feedback == .ghost
+                let labels = Self.readingOrderLabels(resting.placements)
                 ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(Color(nsColor: .underPageBackgroundColor))
+                    DividerPreviewBackdrop(dark: colorScheme == .dark)
                     ForEach((ghosting ? resting : sample).placements, id: \.windowID) { placement in
-                        sampleWindow(placement, ghost: false)
+                        sampleWindow(placement, label: labels[placement.windowID] ?? "", ghost: false)
                             .opacity(ghosting ? 0.45 : 1)
                     }
                     if ghosting {
                         ForEach(sample.placements, id: \.windowID) { placement in
-                            sampleWindow(placement, ghost: true)
+                            sampleWindow(placement, label: "", ghost: true)
                         }
                     }
                     PreviewGrip(
@@ -77,8 +82,8 @@ public struct DividerResizePreview: View {
                                 if dragStart == nil { dragStart = committed }
                                 guard let start = dragStart else { return }
                                 position = CGPoint(
-                                    x: shape == .horizontal ? 0.5 : min(0.75, max(0.25, start.x + value.translation.width / proxy.size.width)),
-                                    y: shape == .vertical ? 0.5 : min(0.75, max(0.25, start.y + value.translation.height / proxy.size.height))
+                                    x: shape == .horizontal ? 0.5 : min(0.75, max(0.25, start.x + value.translation.width / bounds.size.width)),
+                                    y: shape == .vertical ? 0.5 : min(0.75, max(0.25, start.y + value.translation.height / bounds.size.height))
                                 )
                             }
                             .onEnded { _ in committed = position; dragStart = nil })
@@ -92,24 +97,64 @@ public struct DividerResizePreview: View {
                         }
                 }
                 .coordinateSpace(name: "divider-preview")
-                .clipped()
+                .overlay(alignment: .topLeading) { shapeChip.padding(Self.chipInset) }
+                .overlay(alignment: .topTrailing) { resetChip.padding(Self.chipInset) }
+                .clipShape(RoundedRectangle(cornerRadius: Self.stageCornerRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Self.stageCornerRadius, style: .continuous)
+                    .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), lineWidth: 1))
             }
             .frame(height: 250)
-            HStack {
-                Text(dragStart == nil ? "Grab the divider to stretch and resize." : "Release to keep the layout. Escape cancels.")
-                Spacer()
-                Text(feedback == .ghost ? "Resize Preview" : "Live Resize")
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(dragStart == nil ? "Grab the divider to stretch and resize." : "Release to keep the layout. Escape cancels.")
+                    Spacer()
+                    Text(feedback == .ghost ? "Resize Preview" : "Live Resize")
+                }
+                Text("Sample windows only. Plus and T dividers resize Adaptive intersections.")
             }
-            .font(.system(size: 12))
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
-            Text("Sample windows only. Plus and T dividers resize Adaptive intersections.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+            .padding(.horizontal, notesInset)
         }
         .onChange(of: shape) { reset() }
         .onChange(of: feedback) { reset() }
         .onChange(of: paneGap) { reset() }
         .onExitCommand { position = committed; dragStart = nil }
+    }
+
+    /// The divider shape as a glass chip in the stage's top-leading corner. It opens a checked menu.
+    private var shapeChip: some View {
+        Menu {
+            Picker("Divider shape", selection: $shape) {
+                ForEach(DividerPreviewShape.allCases, id: \.self) { shape in
+                    Text(shape.rawValue).tag(shape)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Text(shape.rawValue)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .modifier(PreviewChip())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Divider shape")
+        .accessibilityValue(shape.rawValue)
+    }
+
+    private var resetChip: some View {
+        Button(action: reset) {
+            Text("Reset").modifier(PreviewChip())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 
     private func reset() {
@@ -118,30 +163,88 @@ public struct DividerResizePreview: View {
         dragStart = nil
     }
 
-    private func sampleWindow(_ placement: Placement, ghost: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 4) {
-                ForEach(0..<3) { _ in Circle().fill(.secondary.opacity(0.4)).frame(width: 5, height: 5) }
-                Spacer()
-            }
-            Divider()
+    /// Letters for the sample windows in reading order (top row first, then left to right), so the labels
+    /// stay put while the grip moves.
+    static func readingOrderLabels(_ placements: [Placement]) -> [WindowID: String] {
+        let ordered = placements.sorted {
+            let top = ($0.frame.minY.rounded(), $1.frame.minY.rounded())
+            return top.0 != top.1 ? top.0 < top.1 : $0.frame.minX < $1.frame.minX
+        }
+        return Dictionary(uniqueKeysWithValues: ordered.enumerated().map { index, placement in
+            (placement.windowID, String(UnicodeScalar(UInt8(65 + index))))
+        })
+    }
+
+    private func sampleWindow(_ placement: Placement, label: String, ghost: Bool) -> some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: Self.windowCornerRadius, style: .continuous)
+        return Group {
             if ghost {
                 Text("\(Int(placement.frame.size.width)) × \(Int(placement.frame.size.height))")
                     .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(.tint)
             } else {
-                RoundedRectangle(cornerRadius: 3).fill(.secondary.opacity(0.12)).frame(height: 5)
-                RoundedRectangle(cornerRadius: 3).fill(.secondary.opacity(0.12)).frame(width: 55, height: 5)
+                Text(label)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(dark ? Color.white : Color.black.opacity(0.8))
             }
-            Spacer(minLength: 0)
         }
-        .padding(10)
         .frame(width: placement.frame.size.width, height: placement.frame.size.height)
-        .background(ghost ? Color.accentColor.opacity(0.13) : Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ghost ? Color.accentColor : Color(nsColor: .separatorColor)))
+        .background(shape.fill(ghost ? Color.accentColor.opacity(0.13) : Color.white.opacity(dark ? 0.17 : 0.6)))
+        .overlay(shape.strokeBorder(ghost ? Color.accentColor : Color.white.opacity(dark ? 0.48 : 0.96), lineWidth: 1))
         .position(x: placement.frame.midX, y: placement.frame.midY)
         .accessibilityHidden(true)
+    }
+}
+
+/// A glass chip on the preview stage: a small capsule of material with a light rim and a soft shadow.
+/// The system material turns opaque with Reduce Transparency.
+private struct PreviewChip: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.18), radius: 7, y: 4)
+            .contentShape(Capsule())
+    }
+}
+
+/// The painted backdrop of the preview stage: a quiet sky-and-land picture in light appearance and a
+/// dusk picture in dark appearance. It is drawn, never read from the user's desktop picture.
+struct DividerPreviewBackdrop: View {
+    let dark: Bool
+
+    var body: some View {
+        if dark {
+            ZStack {
+                LinearGradient(stops: [
+                    .init(color: Color(red: 0x55 / 255, green: 0x63 / 255, blue: 0x6F / 255), location: 0),
+                    .init(color: Color(red: 0x2B / 255, green: 0x3A / 255, blue: 0x41 / 255), location: 0.48),
+                    .init(color: Color(red: 0x15 / 255, green: 0x20 / 255, blue: 0x27 / 255), location: 0.74),
+                    .init(color: Color(red: 0x0D / 255, green: 0x14 / 255, blue: 0x18 / 255), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Color(red: 0x7D / 255, green: 0x8F / 255, blue: 0xA1 / 255), .clear],
+                               center: UnitPoint(x: 0.18, y: 0), startRadius: 0, endRadius: 360)
+                RadialGradient(colors: [Color(red: 0x1F / 255, green: 0x46 / 255, blue: 0x45 / 255), .clear],
+                               center: UnitPoint(x: 1, y: 1), startRadius: 0, endRadius: 300)
+            }
+        } else {
+            ZStack {
+                LinearGradient(stops: [
+                    .init(color: Color(red: 0x76 / 255, green: 0xA8 / 255, blue: 0xD8 / 255), location: 0),
+                    .init(color: Color(red: 0xA9 / 255, green: 0xCB / 255, blue: 0xE8 / 255), location: 0.38),
+                    .init(color: Color(red: 0xDD / 255, green: 0xE9 / 255, blue: 0xEF / 255), location: 0.56),
+                    .init(color: Color(red: 0xA2 / 255, green: 0xBF / 255, blue: 0x8E / 255), location: 0.57),
+                    .init(color: Color(red: 0x7A / 255, green: 0xA0 / 255, blue: 0x71 / 255), location: 0.7),
+                    .init(color: Color(red: 0x9F / 255, green: 0xB8 / 255, blue: 0xC2 / 255), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Color.white.opacity(0.9), .clear],
+                               center: UnitPoint(x: 0.28, y: 0), startRadius: 0, endRadius: 320)
+            }
+        }
     }
 }
 

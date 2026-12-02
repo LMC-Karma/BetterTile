@@ -60,39 +60,25 @@ struct WindowLayoutSettings: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
-                    windowModeGroup
-                    VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-                        HStack {
-                            Text("Show settings for:").font(SettingsFont.headline)
-                            Spacer()
-                            Picker("Show settings for", selection: $settingsMode) {
-                                ForEach(LayoutMode.availableModes, id: \.self) { mode in
-                                    Text(mode.title).tag(mode)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .frame(width: 280)
-                        }
-                        .padding(.horizontal, SettingsSpacing.s1)
-                        modeSettings
-                    }
-                    resizeGroup
-                    appearanceGroup
-                    StatusMessage(model: model)
-                }
-                .padding(SettingsSpacing.s6)
+        ScrollView {
+            VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
+                windowModeGroup
+                modeSettingsGroup
+                resizeGroup
+                appearanceGroup
+                StatusMessage(model: model)
             }
+            .padding(SettingsSpacing.s6)
         }
         .font(SettingsFont.body)
     }
 
+    // MARK: - Window mode
+
     private var windowModeGroup: some View {
         SettingsGroup("Window mode", aside: model.activeContextDescription) {
-            HStack(alignment: .top, spacing: SettingsSpacing.s3) {
+            // The cards sit 6 pt inside the group, so their 12 pt corners stay concentric with its 18 pt corners.
+            HStack(alignment: .top, spacing: SettingsSpacing.s2) {
                 ForEach(LayoutMode.availableModes, id: \.self) { mode in
                     PictureChoice(mode.title, detail: mode.explanation,
                                   isSelected: model.activeLayoutMode == mode,
@@ -100,18 +86,24 @@ struct WindowLayoutSettings: View {
                                   accessory: AnyView(ModeBadges(
                                       isThisDesktop: model.activeLayoutMode == mode,
                                       isDefault: model.configuration.defaultLayoutMode == mode)),
-                                  action: { model.setActiveMode(mode) }) {
+                                  action: { chooseMode(mode) }) {
                         ModeThumbnail(mode: mode, isSelected: model.activeLayoutMode == mode)
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .help(mode.explanation)
+                    .settingsFrameProbe("mode card \(mode.title)")
                 }
             }
-            .padding(SettingsSpacing.s3)
+            .padding(SettingsRadius.group - SettingsRadius.tile)
             SettingsRow("Default mode", caption: "Used for desktops you have not set.") {
                 Picker("Default mode", selection: configurationBinding(\.defaultLayoutMode)) {
                     ForEach(LayoutMode.availableModes, id: \.self) { mode in
-                        Text(mode.title).tag(mode)
+                        Label {
+                            Text(mode.title)
+                        } icon: {
+                            Image(nsImage: LayoutGlyph.mode(mode).templateImage(canvasSize: LayoutModePicker.glyphSize))
+                        }
+                        .tag(mode)
                     }
                 }
                 .labelsHidden().fixedSize()
@@ -137,160 +129,236 @@ struct WindowLayoutSettings: View {
         } footer: {
             GroupFooter(
                 help: "Mode cards set this desktop only. Desktops you have not set use the default mode.",
-                isAtDefault: model.configuration.defaultLayoutMode == defaults.defaultLayoutMode
-                    && model.configuration.singleWindowPlacement == defaults.singleWindowPlacement
-                    && model.configuration.leavesSpaceForDock == defaults.leavesSpaceForDock
-                    && model.configuration.keepsDesktopLayoutsAcrossDisplays == defaults.keepsDesktopLayoutsAcrossDisplays
-            ) {
-                model.updateConfiguration {
-                    $0.defaultLayoutMode = defaults.defaultLayoutMode
-                    $0.singleWindowPlacement = defaults.singleWindowPlacement
-                    $0.leavesSpaceForDock = defaults.leavesSpaceForDock
-                    $0.keepsDesktopLayoutsAcrossDisplays = defaults.keepsDesktopLayoutsAcrossDisplays
-                }
+                isAtDefault: windowModeSettingsAreAtDefault,
+                reset: resetWindowModeSettings
+            )
+        }
+    }
+
+    /// A mode card sets this desktop's mode and shows that mode's settings below. "Show settings for" can
+    /// still show another mode's settings afterwards.
+    private func chooseMode(_ mode: LayoutMode) {
+        model.setActiveMode(mode)
+        settingsMode = mode
+    }
+
+    var windowModeSettingsAreAtDefault: Bool {
+        model.configuration.defaultLayoutMode == defaults.defaultLayoutMode
+            && model.configuration.singleWindowPlacement == defaults.singleWindowPlacement
+            && model.configuration.leavesSpaceForDock == defaults.leavesSpaceForDock
+            && model.configuration.keepsDesktopLayoutsAcrossDisplays == defaults.keepsDesktopLayoutsAcrossDisplays
+    }
+
+    /// Resets the rows of the Window mode group. The mode cards set this desktop's mode, which a reset keeps.
+    func resetWindowModeSettings() {
+        model.updateConfiguration {
+            $0.defaultLayoutMode = defaults.defaultLayoutMode
+            $0.singleWindowPlacement = defaults.singleWindowPlacement
+            $0.leavesSpaceForDock = defaults.leavesSpaceForDock
+            $0.keepsDesktopLayoutsAcrossDisplays = defaults.keepsDesktopLayoutsAcrossDisplays
+        }
+    }
+
+    // MARK: - Mode settings
+
+    /// One group for the mode chosen in its header. "Show settings for" only chooses which mode's rows show;
+    /// it changes no setting.
+    private var modeSettingsGroup: some View {
+        SettingsGroup {
+            modeSettingsHeader
+        } content: {
+            switch settingsMode {
+            case .bento: adaptiveRows
+            case .tabbed: tabbedRows
+            case .manual, .linked: manualRows
+            }
+        } footer: {
+            switch settingsMode {
+            case .bento: adaptiveFooter
+            case .tabbed: tabbedFooter
+            case .manual, .linked: manualFooter
             }
         }
     }
 
-    @ViewBuilder private var modeSettings: some View {
-        switch settingsMode {
-        case .bento: adaptiveGroup
-        case .tabbed: tabbedGroup
-        case .manual, .linked: manualGroup
-        }
-    }
-
-    private func modeHeading(_ mode: LayoutMode) -> some View {
-        HStack(spacing: SettingsSpacing.s2) {
-            Text(mode.title).font(SettingsFont.headline)
-            if model.activeLayoutMode == mode {
-                SettingsPill("Active on this desktop", tint: .accentColor)
+    private var modeSettingsHeader: some View {
+        HStack(alignment: .center, spacing: SettingsSpacing.s3) {
+            HStack(spacing: SettingsSpacing.s2) {
+                Text("Mode settings")
+                    .font(SettingsFont.headline)
+                    .foregroundStyle(SettingsColor.text1)
+                    .accessibilityAddTraits(.isHeader)
+                if model.activeLayoutMode == settingsMode {
+                    SettingsPill("Active on this desktop", tint: .accentColor)
+                }
             }
-        }
-        .padding(.horizontal, SettingsSpacing.s1)
-    }
-
-    private var adaptiveGroup: some View {
-        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            modeHeading(.bento)
-            SettingsGroup {
-                SettingsRow("New window side", caption: "Where a new window prefers to join. Available space and window size limits may affect placement.") {
-                    Picker("New window side", selection: configurationBinding(\.bentoNewWindowSide)) {
-                        Text("Automatic").tag(BentoNewWindowSide.automatic)
-                        Text("Left").tag(BentoNewWindowSide.left)
-                        Text("Right").tag(BentoNewWindowSide.right)
-                        Text("Top").tag(BentoNewWindowSide.top)
-                        Text("Bottom").tag(BentoNewWindowSide.bottom)
-                    }
-                    .labelsHidden().fixedSize()
-                }
-                SettingsRow("Balance on new window", caption: "Resets pane sizes when a window joins, within its size limits. Replaces divider positions you set. Tabbed is not affected.") {
-                    Toggle("Balance on new window", isOn: configurationBinding(\.bentoBalancesNewWindows))
-                        .labelsHidden().toggleStyle(.switch)
-                }
-                paneGapRow
-                SettingsRow("Swap delay", caption: "Wait before windows trade places while dragging a title bar.") {
-                    Picker("Adaptive swap delay", selection: choiceBinding(\.bentoSwapHoverDelay, nearest: SwapDelayChoice.nearest)) {
-                        ForEach(SwapDelayChoice.allCases, id: \.self) { choice in
-                            Text(choice.title).tag(choice)
-                        }
-                    }
-                    .labelsHidden().pickerStyle(.segmented).frame(width: 240)
-                }
-            } footer: {
-                GroupFooter(
-                    help: "Instant is 0 s, Short is 0.12 s, and Long is 0.3 s. Resizing from an edge does not activate a swap target.",
-                    isAtDefault: model.configuration.bentoNewWindowSide == defaults.bentoNewWindowSide
-                        && model.configuration.bentoBalancesNewWindows == defaults.bentoBalancesNewWindows
-                        && model.configuration.bentoInnerGap == defaults.bentoInnerGap
-                        && model.configuration.bentoSwapHoverDelay == defaults.bentoSwapHoverDelay
-                ) {
-                    model.updateConfiguration {
-                        $0.bentoNewWindowSide = defaults.bentoNewWindowSide
-                        $0.bentoBalancesNewWindows = defaults.bentoBalancesNewWindows
-                        $0.bentoInnerGap = defaults.bentoInnerGap
-                        $0.bentoSwapHoverDelay = defaults.bentoSwapHoverDelay
+            Spacer(minLength: SettingsSpacing.s3)
+            HStack(spacing: SettingsSpacing.s2) {
+                Text("Show settings for")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SettingsColor.text2)
+                    .accessibilityHidden(true)
+                Picker("Show settings for", selection: $settingsMode) {
+                    ForEach(LayoutMode.availableModes, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
                     }
                 }
+                .settingsSegmented()
             }
         }
     }
 
+    @ViewBuilder private var manualRows: some View {
+        SettingsRow("Resize adjacent windows together", caption: "When windows share an edge, resizing one adjusts its neighbor. Available in Manual mode only.") {
+            Toggle("Resize adjacent windows together", isOn: configurationBinding(\.linkedResizeEnabled))
+                .labelsHidden().toggleStyle(.switch)
+        }
+    }
+
+    private var manualFooter: some View {
+        GroupFooter(help: "Manual keeps macOS windows with BetterTile snapping. Repair Layout stays available.",
+                    isAtDefault: model.configuration.linkedResizeEnabled == defaults.linkedResizeEnabled) {
+            model.updateConfiguration { $0.linkedResizeEnabled = defaults.linkedResizeEnabled }
+        }
+    }
+
+    @ViewBuilder private var adaptiveRows: some View {
+        newWindowSideRow
+        SettingsRow("Balance on new window", caption: "Resets pane sizes when a window joins, within its size limits. Replaces divider positions you set. Tabbed is not affected.") {
+            Toggle("Balance on new window", isOn: configurationBinding(\.bentoBalancesNewWindows))
+                .labelsHidden().toggleStyle(.switch)
+        }
+        paneGapRow
+        SettingsRow("Swap delay", caption: "Wait before windows trade places while dragging a title bar.") {
+            Picker("Adaptive swap delay", selection: choiceBinding(\.bentoSwapHoverDelay, nearest: SwapDelayChoice.nearest)) {
+                ForEach(SwapDelayChoice.allCases, id: \.self) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .settingsSegmented()
+        }
+    }
+
+    private var adaptiveFooter: some View {
+        GroupFooter(
+            help: "Instant is 0 s, Short is 0.12 s, and Long is 0.3 s. Resizing from an edge does not activate a swap target.",
+            isAtDefault: adaptiveSettingsAreAtDefault,
+            reset: resetAdaptiveSettings
+        )
+    }
+
+    var adaptiveSettingsAreAtDefault: Bool {
+        model.configuration.bentoNewWindowSide == defaults.bentoNewWindowSide
+            && model.configuration.bentoBalancesNewWindows == defaults.bentoBalancesNewWindows
+            && model.configuration.bentoInnerGap == defaults.bentoInnerGap
+            && model.configuration.bentoSwapHoverDelay == defaults.bentoSwapHoverDelay
+    }
+
+    func resetAdaptiveSettings() {
+        model.updateConfiguration {
+            $0.bentoNewWindowSide = defaults.bentoNewWindowSide
+            $0.bentoBalancesNewWindows = defaults.bentoBalancesNewWindows
+            $0.bentoInnerGap = defaults.bentoInnerGap
+            $0.bentoSwapHoverDelay = defaults.bentoSwapHoverDelay
+        }
+    }
+
+    /// New window side as five icon choices. Each picture shows the pane already there and, outlined with a
+    /// plus, where the new window joins.
+    var newWindowSideRow: some View {
+        SettingsRow("New window side", caption: "Where a new window prefers to join. Available space and window size limits may affect placement.") {
+            HStack(spacing: SettingsSpacing.s2) {
+                ForEach(BentoNewWindowSide.allCases, id: \.self) { side in
+                    IconChoice(side.title, isSelected: model.configuration.bentoNewWindowSide == side,
+                               action: { newWindowSideBinding.wrappedValue = side }) {
+                        NewWindowSideGlyph(side: side)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    var newWindowSideBinding: Binding<BentoNewWindowSide> {
+        configurationBinding(\.bentoNewWindowSide)
+    }
+
+    /// Pane gap: a number field with a stepper, 0 to 12 pt, beside a sample of two windows drawn with the
+    /// real gap. Each step applies at once; the model coalesces the relayout.
     var paneGapRow: some View {
-        LayoutSliderRow("Pane gap", caption: "Space between panes, 0 to 12 pt.",
-                        value: configurationBinding(\.bentoInnerGap), in: 0 ... 12, step: 1,
-                        readout: "\(Int(model.configuration.bentoInnerGap)) pt",
-                        paneGap: model.configuration.bentoInnerGap,
-                        onEditingChanged: model.paneGapEditingChanged)
-    }
-
-    var glassTransparencyRow: some View {
-        LayoutSliderRow("Glass transparency",
-                        caption: "Transparent keeps the native glass effect. Popups and the menu bar panel keep a light frost so text stays readable. The Tabbed curtain always conceals hidden tabs. Accessibility display settings take priority.",
-                        value: configurationBinding(\.overlayAppearance.transparency), in: 0 ... 1,
-                        readout: "\(Int((model.configuration.overlayAppearance.transparency * 100).rounded()))%",
-                        endpoints: ("Opaque", "Transparent"))
-            .disabled(!model.configuration.overlayAppearance.useLiquidGlass)
-            .opacity(model.configuration.overlayAppearance.useLiquidGlass ? 1 : 0.5)
-    }
-
-    private var tabbedGroup: some View {
-        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            modeHeading(.tabbed)
-            SettingsGroup {
-                VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-                    Text("Starting layout")
-                    Text("Used when a desktop enters Tabbed from Manual or Adaptive.")
-                        .font(SettingsFont.caption).foregroundStyle(.secondary)
-                    LazyVGrid(columns: PictureChoice<EmptyView>.gridColumns, alignment: .leading, spacing: SettingsSpacing.s3) {
-                        ForEach(TabbedPreset.allCases, id: \.self) { preset in
-                            PictureChoice(preset.title, isSelected: model.configuration.defaultTabbedPreset == preset,
-                                          action: { model.updateConfiguration { $0.defaultTabbedPreset = preset } }) {
-                                // Numbered pictures appear only here; the wheel, menus and gallery never number panes.
-                                LayoutGlyphView(.layout(preset), size: 52, numbered: true)
-                                    .foregroundStyle(model.configuration.defaultTabbedPreset == preset ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-                            }
-                        }
-                    }
-                    .frame(maxWidth: 600, alignment: .leading)
-                }
-                .padding(SettingsSpacing.s3)
-                SettingsRow("Place windows", caption: "Keep Adaptive panes applies only when switching from Adaptive.") {
-                    Picker("Place windows", selection: tabbedEntryPlacementBinding) {
-                        ForEach(TabbedEntryPlacement.allCases, id: \.self) { placement in
-                            Text(placement.title).tag(placement)
-                        }
-                    }
-                    .labelsHidden().fixedSize()
-                }
-                if model.activeLayoutMode == .tabbed {
-                    SettingsRow("Apply starting layout", caption: "Uses \(model.configuration.defaultTabbedPreset.title) and keeps the current tab groups.") {
-                        Button("Apply to This Desktop") {
-                            model.performTabbed(.preset(model.configuration.defaultTabbedPreset))
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-                SettingsRow("Tab bar presentation", caption: "Auto-hide reveals the bar after a short hover. Show Tab Bar gives it keyboard focus. Revealing it keeps windows in place.") {
-                    Picker("Tab bar presentation", selection: configurationBinding(\.tabbedStripPresentation)) {
-                        ForEach(TabbedStripPresentation.allCases, id: \.self) { presentation in
-                            Text(presentation.title).tag(presentation)
-                        }
-                    }
-                    .labelsHidden().fixedSize()
-                }
-                SettingsRow("Restore pane size when switching tabs", caption: "A tab can grow its pane. Switching to a smaller tab restores the size you set.") {
-                    Toggle("Restore pane size when switching tabs", isOn: configurationBinding(\.tabbedRestoresPaneSizes))
-                        .labelsHidden().toggleStyle(.switch)
-                }
-            } footer: {
-                GroupFooter(
-                    help: "Select a tab to focus its window. Drag tabs between panes or onto an edge to split. Drag a divider to resize. Escape cancels the drag. Apply to This Desktop appears while Tabbed is active.",
-                    isAtDefault: tabbedSettingsAreAtDefault,
-                    reset: resetTabbedSettings
-                )
+        SettingsRow("Pane gap", caption: "Space between panes, 0 to 12 pt.") {
+            HStack(spacing: SettingsSpacing.s3) {
+                PaneGapSample(gap: model.configuration.bentoInnerGap)
+                SettingsNumberField("Pane gap", value: paneGapBinding, in: 0 ... 12, step: 1, unit: "pt")
             }
         }
+    }
+
+    var paneGapBinding: Binding<Double> {
+        configurationBinding(\.bentoInnerGap)
+    }
+
+    @ViewBuilder private var tabbedRows: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Starting layout")
+                .foregroundStyle(SettingsColor.text1)
+            Text("Used when a desktop enters Tabbed from Manual or Adaptive.")
+                .font(SettingsFont.caption)
+                .foregroundStyle(SettingsColor.text2)
+            LazyVGrid(columns: PictureChoice<EmptyView>.gridColumns, alignment: .leading, spacing: SettingsSpacing.s2) {
+                ForEach(TabbedPreset.allCases, id: \.self) { preset in
+                    PictureChoice(preset.title, isSelected: model.configuration.defaultTabbedPreset == preset,
+                                  action: { model.updateConfiguration { $0.defaultTabbedPreset = preset } }) {
+                        // Numbered pictures appear only here; the wheel, menus and gallery never number panes.
+                        LayoutGlyphView(.layout(preset), size: 52, numbered: true)
+                            .foregroundStyle(model.configuration.defaultTabbedPreset == preset ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(SettingsColor.text2))
+                    }
+                }
+            }
+            .frame(maxWidth: 600, alignment: .leading)
+            .padding(.top, SettingsSpacing.s2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, SettingsMetrics.blockTopPadding)
+        .padding(.bottom, SettingsMetrics.blockBottomPadding)
+        .padding(.horizontal, SettingsMetrics.rowInset)
+        SettingsRow("Place windows", caption: "Keep Adaptive panes applies only when switching from Adaptive.") {
+            Picker("Place windows", selection: tabbedEntryPlacementBinding) {
+                ForEach(TabbedEntryPlacement.allCases, id: \.self) { placement in
+                    Text(placement.title).tag(placement)
+                }
+            }
+            .labelsHidden().fixedSize()
+        }
+        if model.activeLayoutMode == .tabbed {
+            SettingsRow("Apply starting layout", caption: "Uses \(model.configuration.defaultTabbedPreset.title) and keeps the current tab groups.") {
+                Button("Apply to This Desktop") {
+                    model.performTabbed(.preset(model.configuration.defaultTabbedPreset))
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+            }
+        }
+        SettingsRow("Tab bar presentation", caption: "Auto-hide reveals the bar after a short hover. Show Tab Bar gives it keyboard focus. Revealing it keeps windows in place.") {
+            Picker("Tab bar presentation", selection: configurationBinding(\.tabbedStripPresentation)) {
+                ForEach(TabbedStripPresentation.allCases, id: \.self) { presentation in
+                    Text(presentation.title).tag(presentation)
+                }
+            }
+            .labelsHidden().fixedSize()
+        }
+        SettingsRow("Restore pane size when switching tabs", caption: "A tab can grow its pane. Switching to a smaller tab restores the size you set.") {
+            Toggle("Restore pane size when switching tabs", isOn: configurationBinding(\.tabbedRestoresPaneSizes))
+                .labelsHidden().toggleStyle(.switch)
+        }
+    }
+
+    private var tabbedFooter: some View {
+        GroupFooter(
+            help: "Select a tab to focus its window. Drag tabs between panes or onto an edge to split. Drag a divider to resize. Escape cancels the drag. Apply to This Desktop appears while Tabbed is active.",
+            isAtDefault: tabbedSettingsAreAtDefault,
+            reset: resetTabbedSettings
+        )
     }
 
     var tabbedEntryPlacementBinding: Binding<TabbedEntryPlacement> {
@@ -313,22 +381,7 @@ struct WindowLayoutSettings: View {
         }
     }
 
-    private var manualGroup: some View {
-        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            modeHeading(.manual)
-            SettingsGroup {
-                SettingsRow("Resize adjacent windows together", caption: "When windows share an edge, resizing one adjusts its neighbor. Available in Manual mode only.") {
-                    Toggle("Resize adjacent windows together", isOn: configurationBinding(\.linkedResizeEnabled))
-                        .labelsHidden().toggleStyle(.switch)
-                }
-            } footer: {
-                GroupFooter(help: "Manual keeps macOS windows with BetterTile snapping. Repair Layout stays available.",
-                            isAtDefault: model.configuration.linkedResizeEnabled == defaults.linkedResizeEnabled) {
-                    model.updateConfiguration { $0.linkedResizeEnabled = defaults.linkedResizeEnabled }
-                }
-            }
-        }
-    }
+    // MARK: - All modes
 
     var resizeGroup: some View {
         SettingsGroup("Resize", aside: "All modes") {
@@ -337,10 +390,10 @@ struct WindowLayoutSettings: View {
                     Text("Resize Preview").tag(ResizeFeedbackMode.ghost)
                     Text("Live Resize").tag(ResizeFeedbackMode.live)
                 }
-                .labelsHidden().pickerStyle(.segmented).frame(width: 260)
+                .settingsSegmented()
             }
             SettingsRow("Divider width", caption: "A handle appears near a shared edge. Glass handles are 4 pt wider than this setting.") {
-                LazyVGrid(columns: PictureChoice<EmptyView>.gridColumns, spacing: SettingsSpacing.s3) {
+                LazyVGrid(columns: PictureChoice<EmptyView>.gridColumns, spacing: SettingsSpacing.s2) {
                     ForEach(DividerWidthChoice.allCases, id: \.self) { choice in
                         PictureChoice(choice.title, detail: "\(Int(choice.rawValue)) pt",
                                       isSelected: DividerWidthChoice.nearest(to: model.configuration.dividerThickness) == choice,
@@ -350,15 +403,9 @@ struct WindowLayoutSettings: View {
                     }
                 }
                 .frame(width: 396)
-                .padding(.vertical, SettingsSpacing.s2)
+                .padding(.vertical, SettingsSpacing.s1)
             }
-            DividerResizePreview(
-                thickness: model.configuration.dividerThickness,
-                feedback: model.configuration.resizeFeedbackMode,
-                paneGap: model.configuration.bentoInnerGap,
-                overlayAppearance: model.configuration.overlayAppearance
-            )
-            .padding(SettingsSpacing.s3)
+            tryDividerBlock
         } footer: {
             GroupFooter(
                 help: "Drag the grip to try the width. The preview is drawn at real size and never moves your windows. Earlier values between 2 and 12 pt round to the nearest choice.",
@@ -373,8 +420,35 @@ struct WindowLayoutSettings: View {
         }
     }
 
+    /// Try a divider keeps today's place under Divider width. Its title and caption sit on the row inset; the
+    /// stage sits 6 pt inside the group, so its 12 pt corners stay concentric with the group's 18 pt corners.
+    private var tryDividerBlock: some View {
+        let stageInset = SettingsRadius.group - SettingsRadius.tile
+        return VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Try a divider")
+                    .foregroundStyle(SettingsColor.text1)
+                Text("Drawn at real size. It never moves your windows.")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SettingsColor.text2)
+            }
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            DividerResizePreview(
+                thickness: model.configuration.dividerThickness,
+                feedback: model.configuration.resizeFeedbackMode,
+                paneGap: model.configuration.bentoInnerGap,
+                overlayAppearance: model.configuration.overlayAppearance,
+                notesInset: SettingsMetrics.rowInset - stageInset
+            )
+            .padding(.horizontal, stageInset)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, SettingsMetrics.blockTopPadding)
+        .padding(.bottom, SettingsMetrics.blockBottomPadding)
+    }
+
     private var appearanceGroup: some View {
-        SettingsGroup("Appearance") {
+        SettingsGroup("Appearance", aside: "All modes") {
             SettingsRow("Use Liquid Glass", caption: "Tab bars, dividers, the Layout Wheel, and the menu bar panel.") {
                 Toggle("Use Liquid Glass", isOn: configurationBinding(\.overlayAppearance.useLiquidGlass))
                     .labelsHidden().toggleStyle(.switch)
@@ -389,6 +463,24 @@ struct WindowLayoutSettings: View {
             }
         }
     }
+
+    /// Glass transparency: a continuous slider with its value at the right. Disabled while Liquid Glass is off.
+    var glassTransparencyRow: some View {
+        SettingsRow("Glass transparency",
+                    caption: "Transparent keeps the native glass effect. Popups and the menu bar panel keep a light frost so text stays readable. The Tabbed curtain always conceals hidden tabs. Accessibility display settings take priority.") {
+            SettingsSlider("Glass transparency", value: configurationBinding(\.overlayAppearance.transparency), in: 0 ... 1,
+                           ends: ("Opaque", "Transparent"), valueText: Self.percentText)
+        }
+        .disabled(!model.configuration.overlayAppearance.useLiquidGlass)
+        .opacity(model.configuration.overlayAppearance.useLiquidGlass ? 1 : 0.5)
+    }
+
+    /// The Glass transparency value: "50%".
+    nonisolated static func percentText(_ value: Double) -> String {
+        "\(Int((value * 100).rounded()))%"
+    }
+
+    // MARK: - Bindings
 
     private func choiceBinding<Choice: RawRepresentable>(
         _ keyPath: WritableKeyPath<BetterTileConfiguration, Double>,
@@ -436,75 +528,78 @@ private struct ModeThumbnail: View {
     }
 }
 
-/// Continuous controls share the label/value alignment and padding of SettingsRow.
-private struct LayoutSliderRow: View {
-    let title: String
-    let caption: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let step: Double?
-    let readout: String
-    let endpoints: (String, String)?
-    let paneGap: Double?
-    let onEditingChanged: (Bool) -> Void
+/// Two sample windows with the real pane gap between them. Points are not scaled: a 12 pt setting draws a 12 pt gap.
+private struct PaneGapSample: View {
+    let gap: Double
 
-    init(_ title: String, caption: String, value: Binding<Double>, in range: ClosedRange<Double>,
-         step: Double? = nil, readout: String, endpoints: (String, String)? = nil,
-         paneGap: Double? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
-        self.title = title
-        self.caption = caption
-        _value = value
-        self.range = range
-        self.step = step
-        self.readout = readout
-        self.endpoints = endpoints
-        self.paneGap = paneGap
-        self.onEditingChanged = onEditingChanged
+    var body: some View {
+        HStack(spacing: gap) {
+            LayoutSampleWindow()
+            LayoutSampleWindow()
+        }
+        .frame(width: 64, height: 40)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The New window side picture: a 32 × 24 screen with the pane already there (filled) and the new window
+/// (outlined, with a plus) on its side. Automatic shows the existing pane and a sparkle.
+struct NewWindowSideGlyph: View {
+    let side: BentoNewWindowSide
+
+    /// The existing pane and the new window, in the 32 × 24 canvas. Nil for Automatic.
+    static func panes(for side: BentoNewWindowSide) -> (existing: CGRect, new: CGRect)? {
+        switch side {
+        case .automatic: nil
+        case .left: (CGRect(x: 16, y: 4, width: 12, height: 16), CGRect(x: 4, y: 4, width: 10, height: 16))
+        case .right: (CGRect(x: 4, y: 4, width: 12, height: 16), CGRect(x: 18, y: 4, width: 10, height: 16))
+        case .top: (CGRect(x: 4, y: 13, width: 24, height: 7), CGRect(x: 4, y: 4, width: 24, height: 7))
+        case .bottom: (CGRect(x: 4, y: 4, width: 24, height: 7), CGRect(x: 4, y: 13, width: 24, height: 7))
+        }
     }
 
     var body: some View {
-        SettingsRow(title, caption: caption) {
-            HStack(spacing: SettingsSpacing.s2) {
-                if let paneGap {
-                    HStack(spacing: paneGap) {
-                        LayoutSampleWindow()
-                        LayoutSampleWindow()
-                    }
-                    // Points are not scaled: a 12 pt setting draws a 12 pt gap.
-                    .frame(width: 64, height: 40)
-                    .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: SettingsSpacing.s2) {
-                        Group {
-                            if let step {
-                                Slider(value: $value, in: range, step: step, onEditingChanged: onEditingChanged) { Text(title) }
-                            } else {
-                                Slider(value: $value, in: range, onEditingChanged: onEditingChanged) { Text(title) }
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 220)
-                        Text(readout)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, alignment: .trailing)
-                    }
-                    if let endpoints {
-                        HStack {
-                            Text(endpoints.0)
-                            Spacer()
-                            Text(endpoints.1)
-                        }
-                        .font(SettingsFont.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 220)
-                    }
-                }
+        Canvas { context, _ in
+            let stroke = StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+            var frame = context
+            frame.opacity = 0.6
+            frame.stroke(RoundedRectangle.settings(4).path(in: CGRect(x: 1, y: 1, width: 30, height: 22)),
+                         with: .foreground, style: stroke)
+            var filled = context
+            filled.opacity = 0.45
+            guard let panes = Self.panes(for: side) else {
+                filled.fill(RoundedRectangle.settings(2).path(in: CGRect(x: 4, y: 4, width: 12, height: 16)), with: .foreground)
+                var sparkle = Path()
+                sparkle.addLines([CGPoint(x: 23, y: 7.5), CGPoint(x: 24.1, y: 10.1), CGPoint(x: 26.7, y: 11.2),
+                                  CGPoint(x: 24.1, y: 12.3), CGPoint(x: 23, y: 15), CGPoint(x: 21.9, y: 12.3),
+                                  CGPoint(x: 19.3, y: 11.2), CGPoint(x: 21.9, y: 10.1)])
+                sparkle.closeSubpath()
+                context.fill(sparkle, with: .foreground)
+                return
             }
-            // Keep the control column intact at every Settings window width.
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.vertical, SettingsSpacing.s1)
+            filled.fill(RoundedRectangle.settings(2).path(in: panes.existing), with: .foreground)
+            context.stroke(RoundedRectangle.settings(2).path(in: panes.new.insetBy(dx: 0.7, dy: 0.7)),
+                           with: .foreground, style: stroke)
+            var plus = Path()
+            plus.move(to: CGPoint(x: panes.new.midX, y: panes.new.midY - 2.4))
+            plus.addLine(to: CGPoint(x: panes.new.midX, y: panes.new.midY + 2.4))
+            plus.move(to: CGPoint(x: panes.new.midX - 2.4, y: panes.new.midY))
+            plus.addLine(to: CGPoint(x: panes.new.midX + 2.4, y: panes.new.midY))
+            context.stroke(plus, with: .foreground, style: stroke)
+        }
+        .frame(width: 32, height: 24)
+        .accessibilityHidden(true)
+    }
+}
+
+extension BentoNewWindowSide {
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .left: "Left"
+        case .right: "Right"
+        case .top: "Top"
+        case .bottom: "Bottom"
         }
     }
 }

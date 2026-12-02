@@ -486,7 +486,8 @@ struct SettingsView: View {
                 openSetup: openSetup,
                 search: lookupPhrase,
                 openShortcuts: generalLinks.openShortcuts,
-                openSnapZones: generalLinks.openSnapZones
+                openSnapZones: generalLinks.openSnapZones,
+                openWindowLayout: generalLinks.openWindowLayout
             )
 #else
             GeneralSettings(
@@ -497,7 +498,8 @@ struct SettingsView: View {
                 openSetup: openSetup,
                 search: lookupPhrase,
                 openShortcuts: generalLinks.openShortcuts,
-                openSnapZones: generalLinks.openSnapZones
+                openSnapZones: generalLinks.openSnapZones,
+                openWindowLayout: generalLinks.openWindowLayout
             )
 #endif
         case .windowLayout: WindowLayoutSettings(model: model)
@@ -1156,9 +1158,11 @@ struct SettingsSwitchStyle: ToggleStyle {
 struct GeneralLinkActions {
     let openShortcuts: () -> Void
     let openSnapZones: () -> Void
+    let openWindowLayout: () -> Void
 
     init(show: @escaping (SettingsDestination) -> Void) {
         openShortcuts = { show(.shortcuts) }
         openSnapZones = { show(.snapZones) }
+        openWindowLayout = { show(.windowLayout) }
     }
 }
