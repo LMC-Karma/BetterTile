@@ -327,3 +327,59 @@ import Testing
         #expect(GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon))
     }
 }
+
+@MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct GeneralResultPillsSettingsTests {
+    @Test(arguments: [ResultPillVisibility.problemsOnly, .never])
+    func startupResetRestoresResultPillsDefault(value: ResultPillVisibility) {
+        let model = makeOffscreenModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        let defaults = MemoryDefaults()
+        let icon = AppIconStyle.defaultStyle.rawValue
+        #expect(GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon))
+        model.updateConfiguration { $0.resultPills = value }
+        #expect(!GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon),
+                "Reset to Default is enabled when Result pills is not Always")
+        #expect(GeneralSettings.resetStartup(model: model, iconRawValue: .constant(icon), defaults: defaults,
+                                             applyAppIcon: { _ in true }))
+        #expect(model.configuration.resultPills == .always)
+        #expect(GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon))
+    }
+
+    @Test func valueCaptionsNameWhereUndoStays() {
+        #expect(ResultPillsRow.valueCaption(.always) == nil)
+        #expect(ResultPillsRow.valueCaption(.problemsOnly)
+            == "Shows a pill only when an action fails or needs your attention. Undo stays in Settings › Saved Layouts.")
+        #expect(ResultPillsRow.valueCaption(.never)
+            == "No pills. Saved Layout results and Undo stay in Settings › Saved Layouts.")
+        #expect(ResultPillsRow.title == "Result pills")
+        #expect(ResultPillsRow.caption == "Short messages after a window action or Saved Layout, such as “Layout applied”.")
+    }
+
+    @Test func segmentedControlWritesConfigurationAndReflectsExternalChanges() async throws {
+        let model = makeOffscreenModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        let page = SettingsTestFactory.makeGeneralSettingsPage(
+            model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {},
+            launchAtLogin: FakeLaunchAtLogin(.off)
+        )
+        let host = try SettingsSnapshotHost(page, dark: false, width: 770, height: 2400)
+        defer { host.close() }
+        func segmented(_ view: NSView) -> [NSSegmentedControl] {
+            ((view as? NSSegmentedControl).map { [$0] } ?? []) + view.subviews.flatMap(segmented)
+        }
+        func control() -> NSSegmentedControl? {
+            segmented(host.view).first { control in
+                control.segmentCount == 3
+                    && (0..<3).map { control.label(forSegment: $0) } == ["Always", "Only problems", "Never"]
+            }
+        }
+        try await waitForSettingsUI("the Result pills control", in: host.view) { control() != nil }
+        let picker = try #require(control())
+        #expect(picker.selectedSegment == 0)
+        picker.selectedSegment = 2
+        _ = picker.sendAction(picker.action, to: picker.target)
+        try await waitForSettingsUI("Never chosen", in: host.view) { model.configuration.resultPills == .never }
+        model.updateConfiguration { $0.resultPills = .problemsOnly }
+        try await waitForSettingsUI("the external change", in: host.view) { picker.selectedSegment == 1 }
+    }
+}

@@ -330,6 +330,7 @@ import Testing
         // schema change: the older build ignores it.
         #expect(saved.removeValue(forKey: "keepsDesktopLayoutsAcrossDisplays") as? Bool == true)
         #expect(saved.removeValue(forKey: "showsOverlaysInScreenRecordings") as? Bool == false)
+        #expect(saved.removeValue(forKey: "resultPills") as? String == "always")
         #expect(saved.removeValue(forKey: "showRepairMenuBarItem") as? Bool == true)
         #expect(saved.removeValue(forKey: "tabbedEntryPlacement") as? String == "allInOnePane")
         // The one documented change: an untouched One Level wheel's bottom slot

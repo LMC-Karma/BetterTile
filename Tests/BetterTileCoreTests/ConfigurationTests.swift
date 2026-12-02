@@ -197,6 +197,7 @@ func invalidGlassStrengthIsRejected(strength: Double) {
         ([.layoutWheel], { $0.layoutWheel.levelCount = .two }),
         ([.menuBarIcon], { $0.showMenuBarIcon.toggle() }),
         ([.menuBarIcon], { $0.showRepairMenuBarItem.toggle() }),
+        ([.resultPills], { $0.resultPills = .problemsOnly }),
         ([], { $0.accessibilityPromptRequested = true }),
     ]
 

@@ -3318,6 +3318,9 @@ final class BetterTileModel {
         if changes.contains(.overlayCapture) {
             allTabbedOverlays.forEach { $0.showsOverlaysInScreenRecordings = configuration.showsOverlaysInScreenRecordings }
         }
+        if changes.contains(.resultPills) {
+            hideSuppressedResultPills()
+        }
         if changes.contains(.overlayAppearance) {
             allTabbedOverlays.forEach { $0.overlayAppearance = configuration.overlayAppearance }
             resultPill?.overlayAppearance = configuration.overlayAppearance
@@ -7550,9 +7553,11 @@ final class BetterTileModel {
         windows.filter(\.isEligible).map { "\($0.displayID.rawValue):\($0.id.rawValue)" }.sorted().joined(separator: "|")
     }
 
+    /// Records the outcome of a user action and shows its Result pill when
+    /// the Result pills setting allows it. Internal so tests can present each kind.
     /// - Parameter feedback: A pill that already says what went wrong,
     ///   used instead of one read from `error`.
-    private func presentActionResult(
+    func presentActionResult(
         succeeded: Bool,
         error: String? = nil,
         successMessage: String? = nil,
@@ -7569,10 +7574,29 @@ final class BetterTileModel {
                 ?? displays.first(where: \.isMain)
                 ?? displays.first
         else { return }
+        // A suppressed pill still replaces the older one, so no stale pill outlives it.
+        guard resultPillsShow(feedback.kind) else { resultPill?.hide(); return }
         let controller = resultPill ?? resultPillFactory()
         resultPill = controller
         controller.overlayAppearance = configuration.overlayAppearance
         controller.show(feedback, on: display)
+    }
+
+    /// The one Result pills gate. Every pill passes here after the caller
+    /// records `lastActionFeedback`, so Settings, Saved Layouts and Copy
+    /// Diagnostics keep the outcome when the pill does not show. The gate
+    /// never changes `statusMessage`; each caller owns it.
+    private func resultPillsShow(_ kind: ResultPillFeedback.Kind) -> Bool {
+        configuration.resultPills.shows(isProblem: kind != .success)
+    }
+
+    /// Hides each pill on screen whose kind the Result pills setting now
+    /// suppresses, on every display. Pills the setting still allows stay.
+    private func hideSuppressedResultPills() {
+        for controller in [resultPill].compactMap({ $0 }) + Array(automaticResultPills.values) {
+            guard let kind = controller.visibleKind, !resultPillsShow(kind) else { continue }
+            controller.hide()
+        }
     }
 
     private func startPermissionPolling() {
@@ -10894,6 +10918,8 @@ extension BetterTileModel {
         let displays = system.displays()
         guard let display = displayID.flatMap({ id in displays.first { $0.id == id } })
                 ?? displays.first(where: \.isMain) ?? displays.first else { return }
+        // A suppressed pill still replaces the older one on its display.
+        guard resultPillsShow(feedback.kind) else { automaticResultPills[display.id]?.hide(); return }
         let controller = automaticResultPills[display.id] ?? resultPillFactory()
         automaticResultPills[display.id] = controller
         controller.overlayAppearance = configuration.overlayAppearance

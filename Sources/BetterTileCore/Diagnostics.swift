@@ -169,7 +169,8 @@ public struct DiagnosticsReport: Equatable, Sendable {
         self.recentResults = recentResults.entries.reversed()
     }
 
-    /// Settings that change window behavior. App rules appear only as a count,
+    /// Settings that change window behavior or what BetterTile shows on screen,
+    /// including the Result pills setting. App rules appear only as a count,
     /// because each rule names an app. Shortcuts, snap areas, Saved Layouts and
     /// App Groups are left out.
     static func settings(configuration c: BetterTileConfiguration, automaticUpdateChecks: Bool?) -> [Setting] {
@@ -213,6 +214,7 @@ public struct DiagnosticsReport: Equatable, Sendable {
             Setting("Layout Wheel keyboard trigger", keyboardTrigger),
             Setting("Layout Wheel mouse trigger", mouseTrigger),
             Setting("Liquid Glass overlays", onOff(c.overlayAppearance.useLiquidGlass)),
+            Setting("Result pills", c.resultPills.title),
             Setting("Enhanced accessibility", c.enhancedUserInterfacePolicy.title),
             Setting("App rules", "\(c.applicationRules.entries.count)"),
             Setting("Update checks", updates),

@@ -70,6 +70,7 @@ import Testing
 @Test(.appTestApplication, arguments: [
     (SettingsDestination.general, [
         "Startup", "Launch at login", "Show Dock icon", "App icon", "Show overlays in screen recordings",
+        "Result pills", "Only problems",
         "Appearance", "BetterTile appearance", "Keyboard", "Setup Assistant",
         "Updates", "Automatically check for updates", "BetterTile updates", "Development details",
         "Compatibility", "Enhanced accessibility", "Privacy", "What BetterTile can see", "About", "Version",

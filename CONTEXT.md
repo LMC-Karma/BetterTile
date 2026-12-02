@@ -189,6 +189,9 @@ display, such as "Pane added" or "Couldn’t apply layout". A failure pill can
 add a second line that gives the reason. The pill dismisses itself after a
 moment. A Saved Layout result pill offers **Details** and, when available, **Undo**.
 It stays while the pointer is over it.
+The **Result pills** setting in General chooses which pills show: **Always**,
+**Only problems** (failures and warnings) or **Never**. BetterTile records the
+outcome either way, so Saved Layouts keeps its results and Undo.
 
 ## Saved Layout
 

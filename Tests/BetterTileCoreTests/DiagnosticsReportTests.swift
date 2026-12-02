@@ -93,6 +93,7 @@ import Testing
         Layout Wheel keyboard trigger: Control + Option
         Layout Wheel mouse trigger: Middle click
         Liquid Glass overlays: On
+        Result pills: Always
         Enhanced accessibility: Restore After Moving
         App rules: 0
         Update checks: Automatic
