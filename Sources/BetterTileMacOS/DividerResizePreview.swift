@@ -50,7 +50,7 @@ public struct DividerResizePreview: View {
                 let ghosting = dragStart != nil && feedback == .ghost
                 let labels = Self.readingOrderLabels(resting.placements)
                 ZStack(alignment: .topLeading) {
-                    DividerPreviewBackdrop(dark: colorScheme == .dark)
+                    SettingsStageBackdrop()
                     ForEach((ghosting ? resting : sample).placements, id: \.windowID) { placement in
                         sampleWindow(placement, label: labels[placement.windowID] ?? "", ghost: false)
                             .opacity(ghosting ? 0.45 : 1)
@@ -197,7 +197,7 @@ public struct DividerResizePreview: View {
     }
 }
 
-/// A small frosted capsule over a painted Settings stage, for a caption or a
+/// A small frosted capsule over a `SettingsStageBackdrop` or another painted stage, for a caption or a
 /// control on the stage: Try a divider's shape and Reset chips, and the Layout Wheel desk captions. The
 /// material turns opaque with Reduce Transparency.
 public struct SettingsStageChip: ViewModifier {
@@ -222,13 +222,16 @@ extension View {
     }
 }
 
-/// The painted backdrop of the preview stage: a quiet sky-and-land picture in light appearance and a
-/// dusk picture in dark appearance. It is drawn, never read from the user's desktop picture.
-struct DividerPreviewBackdrop: View {
-    let dark: Bool
+/// The painted stage picture shared by Settings previews (Try a divider, Saved Layouts stages and the display
+/// binding card): a quiet sky-and-land picture in light appearance and a dusk picture in dark appearance,
+/// following the environment's colour scheme. It is drawn, never read from the user's desktop picture.
+public struct SettingsStageBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
 
-    var body: some View {
-        if dark {
+    public init() {}
+
+    public var body: some View {
+        if colorScheme == .dark {
             ZStack {
                 LinearGradient(stops: [
                     .init(color: Color(red: 0x55 / 255, green: 0x63 / 255, blue: 0x6F / 255), location: 0),

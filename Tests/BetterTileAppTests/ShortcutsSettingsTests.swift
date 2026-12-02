@@ -116,10 +116,10 @@ import Testing
                                             dark: false, width: 770, height: 900, fitHeight: false)
         defer { host.close() }
         try await waitForSettingsUI("the Shortcuts page", in: host.view) {
-            probe.densities["BetterTile keyboard shortcuts"] != nil
+            probe.titles.contains("BetterTile keyboard shortcuts")
         }
         #expect(try host.render().pixelsHigh >= 900)
         let note = "Trying an action needs Accessibility access. You can still record and change shortcuts."
-        #expect((probe.densities[note] != nil) == !permission, "Drawn: \(probe.densities.keys.sorted())")
+        #expect(probe.titles.contains(note) == !permission, "Drawn: \(probe.titles.sorted())")
     }
 }

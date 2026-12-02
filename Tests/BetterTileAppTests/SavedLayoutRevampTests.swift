@@ -97,9 +97,12 @@ import Testing
         let outcome = await settleSettingsUI(in: host.view, timeout: .seconds(30)) {
             wanted.allSatisfy { probe.frames[$0] != nil }
         }
+        let seen = probe.frames.keys.filter { $0.hasPrefix("tab-row-") }.sorted()
         if case .exhausted = outcome {
-            Issue.record("Tab rows seen: \(probe.frames.keys.filter { $0.hasPrefix("tab-row-") }.sorted())")
+            Issue.record("Tab rows seen: \(seen)")
         }
+        // No row still shows the fallback name: a row that first drew it records itself under its new name.
+        #expect(!seen.contains { $0.hasPrefix("tab-row-An app that is not installed") }, "Tab rows seen: \(seen)")
     }
 
     /// A display picked for Apply that is no longer connected blocks Apply. The page shows one notice for it,

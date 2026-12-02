@@ -184,7 +184,7 @@ struct AppGroupsSection: View {
                     // The list column has the neutral tint behind its glass pill, as the sidebar and the
                     // Per-App Rules list do, so the selected group shows in light appearance too.
                     groupList.frame(width: Self.listWidth)
-                        .background(SettingsColor.neutralChoiceHover)
+                        .background(SettingsColor.listPanelTint)
                     Rectangle().fill(SettingsColor.separator).frame(width: 1).accessibilityHidden(true)
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }.frame(height: 320).disabled(!model.store.canSave)

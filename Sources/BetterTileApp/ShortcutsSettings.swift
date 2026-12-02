@@ -119,7 +119,7 @@ struct ShortcutsSettings: View {
                     .foregroundStyle(SettingsColor.text2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, SettingsMetrics.groupEdgeInset)
-                    .settingsRowTestHook(note, .standard)
+                    .settingsRowTestHook(note)
             }
             SettingsGroup {
                 SettingsSearchField("Search actions", text: $shortcutSearch)

@@ -3,6 +3,7 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
 import SwiftUI
 
 /// Read-only geometry shares the editor's calculation and ordered preference labels.
@@ -18,7 +19,7 @@ struct SavedLayoutPagePreview: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
-                SavedLayoutStageBackdrop()
+                SettingsStageBackdrop()
                     .clipShape(.settings(SavedLayoutStage.radius))
                     .overlay(RoundedRectangle.settings(SavedLayoutStage.radius).strokeBorder(Color.black.opacity(0.08)))
                 ForEach(document.layout.map { SavedLayoutCanvas.leaves($0, paneGap: document.paneGap) } ?? []) { leaf in
