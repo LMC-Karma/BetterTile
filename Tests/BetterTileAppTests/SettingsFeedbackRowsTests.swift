@@ -5,13 +5,13 @@ import Testing
 @testable import BetterTileApp
 
 @Suite(.appTestApplication, .settingsUI) @MainActor struct SettingsFeedbackRowsTests {
-    @Test func twoLineRuleListRowsAre44Points() async throws {
+    @Test(arguments: [false, true]) func twoLineRuleListRowsAre44Points(dark: Bool) async throws {
         let model = makeModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
         for index in 0..<6 {
             model.configuration.applicationRules.set(.excludeFromBento, for: "com.example.app-\(index)")
         }
-        let host = try SettingsSnapshotHost(ApplicationRuleSettings(model: model), dark: false,
+        let host = try SettingsSnapshotHost(ApplicationRuleSettings(model: model), dark: dark,
                                             width: 980, height: 640, fitHeight: false)
         defer { host.close() }
         func tables(in view: NSView) -> [NSTableView] {
@@ -26,16 +26,28 @@ import Testing
         for row in 0..<table.numberOfRows {
             #expect(table.rect(ofRow: row).height == 44)
         }
+        // The rows hand the table its highlight style on the next main-queue turn.
+        try await waitForSettingsUI("the native row highlight to be off", in: host.view) { table.selectionHighlightStyle == .none }
         let bitmap = try host.render()
         let selected = try #require(table.selectedRowIndexes.first)
-        let row = table.convert(table.rect(ofRow: selected), to: host.view)
+        let other = selected == 0 ? 1 : 0
         let scale = CGFloat(bitmap.pixelsWide) / host.view.bounds.width
-        func brightness(_ x: CGFloat) throws -> CGFloat {
-            let color = try #require(bitmap.colorAt(x: Int((row.minX + x) * scale), y: Int(row.midY * scale))?.usingColorSpace(.deviceRGB))
+        func brightness(row index: Int, _ x: CGFloat) throws -> CGFloat {
+            let row = table.convert(table.rect(ofRow: index), to: host.view)
+            let point = x < 0 ? row.maxX + x : row.minX + x
+            let color = try #require(bitmap.colorAt(x: Int(point * scale), y: Int(row.midY * scale))?.usingColorSpace(.deviceRGB))
             return (color.redComponent + color.greenComponent + color.blueComponent) / 3
         }
-        // Native plain List selection used to fill the edge behind the rounded highlight.
-        #expect(try brightness(2) > brightness(10) + 0.02)
-        #expect(try brightness(row.width - 2) > brightness(row.width - 10) + 0.02)
+        // Native plain List selection would fill the whole row behind the inset glass pill, so the selected
+        // row's edges must match an unselected row's.
+        #expect(table.selectionHighlightStyle == .none)
+        for x: CGFloat in [2, -2] {
+            #expect(try abs(brightness(row: selected, x) - brightness(row: other, x)) < 0.02)
+        }
+        // The selected rule's pill must stand out from the list panel, light appearance included: its inside,
+        // between the pill edge and the app icon, is brighter than the panel at the row's edge.
+        let inside = SettingsSpacing.s2 + 6
+        let contrast = try brightness(row: selected, inside) - brightness(row: selected, 2)
+        #expect(contrast > 0.02, "The selection pill is \(contrast) brighter than the list panel")
     }
 }

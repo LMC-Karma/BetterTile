@@ -695,9 +695,9 @@ private struct SettingsStyleSample: View {
             }
             HStack(spacing: SettingsSpacing.s2) {
                 ForEach(SettingsDestination.allCases) { destination in
-                    SidebarTile(icon: destination.icon, color: destination.tileColor)
+                    SidebarGlyph(destination: destination)
                 }
-                HelpText("Sidebar tiles: 20 pt, mini radius (4 pt).")
+                HelpText("Sidebar glyphs: outlines in each page's colour.")
             }
             NoticeBanner(.warning, title: "macOS tiling also reacts to drags",
                          message: "Turn off macOS window tiling to avoid two previews.",

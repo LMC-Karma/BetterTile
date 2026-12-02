@@ -56,3 +56,56 @@ import Testing
         }
     }
 }
+
+@Test(.appTestApplication) func sidebarGlyphsUseFixedSystemColorsAndApprovedArtwork() {
+    let expected: [SettingsDestination: Color] = [
+        .general: SettingsColor.gray, .windowLayout: SettingsColor.blue,
+        .savedLayouts: SettingsColor.indigo, .shortcuts: SettingsColor.gray,
+        .snapZones: SettingsColor.teal, .menuBar: SettingsColor.orange,
+        .layoutWheel: SettingsColor.purple, .applicationRules: SettingsColor.green,
+    ]
+    #expect(expected.count == SettingsDestination.allCases.count)
+    for destination in SettingsDestination.allCases {
+        #expect(destination.tileColor == expected[destination])
+        #expect(destination.tileColor != Color.accentColor)
+    }
+    let icons: [SettingsDestination: SidebarGlyph.Icon] = [
+        .general: .symbol("gearshape"), .windowLayout: .layoutGlyph(.layouts),
+        .savedLayouts: .symbol("rectangle.stack"), .shortcuts: .symbol("keyboard"),
+        .snapZones: .symbol("square.grid.3x3.fill"), .menuBar: .symbol("menubar.rectangle"),
+        .layoutWheel: .wheel, .applicationRules: .symbol("app.badge.checkmark"),
+    ]
+    for destination in SettingsDestination.allCases {
+        #expect(destination.icon == icons[destination])
+        // Outline glyphs: no filled symbol except the Snap Zones grid, which the owner chose.
+        if case let .symbol(name) = destination.icon, destination != .snapZones {
+            #expect(!name.hasSuffix(".fill"))
+        }
+    }
+}
+
+/// The Layout Wheel mark is eight dots evenly round a ring, plus a centre ring.
+@Test(.appTestApplication) func theLayoutWheelMarkHasEightDotsRoundACentreRing() throws {
+    let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let path = LayoutWheelMark().path(in: rect)
+    #expect(abs(path.boundingRect.midX - 50) < 0.5)
+    #expect(abs(path.boundingRect.midY - 50) < 0.5)
+    let ring = LayoutWheelMark.ringRadius * 100
+    for slot in 0 ..< 8 {
+        let angle = (Double(slot) * 45 - 90) * .pi / 180
+        #expect(path.contains(CGPoint(x: 50 + cos(angle) * ring, y: 50 + sin(angle) * ring)), "dot \(slot)")
+        // Between two dots on the ring is empty.
+        let between = angle + .pi / 8
+        #expect(!path.contains(CGPoint(x: 50 + cos(between) * ring, y: 50 + sin(between) * ring)), "gap \(slot)")
+    }
+    // The centre ring is stroked: its line is ink, its middle is empty.
+    #expect(path.contains(CGPoint(x: 50 + LayoutWheelMark.hubRadius * 100, y: 50)))
+    #expect(!path.contains(CGPoint(x: 50, y: 50)))
+}
+
+@Test(.appTestApplication) func shortcutsFollowsSavedLayoutsInTheSidebar() throws {
+    let pages = SettingsDestination.windowManagementDestinations
+    let shortcuts = try #require(pages.firstIndex(of: .shortcuts))
+    #expect(pages[shortcuts - 1] == .savedLayouts)
+    #expect(pages[shortcuts + 1] == .snapZones)
+}
