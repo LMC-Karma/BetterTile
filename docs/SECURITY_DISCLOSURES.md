@@ -188,7 +188,7 @@ The **Copy Diagnostics** menu item, next to **Send Feedback…**, puts a
 plain-text report on the general pasteboard. The user can paste it into a bug
 report. BetterTile does not send, save, or log the report. It makes no network
 request, writes no file, and adds no permission, private API, or dependency.
-A Result pill confirms the copy.
+A Result pill confirms the copy when the **Result pills** setting allows it.
 
 The report helps a maintainer reproduce a bug without asking for each fact.
 It contains:
@@ -204,10 +204,12 @@ It contains:
   is followed, and whether automatic placement is paused because a failed
   change could not be fully undone
 - a short list of behavior settings, such as snapping, resize feedback, the
-  Adaptive gap, Tabbed preset, Layout Wheel style and triggers, and whether
-  update checks are automatic; app rules appear only as a count
+  Adaptive gap, Tabbed preset, Layout Wheel style and triggers, the **Result
+  pills** setting, and whether update checks are automatic; app rules appear
+  only as a count
 - the kind of the last five Result pills, with the title only when it is one
-  of BetterTile's fixed titles
+  of BetterTile's fixed titles; this includes outcomes whose pill the
+  **Result pills** setting did not show
 
 The report never contains window titles, document names or paths, app names or
 bundle identifiers, Saved Layout or App Group names, shortcut bindings, the

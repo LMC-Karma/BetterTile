@@ -166,12 +166,13 @@ struct GeneralSettings: View {
             SettingsRow(
                 "Show overlays in screen recordings",
                 caption: "Lets screenshots and screen recordings show the Layout Wheel, snap and layout previews, and drop cues. "
-                    + "Tab bars, dividers and messages always show."
+                    + "Tab bars, dividers and result pills you allow always show."
             ) {
                 Toggle("Show overlays in screen recordings", isOn: configurationBinding(\.showsOverlaysInScreenRecordings))
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
+            ResultPillsRow(selection: configurationBinding(\.resultPills))
         } footer: {
             GroupFooter(
                 help: "Reset to Default leaves Launch at login as it is; macOS keeps that setting.",
@@ -358,6 +359,7 @@ struct GeneralSettings: View {
     static func startupIsAtDefault(configuration: BetterTileConfiguration, iconRawValue: String) -> Bool {
         !configuration.showDockIcon
             && !configuration.showsOverlaysInScreenRecordings
+            && configuration.resultPills == .always
             && (AppIconStyle(rawValue: iconRawValue) ?? .defaultStyle) == .defaultStyle
     }
 
@@ -368,6 +370,7 @@ struct GeneralSettings: View {
         model.updateConfiguration {
             $0.showDockIcon = false
             $0.showsOverlaysInScreenRecordings = false
+            $0.resultPills = .always
         }
         // Without a saved choice the default icon already shows. Saving one would let this reset, or the
         // next launch, replace a Finder icon the user set outside BetterTile.
@@ -433,6 +436,64 @@ extension GeneralSettings {
                 + "quit BetterTile and remove it from the Dock, then open BetterTile and choose Options › Keep in Dock."
             : "Changes BetterTile’s icon in Finder and on a pinned Dock icon. If a pinned Dock icon keeps an old "
                 + "image, turn on Show Dock icon above to pin BetterTile again."
+    }
+}
+
+/// The Result pills row: a segmented control with a caption for the chosen
+/// value. The control stays at the top of the row while the caption grows.
+struct ResultPillsRow: View {
+    @Binding var selection: ResultPillVisibility
+    @Namespace private var accessibilityNamespace
+
+    static let title = "Result pills"
+    static let caption = "Short messages after a window action or Saved Layout, such as “Layout applied”."
+
+    /// The line under the caption for each value. Always adds none.
+    static func valueCaption(_ value: ResultPillVisibility) -> String? {
+        switch value {
+        case .always: nil
+        case .problemsOnly:
+            "Shows a pill only when an action fails or needs your attention. Undo stays in Settings › Saved Layouts."
+        case .never: "No pills. Saved Layout results and Undo stay in Settings › Saved Layouts."
+        }
+    }
+
+    var body: some View {
+        let valueCaption = Self.valueCaption(selection)
+        HStack(alignment: .top, spacing: SettingsSpacing.s3) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Self.title)
+                    .font(SettingsFont.body)
+                    .accessibilityLabeledPair(role: .label, id: "title", in: accessibilityNamespace)
+                Text(Self.caption)
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let valueCaption {
+                    Text(valueCaption)
+                        .font(SettingsFont.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Picker(Self.title, selection: $selection) {
+                ForEach(ResultPillVisibility.allCases, id: \.self) { value in
+                    Text(value.title).tag(value)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityLabeledPair(role: .content, id: "title", in: accessibilityNamespace)
+            .accessibilityHint(Text([Self.caption, valueCaption].compactMap { $0 }.joined(separator: " ")))
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, SettingsSpacing.s3)
+        .frame(minHeight: SettingsMetrics.rowMinHeight)
+        .accessibilityElement(children: .contain)
     }
 }
 

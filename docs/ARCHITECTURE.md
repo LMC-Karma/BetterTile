@@ -2637,6 +2637,20 @@ capture. It only changes how BetterTile's own windows participate in a
 screenshot or recording that the user starts. Capture tools and macOS versions
 can differ in how they honor AppKit's sharing type.
 
+`resultPills` (`ResultPillVisibility`: Always, Only problems or Never) decides
+which Result pills appear. It defaults to `.always`, including when the key is
+missing, so older files keep today's pills without a schema bump. General ›
+Startup shows it, and Startup's Reset to Default restores Always. The model has
+one gate, `resultPillsShow(_:)`, with three callers: `presentActionResult` for
+user actions, `showAutomaticPill` for automatic outcomes on each display, and
+`hideSuppressedResultPills`. Both presenters record `lastActionFeedback` before
+the gate under every value, so Settings, Saved Layouts' Last run and Undo Apply
+controls, and Copy Diagnostics keep the outcome when its pill does not show. A
+suppressed pill still hides the older pill it would have replaced. When the
+setting changes, `ConfigurationChangeSet.resultPills` makes the model hide each
+pill on screen that the new value suppresses; allowed pills stay. The gate never
+changes `statusMessage`.
+
 Settings → Menu Bar owns the status items. `showMenuBarIcon` shows both items.
 `showRepairMenuBarItem` shows the Repair Layout item beside the BetterTile item;
 it defaults to true, including when the key is missing, and needs no schema

@@ -119,6 +119,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
     public var accessibilityPromptRequested: Bool
     public var showDockIcon: Bool
     public var showsOverlaysInScreenRecordings: Bool
+    /// Which Result pills show. The outcome is recorded either way.
+    public var resultPills: ResultPillVisibility = .always
     /// The BetterTile status items in the menu bar. With this and the Dock icon off,
     /// reopening the app (Finder, Spotlight, `open`) shows Settings.
     public var showMenuBarIcon: Bool
@@ -176,6 +178,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         accessibilityPromptRequested: Bool = false,
         showDockIcon: Bool = false,
         showsOverlaysInScreenRecordings: Bool = false,
+        resultPills: ResultPillVisibility = .always,
         showMenuBarIcon: Bool = true,
         showRepairMenuBarItem: Bool = true,
         snappingEnabled: Bool = true,
@@ -210,6 +213,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         self.accessibilityPromptRequested = accessibilityPromptRequested
         self.showDockIcon = showDockIcon
         self.showsOverlaysInScreenRecordings = showsOverlaysInScreenRecordings
+        self.resultPills = resultPills
         self.showMenuBarIcon = showMenuBarIcon
         self.showRepairMenuBarItem = showRepairMenuBarItem
         self.snappingEnabled = snappingEnabled
@@ -247,6 +251,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         case schemaVersion, setupCompletionVersion
         case macOSTilingRecommendationAcknowledged, stageManagerRecommendationAcknowledged, accessibilityPromptRequested
         case showDockIcon, showMenuBarIcon, showRepairMenuBarItem, showsOverlaysInScreenRecordings, snappingEnabled, linkedResizeEnabled
+        case resultPills
         case defaultTabbedPreset
         case keepsDesktopLayoutsAcrossDisplays
         case tabbedEntryPlacement
@@ -293,6 +298,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         accessibilityPromptRequested = try container.decodeIfPresent(Bool.self, forKey: .accessibilityPromptRequested) ?? false
         showDockIcon = try container.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
         showsOverlaysInScreenRecordings = try container.decodeIfPresent(Bool.self, forKey: .showsOverlaysInScreenRecordings) ?? false
+        // Configurations saved before this setting existed keep every pill.
+        resultPills = try container.decodeIfPresent(ResultPillVisibility.self, forKey: .resultPills) ?? .always
         // Configurations saved before this setting existed keep the menu bar icon.
         showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
         // Configurations saved before this setting existed keep the Repair Layout item.
@@ -414,6 +421,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         try container.encode(accessibilityPromptRequested, forKey: .accessibilityPromptRequested)
         try container.encode(showDockIcon, forKey: .showDockIcon)
         try container.encode(showsOverlaysInScreenRecordings, forKey: .showsOverlaysInScreenRecordings)
+        try container.encode(resultPills, forKey: .resultPills)
         try container.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
         try container.encode(showRepairMenuBarItem, forKey: .showRepairMenuBarItem)
         try container.encode(snappingEnabled, forKey: .snappingEnabled)
@@ -548,10 +556,12 @@ public struct ConfigurationChangeSet: OptionSet, Hashable, Sendable {
     public static let workArea = Self(rawValue: 1 << 11)
     public static let menuBarIcon = Self(rawValue: 1 << 12)
     public static let overlayCapture = Self(rawValue: 1 << 13)
+    public static let resultPills = Self(rawValue: 1 << 14)
     public static let all: Self = [
         .shortcuts, .snapping, .linkedResize, .divider,
         .bentoGeometry, .activationPolicy, .titleBar, .accessibilityWrites,
         .applicationRules, .layoutWheel, .overlayAppearance, .workArea, .menuBarIcon, .overlayCapture,
+        .resultPills,
     ]
 
     public static func between(
@@ -561,6 +571,9 @@ public struct ConfigurationChangeSet: OptionSet, Hashable, Sendable {
         var changes: Self = []
         if old.showsOverlaysInScreenRecordings != new.showsOverlaysInScreenRecordings {
             changes.insert(.overlayCapture)
+        }
+        if old.resultPills != new.resultPills {
+            changes.insert(.resultPills)
         }
         if old.overlayAppearance != new.overlayAppearance {
             changes.insert(.overlayAppearance)

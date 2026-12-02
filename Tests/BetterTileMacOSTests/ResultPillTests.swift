@@ -377,3 +377,27 @@ private func pillActions() -> [ResultPillAction] {
     let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: content)
     #expect(content.hitTest(content.convert(center, to: content.superview)) === button)
 }
+
+@MainActor @Test(.macOSTestApplication) func visibleKindFollowsTheShownPillAndClearsWhenItLeaves() {
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel)
+    defer { controller.hide() }
+    let display = layoutPillDisplay()
+    #expect(controller.visibleKind == nil)
+    controller.show(.success(), on: display)
+    #expect(controller.visibleKind == .success)
+    controller.show(.layoutResult(title: "Apply cancelled", detail: nil, kind: .warning, actions: []), on: display)
+    #expect(controller.visibleKind == .warning)
+    controller.hide()
+    #expect(controller.visibleKind == nil)
+    controller.show(.failure("No eligible focused window."), on: display)
+    #expect(controller.visibleKind == .failure)
+    // A dismissal for an older pill leaves the newer one's kind.
+    let stale = controller.dismissalCompletion()
+    controller.show(.success(), on: display)
+    stale()
+    #expect(controller.visibleKind == .success)
+    controller.dismissalCompletion()()
+    #expect(controller.visibleKind == nil)
+    #expect(!panel.isPresented)
+}

@@ -242,6 +242,9 @@ public final class ResultPillController {
     private var dismissalTask: Task<Void, Never>?
     private var presentationID = UUID()
     private var hoveredPresentation: UUID?
+    /// The kind of the pill on screen, or nil when no pill shows. A change to
+    /// the Result pills setting hides the pill only when it suppresses this kind.
+    public private(set) var visibleKind: ResultPillFeedback.Kind?
 
     public convenience init() {
         self.init(panel: NSPanel(
@@ -280,6 +283,7 @@ public final class ResultPillController {
         guard let mainFrame = NSScreen.screens.first?.frame else { return }
         dismissalTask?.cancel()
         presentationID = UUID()
+        visibleKind = feedback.kind
 
         label.stringValue = feedback.message
         detailLabel.stringValue = feedback.detail ?? ""
@@ -339,6 +343,7 @@ public final class ResultPillController {
             try? await clock.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                self.visibleKind = nil
                 self.panel.orderOut(nil)
                 return
             }
@@ -359,6 +364,7 @@ public final class ResultPillController {
         let presentationID = presentationID
         return { [weak self] in
             guard let self, self.presentationID == presentationID else { return }
+            self.visibleKind = nil
             self.panel.orderOut(nil)
         }
     }
@@ -368,6 +374,7 @@ public final class ResultPillController {
         defer { Self.signposter.endInterval("hideResultPill", interval) }
         dismissalTask?.cancel()
         presentationID = UUID()
+        visibleKind = nil
         panel.orderOut(nil)
     }
 
