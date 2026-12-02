@@ -65,6 +65,15 @@ enum LayoutWheelFeelControl: CaseIterable {
         let position = inverted ? (range.upperBound - value) / span : (value - range.lowerBound) / span
         return min(1, max(0, position))
     }
+    /// The physical value beside the slider, in the unit the setting uses.
+    func valueText(_ value: Double) -> String {
+        switch self {
+        case .wobbleSpeed, .ripples: value.formatted(.number.precision(.fractionLength(1)))
+        case .snapBounce: value.formatted(.number.precision(.fractionLength(2)))
+        case .wobbleLength, .submenuSpeed: value.formatted(.number.precision(.fractionLength(2))) + " s"
+        case .hoverSwell, .pointerPull, .leanAmount: value.formatted(.number.precision(.fractionLength(0))) + " pt"
+        }
+    }
     var keyPath: WritableKeyPath<LayoutWheelLiquidSettings, Double> {
         switch self {
         case .wobbleSpeed: \.feel.tension
@@ -86,28 +95,32 @@ struct LayoutWheelFeelSlider: View {
     var body: some View {
         LayoutWheelLabelledSlider(title: control.title, help: control.help, ends: control.ends,
             value: Binding(get: { control.position(for: settings[keyPath: control.keyPath]) },
-                           set: { settings[keyPath: control.keyPath] = control.physicalValue(at: $0) }))
+                           set: { settings[keyPath: control.keyPath] = control.physicalValue(at: $0) }),
+            valueText: { control.valueText(control.physicalValue(at: $0)) })
     }
 }
 
+/// A Fine-Tuning row: the title and help on the left, the slider with its end labels and current value
+/// on the right.
 struct LayoutWheelLabelledSlider: View {
     let title: String
     let help: String
     let ends: (String, String)
     @Binding var value: Double
+    /// The value beside the slider. The default shows the position as a percentage.
+    var valueText: (Double) -> String = { ($0 * 100).formatted(.number.precision(.fractionLength(0))) + "%" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SettingsSpacing.s1) {
-            HStack(alignment: .center, spacing: SettingsSpacing.s3) {
-                Text(title).frame(maxWidth: .infinity, alignment: .leading)
-                VStack(spacing: 0) {
-                    Slider(value: $value, in: 0...1) { Text(title) }.labelsHidden()
-                    HStack { Text(ends.0); Spacer(); Text(ends.1) }
-                        .font(SettingsFont.caption).foregroundStyle(.secondary)
-                }.frame(width: 180)
+        HStack(alignment: .center, spacing: SettingsSpacing.s3) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
+                Text(help).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(help).font(SettingsFont.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }.padding(SettingsSpacing.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SettingsSlider(title, value: $value, in: 0...1, ends: ends, width: 150, valueText: valueText)
+        }
+        .padding(.vertical, SettingsMetrics.rowVerticalPadding)
+        .padding(.horizontal, SettingsMetrics.rowInset)
     }
 }

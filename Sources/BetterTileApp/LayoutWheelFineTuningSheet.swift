@@ -33,10 +33,10 @@ struct LayoutWheelFineTuningSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
-                Text("Fine-Tuning").font(SettingsFont.title)
+                Text("Fine-Tuning").font(SettingsFont.sheetTitle)
                 Spacer()
                 Text("Style: \(appearance.liquid.preset.title)")
-                if appearance.liquid.isModified { Text("Modified").foregroundStyle(.secondary) }
+                if appearance.liquid.isModified { SettingsPill("Modified") }
             }.padding(SettingsSpacing.s6)
             Picker("Fine-Tuning", selection: $tab) {
                 ForEach(LayoutWheelFineTuningTab.allCases, id: \.self) { Text($0.title).tag($0) }

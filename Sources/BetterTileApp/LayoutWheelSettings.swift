@@ -16,10 +16,16 @@ struct LayoutWheelSettings: View {
     @State private var showingPicker = false
     @State private var confirmingReset = false
     @State private var showingFineTuning = false
+    @State private var bodies = LayoutWheelEditorBody()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
 
-    init(model: BetterTileModel, initiallyShowsAllFans: Bool = false) {
+    /// - Parameter bodies: The editor's wheel-body cache; tests pass one to watch it.
+    init(model: BetterTileModel, initiallyShowsAllFans: Bool = false, bodies: LayoutWheelEditorBody? = nil) {
         self.model = model
         _allFans = State(initialValue: initiallyShowsAllFans)
+        if let bodies { _bodies = State(initialValue: bodies) }
     }
 
     private var wheel: LayoutWheelConfiguration { model.configuration.layoutWheel }
@@ -41,60 +47,30 @@ struct LayoutWheelSettings: View {
                 }
                 contentControls
                 HStack(alignment: .top, spacing: SettingsSpacing.s4) {
-                    VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-                        HStack {
-                            Text("Edit wheel").font(SettingsFont.headline)
-                            Spacer()
-                            if wheel.style == .grouped {
-                                Picker("Visible fans", selection: $allFans) {
-                                    Text("All fans").tag(true)
-                                    Text("One fan").tag(false)
-                                }
-                                .pickerStyle(.segmented).labelsHidden().frame(width: 150)
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("Click an icon to assign it").font(SettingsFont.caption).foregroundStyle(.secondary)
-                                .padding([.top, .horizontal], 12)
-                            LayoutWheelEditorDiagram(wheel: wheel, currentMode: model.activeLayoutMode,
-                                selection: editing, allFans: allFans, expanded: expanded,
-                                select: select, toggleFan: toggleFan)
-                            HStack {
-                                Text(allFans ? "Fans spread apart for editing" : "One group at a time")
-                                    .font(SettingsFont.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                if wheel.style == .grouped {
-                                    Button(expanded.isEmpty ? "Expand fans" : "Collapse fans") {
-                                        expanded = expanded.isEmpty ? visibleFans : []
-                                    }.buttonStyle(.link).font(SettingsFont.caption)
-                                }
-                            }.padding(12)
-                        }
-                        .background(SettingsColor.fill, in: .settings(SettingsRadius.inner))
-                        HelpText(wheel.style == .grouped
-                            ? "Chevrons open each group. A dot marks a sub-menu."
-                            : "Empty cancels the gesture. Hidden outer assignments stay saved.")
-                        if wheel.style == .custom {
-                            Button("Swap Inner and Outer Rings") { update { $0.swapRings() } }
-                        }
-                    }
-                    inspector.frame(width: 228).padding(.top, 32)
+                    editWheel
+                    LayoutWheelSlotList(wheel: wheel, currentMode: model.activeLayoutMode, editing: $editing,
+                                        showingPicker: $showingPicker, select: select, update: update,
+                                        addChild: addChild, resetGroup: resetGroup)
+                        .frame(width: Self.inspectorWidth)
                 }
                 appearance
                 triggers
                 LayoutWheelSettingsPreview(configuration: wheel,
                     overlayAppearance: model.configuration.overlayAppearance, currentMode: model.activeLayoutMode)
-                Divider()
+                SettingsSeparator()
                 HStack {
-                    Text("Edits are reflected in the preview.").font(SettingsFont.caption).foregroundStyle(.secondary)
+                    Text("Edits are reflected in the preview.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                     Spacer()
                     Button("Reset Layout Wheel…") { confirmingReset = true }
                 }
+                .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
             .padding(SettingsSpacing.s6)
         }
         .font(SettingsFont.body)
+        .background(LayoutWheelEditorBodyLifetime(bodies: bodies).frame(width: 0, height: 0))
         .onAppear { resetSelection() }
+        .onDisappear { bodies.removeAll() }
         .onChange(of: wheel.style) { resetSelection() }
         .onChange(of: wheel.levelCount) { resetSelection() }
         .onChange(of: allFans) { expanded = visibleFans }
@@ -111,20 +87,21 @@ struct LayoutWheelSettings: View {
     }
 
     private var contentControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Content")
+        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            HStack(spacing: SettingsSpacing.s2) {
+                Text("Content").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
                 Picker("Content", selection: binding(\.style)) {
                     Text("Custom").tag(LayoutWheelStyle.custom)
                     Text("Grouped").tag(LayoutWheelStyle.grouped)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 170)
-                Spacer(minLength: 12)
-                Text("Levels")
+                }.settingsSegmented()
+                Spacer(minLength: SettingsSpacing.s3)
+                Text("Levels").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
                 Picker("Levels", selection: binding(\.levelCount)) {
                     Text("One Level").tag(LayoutWheelLevelCount.one)
                     Text("Two Levels").tag(LayoutWheelLevelCount.two)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 190)
+                }.settingsSegmented()
             }
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             HelpText(wheel.style == .grouped
                 ? (wheel.levelCount == .one ? "Eight groups in one ring. Your Custom assignments stay saved."
                    : "Eight groups and a separate inner ring. Your Custom assignments stay saved.")
@@ -132,97 +109,112 @@ struct LayoutWheelSettings: View {
         }
     }
 
-    private var inspector: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                LayoutWheelCommandIcon(command: editing.command(in: wheel), size: 22)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(selectionTitle).font(SettingsFont.caption).foregroundStyle(.secondary)
-                    Text(selectionDetail).font(SettingsFont.headline).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Text(editing.group == nil ? "Release on this slot to use its command."
-                 : "Choose a quick-flick command or a child after its fan opens.")
-                .font(SettingsFont.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button { showingPicker = true } label: {
-                HStack(spacing: 8) {
-                    LayoutWheelCommandIcon(command: editing.command(in: wheel))
-                    Text(LayoutWheelSlot(command: editing.command(in: wheel)).label).lineLimit(2)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down").font(.system(size: 10))
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .popover(isPresented: $showingPicker) {
-                LayoutWheelCommandPicker { command in
-                    update { editing.assign(command, in: &$0) }
-                    showingPicker = false
-                }
-            }
-            if editing.command(in: wheel) == nil { HelpText("Empty cancels the gesture.") }
-            if let sector = editing.group {
-                groupInspector(sector)
-            } else {
-                Button("Reset Slot") {
-                    guard case let .slot(slot) = editing else { return }
-                    let defaults = LayoutWheelConfiguration(style: wheel.style, levelCount: wheel.levelCount)
-                    update { editing.assign(defaults.command(at: slot), in: &$0) }
-                }.buttonStyle(.link)
-            }
-        }
-    }
+    static let inspectorWidth: CGFloat = 264
 
-    private func groupInspector(_ sector: LayoutWheelSector) -> some View {
-        let group = wheel.group(at: sector)
-        return VStack(alignment: .leading, spacing: 8) {
+    /// Edit wheel: a small desk with the product wheel body on it and the editing overlays.
+    private var editWheel: some View {
+        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             HStack {
-                Text("Group contents").font(SettingsFont.headline)
+                Text("Edit wheel").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(group.options.count) of 6").font(SettingsFont.caption).foregroundStyle(.secondary)
+                if wheel.style == .grouped {
+                    Picker("Visible fans", selection: $allFans) {
+                        Text("All fans").tag(true)
+                        Text("One fan").tag(false)
+                    }
+                    .settingsSegmented()
+                }
             }
-            assignmentRow(.group(sector), title: "Quick flick")
-            ForEach(group.options.indices, id: \.self) { index in
-                HStack(spacing: 2) {
-                    assignmentRow(.child(sector, index), title: LayoutWheelSlot(command: group.options[index]).label)
-                    Button {
-                        editing = .child(sector, index)
-                        update { editing.moveChild(by: -1, in: &$0) }
-                    } label: { Image(systemName: "chevron.up") }
-                    .help("Earlier").disabled(index == 0)
-                    Button {
-                        editing = .child(sector, index)
-                        update { editing.moveChild(by: 1, in: &$0) }
-                    } label: { Image(systemName: "chevron.down") }
-                    .help("Later").disabled(index == group.options.count - 1)
-                }.controlSize(.small)
+            .frame(minHeight: 22)
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Click an icon to assign it").settingsStageChip()
+                    Spacer(minLength: 0)
+                }
+                LayoutWheelEditorDiagram(wheel: wheel, currentMode: model.activeLayoutMode,
+                    selection: editing, allFans: allFans, expanded: expanded,
+                    picture: bodies.picture(for: bodyKey), wheelDark: wheelIsDark, opaque: wheelIsOpaque,
+                    translucency: bodyKey.translucency, select: select, toggleFan: toggleFan)
+                    .padding(.vertical, SettingsSpacing.s1)
+                if wheel.style == .grouped {
+                    HStack {
+                        Text(allFans ? "Fans spread apart for editing" : "One group at a time").settingsStageChip()
+                        Spacer()
+                        Button { expanded = expanded.isEmpty ? visibleFans : [] } label: {
+                            Text(expanded.isEmpty ? "Expand fans" : "Collapse fans").settingsStageChip()
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
-            HStack {
-                Button("Add child") {
-                    update { editing.addChild(in: &$0) }
-                    expanded.insert(sector)
-                    showingPicker = true
-                }.disabled(group.options.count >= LayoutWheelGroupContents.maximumChildren)
-                Spacer(minLength: 0)
-                Button("Remove child") { update { editing.removeChild(in: &$0) } }
-                    .disabled(!isChildSelected)
-            }.buttonStyle(.link).font(SettingsFont.caption).padding(.top, 8)
-            Button("Reset \(LayoutWheelGroup.at(sector).title) group") {
-                update { $0.groupOverrides.removeValue(forKey: sector.rawValue) }
-                editing = .group(sector)
-            }.buttonStyle(.link).padding(.top, 12)
+            .padding(SettingsSpacing.s2)
+            .background { LayoutWheelDesk() }
+            .clipShape(.settings(SettingsRadius.group))
+            .overlay(RoundedRectangle.settings(SettingsRadius.group).strokeBorder(.black.opacity(0.1), lineWidth: 1))
+            // Reopening the window makes the cache active again, which reruns this and renders the body.
+            .task(id: BodyLoad(key: bodyKey, active: bodies.isActive)) {
+                let key = bodyKey
+                // A tint change (the translucency slider) waits until the value settles; the next
+                // change cancels the wait. The old picture stays in place meanwhile.
+                if bodies.canDefer(key) {
+                    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                }
+                bodies.load(key)
+            }
+            HStack(alignment: .top, spacing: SettingsSpacing.s3) {
+                HelpText(wheel.style == .grouped
+                    ? "Chevrons open each group. A dot marks a sub-menu."
+                    : "Empty cancels the gesture. Hidden outer assignments stay saved.")
+                if wheel.style == .custom {
+                    Button("Swap Inner and Outer Rings") { update { $0.swapRings() } }
+                        .controlSize(.small).buttonBorderShape(.capsule).fixedSize()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The wheel's own appearance, not the Settings appearance: System follows macOS.
+    private var wheelIsDark: Bool {
+        switch wheel.appearance.liquid.appearance {
+        case .system: LayoutWheelLiquidDefaults.systemDark
+        case .light: false
+        case .dark: true
         }
     }
 
-    private func assignmentRow(_ item: LayoutWheelEditorSelection, title: String) -> some View {
-        Button { select(item) } label: {
-            HStack(spacing: 8) {
-                LayoutWheelCommandIcon(command: item.command(in: wheel))
-                Text(title).lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            .padding(6).frame(maxWidth: .infinity, alignment: .leading)
-            .background(editing == item ? SettingsColor.accentSoft : .clear, in: .settings(SettingsRadius.control))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+    /// The overlay's opaque fallback: Reduce Transparency, Increase Contrast, or Liquid Glass off.
+    private var wheelIsOpaque: Bool {
+        reduceTransparency || contrast == .increased || !model.configuration.overlayAppearance.useLiquidGlass
+    }
+
+    private var bodyKey: LayoutWheelEditorBody.Key {
+        // The editor never draws the wheel larger than its 640 pt canvas, so the body needs at most
+        // this many pixels for each renderer point.
+        let geometry = LayoutWheelEditorBodyGeometry(style: wheel.style, levelCount: wheel.levelCount)
+        let radius = LayoutWheelEditorGeometry.rimRadius(wheel.levelCount)
+        return .init(configuration: wheel, dark: wheelIsDark, opaque: wheelIsOpaque,
+                     pixelsPerPoint: radius / geometry.outerRadius * displayScale,
+                     dropletPixelsPerPoint: LayoutWheelEditorGeometry.childScale * displayScale)
+    }
+
+    private struct BodyLoad: Hashable {
+        var key: LayoutWheelEditorBody.Key
+        var active: Bool
+    }
+
+    private func addChild() {
+        guard let sector = editing.group else { return }
+        update { editing.addChild(in: &$0) }
+        expanded.insert(sector)
+        showingPicker = true
+    }
+
+    private func resetGroup(_ sector: LayoutWheelSector) {
+        update { $0.groupOverrides.removeValue(forKey: sector.rawValue) }
+        editing = .group(sector)
     }
 
     private var appearance: some View {
@@ -234,22 +226,27 @@ struct LayoutWheelSettings: View {
     }
 
     private var triggers: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Open the wheel", reset: { update { $0.triggers = .init() } })
-            SettingsGroup {
-                SettingsRow("Keyboard modifiers", caption: "Hold the keys, point, then release.") {
-                    Toggle("Keyboard modifiers", isOn: binding(\.triggers.keyboardEnabled)).labelsHidden().toggleStyle(.switch)
-                }
-                SettingsRow("Modifier keys") { modifierKeycaps }
-                SettingsRow("Hold delay") { Text("220 ms · fixed").foregroundStyle(.secondary) }
-                SettingsRow("Mouse trigger", caption: "Reserves only the chosen click in every app.") {
-                    Picker("Mouse trigger", selection: binding(\.triggers.mouse)) {
-                        Text("Off").tag(LayoutWheelTriggers.Mouse.off)
-                        Text("Middle click").tag(LayoutWheelTriggers.Mouse.middleClick)
-                        Text("Option + Middle click").tag(LayoutWheelTriggers.Mouse.optionMiddleClick)
-                    }.labelsHidden().frame(width: 210)
-                }
+        SettingsGroup {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Open the wheel").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Reset") { update { $0.triggers = .init() } }.buttonStyle(.link)
             }
+        } content: {
+            SettingsRow("Keyboard modifiers", caption: "Hold the keys, point, then release.") {
+                Toggle("Keyboard modifiers", isOn: binding(\.triggers.keyboardEnabled)).labelsHidden().toggleStyle(.switch)
+            }
+            SettingsRow("Modifier keys") { modifierKeycaps }
+            SettingsRow("Hold delay") { Text("220 ms · fixed").foregroundStyle(SettingsColor.text2) }
+            SettingsRow("Mouse trigger", caption: "Reserves only the chosen click in every app.") {
+                Picker("Mouse trigger", selection: binding(\.triggers.mouse)) {
+                    Text("Off").tag(LayoutWheelTriggers.Mouse.off)
+                    Text("Middle click").tag(LayoutWheelTriggers.Mouse.middleClick)
+                    Text("Option + Middle click").tag(LayoutWheelTriggers.Mouse.optionMiddleClick)
+                }.labelsHidden().frame(width: 210)
+            }
+        } footer: {
             HelpText("Keyboard: arrows and Tab select; Return applies. Any other key or modifier cancels. Pressing another key before the wheel opens cancels the hold. Mouse: release the middle button to apply.")
             if wheel.triggers.mouse != .off {
                 HelpText(wheel.triggers.mouse == .middleClick
@@ -262,7 +259,7 @@ struct LayoutWheelSettings: View {
     /// A row of toggle buttons, one for each modifier, as on the earlier Layout Wheel page.
     /// Right Control, once validated, is one more button of the same kind. It replaces the chord.
     private var modifierKeycaps: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: SettingsSpacing.s2) {
             ForEach(LayoutWheelModifier.all, id: \.modifier) { keycap in
                 Toggle(isOn: modifierBinding(keycap.modifier)) {
                     HStack(spacing: 5) {
@@ -317,21 +314,6 @@ struct LayoutWheelSettings: View {
         )
     }
 
-    private func sectionHeader(_ title: String, reset: @escaping () -> Void) -> some View {
-        HStack { Text(title).font(SettingsFont.headline); Spacer(); Button("Reset", action: reset).buttonStyle(.link) }
-    }
-
-    private var selectionTitle: String {
-        switch editing {
-        case let .slot(slot): "\(slot.sector.displayName) · \(slot.ring == .inner ? "Inner" : "Outer") ring"
-        case let .group(sector), let .child(sector, _): "\(LayoutWheelGroup.at(sector).title) · \(wheel.group(at: sector).options.count) children"
-        }
-    }
-    private var selectionDetail: String {
-        if case .group = editing { return "Quick flick" }
-        return LayoutWheelSlot(command: editing.command(in: wheel)).label
-    }
-    private var isChildSelected: Bool { if case .child = editing { true } else { false } }
     private var visibleFans: Set<LayoutWheelSector> {
         allFans ? Set(LayoutWheelSector.allCases.filter { !wheel.group(at: $0).options.isEmpty }) : [editing.group ?? .top]
     }
@@ -382,4 +364,17 @@ struct LayoutWheelModifier {
         Self(modifier: .shift, name: "Shift", symbol: "⇧"),
         Self(modifier: .command, name: "Command", symbol: "⌘"),
     ]
+}
+
+/// Ties the editor body to the Settings window: closing the window frees it.
+private struct LayoutWheelEditorBodyLifetime: NSViewRepresentable {
+    let bodies: LayoutWheelEditorBody
+    func makeNSView(context: Context) -> Host { Host(bodies: bodies) }
+    func updateNSView(_ view: Host, context: Context) {}
+    final class Host: NSView {
+        weak var bodies: LayoutWheelEditorBody?
+        init(bodies: LayoutWheelEditorBody) { self.bodies = bodies; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { nil }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); bodies?.observe(window: window) }
+    }
 }

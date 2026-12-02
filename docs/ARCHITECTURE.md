@@ -2840,6 +2840,21 @@ It owns temporary selection and dwell state and has no window-mutation callback.
 Appearance resets assign defaults directly, including a migrated legacy size;
 they do not depend on equality with a legacy continuous scale.
 
+The Edit wheel draws the wheel body with `LayoutWheelEditorBody`
+(BetterTileMacOS), not a second live Metal view. The product renderer draws one
+neutral, label-free still, with no selection highlight and no material
+stand-in, straight into an IOSurface; Grouped adds one fan droplet surface. The
+page shows each surface as layer contents over its own masked within-window
+blur, so the pixels exist once. SwiftUI overlays draw the glyphs, selection,
+hover, chevrons and fan children. The cache key holds the style, level count,
+appearance, Reduce Transparency (opaque body), translucency (zero when opaque),
+highlight colour, and pixel density in quarter steps. Size is not in the key:
+the editor always renders Medium and scales it. One picture is kept; a new key
+drops the old picture first. A tint-only change keeps the old picture on screen
+until the new one renders. The cache frees the picture, and the page clears
+its layer contents, when the Settings window closes or the page disappears, and
+renders again on return.
+
 ## Saved Layouts
 
 `SavedLayoutDocument` in Core describes one desktop on one display. Its

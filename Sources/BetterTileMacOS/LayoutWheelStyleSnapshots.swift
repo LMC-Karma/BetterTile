@@ -72,7 +72,8 @@ import Observation
 
     /// Shared offscreen encode path, also used to measure highlight visibility in tests.
     static func render(configuration: LayoutWheelConfiguration, dark: Bool,
-                       state: LayoutWheelLiquidState = .init(selection: .init(ring: .outer, sector: .right)), opaque: Bool = false, clearLightRimStrength: Float = 0.08, tintIcons: Bool = true, drawIcons: Bool = true, maximumPixelDimension: Int? = nil) -> NSImage? {
+                       state: LayoutWheelLiquidState = .init(selection: .init(ring: .outer, sector: .right)), opaque: Bool = false, clearLightRimStrength: Float = 0.08, tintIcons: Bool = true, drawIcons: Bool = true, maximumPixelDimension: Int? = nil,
+                       pixelsPerPoint: Double = 2, drawLabel: Bool = true) -> NSImage? {
         guard let pipeline = LayoutWheelLiquidPipeline.prepare(), let encoder = LayoutWheelLiquidEncoder(pipeline: pipeline) else { return nil }
         let content = LayoutWheelLiquidDefaults.content(configuration: configuration, currentMode: .manual)
         var style = LayoutWheelLiquidDefaults.snapshotStyle(configuration: configuration, dark: dark, opaque: opaque)
@@ -101,7 +102,8 @@ import Observation
             }
         }
         entries.append((.chevron, iconImages.chevron(size: 8 * content.layout.scale, color: style.ink, scale: 2)))
-        let label = iconImages.label(content.centreName(state), content: content, color: style.ink, scale: 2)
+        // With no selection the centre label is "Cancel"; a label-free still leaves the well empty.
+        let label = drawLabel ? iconImages.label(content.centreName(state), content: content, color: style.ink, scale: 2) : nil
         iconImages.finishIconRendering()
         guard let atlas = LayoutWheelLiquidAtlas(device: pipeline.device, images: entries, scale: 2) else { return nil }
         var instances: [SIMD4<Float>] = []
@@ -109,9 +111,9 @@ import Observation
         if !tintIcons { for index in stride(from: 2, to: instances.count, by: 3) { instances[index].z = 0 } }
         if !drawIcons { instances.removeAll() }
         let points = CGSize(width: content.diameter, height: content.diameter)
-        let fullPixels = Int(ceil(content.diameter * 2))
+        let fullPixels = Int(ceil(content.diameter * pixelsPerPoint))
         let pixels = min(fullPixels, max(1, maximumPixelDimension ?? fullPixels))
-        let pointsPerPixel = pixels == fullPixels ? 0.5 : content.diameter / Double(pixels)
+        let pointsPerPixel = pixels == fullPixels ? 1 / pixelsPerPoint : content.diameter / Double(pixels)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: LayoutWheelLiquidPipeline.pixelFormat,
                                                                   width: pixels, height: pixels, mipmapped: false)
         descriptor.usage = [.renderTarget]
@@ -124,14 +126,21 @@ import Observation
               let fence = pipeline.queue.makeCommandBuffer() else { return nil }
         // Settings draws these on the main thread. A stalled GPU gives no thumbnail, never a hang.
         guard LayoutWheelLiquidPipeline.commitAndWait(fence) else { return nil }
-        var bytes = [UInt8](repeating: 0, count: pixels * pixels * 4)
-        texture.getBytes(&bytes, bytesPerRow: pixels * 4,
-                         from: .init(origin: .init(x: 0, y: 0, z: 0), size: .init(width: pixels, height: pixels, depth: 1)), mipmapLevel: 0)
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+        // Read straight into the image's storage, then let Metal drop the texture's pages now rather
+        // than keep them pooled: a large editor still otherwise leaves its texture as resident memory.
+        var bytes = Data(count: pixels * pixels * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            texture.getBytes(buffer.baseAddress!, bytesPerRow: pixels * 4,
+                             from: .init(origin: .init(x: 0, y: 0, z: 0), size: .init(width: pixels, height: pixels, depth: 1)), mipmapLevel: 0)
+        }
+        texture.setPurgeableState(.empty)
+        guard let provider = CGDataProvider(data: bytes as CFData),
               let image = CGImage(width: pixels, height: pixels, bitsPerComponent: 8, bitsPerPixel: 32,
                 bytesPerRow: pixels * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                 provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        // Nothing to compose: the rendered sRGB pixels are the picture, without a second full-size copy.
+        if label == nil, maximumPixelDimension == nil { return NSImage(cgImage: image, size: points) }
         // Compose in sRGB at the render's own pixel size. NSImage.lockFocus would use the main
         // display's scale and colour profile, so the same render would give other pixels on
         // another Mac.

@@ -492,6 +492,14 @@ positions or distances, selected commands, app or window identities, titles, or
 event content. They add no
 input monitoring, permission, file, upload, or persisted configuration.
 
+Settings › Layout Wheel's Live preview installs one local AppKit key monitor
+while the pointer is over the preview. It takes only Escape pressed in the
+Settings window, and only while the rehearsal has something to cancel; every
+other key passes through. It is removed when the pointer leaves the preview,
+the preview disappears or leaves its window, or the window closes. It keeps no
+events, logs nothing, and needs no permission, because a local monitor sees
+only BetterTile's own events.
+
 Tabbed mode installs local and global AppKit key monitors while a tab drag or
 pane divider resize is in progress. They are removed when the gesture ends,
 is cancelled, or the pane overlay hides. Auto-hide tab bars also install a

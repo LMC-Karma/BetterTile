@@ -25,7 +25,7 @@ struct LayoutWheelAppearanceControls: View {
                 HStack {
                     Text("Style").font(SettingsFont.headline)
                     Spacer()
-                    if appearance.liquid.isModified { Text("Modified").foregroundStyle(.secondary) }
+                    if appearance.liquid.isModified { SettingsPill("Modified") }
                 }
                 HStack(spacing: SettingsSpacing.s3) {
                     ForEach(LayoutWheelLiquidSettings.Preset.allCases, id: \.self) { preset in
@@ -48,7 +48,7 @@ struct LayoutWheelAppearanceControls: View {
                     ForEach(LayoutWheelSize.allCases, id: \.self) { size in
                         PictureChoice(size.title, isSelected: appearance.size == size, thumbnailHeight: 50,
                                       action: { appearance.size = size }) {
-                            Circle().strokeBorder(.secondary, lineWidth: 8 * size.scale)
+                            Circle().strokeBorder(SettingsColor.text2, lineWidth: 8 * size.scale)
                                 .frame(width: 34 * size.scale, height: 34 * size.scale)
                         }
                     }
@@ -60,10 +60,10 @@ struct LayoutWheelAppearanceControls: View {
                         .font(.system(size: 20)).frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: SettingsSpacing.s1) {
                         Text("Fine-Tuning…").font(SettingsFont.headline)
-                        Text("Look, motion, feel and sub-menus").font(SettingsFont.caption).foregroundStyle(.secondary)
+                        Text("Look, motion, feel and sub-menus").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                     }
                     Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").foregroundStyle(SettingsColor.text2)
                 }.padding(SettingsSpacing.s3).contentShape(Rectangle())
             }.buttonStyle(.plain).wheelControlBounds(.fineTuning)
         } footer: {

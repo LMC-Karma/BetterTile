@@ -139,7 +139,7 @@ public struct DividerResizePreview: View {
                     .font(.system(size: 8, weight: .semibold))
                     .accessibilityHidden(true)
             }
-            .modifier(PreviewChip())
+            .settingsStageChip()
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -151,7 +151,7 @@ public struct DividerResizePreview: View {
 
     private var resetChip: some View {
         Button(action: reset) {
-            Text("Reset").modifier(PreviewChip())
+            Text("Reset").settingsStageChip()
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -197,10 +197,13 @@ public struct DividerResizePreview: View {
     }
 }
 
-/// A glass chip on the preview stage: a small capsule of material with a light rim and a soft shadow.
-/// The system material turns opaque with Reduce Transparency.
-private struct PreviewChip: ViewModifier {
-    func body(content: Content) -> some View {
+/// A small frosted capsule over a painted Settings stage, for a caption or a
+/// control on the stage: Try a divider's shape and Reset chips, and the Layout Wheel desk captions. The
+/// material turns opaque with Reduce Transparency.
+public struct SettingsStageChip: ViewModifier {
+    public init() {}
+
+    public func body(content: Content) -> some View {
         content
             .font(.system(size: 11, weight: .medium))
             .padding(.horizontal, 9)
@@ -209,6 +212,13 @@ private struct PreviewChip: ViewModifier {
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.18), radius: 7, y: 4)
             .contentShape(Capsule())
+    }
+}
+
+extension View {
+    /// Draws this view as a `SettingsStageChip`.
+    public func settingsStageChip() -> some View {
+        modifier(SettingsStageChip())
     }
 }
 

@@ -120,8 +120,6 @@ enum SettingsFont {
     static let sidebarHeading = Font.system(size: 11, weight: .semibold)
     /// Count or version text in the sidebar.
     static let sidebarDetail = Font.system(size: 11, weight: .medium)
-    /// Sheet and page title from before the revamp. Sheets keep it until they move to `sheetTitle`.
-    static let title = Font.system(size: 22, weight: .semibold)
     /// Section header and emphasized row label.
     static let headline = Font.system(size: 13, weight: .semibold)
     /// Row label, value, and button.
