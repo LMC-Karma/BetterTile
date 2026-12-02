@@ -44,10 +44,13 @@ import Testing
         for x: CGFloat in [2, -2] {
             #expect(try abs(brightness(row: selected, x) - brightness(row: other, x)) < 0.02)
         }
-        // The selected rule's pill must stand out from the list panel, light appearance included: its inside,
-        // between the pill edge and the app icon, is brighter than the panel at the row's edge.
+        // The selected rule's pill must stand out from the list panel, light appearance included: inside the
+        // pill, between its edge and the app icon, the selected row is brighter than an unselected row at the
+        // same point. Comparing the same point keeps the panel's own shading across its width (its lit rim,
+        // the table background) out of the measurement.
         let inside = SettingsSpacing.s2 + 6
-        let contrast = try brightness(row: selected, inside) - brightness(row: selected, 2)
-        #expect(contrast > 0.02, "The selection pill is \(contrast) brighter than the list panel")
+        let pill = try brightness(row: selected, inside), panel = try brightness(row: other, inside)
+        let contrast = pill - panel, edge = try brightness(row: selected, 2)
+        #expect(contrast > 0.02, "The selection pill is \(contrast) brighter than the list panel (\(pill) against \(panel); row edge \(edge))")
     }
 }

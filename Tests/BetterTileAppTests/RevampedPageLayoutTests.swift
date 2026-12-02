@@ -162,16 +162,25 @@ import Testing
 
     /// The page width beside the 210 pt sidebar for a 1060 and a 1280 pt window: four equal cards fill the
     /// row between the 24 pt page insets. At 600 pt (552 pt of content, under 636) they wrap into 2 × 2.
+    /// The cards fill the page scroll view's content width. With legacy scroll bars ("Show scroll bars:
+    /// Always", or a Mac without a trackpad such as the CI runner) the scroll bar takes 17 pt of the window
+    /// width, so the expected widths come from the content width, not the window width.
     @Test(arguments: [850.0, 1070, 600])
-    func statusCardsFillTheRowInEqualColumns(width: Double) throws {
+    func statusCardsFillTheRowInEqualColumns(width window: Double) throws {
         let model = makeOffscreenModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
         model.hasAccessibilityPermission = true
         let probe = SettingsFrameProbe()
         let host = try SettingsSnapshotHost(generalPage(model).environment(\.settingsFrameProbe, probe),
-                                            dark: false, width: width, height: 1200, fitHeight: false)
+                                            dark: false, width: window, height: 1200, fitHeight: false)
         defer { host.close() }
         host.settle()
+        func scrollViews(_ view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+        let scrollView = try #require(scrollViews(host.view).first)
+        let width = scrollView.contentSize.width
+        #expect(width <= window && width >= window - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) - 1)
         let cards = try (0 ..< 4).map { try #require(probe.frames["status card \($0)"], "card \($0): \(probe.frames)") }
         let inset = SettingsSpacing.s6, gap = SettingsSpacing.s3
         let columns = width - inset * 2 >= 4 * GeneralSettings.statusCardMinWidth + 3 * gap ? 4 : 2

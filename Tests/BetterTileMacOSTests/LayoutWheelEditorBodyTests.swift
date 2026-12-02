@@ -142,8 +142,8 @@ import Testing
                 let droplet = try #require(picture.droplet)
                 // The viewport covers only the droplet square (20 pt + 1 pt each way), not a whole wheel.
                 #expect(droplet.width == Int(ceil(42 * 2.5)) && droplet.height == droplet.width)
-                let image = try #require(image(droplet))
-                #expect(alpha(image, x: image.width / 2, y: image.height / 2) > 0)
+                let dropletImage = try #require(image(droplet))
+                #expect(alpha(dropletImage, x: dropletImage.width / 2, y: dropletImage.height / 2) > 0)
             } else {
                 #expect(picture.droplet == nil)
             }
