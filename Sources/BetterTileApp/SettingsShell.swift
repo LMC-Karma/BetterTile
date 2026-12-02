@@ -710,7 +710,45 @@ struct SettingsSidebarLabel: View {
         } icon: {
             SidebarGlyph(destination: destination)
         }
+        .sidebarWeightTestHook(destination, weight)
     }
+}
+
+/// Records the weight each sidebar label draws with, through the `settingsSidebarWeightProbe` environment
+/// value. A test sets its own probe on the window it hosts. Like `SettingsRowProbe`, only builds with
+/// `BETTERTILE_TEST_HOOKS` record into it.
+@MainActor final class SettingsSidebarWeightProbe {
+    private(set) var weights: [SettingsDestination: Font.Weight] = [:]
+
+    func record(_ destination: SettingsDestination, _ weight: Font.Weight) {
+        weights[destination] = weight
+    }
+}
+
+private struct SidebarWeightRecorder: ViewModifier {
+    let destination: SettingsDestination
+    let weight: Font.Weight
+    @Environment(\.settingsSidebarWeightProbe) private var probe
+
+    func body(content: Content) -> some View {
+        content.onChange(of: weight, initial: true) { _, weight in probe?.record(destination, weight) }
+    }
+}
+
+extension View {
+    /// Records `weight` for `destination` in the test's sidebar weight probe. It does nothing outside tests.
+    func sidebarWeightTestHook(_ destination: SettingsDestination, _ weight: Font.Weight) -> some View {
+#if BETTERTILE_TEST_HOOKS
+        modifier(SidebarWeightRecorder(destination: destination, weight: weight))
+#else
+        self
+#endif
+    }
+}
+
+extension EnvironmentValues {
+    /// A test's probe for the sidebar label weights inside this view. Nil outside tests.
+    @Entry var settingsSidebarWeightProbe: SettingsSidebarWeightProbe? = nil
 }
 
 /// What a sidebar row shows after its name.

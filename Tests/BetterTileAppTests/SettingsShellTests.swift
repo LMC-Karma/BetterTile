@@ -211,26 +211,59 @@ import Testing
 
     /// The selected row's label is semibold and the others regular. The weight follows the
     /// selection on every move, including Back, for the row that loses it and the row that gains it.
+    /// The shell records the weight each row's label draws with; a cached bitmap of the whole window
+    /// shows no sidebar text on the macOS 26 CI runner, so the ink check renders the label on its own.
     @Test func theSelectedRowLabelIsTheOnlyBoldOne() async throws {
         let model = makeModel(system: FakeAppWindowSystem())
         let shell = try ShellWindow(model: model, selection: .general)
         defer { shell.close() }
+        let weights = shell.labelWeights
+        func onlyBold(_ destination: SettingsDestination) -> Bool {
+            weights.weights.count == SettingsDestination.allCases.count
+                && weights.weights.allSatisfy { $0.value == ($0.key == destination ? .semibold : .regular) }
+        }
         // Sidebar rows: 1 General, 5 Shortcuts, 6 Snap Zones.
-        try await shell.waitFor("the General page") { shell.selectedSidebarRow == 1 }
-        // A semibold label carries clearly more ink than the same label in regular weight.
-        let generalBold = try shell.labelInk(row: 1), snapRegular = try shell.labelInk(row: 6)
+        try await shell.waitFor("the General page") { shell.selectedSidebarRow == 1 && onlyBold(.general) }
         model.requestedSettingsDestination = .snapZones
-        try await shell.waitFor("Snap Zones") { shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) }
-        #expect(try shell.labelInk(row: 1) * 1.08 < generalBold, "General stays bold after Snap Zones")
-        let snapBold = try shell.labelInk(row: 6)
-        #expect(snapBold > snapRegular * 1.08, "Snap Zones is not bold when selected")
+        try await shell.waitFor("Snap Zones") {
+            shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
+        }
         model.requestedSettingsDestination = .shortcuts
-        try await shell.waitFor("Shortcuts") { shell.selectedSidebarRow == 5 && shell.pageSubtitleIsShown(.shortcuts) }
-        #expect(try shell.labelInk(row: 6) * 1.08 < snapBold, "Snap Zones stays bold after Shortcuts")
+        try await shell.waitFor("Shortcuts") {
+            shell.selectedSidebarRow == 5 && shell.pageSubtitleIsShown(.shortcuts) && onlyBold(.shortcuts)
+        }
         try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
         #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("Snap Zones again") { shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) }
-        #expect(try shell.labelInk(row: 6) > snapRegular * 1.08, "Snap Zones is not bold after Back")
+        try await shell.waitFor("Snap Zones again") {
+            shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
+        }
+    }
+
+    /// A semibold sidebar label carries clearly more ink than the same label in regular weight, in both
+    /// appearances and at both display scales.
+    @Test(arguments: [false, true])
+    func aSemiboldSidebarLabelDrawsMoreInkThanARegularOne(dark: Bool) throws {
+        func ink(_ destination: SettingsDestination, _ weight: Font.Weight, scale: Double) throws -> Double {
+            let renderer = ImageRenderer(content: Text(destination.rawValue)
+                .font(SettingsFont.sidebarRow).fontWeight(weight)
+                .foregroundStyle(SettingsColor.text1)
+                .environment(\.colorScheme, dark ? .dark : .light))
+            renderer.scale = scale
+            let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            var total = 0.0
+            for y in 0 ..< bitmap.pixelsHigh {
+                for x in 0 ..< bitmap.pixelsWide { total += Double(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) }
+            }
+            return total
+        }
+        for destination in [SettingsDestination.general, .snapZones, .applicationRules] {
+            for scale in [1.0, 2.0] {
+                let regular = try ink(destination, .regular, scale: scale)
+                let semibold = try ink(destination, .semibold, scale: scale)
+                #expect(regular > 0)
+                #expect(semibold > regular * 1.08, "\(destination.rawValue) \(scale)x: \(semibold) vs \(regular)")
+            }
+        }
     }
 
     /// Back can return to a page that the current search hides; the search then clears so the page
@@ -382,6 +415,8 @@ import Testing
 @MainActor private struct ShellWindow {
     let model: BetterTileModel
     let host: SettingsSnapshotHost
+    /// The weight each sidebar label last drew with.
+    let labelWeights = SettingsSidebarWeightProbe()
 
     var window: NSWindow { host.window }
 
@@ -391,7 +426,8 @@ import Testing
         host = try SettingsSnapshotHost(
             // SwiftUI builds its accessibility tree only while accessibility is in use.
             SettingsTestFactory.makeSettingsView(model: self.model, openSetup: {}, selection: selection)
-                .environment(\.accessibilityEnabled, true),
+                .environment(\.accessibilityEnabled, true)
+                .environment(\.settingsSidebarWeightProbe, labelWeights),
             dark: false, width: width, height: height, fitHeight: false)
     }
 
@@ -448,27 +484,6 @@ import Testing
     }
 
     var switchCount: Int { views(NSSwitch.self).count }
-
-    /// The dark text pixels in a sidebar row's label, past its glyph and before its trailing mark.
-    /// A semibold label has clearly more than a regular one.
-    func labelInk(row: Int) throws -> Double {
-        let outline = try #require(outline)
-        turnNativeRunLoop(5, layout: host.view, display: true)
-        let rowRect = outline.convert(outline.rect(ofRow: row), to: host.view)
-        let bitmap = try host.render()
-        let scale = Double(bitmap.pixelsWide) / host.view.bounds.width
-        // The label starts after the 20 pt glyph and ends before the trailing count or dot.
-        let flippedTop = host.view.isFlipped ? rowRect.minY : host.view.bounds.height - rowRect.maxY
-        var ink = 0.0
-        for y in Int(flippedTop * scale) ..< Int((flippedTop + rowRect.height) * scale) {
-            for x in Int((rowRect.minX + 44) * scale) ..< Int((rowRect.maxX - 30) * scale) {
-                guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                let luminance = 0.2126 * pixel.redComponent + 0.7152 * pixel.greenComponent + 0.0722 * pixel.blueComponent
-                ink += max(0, 0.6 - luminance)
-            }
-        }
-        return ink
-    }
 
     /// Replaces the search text through the field editor, the way typing does.
     func type(_ text: String) throws {
