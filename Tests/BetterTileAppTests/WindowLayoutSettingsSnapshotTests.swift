@@ -93,7 +93,7 @@ import Testing
                 // SwiftUI draws these sliders itself, with no AppKit view to measure, so the tracks come from the row
                 // layout. macOS 26 does not deliver a queued synthetic drag to a control that tracks the press, so the
                 // test clicks the track instead: the same native press moves the knob to the clicked point.
-                let trackX = width - 12 - 44 - 8 - 220
+                let trackX = width - SettingsMetrics.rowInset - 44 - 8 - 220
                 let gapTrack = CGRect(x: trackX, y: 40, width: 220, height: 20)
                 let glassTrack = CGRect(x: trackX, y: 131, width: 220, height: 20)
                 func point(on track: CGRect, at fraction: Double) -> CGPoint {

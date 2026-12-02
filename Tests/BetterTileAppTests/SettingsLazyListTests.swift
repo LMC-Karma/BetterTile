@@ -100,7 +100,9 @@ struct SettingsLazyListTests {
         defer { MenuActionCatalogueTestHooks.rowAppeared = nil }
         let model = makeModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
-        let host = try SettingsSnapshotHost(MenuBarSettings(model: model), dark: false, width: 1000, height: 900, fitHeight: false)
+        // Tall enough to show the whole 600 pt catalogue below the Menu bar icons group, so the scroll view is not
+        // clipped by the window.
+        let host = try SettingsSnapshotHost(MenuBarSettings(model: model), dark: false, width: 1000, height: 1000, fitHeight: false)
         defer { host.close() }
         let all = WindowActionGroup.flattenedActions
         let lowest = try #require(WindowActionGroup.allCases.last?.actions)

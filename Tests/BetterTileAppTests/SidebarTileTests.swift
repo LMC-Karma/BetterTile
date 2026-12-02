@@ -81,7 +81,6 @@ import Testing
     @Test func inkIsCenteredAtBothDisplayScalesAndAppearances() throws {
         let directory = ProcessInfo.processInfo.environment["BT_TILE_DIR"]
         var measurements = "tile,theme,scale,dx,dy\n"
-        var oneX: [String: [(Double, Double)]] = [:]
         let baseline = ProcessInfo.processInfo.environment["BT_TILE_BASELINE"] == "1"
         let legacySymbols: [SettingsDestination: String] = [
             .general: "gearshape", .windowLayout: "rectangle.3.group", .savedLayouts: "rectangle.stack",
@@ -110,7 +109,6 @@ import Testing
                     }
                     let dx = Double(try #require(xs.min()) + #require(xs.max()) + 1) / (2 * scale) - 10
                     let dy = Double(try #require(ys.min()) + #require(ys.max()) + 1) / (2 * scale) - 10
-                    if scale == 1 { oneX[dark ? "dark" : "light", default: []].append((dx, dy)) }
                     if name == "General" {
                         #expect(dx == 0)
                         #expect(dy == 0)
@@ -118,6 +116,17 @@ import Testing
                     measurements += "\(name),\(dark ? "dark" : "light"),\(scale),\(dx),\(dy)\n"
                     #expect(abs(dx) <= 0.5 / scale, "\(name) \(scale)x x = \(dx)")
                     #expect(abs(dy) <= 0.5 / scale, "\(name) \(scale)x y = \(dy)")
+                    // The best centring whole pixels allow: no offset when the ink width and the canvas share
+                    // parity, otherwise exactly half a pixel. This depends only on the drawn ink, so it holds
+                    // whichever SF Symbols version the OS draws.
+                    // The opt-in baseline draws the legacy symbols without the centring, so it is only measured.
+                    let canvas = bitmap.pixelsWide
+                    for (low, high, offset, axis) in baseline ? [] : [(try #require(xs.min()), try #require(xs.max()), dx, "x"),
+                                                      (try #require(ys.min()), try #require(ys.max()), dy, "y")] {
+                        let width = high - low + 1
+                        let best = (width - canvas).isMultiple(of: 2) ? 0.0 : 0.5 / scale
+                        #expect(abs(offset) == best, "\(name) \(dark ? "dark" : "light") \(scale)x \(axis): ink \(width) px in \(canvas) px, offset \(offset)")
+                    }
                     if let directory {
                         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
                         let tileRenderer = ImageRenderer(content: content
@@ -133,13 +142,6 @@ import Testing
                             URL(fileURLWithPath: directory).appendingPathComponent("\(name)-\(dark ? "dark" : "light")-\(Int(scale))x.png"))
                     }
                 }
-            }
-        }
-        for values in oneX.values {
-            for axis in [values.map(\.0), values.map(\.1)] {
-                #expect(abs(axis.reduce(0, +) / Double(axis.count)) <= 0.125)
-                #expect(axis.filter { $0 > 0 }.count <= axis.count / 2)
-                #expect(axis.filter { $0 < 0 }.count <= axis.count / 2)
             }
         }
         print(measurements)
@@ -161,10 +163,38 @@ import Testing
         #expect(destination.tileColor == expected[destination])
         #expect(destination.tileColor != Color.accentColor)
     }
-    #expect(SettingsDestination.windowLayout.icon == .layoutGlyph(.layouts))
-    #expect(SettingsDestination.menuBar.icon == .symbol("menubar.rectangle"))
-    #expect(SettingsDestination.layoutWheel.icon == .wheel)
-    #expect(SettingsDestination.shortcuts.icon == .symbol("keyboard"))
+    let icons: [SettingsDestination: SidebarTile.Icon] = [
+        .general: .symbol("gearshape"), .windowLayout: .layoutGlyph(.layouts),
+        .savedLayouts: .symbol("rectangle.stack"), .shortcuts: .symbol("keyboard"),
+        .snapZones: .symbol("square.grid.3x3.fill"), .menuBar: .symbol("menubar.rectangle"),
+        .layoutWheel: .wheel, .applicationRules: .symbol("app.badge.checkmark"),
+    ]
+    for destination in SettingsDestination.allCases {
+        #expect(destination.icon == icons[destination])
+        // Outline glyphs: no filled symbol except the Snap Zones grid, which the owner chose.
+        if case let .symbol(name) = destination.icon, destination != .snapZones {
+            #expect(!name.hasSuffix(".fill"))
+        }
+    }
+}
+
+/// The Layout Wheel mark is eight dots evenly round a ring, plus a centre ring.
+@Test(.appTestApplication) func theLayoutWheelMarkHasEightDotsRoundACentreRing() throws {
+    let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let path = LayoutWheelMark().path(in: rect)
+    #expect(abs(path.boundingRect.midX - 50) < 0.5)
+    #expect(abs(path.boundingRect.midY - 50) < 0.5)
+    let ring = LayoutWheelMark.ringRadius * 100
+    for slot in 0 ..< 8 {
+        let angle = (Double(slot) * 45 - 90) * .pi / 180
+        #expect(path.contains(CGPoint(x: 50 + cos(angle) * ring, y: 50 + sin(angle) * ring)), "dot \(slot)")
+        // Between two dots on the ring is empty.
+        let between = angle + .pi / 8
+        #expect(!path.contains(CGPoint(x: 50 + cos(between) * ring, y: 50 + sin(between) * ring)), "gap \(slot)")
+    }
+    // The centre ring is stroked: its line is ink, its middle is empty.
+    #expect(path.contains(CGPoint(x: 50 + LayoutWheelMark.hubRadius * 100, y: 50)))
+    #expect(!path.contains(CGPoint(x: 50, y: 50)))
 }
 
 // Frozen from an earlier SettingsStyle.swift, with only its background cleared

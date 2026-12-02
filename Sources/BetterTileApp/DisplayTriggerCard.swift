@@ -146,7 +146,7 @@ struct DisplayTriggerCard: View {
                 DisplaySetPicture(displays: liveSet, names: liveNames, target: currentTarget,
                                   layoutName: editor.document?.name ?? "This layout", others: [:], connected: true,
                                   selectTarget: { currentTarget = $0 })
-                HStack { Spacer(); useCurrentDisplays() }.frame(minHeight: SettingsMetrics.rowMinHeight)
+                HStack { Spacer(); useCurrentDisplays() }.frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
             }
         }
     }
@@ -199,7 +199,7 @@ struct DisplayTriggerCard: View {
             SettingsRow("Use current displays", caption: "Binds “\(editor.document?.name ?? "This layout")” to \(liveNames.joined(separator: " + ")). Click a display to choose where it applies.") {
                 useCurrentDisplays()
             }
-            .padding(.horizontal, -SettingsSpacing.s3)
+            .padding(.horizontal, -SettingsMetrics.rowInset)
             SettingsSeparator()
             automaticSwitch("Apply when these displays connect",
                             "BetterTile applies it, or offers it, when this exact set connects.",
@@ -229,14 +229,18 @@ struct DisplayTriggerCard: View {
                     }
                     .disabled(match.kind == .none || model?.hasAccessibilityPermission != true || editor.hasInvalidSource || onApply == nil)
                 }
-                .padding(.horizontal, -SettingsSpacing.s3)
+                .padding(.horizontal, -SettingsMetrics.rowInset)
             }
             HStack {
                 Spacer()
                 Button("Remove", role: .destructive) { removal = true }.accessibilityLabel("Remove display binding")
             }
-            .frame(minHeight: SettingsMetrics.rowMinHeight)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The bound card keeps today's row height until the Saved Layouts lane restyles it. The page sets the
+        // same density; the card sets it too because it is also hosted on its own.
+        .environment(\.settingsRowDensity, .unrestyled)
     }
 
     /// The newer of the automatic run for this binding and an Apply of this layout on its target display
@@ -257,7 +261,7 @@ struct DisplayTriggerCard: View {
                 .toggleStyle(.switch).disabled(disabled || editor.hasInvalidSource)
                 .accessibilityLabel(title)
         }
-        .padding(.horizontal, -SettingsSpacing.s3)
+        .padding(.horizontal, -SettingsMetrics.rowInset)
     }
 
     /// The layout names bound to the other displays of the same set.
@@ -314,7 +318,7 @@ struct DisplayTriggerCard: View {
                     }
                     .padding(.horizontal, SettingsSpacing.s3)
                     .padding(.vertical, 6)
-                    .frame(minHeight: SettingsMetrics.rowMinHeight)
+                    .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
                 }
             }
         }
@@ -444,7 +448,7 @@ struct DisplayTriggerLastRun: View {
                     .accessibilityLabel("Apply \(run.layoutName) now")
                     .help("Place the apps of this layout now. It does not open apps.")
             }
-            .frame(minHeight: SettingsMetrics.rowMinHeight)
+            .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
             // The reason is the point of a run that did not start, so it is not left in the collapsed Details.
             if run.status == .notApplied || run.status == .cancelled || run.status == .offered, let reason = run.presentation.issues.first?.message {
                 Text(reason).font(SettingsFont.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

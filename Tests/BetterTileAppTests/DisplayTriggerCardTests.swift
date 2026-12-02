@@ -35,7 +35,7 @@ import Testing
         var model: BetterTileModel?
     }
 
-    private func makeHost(_ scene: Scene, dark: Bool, width: Double = 640) throws -> Host {
+    private func makeHost(_ scene: Scene, dark: Bool, width: Double = 640, rowProbe: SettingsRowProbe? = nil) throws -> Host {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "DisplayTriggerCard-" + UUID().uuidString)
         let editor = SavedLayoutEditor(files: SavedLayoutFiles(directory: directory.appending(path: "Saved Layouts")))
@@ -88,6 +88,7 @@ import Testing
             .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, dark ? .dark : .light)
             .environment(\.controlActiveState, .active)
+            .environment(\.settingsRowProbe, rowProbe)
         let view = NSHostingView(rootView: AnyView(content))
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.appearance = appearance
@@ -141,6 +142,18 @@ import Testing
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let name = "display-card-\(scene.rawValue)-\(variant.dark ? "dark" : "light")-\(Int(variant.width)).png"
             try #require(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// The bound card's rows keep today's 36 pt row until the Saved Layouts lane restyles the page.
+    @Test func boundCardRowsKeepTodaysRowHeight() throws {
+        // Matching, with no automatic run: the card shows the fallback Last run row. The probe sees only this card.
+        let probe = SettingsRowProbe()
+        let host = try makeHost(.matching, dark: false, rowProbe: probe)
+        defer { host.window.close() }
+        let densities = probe.densities
+        for title in ["Use current displays", "Apply when these displays connect", "Also after wake", "Last run"] {
+            #expect(densities[title] == [.unrestyled], "\(title): \(densities[title] ?? [])")
         }
     }
 

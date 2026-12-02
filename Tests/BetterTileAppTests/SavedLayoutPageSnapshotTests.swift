@@ -8,16 +8,16 @@ import Testing
 /// each case also writes a PNG there. Without it, the cases only check that the page renders.
 @Suite(.appTestApplication, .serialized, .settingsUI) @MainActor struct SavedLayoutPageSnapshotTests {
     @Test func settingsAndCanvasGeometryStayOnTheApprovedTokens() {
-        #expect([SettingsRadius.window, SettingsRadius.panel, SettingsRadius.sidebar,
-                 SettingsRadius.inner, SettingsRadius.control, SettingsRadius.mini] == [16, 12, 10, 8, 6, 4])
-        for radius in [SettingsRadius.window, SettingsRadius.panel, SettingsRadius.sidebar,
-                       SettingsRadius.inner, SettingsRadius.control, SettingsRadius.mini] {
+        #expect([SettingsRadius.panel, SettingsRadius.inner, SettingsRadius.control, SettingsRadius.mini] == [12, 8, 6, 4])
+        for radius in [SettingsRadius.window, SettingsRadius.group, SettingsRadius.tile, SettingsRadius.thumbnail,
+                       SettingsRadius.pane, SettingsRadius.panel, SettingsRadius.inner, SettingsRadius.control,
+                       SettingsRadius.mini] {
             let shape = RoundedRectangle.settings(radius)
             #expect(shape.cornerSize == CGSize(width: radius, height: radius))
             #expect(shape.style == .continuous)
         }
-        #expect(SettingsMetrics.rowMinHeight == 36)
-        // FB-ROWS canvas geometry stays independent of the 36 pt Settings rows.
+        #expect(SettingsMetrics.rowMinHeight == 44)
+        // FB-ROWS canvas geometry stays independent of the 44 pt Settings rows.
         #expect(SavedLayoutMetrics.rowHeight == 32)
         #expect(SavedLayoutMetrics.stageRadius == 8)
         #expect(SavedLayoutMetrics.paneRadius == 6)
@@ -85,6 +85,46 @@ import Testing
     nonisolated static let variants: [Variant] = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] == nil
         ? [Variant(dark: false, width: 760)]
         : [false, true].flatMap { dark in [640.0, 980, 1280].map { Variant(dark: dark, width: $0) } }
+
+    /// Every row on the Saved Layouts page, its inspector included, keeps today's 36 pt row until the page is
+    /// restyled: Pane gap and Pane in an Adaptive draft, and X, Y, Width and Height in a Manual draft.
+    @Test(arguments: [LayoutMode.bento, .manual])
+    func everyRowKeepsTodaysRowHeight(mode: LayoutMode) async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appending(path: "SavedLayoutDensity-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let editor = SavedLayoutEditor(files: .init(directory: directory.appending(path: "layouts")))
+        #expect(editor.creation.begin(.init(name: "Draft", mode: mode, preset: .columns), editor: editor))
+        if mode == .manual {
+            editor.assign(bundleID: "com.apple.Safari", pane: nil, floating: true)
+            editor.selectedRectangle = try #require(editor.document?.slots.first?.id)
+        } else {
+            editor.selectedPane = try #require(SavedLayoutCanvasGeometry.panes(try #require(editor.document)).first?.id)
+        }
+        let model = makeOffscreenModel(store: .init(fileURL: directory.appending(path: "configuration.json")),
+                                       system: FakeAppWindowSystem(), startRuntime: false)
+        defer { model.shutdown() }
+        model.hasAccessibilityPermission = true
+        // The probe belongs to this hosted page only, so rows hosted by other tests at the same time never reach it.
+        let probe = SettingsRowProbe()
+        let size = NSSize(width: 1000, height: 1000)
+        let page = SavedLayoutSettings(editor: editor, model: model, displayTriggers: nil)
+            .frame(width: size.width, height: size.height)
+            .defaultAppStorage(MemoryDefaults())
+            .environment(\.settingsRowProbe, probe)
+        let host = NSHostingView(rootView: AnyView(page))
+        let window = OffscreenTestWindow(contentRect: NSRect(origin: NSPoint(x: 12000, y: 0), size: size),
+                                         styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        try await waitForSavedLayoutSnapshot(in: host)
+        let densities = probe.densities
+        let expected = mode == .manual ? ["X", "Y", "Width", "Height"] : ["Pane gap", "Pane"]
+        for title in expected { #expect(densities[title] != nil, "\(title) row not shown: \(densities.keys.sorted())") }
+        let standard = densities.filter { $0.value.contains(.standard) }.keys.sorted()
+        #expect(standard.isEmpty, "44 pt rows: \(standard)")
+    }
 
     @Test(arguments: Scene.allCases, variants)
     func pageRenders(_ scene: Scene, variant: Variant) async throws {

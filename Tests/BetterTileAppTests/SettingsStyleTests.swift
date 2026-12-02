@@ -5,14 +5,51 @@ import Testing
 @testable import BetterTileApp
 
 @Suite(.appTestApplication) struct SettingsStyleTokenTests {
-    @Test func radiiAreConcentric() {
-        #expect(SettingsRadius.window == 16)
+    @Test func theRadiusFamilyStepsDownFromTheWindowCorner() {
+        let family = [SettingsRadius.window, SettingsRadius.group, SettingsRadius.tile,
+                      SettingsRadius.thumbnail, SettingsRadius.pane]
+        #expect(family == [26, 18, 12, 8, 4])
+        // Each step is the outer radius minus the inset it sits at: 8, 6, 4, 4.
+        #expect(zip(family, family.dropFirst()).map { $0 - $1 } == [8, 6, 4, 4])
+    }
+
+    @Test func pageRadiiFromBeforeTheRevampStayUnchanged() {
         #expect(SettingsRadius.panel == 12)
-        #expect(SettingsRadius.sidebar == SettingsRadius.window - SettingsMetrics.sidebarInset)
-        #expect(SettingsRadius.sidebar == 10)
         #expect(SettingsRadius.inner == 8)
         #expect(SettingsRadius.control == 6)
         #expect(SettingsRadius.mini == 4)
+    }
+
+    @Test func theTypeScaleMatchesTheDirection() {
+        #expect(SettingsFont.pageTitle == .system(size: 20, weight: .bold))
+        #expect(SettingsFont.pageSubtitle == .system(size: 12))
+        #expect(SettingsFont.sheetTitle == .system(size: 18, weight: .bold))
+        #expect(SettingsFont.itemTitle == .system(size: 15, weight: .semibold))
+        #expect(SettingsFont.headline == .system(size: 13, weight: .semibold))
+        #expect(SettingsFont.body == .system(size: 13))
+        #expect(SettingsFont.control == .system(size: 12))
+        #expect(SettingsFont.caption == .system(size: 11))
+    }
+
+    /// Reduce Transparency swaps every translucent layer for an opaque colour, in both appearances.
+    @Test(arguments: [false, true])
+    func reduceTransparencyColorsAreOpaque(dark: Bool) {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+        func alpha(_ color: Color) -> CGFloat {
+            var value: CGFloat = -1
+            appearance.performAsCurrentDrawingAppearance {
+                value = NSColor(color).usingColorSpace(.sRGB)?.alphaComponent ?? -1
+            }
+            return value
+        }
+        for opaque in [SettingsColor.contentOpaque, SettingsColor.groupFillOpaque, SettingsColor.floatingGlassOpaque] {
+            #expect(alpha(opaque) == 1)
+        }
+        for translucent in [SettingsColor.content, SettingsColor.floatingGlass] {
+            #expect(alpha(translucent) < 1)
+        }
+        // The dense content layer stays near-opaque so captions keep their contrast.
+        #expect(alpha(SettingsColor.content) >= 0.95)
     }
 
     @Test func spacingIsOnTheFourPointGrid() {
@@ -101,9 +138,9 @@ import Testing
         #expect(enabled == !isAtDefault)
     }
 
-    @Test func noticesInsideAGroupUseTheInnerRadius() throws {
-        #expect(NoticeBanner.cornerRadius(insideGroup: false) == SettingsRadius.panel)
-        #expect(NoticeBanner.cornerRadius(insideGroup: true) == SettingsRadius.inner)
+    @Test func noticesInsideAGroupUseTheTileRadius() throws {
+        #expect(NoticeBanner.cornerRadius(insideGroup: false) == SettingsRadius.group)
+        #expect(NoticeBanner.cornerRadius(insideGroup: true) == SettingsRadius.tile)
         let recorded = InsideGroupRecord()
         let content = VStack {
             InsideGroupProbe(name: "outside", record: recorded)
@@ -112,6 +149,201 @@ import Testing
         let host = try SettingsSnapshotHost(content, dark: false, width: 300)
         defer { host.close() }
         #expect(recorded.values == ["outside": false, "inside": true])
+    }
+
+    @Test func componentsUseTheRadiusFamily() {
+        // A picture sits inside its tile at the concentric radius: tile 12 - padding 4 = thumbnail 8.
+        #expect(PictureChoiceMetrics.pictureRadius == SettingsRadius.thumbnail)
+        #expect(SettingsMetrics.rowMinHeight == 44)
+        #expect(SettingsMetrics.rowInset == SettingsSpacing.s4)
+    }
+
+    /// A centred row centres its control on the text. A top-aligned row keeps the control level with the
+    /// title while a value caption makes the text taller.
+    @Test(arguments: [false, true])
+    func rowControlAlignment(topAligned: Bool) throws {
+        let record = FrameRecord()
+        let row = SettingsRow(
+            "Result pills",
+            caption: "Short messages after a window action or Saved Layout, such as “Layout applied”.",
+            valueCaption: "Shows a pill only when an action fails or needs your attention. Undo stays in Settings.",
+            controlAlignment: topAligned ? .top : .center
+        ) {
+            Color.red.frame(width: 120, height: 20).recordFrame("control", in: record)
+        }
+        .recordFrame("row", in: record)
+        let host = try SettingsSnapshotHost(row.frame(width: 380), dark: false, width: 380)
+        defer { host.close() }
+        let rowFrame = try #require(record.frames["row"])
+        let control = try #require(record.frames["control"])
+        // Three lines of text make the row taller than the control plus its padding.
+        #expect(rowFrame.height > 20 + 2 * SettingsMetrics.rowVerticalPadding + 10)
+        if topAligned {
+            #expect(abs(control.minY - rowFrame.minY - SettingsMetrics.rowVerticalPadding) < 1)
+        } else {
+            #expect(abs(control.midY - rowFrame.midY) < 1)
+        }
+        #expect(abs(rowFrame.maxX - control.maxX - SettingsMetrics.rowInset) < 1)
+    }
+
+    /// A one-line row is 44 pt high; with the unrestyled density, today's 36 pt.
+    @Test(arguments: [false, true])
+    func rowDensitySetsTheRowHeight(unrestyled: Bool) throws {
+        let record = FrameRecord()
+        let row = SettingsRow("Launch at login") { Color.red.frame(width: 40, height: 20) }
+            .recordFrame("row", in: record)
+            .environment(\.settingsRowDensity, unrestyled ? .unrestyled : .standard)
+        let host = try SettingsSnapshotHost(row, dark: false, width: 300)
+        defer { host.close() }
+        let frame = try #require(record.frames["row"])
+        #expect(abs(frame.height - (unrestyled ? 36 : 44)) < 0.5, "\(frame.height)")
+    }
+
+    @Test func thereAreExactlyTwoSelectionTreatments() {
+        #expect(SettingsSelection.allCases == [.navigation, .choice])
+        // Navigation: no fill at rest, floating glass when selected, opaque glass with Reduce Transparency on.
+        #expect(SettingsSelection.navigation.fill(isSelected: false) == nil)
+        #expect(SettingsSelection.navigation.fill(isSelected: true) == SettingsColor.floatingGlass)
+        #expect(SettingsSelection.navigation.fill(isSelected: true, reduceTransparency: true) == SettingsColor.floatingGlassOpaque)
+        #expect(SettingsSelection.navigation.fill(isSelected: false, reduceTransparency: true) == nil)
+        // Choice: neutral fill at rest, the hover fill under the pointer, soft accent fill when chosen.
+        #expect(SettingsSelection.choice.fill(isSelected: false) == SettingsColor.neutralChoice)
+        #expect(SettingsSelection.choice.fill(isSelected: false, isHovered: true) == SettingsColor.neutralChoiceHover)
+        #expect(SettingsSelection.choice.fill(isSelected: true) == SettingsColor.accentSoft)
+        #expect(SettingsSelection.choice.fill(isSelected: true, isHovered: true) == SettingsColor.accentSoft)
+        #expect(SettingsSelection.choiceRingWidth == 1.5)
+    }
+
+    /// The selected navigation pill draws the opaque glass colour with Reduce Transparency on, and a
+    /// translucent fill with it off.
+    @Test(arguments: [false, true])
+    func navigationPillFollowsReduceTransparency(reduceTransparency: Bool) throws {
+        // The pill on the left; a swatch of the opaque glass colour on the right, drawn in the same pass so
+        // both go through the same colour management.
+        let content = HStack(spacing: 20) {
+            Color.clear
+                .frame(width: 120, height: 32)
+                .settingsSelection(.navigation, isSelected: true, in: RoundedRectangle.settings(SettingsRadius.tile))
+            SettingsColor.floatingGlassOpaque.frame(width: 120, height: 32)
+        }
+        .padding(20)
+        .background(Color.black)
+        .environment(\._accessibilityReduceTransparency, reduceTransparency)
+        let host = try SettingsSnapshotHost(content, dark: true, width: 300)
+        defer { host.close() }
+        let bitmap = try host.render()
+        let scale = Double(bitmap.pixelsWide) / 300
+        let drawn = try #require(bitmap.colorAt(x: Int(80 * scale), y: Int(36 * scale))?.usingColorSpace(.sRGB))
+        let swatch = try #require(bitmap.colorAt(x: Int(220 * scale), y: Int(36 * scale))?.usingColorSpace(.sRGB))
+        let distance = abs(drawn.redComponent - swatch.redComponent) + abs(drawn.greenComponent - swatch.greenComponent)
+            + abs(drawn.blueComponent - swatch.blueComponent)
+        if reduceTransparency {
+            #expect(distance < 0.02, "the opaque glass colour: \(drawn) vs \(swatch)")
+        } else {
+            // 13 % white over black is darker than the opaque colour.
+            #expect(drawn.redComponent < swatch.redComponent - 0.05, "\(drawn) vs \(swatch)")
+        }
+    }
+
+    /// An Accessibility Press on a picture or icon tile chooses it, as a click does.
+    @Test(arguments: [false, true])
+    func accessibilityPressChoosesATile(iconChoice: Bool) throws {
+        let record = ChoiceRecord()
+        let content = ChoicePressSample(iconChoice: iconChoice, record: record)
+            .environment(\.accessibilityEnabled, true)
+        let host = try SettingsSnapshotHost(content, dark: false, width: 400)
+        defer { host.close() }
+        let wide = try #require(accessibilityElements(host.view).first {
+            string($0, #selector(NSAccessibilityProtocol.accessibilityLabel)) == "Wide"
+        })
+        #expect(role(wide) == NSAccessibility.Role.button.rawValue)
+        #expect(record.chosen == "Thin")
+        let press = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
+        typealias Call = @convention(c) (NSObject, Selector) -> Bool
+        let pressed = unsafeBitCast(wide.method(for: press), to: Call.self)(wide, press)
+        #expect(pressed)
+        host.settle()
+        #expect(record.chosen == "Wide")
+    }
+
+    /// Tabbing through an untouched field keeps the stored value, even when the field shows it rounded.
+    @Test func anUntouchedNumberFieldCommitsNothing() {
+        var edit = SettingsNumberFieldEdit()
+        edit.show(12.4, fractionDigits: 0)
+        #expect(edit.text == "12")
+        #expect(edit.commit(current: 12.4, in: 0 ... 40, fractionDigits: 0) == nil)
+        // Typing the text it already shows is not an edit either.
+        edit.type("12")
+        #expect(edit.commit(current: 12.4, in: 0 ... 40, fractionDigits: 0) == nil)
+    }
+
+    /// Return commits once; the focus loss that follows commits nothing more, so the clamped value is not
+    /// rounded a second time.
+    @Test func returnThenFocusLossCommitsOnce() {
+        var edit = SettingsNumberFieldEdit()
+        edit.show(5, fractionDigits: 0)
+        edit.type("20")
+        #expect(edit.commit(current: 5, in: 1 ... 13.6, fractionDigits: 0) == 13.6)
+        #expect(edit.text == "14")
+        #expect(!edit.isEdited)
+        #expect(edit.commit(current: 13.6, in: 1 ... 13.6, fractionDigits: 0) == nil)
+        // A new edit after the commit is committed again.
+        edit.type("3")
+        #expect(edit.commit(current: 13.6, in: 1 ... 13.6, fractionDigits: 0) == 3)
+    }
+
+    @Test func typedNumbersAreClampedAndShownAsKept() {
+        let range = 1.0 ... 40.0
+        #expect(SettingsNumberField.commit("12", current: 5, in: range, fractionDigits: 0) == (12, "12"))
+        // Out of range: the field shows the clamped value, not the typed text.
+        #expect(SettingsNumberField.commit("500", current: 40, in: range, fractionDigits: 0) == (40, "40"))
+        #expect(SettingsNumberField.commit("-3", current: 5, in: range, fractionDigits: 0) == (1, "1"))
+        // Not a number: the value is kept and shown again.
+        #expect(SettingsNumberField.commit("abc", current: 7, in: range, fractionDigits: 0) == (7, "7"))
+        #expect(SettingsNumberField.commit("", current: 7, in: range, fractionDigits: 0) == (7, "7"))
+        // The value is rounded to the digits the field shows.
+        #expect(SettingsNumberField.commit("12.6", current: 5, in: range, fractionDigits: 0) == (13, "13"))
+        #expect(SettingsNumberField.commit(" 0.125 ", current: 0.5, in: 0 ... 1, fractionDigits: 2).value == 0.13)
+    }
+
+    /// A chosen picture or icon tile draws the accent ring at its edge; an unselected one draws the neutral
+    /// grey fill there.
+    @Test(arguments: [false, true], [false, true])
+    func choicesDrawTheChoiceTreatment(isSelected: Bool, iconChoice: Bool) throws {
+        let choice = Group {
+            if iconChoice {
+                IconChoice("Left", isSelected: isSelected, action: {}) {
+                    Image(systemName: "rectangle.lefthalf.inset.filled")
+                }
+            } else {
+                PictureChoice("Standard", isSelected: isSelected, action: {}) { Color.clear }
+                    .frame(width: 100)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white)
+        .environment(\.colorScheme, .light)
+        let host = try SettingsSnapshotHost(choice, dark: false, width: 140)
+        defer { host.close() }
+        let bitmap = try host.render()
+        let scale = Double(bitmap.pixelsWide) / 140
+        // Sample the left edge of the tile, half way down, 0.5 pt inside the edge.
+        let height = Double(bitmap.pixelsHigh) / scale
+        let color = try #require(bitmap.colorAt(x: Int(20.5 * scale), y: Int(height / 2 * scale))?.usingColorSpace(.sRGB))
+        if isSelected {
+            // The ring is the resolved accent colour, whatever accent this Mac uses.
+            var accent = NSColor.clear
+            NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
+                accent = NSColor(Color.accentColor).usingColorSpace(.sRGB) ?? .clear
+            }
+            let distance = abs(color.redComponent - accent.redComponent) + abs(color.greenComponent - accent.greenComponent)
+                + abs(color.blueComponent - accent.blueComponent)
+            #expect(distance < 0.2, "ring \(color) accent \(accent)")
+        } else {
+            #expect(abs(color.blueComponent - color.redComponent) < 0.03)
+            #expect(color.redComponent < 0.99)
+        }
     }
 
     @Test(arguments: [1, 3])
@@ -134,6 +366,43 @@ import Testing
             inRun = !white
         }
         #expect(runs == rows - 1)
+    }
+}
+
+@MainActor private final class ChoiceRecord {
+    var chosen = "Thin"
+}
+
+/// Three tiles that write the chosen title to `record`.
+private struct ChoicePressSample: View {
+    let iconChoice: Bool
+    let record: ChoiceRecord
+    @State private var chosen = "Thin"
+
+    var body: some View {
+        HStack {
+            ForEach(["Thin", "Wide"], id: \.self) { title in
+                let choose = { chosen = title; record.chosen = title }
+                if iconChoice {
+                    IconChoice(title, isSelected: chosen == title, action: choose) { Image(systemName: "square") }
+                } else {
+                    PictureChoice(title, isSelected: chosen == title, action: choose) { Color.clear }.frame(width: 100)
+                }
+            }
+        }
+        .padding(20)
+    }
+}
+
+@MainActor private final class FrameRecord {
+    var frames: [String: CGRect] = [:]
+}
+
+private extension View {
+    func recordFrame(_ name: String, in record: FrameRecord) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            MainActor.assumeIsolated { record.frames[name] = frame }
+        }
     }
 }
 
@@ -334,6 +603,9 @@ private struct SettingsStyleSample: View {
     @State private var appearance = 0
     @State private var paneGap = 1.0
     @State private var dividerWidth = 1
+    @State private var side = 0
+    @State private var opacity = 0.5
+    @State private var resultPills = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
@@ -367,14 +639,27 @@ private struct SettingsStyleSample: View {
                         Text("Light").tag(1)
                         Text("Dark").tag(2)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    .settingsSegmented()
+                }
+                SettingsRow("Result pills", caption: "Short messages after a window action.",
+                            valueCaption: resultPills == 1 ? "Shows a pill only when an action fails." : nil,
+                            controlAlignment: .top) {
+                    Picker("Result pills", selection: $resultPills) {
+                        Text("Always").tag(0)
+                        Text("Only problems").tag(1)
+                        Text("Never").tag(2)
+                    }
+                    .settingsSegmented()
                 }
                 StepperRow("Pane gap", caption: "Space between Adaptive panes.", value: $paneGap, in: 0 ... 12, unit: "pt")
+                SettingsRow("Opacity") {
+                    SettingsSlider("Opacity", value: $opacity, in: 0 ... 1, ends: ("Opaque", "Transparent")) {
+                        "\(Int(($0 * 100).rounded())) %"
+                    }
+                }
                 NoticeBanner(.info, title: "Notice inside a group",
-                             message: "Uses the inner radius (8 pt) instead of the panel radius (12 pt).")
-                    .padding(SettingsSpacing.s3)
+                             message: "Uses the tile radius (12 pt) instead of the group radius (18 pt).")
+                    .padding(SettingsMetrics.groupEdgeInset)
             } footer: {
                 GroupFooter(help: "Help text, left aligned.", reset: {})
             }
@@ -393,6 +678,20 @@ private struct SettingsStyleSample: View {
                 .padding(SettingsSpacing.s3)
             } footer: {
                 GroupFooter(help: "Picture choices replace sliders for a few values.", isAtDefault: true, reset: {})
+            }
+            SettingsGroup("New window side") {
+                VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+                    SettingsOverline("Icon choices")
+                    HStack(spacing: 6) {
+                        ForEach(Array(["Automatic", "Left", "Right"].enumerated()), id: \.offset) { index, title in
+                            IconChoice(title, isSelected: side == index, action: { side = index }) {
+                                Image(systemName: ["sparkles", "rectangle.lefthalf.inset.filled", "rectangle.righthalf.inset.filled"][index])
+                                    .font(.system(size: 18))
+                            }
+                        }
+                    }
+                }
+                .padding(SettingsMetrics.rowInset)
             }
             HStack(spacing: SettingsSpacing.s2) {
                 ForEach(SettingsDestination.allCases) { destination in

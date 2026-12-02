@@ -147,7 +147,7 @@ struct MenuBarSettings: View {
                                     }
                                     .toggleStyle(.checkbox)
                                     .padding(.horizontal, SettingsSpacing.s3)
-                                    .frame(minHeight: SettingsMetrics.rowMinHeight)
+                                    .frame(minHeight: SettingsMetrics.listRowMinHeight)
                                     .catalogueRowTestHook(action)
                                 }
                             }
