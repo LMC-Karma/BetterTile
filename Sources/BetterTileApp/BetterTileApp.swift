@@ -920,8 +920,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             // A transparent title bar keeps an empty bar from banding the top of the page column.
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
-            // Full-size content includes the 52 pt title bar, so these keep
-            // the usable page area at 980 × 640 minimum and 1060 × 760 initially.
+            // Full-size content includes the title bar, where the page header sits. 1060 × 812 is the
+            // first size. The hosting controller replaces this minimum with the view's own (980 × 640
+            // plus the title bar, 980 × 672 today), as it does on main.
             window.contentMinSize = NSSize(width: 980, height: 692)
             window.setContentSize(NSSize(width: 1060, height: 812))
             window.isReleasedWhenClosed = false

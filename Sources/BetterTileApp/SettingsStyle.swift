@@ -9,22 +9,35 @@ import SwiftUI
 // Design tokens and shared building blocks for the Settings window.
 // Shared Settings window style values.
 
-/// Corner radii. Nested shapes are concentric: inner radius = outer radius - padding.
+/// Corner radii. Nested shapes are concentric: inner radius = outer radius - inset.
 /// Draw every rounded shape with `.continuous` corners through `RoundedRectangle.settings(_:)`.
+///
+/// The family steps down from a 26 pt root: 26 -8-> 18 -6-> 12 -4-> 8 -4-> 4, plus the capsule.
+/// The root is the approved design's window corner. macOS draws the real Settings window corner
+/// itself and has no public API that reports it; this window has no toolbar, so its system corner
+/// can be smaller than 26. Every other step is derived from the root, never measured.
 enum SettingsRadius {
-    /// The Settings window.
-    static let window: CGFloat = 16
+    /// The root of the family: the design's window corner. Nothing draws the window with it.
+    static let window: CGFloat = 26
+    /// Group, status card, notice, preview stage, popover, sheet, and inspector.
+    static let group: CGFloat = window - 8
+    /// Sidebar and list selection pill, picture tile, menu item, and a notice inside a group.
+    static let tile: CGFloat = group - 6
+    /// Thumbnail, keycap, and a window on a preview stage.
+    static let thumbnail: CGFloat = tile - 4
+    /// Pane in a thumbnail, checkbox, and a coloured sidebar tile.
+    static let pane: CGFloat = thumbnail - 4
+    // Every control, chip, pill, and switch uses `Capsule`. Circles are only for dots and grips.
+
+    // Page radii from before the revamp. Pages keep them until they move to the family above.
     /// Group, card, sheet, popover, menu, and a notice at the top of a page.
     static let panel: CGFloat = 12
-    /// The inset sidebar panel: the window radius minus its 6 pt inset.
-    static let sidebar: CGFloat = window - SettingsMetrics.sidebarInset
     /// Preview stage, picture-choice thumbnail, and a notice inside a group.
     static let inner: CGFloat = 8
     /// Button, pop-up, field, segmented control, and stepper.
     static let control: CGFloat = 6
     /// Sidebar icon tile, pane tile in a miniature preview, keycap, and activation band.
     static let mini: CGFloat = OverlayCornerRadius.mini
-    // Pills (switch, count badge, status pill, divider grip) use `Capsule`.
 }
 
 /// Spacing on a 4 pt grid. The names follow the steps in `_shared.css`.
@@ -39,15 +52,72 @@ enum SettingsSpacing {
 }
 
 enum SettingsMetrics {
-    static let rowMinHeight: CGFloat = 36
-    static let sidebarWidth: CGFloat = 196
-    static let sidebarInset: CGFloat = 6
+    /// The minimum height of a row in a group.
+    static let rowMinHeight: CGFloat = 44
+    /// The minimum height of a compact list row, such as a checkbox in a long catalogue. Pages keep it
+    /// until their own lane restyles the list.
+    static let listRowMinHeight: CGFloat = 36
+    /// Today's row height, kept by hand-built rows on pages that have not moved to the 44 pt row yet:
+    /// the Saved Layouts header, editor inspector and display binding card (P6), and General's Privacy
+    /// row (P3). Each page lane replaces it with `rowMinHeight`.
+    static let unrestyledRowMinHeight: CGFloat = 36
+    /// Today's space above and below a row's text, kept with `unrestyledRowMinHeight`.
+    static let unrestyledRowVerticalPadding: CGFloat = 6
+    /// The leading and trailing inset of a row, a separator, and help text.
+    static let rowInset: CGFloat = 16
+    /// The space above and below a row's text.
+    static let rowVerticalPadding: CGFloat = 9
+    /// The inset of a group title, its aside, and the footer button from the group's edges.
+    static let groupEdgeInset: CGFloat = 6
+    /// The height of a regular control: field, button, segmented control.
+    static let controlHeight: CGFloat = 28
+    /// The text width inside a number field.
+    static let numberFieldWidth: CGFloat = 38
+    /// The track width of a slider.
+    static let sliderWidth: CGFloat = 170
+    /// The minimum width of a slider's trailing value.
+    static let sliderValueWidth: CGFloat = 40
+    /// The smallest icon choice.
+    static let iconChoiceMinWidth: CGFloat = 72
+    static let iconChoiceHeight: CGFloat = 62
+    /// The solid state symbol of a notice.
+    static let noticeSymbol: CGFloat = 22
+    /// The status card icon: a symbol of this size in a 15 pt box.
+    static let statusSymbol: CGFloat = 11
+    static let statusIconBox: CGFloat = 15
+    /// Letter spacing of an overline (0.06 em at 10 pt) and of a status card label (0.05 em at 11 pt).
+    static let overlineTracking: CGFloat = 0.6
+    static let statusOverlineTracking: CGFloat = 0.55
     static let sidebarTile: CGFloat = 20
+    /// The box that holds a sidebar glyph.
+    static let sidebarGlyph: CGFloat = 20
+    /// The height of a sidebar row and of its selection pill.
+    static let sidebarRowHeight: CGFloat = 32
+    /// The height of the back and forward capsule in the page header.
+    static let historyCapsuleHeight: CGFloat = 32
+    /// The width of each button in the back and forward capsule.
+    static let historyButtonWidth: CGFloat = 34
 }
 
 /// Type roles. Sizes are the SF Pro sizes used by macOS settings.
 enum SettingsFont {
-    /// Page title.
+    /// Page title in the page header.
+    static let pageTitle = Font.system(size: 20, weight: .bold)
+    /// Page subtitle under the page title.
+    static let pageSubtitle = Font.system(size: 12)
+    /// Sheet title.
+    static let sheetTitle = Font.system(size: 18, weight: .bold)
+    /// Item title, for example the selected layout or a rule's app.
+    static let itemTitle = Font.system(size: 15, weight: .semibold)
+    /// Control label and list row.
+    static let control = Font.system(size: 12)
+    /// Sidebar row label.
+    static let sidebarRow = Font.system(size: 13)
+    /// Sidebar section heading.
+    static let sidebarHeading = Font.system(size: 11, weight: .semibold)
+    /// Count or version text in the sidebar.
+    static let sidebarDetail = Font.system(size: 11, weight: .medium)
+    /// Sheet and page title from before the revamp. Sheets keep it until they move to `sheetTitle`.
     static let title = Font.system(size: 22, weight: .semibold)
     /// Section header and emphasized row label.
     static let headline = Font.system(size: 13, weight: .semibold)
@@ -55,8 +125,12 @@ enum SettingsFont {
     static let body = Font.system(size: 13)
     /// Caption and help text under a row or group.
     static let caption = Font.system(size: 11)
-    /// Small uppercase label in a status card.
-    static let overline = Font.system(size: 10, weight: .semibold)
+    /// Overline: a small uppercase label above a block, such as "Proportions".
+    static let overline = Font.system(size: 10, weight: .bold)
+    /// The coloured label on a status card.
+    static let statusOverline = Font.system(size: 11, weight: .bold)
+    /// Slider end labels.
+    static let small = Font.system(size: 10)
     /// Status value or detail title: the large value in a status card, or the title of a detail pane.
     static let statusValue = Font.system(size: 15, weight: .semibold)
 }
@@ -103,6 +177,55 @@ enum SettingsColor {
         NSColor.controlAccentColor.withAlphaComponent(appearance.isDark ? 0.2 : 0.12)
     })
 
+    // Text roles. Text 2 is the lowest level for readable text; Text 3 is only for disabled content.
+    static let text1 = Color(
+        light: srgb(0x000000, 0.88), dark: srgb(0xFFFFFF, 0.94),
+        highContrastLight: srgb(0x000000), highContrastDark: srgb(0xFFFFFF)
+    )
+    static let text2 = Color(
+        light: srgb(0x000000, 0.64), dark: srgb(0xFFFFFF, 0.72),
+        highContrastLight: srgb(0x000000, 0.8), highContrastDark: srgb(0xFFFFFF, 0.86)
+    )
+    static let text3 = Color(light: srgb(0x000000, 0.44), dark: srgb(0xFFFFFF, 0.48))
+
+    // State roles. Accent marks on, chosen, and the one primary button. Green, orange, and red mark
+    // only good, attention, and problem. Page colours (above) appear only on sidebar glyphs.
+    static let good = green
+    static let attention = orange
+    static let problem = red
+
+    // Materials. Each layer has a translucent value and an opaque value for Reduce Transparency.
+    /// The dense content layer, drawn over a behind-window blur.
+    static let content = Color(light: srgb(0xF6F7F9, 0.96), dark: srgb(0x1E1F22, 0.95))
+    /// The content layer with Reduce Transparency on. The scroll edge fades from this colour.
+    static let contentOpaque = Color(light: srgb(0xF5F6F8), dark: srgb(0x1D1E21))
+    /// The sidebar with Reduce Transparency on.
+    static let sidebarOpaque = Color(light: srgb(0xE7E9EC), dark: srgb(0x25272A))
+    /// A group on the content layer: a quiet fill, never glass on glass.
+    static let groupFill = Color(light: srgb(0xFFFFFF), dark: srgb(0xFFFFFF, 0.055))
+    static let groupFillOpaque = Color(light: srgb(0xFFFFFF), dark: srgb(0x28292D))
+    /// An unselected picture tile or zone card.
+    static let neutralChoice = Color(light: srgb(0x000000, 0.045), dark: srgb(0xFFFFFF, 0.07))
+    /// An unselected choice under the pointer.
+    static let neutralChoiceHover = Color(light: srgb(0x000000, 0.075), dark: srgb(0xFFFFFF, 0.11))
+    /// A well: the recessed background of a text or number field.
+    static let well = Color(light: srgb(0x000000, 0.05), dark: srgb(0x000000, 0.26))
+    /// Floating glass: the selected sidebar row and the back and forward capsule.
+    static let floatingGlass = Color(light: srgb(0xFFFFFF, 0.78), dark: srgb(0xFFFFFF, 0.13))
+    static let floatingGlassOpaque = Color(light: srgb(0xFFFFFF), dark: srgb(0x3A3C41))
+    /// The shadow under floating glass.
+    static let floatingShadow = Color(light: srgb(0x000000, 0.1), dark: srgb(0x000000, 0.24))
+    /// The hairline that replaces the lit rim when Reduce Transparency is on.
+    static let rimHairline = Color(
+        light: srgb(0x000000, 0.13), dark: srgb(0xFFFFFF, 0.14),
+        highContrastLight: srgb(0x000000, 0.45), highContrastDark: srgb(0xFFFFFF, 0.5)
+    )
+    /// The four stops of the lit rim, top-left to bottom-right.
+    static let rimStops: (light: [Color], dark: [Color]) = (
+        light: [Color(nsColor: srgb(0xFFFFFF)), Color(nsColor: srgb(0xFFFFFF, 0.6)), Color(nsColor: srgb(0xFFFFFF, 0.4)), Color(nsColor: srgb(0xFFFFFF, 0.85))],
+        dark: [Color(nsColor: srgb(0xFFFFFF, 0.36)), Color(nsColor: srgb(0xFFFFFF, 0.09)), Color(nsColor: srgb(0xFFFFFF, 0.05)), Color(nsColor: srgb(0xFFFFFF, 0.2))]
+    )
+
     private static func srgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
         NSColor(
             srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
@@ -134,6 +257,110 @@ private extension Color {
     }
 }
 
+// MARK: - Materials
+
+/// The dense content layer behind every page: a near-opaque tint over a behind-window blur, or one
+/// opaque colour when Reduce Transparency is on.
+struct SettingsContentBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            SettingsColor.contentOpaque
+        } else {
+            ZStack {
+                BehindWindowBlur()
+                SettingsColor.content
+            }
+        }
+    }
+}
+
+/// A behind-window blur that follows the window's active state.
+private struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.material = .windowBackground
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// The lit rim: a 1 pt gradient edge, light at the top left. With Reduce Transparency on, a flat hairline.
+struct SettingsRim<S: InsettableShape>: View {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if reduceTransparency {
+            shape.strokeBorder(SettingsColor.rimHairline, lineWidth: 1)
+        } else {
+            let stops = colorScheme == .dark ? SettingsColor.rimStops.dark : SettingsColor.rimStops.light
+            shape.strokeBorder(
+                LinearGradient(stops: zip(stops, [0, 0.28, 0.66, 1]).map { Gradient.Stop(color: $0, location: $1) },
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1
+            )
+        }
+    }
+}
+
+/// Floating glass: a light fill, a lit rim, and a soft shadow. With Reduce Transparency on, the
+/// fill is opaque and a hairline replaces the rim.
+struct SettingsFloatingGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// The glass fill: translucent, or opaque with Reduce Transparency on.
+    nonisolated static func fill(reduceTransparency: Bool) -> Color {
+        reduceTransparency ? SettingsColor.floatingGlassOpaque : SettingsColor.floatingGlass
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape
+                    .fill(Self.fill(reduceTransparency: reduceTransparency))
+                    .shadow(color: SettingsColor.floatingShadow, radius: 4, y: 2)
+            }
+            .overlay { SettingsRim(shape: shape) }
+    }
+}
+
+/// A group surface: the quiet group fill with a lit rim. In light appearance a faint hairline shadow
+/// separates the white card from the content layer. Group, status card, and inspector use it.
+struct SettingsGroupSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape
+                    .fill(reduceTransparency ? SettingsColor.groupFillOpaque : SettingsColor.groupFill)
+                    .shadow(color: colorScheme == .dark ? .clear : SettingsColor.groupBorder, radius: 1, y: 0.5)
+            }
+            .overlay { SettingsRim(shape: shape) }
+    }
+}
+
+extension View {
+    /// Draws this view on floating glass in `shape`.
+    func settingsFloatingGlass<S: InsettableShape>(_ shape: S) -> some View {
+        modifier(SettingsFloatingGlass(shape: shape))
+    }
+
+    /// Draws this view on a group surface in `shape`.
+    func settingsGroupSurface<S: InsettableShape>(_ shape: S) -> some View {
+        modifier(SettingsGroupSurface(shape: shape))
+    }
+}
+
 extension Shape where Self == RoundedRectangle {
     /// A rounded rectangle with continuous corners, the only corner style in Settings.
     static func settings(_ radius: CGFloat) -> RoundedRectangle {
@@ -141,21 +368,86 @@ extension Shape where Self == RoundedRectangle {
     }
 }
 
+/// How tall a `SettingsRow` is. Restyled pages use `standard`. A page that has not moved to the 44 pt row
+/// yet sets `unrestyled` on its rows until its own lane restyles it.
+enum SettingsRowDensity: Sendable {
+    case standard
+    case unrestyled
+
+    var minHeight: CGFloat {
+        switch self {
+        case .standard: SettingsMetrics.rowMinHeight
+        case .unrestyled: SettingsMetrics.unrestyledRowMinHeight
+        }
+    }
+
+    var verticalPadding: CGFloat {
+        switch self {
+        case .standard: SettingsMetrics.rowVerticalPadding
+        case .unrestyled: SettingsMetrics.unrestyledRowVerticalPadding
+        }
+    }
+}
+
+/// Records the title and density of each `SettingsRow` that appears inside the view it is set on, through
+/// the `settingsRowProbe` environment value. A test sets its own probe on the view it hosts, so rows in
+/// other tests never reach it. The class exists in every build; only builds with `BETTERTILE_TEST_HOOKS`
+/// (debug package builds, which the tests use) record into it.
+@MainActor final class SettingsRowProbe {
+    private(set) var densities: [String: Set<SettingsRowDensity>] = [:]
+
+    func record(_ title: String, _ density: SettingsRowDensity) {
+        densities[title, default: []].insert(density)
+    }
+}
+
+private struct SettingsRowProbeRecorder: ViewModifier {
+    let title: String
+    let density: SettingsRowDensity
+    @Environment(\.settingsRowProbe) private var probe
+
+    func body(content: Content) -> some View {
+        content.onAppear { probe?.record(title, density) }
+    }
+}
+
+private extension View {
+    func settingsRowTestHook(_ title: String, _ density: SettingsRowDensity) -> some View {
+#if BETTERTILE_TEST_HOOKS
+        modifier(SettingsRowProbeRecorder(title: title, density: density))
+#else
+        self
+#endif
+    }
+}
+
 extension EnvironmentValues {
-    /// True for content inside a `SettingsGroup`. A nested notice uses the inner radius.
+    /// The height of every `SettingsRow` inside this view.
+    @Entry var settingsRowDensity = SettingsRowDensity.standard
+    /// A test's probe for the rows inside this view. Nil outside tests.
+    @Entry var settingsRowProbe: SettingsRowProbe? = nil
+    /// True for content inside a `SettingsGroup`. A nested notice uses the tile radius.
     @Entry var settingsInsideGroup = false
+    /// The Settings shell's page history. A page header shows the back and forward capsule when set.
+    @Entry var settingsNavigator: SettingsNavigator? = nil
 }
 
 // MARK: - Page structure
 
-/// The title and subtitle at the top of a settings page.
+/// The title and subtitle at the top of a settings page. Inside the Settings shell, the back and
+/// forward capsule sits before them, centred on the title baseline.
 struct SettingsPageHeader: View {
-    /// The space above the page title, below the title bar. The sidebar's BetterTile name uses it
-    /// too, so the two share a baseline.
-    static let topInset: CGFloat = 12
+    /// The space above the page header, from the top of the window. The header sits in the
+    /// title-bar band, so the title's capitals start about 14 pt from the top.
+    static let topInset: CGFloat = 10
+    /// The space under the header before the page content.
+    static let bottomInset: CGFloat = 0
+    /// The height of the band at the top of the page column that moves the window when dragged.
+    static let bandHeight: CGFloat = 52
 
     let title: String
     let subtitle: String
+    @Environment(\.settingsNavigator) private var navigator
 
     init(title: String, subtitle: String) {
         self.title = title
@@ -167,28 +459,72 @@ struct SettingsPageHeader: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(SettingsFont.title)
-            Text(subtitle)
-                .font(SettingsFont.body)
-                .foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
+            if let navigator {
+                SettingsHistoryCapsule(navigator: navigator)
+                    // The capsule's centre meets the title baseline, which sits close to the
+                    // middle of the two text lines.
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] }
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(SettingsFont.pageTitle)
+                Text(subtitle)
+                    .font(SettingsFont.pageSubtitle)
+                    .foregroundStyle(SettingsColor.text2)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            // The title sits in the title-bar band, so it moves the window as a title bar does.
+            // The back and forward capsule stays outside this area.
+            .modifier(SettingsWindowDragArea())
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// A short fade from the page background along the top of a scrolling page. Content scrolled up to
+/// The back and forward buttons before the page title, on one floating glass capsule.
+struct SettingsHistoryCapsule: View {
+    let navigator: SettingsNavigator
+
+    var body: some View {
+        HStack(spacing: 0) {
+            button("Back", symbol: "chevron.left", enabled: navigator.history.canGoBack, action: navigator.goBack)
+            Rectangle()
+                .fill(SettingsColor.separator)
+                .frame(width: 1, height: 14)
+                .accessibilityHidden(true)
+            button("Forward", symbol: "chevron.right", enabled: navigator.history.canGoForward, action: navigator.goForward)
+        }
+        .frame(height: SettingsMetrics.historyCapsuleHeight)
+        .settingsFloatingGlass(Capsule())
+        // The first click on an inactive window only activates it; it never also goes back.
+        .allowsWindowActivationEvents(false)
+    }
+
+    private func button(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: SettingsMetrics.historyButtonWidth, height: SettingsMetrics.historyCapsuleHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? SettingsColor.text1 : SettingsColor.text3)
+        .disabled(!enabled)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
+/// A short fade from the content layer along the top of a scrolling page. Content scrolled up to
 /// the page header softens into it instead of being cut flat. At rest every page's first content sits
 /// below the fade.
 struct SettingsScrollEdgeFade: ViewModifier {
-    static let height: CGFloat = 10
+    static let height: CGFloat = 12
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
-            LinearGradient(colors: [Color(nsColor: .windowBackgroundColor),
-                                    Color(nsColor: .windowBackgroundColor).opacity(0)],
+            LinearGradient(colors: [SettingsColor.contentOpaque, SettingsColor.contentOpaque.opacity(0)],
                            startPoint: .top, endPoint: .bottom)
                 .frame(height: Self.height)
                 .allowsHitTesting(false)
@@ -198,6 +534,7 @@ struct SettingsScrollEdgeFade: ViewModifier {
 }
 
 /// An inset group: an optional header, rows separated by inset hairlines, and an optional footer.
+/// The card is a quiet fill on the content layer with the group radius (18 pt), never glass on glass.
 struct SettingsGroup<Content: View, Footer: View>: View {
     private let title: String?
     private let aside: String?
@@ -219,18 +556,19 @@ struct SettingsGroup<Content: View, Footer: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             if let title {
-                HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s2) {
+                HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
                     Text(title)
                         .font(SettingsFont.headline)
+                        .foregroundStyle(SettingsColor.text1)
                         .accessibilityAddTraits(.isHeader)
                     if let aside {
-                        Spacer(minLength: SettingsSpacing.s2)
+                        Spacer(minLength: SettingsSpacing.s3)
                         Text(aside)
                             .font(SettingsFont.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SettingsColor.text2)
                     }
                 }
-                .padding(.horizontal, SettingsSpacing.s1)
+                .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Group(subviews: content) { rows in
@@ -244,9 +582,8 @@ struct SettingsGroup<Content: View, Footer: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.settingsInsideGroup, true)
-            .background(SettingsColor.group, in: .settings(SettingsRadius.panel))
-            .clipShape(.settings(SettingsRadius.panel))
-            .overlay(RoundedRectangle.settings(SettingsRadius.panel).strokeBorder(SettingsColor.groupBorder, lineWidth: 0.5))
+            .clipShape(.settings(SettingsRadius.group))
+            .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
             footer
         }
     }
@@ -258,7 +595,7 @@ extension SettingsGroup where Footer == EmptyView {
     }
 }
 
-/// The hairline between two rows, inset 12 pt from the leading edge.
+/// The hairline between two rows, inset by the row inset (16 pt) on both sides.
 struct SettingsSeparator: View {
     @Environment(\.displayScale) private var displayScale
 
@@ -266,7 +603,7 @@ struct SettingsSeparator: View {
         Rectangle()
             .fill(SettingsColor.separator)
             .frame(height: 1 / max(displayScale, 1))
-            .padding(.leading, SettingsSpacing.s3)
+            .padding(.horizontal, SettingsMetrics.rowInset)
             .accessibilityHidden(true)
     }
 }
@@ -274,40 +611,77 @@ struct SettingsSeparator: View {
 /// A label with an optional caption on the left and one control on the right.
 /// VoiceOver names the control with the row title (the control's title element) and reads the caption as its hint.
 /// A button keeps its own label.
+///
+/// The control is centred on the label by default. A row whose caption grows with the chosen value, such as
+/// Result pills, sets `controlAlignment: .top` and passes that text as `valueCaption`: the control then stays
+/// level with the title while the text under it changes.
 struct SettingsRow<Control: View>: View {
     private let title: String
     private let caption: Text?
+    private let valueCaption: String?
     private let hint: String?
+    private let controlAlignment: VerticalAlignment
     private let control: Control
     @Namespace private var accessibilityNamespace
+    @Environment(\.settingsRowDensity) private var density
 
-    init(_ title: String, caption: String? = nil, @ViewBuilder control: () -> Control) {
+    /// - Parameters:
+    ///   - valueCaption: A second caption line about the current value. Nil shows nothing.
+    ///   - controlAlignment: `.center` (default) or `.top` for a row whose text grows.
+    init(
+        _ title: String,
+        caption: String? = nil,
+        valueCaption: String? = nil,
+        controlAlignment: VerticalAlignment = .center,
+        @ViewBuilder control: () -> Control
+    ) {
         self.title = title
         self.caption = caption.map { Text($0) }
-        hint = caption
+        self.valueCaption = valueCaption
+        let hint = [caption, valueCaption].compactMap { $0 }.joined(separator: " ")
+        self.hint = hint.isEmpty ? nil : hint
+        self.controlAlignment = controlAlignment
         self.control = control()
     }
 
     /// A caption with styled parts, such as an inline symbol. `hint` is the plain text that
     /// assistive technology reads instead, so a decorative symbol never reaches the hint.
-    init(_ title: String, caption: Text, hint: String, @ViewBuilder control: () -> Control) {
+    init(
+        _ title: String,
+        caption: Text,
+        hint: String,
+        controlAlignment: VerticalAlignment = .center,
+        @ViewBuilder control: () -> Control
+    ) {
         self.title = title
         self.caption = caption
+        valueCaption = nil
         self.hint = hint
+        self.controlAlignment = controlAlignment
         self.control = control()
     }
 
     var body: some View {
-        HStack(spacing: SettingsSpacing.s3) {
+        HStack(alignment: controlAlignment, spacing: SettingsSpacing.s4) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(SettingsFont.body)
+                    .foregroundStyle(SettingsColor.text1)
                     .accessibilityLabeledPair(role: .label, id: "title", in: accessibilityNamespace)
                 if let caption {
                     caption
                         .font(SettingsFont.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SettingsColor.text2)
+                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if let valueCaption {
+                    Text(valueCaption)
+                        .font(SettingsFont.caption)
+                        .foregroundStyle(SettingsColor.text2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -315,14 +689,15 @@ struct SettingsRow<Control: View>: View {
                 .accessibilityLabeledPair(role: .content, id: "title", in: accessibilityNamespace)
                 .accessibilityHint(hint.map { Text($0) } ?? Text(verbatim: ""))
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, SettingsSpacing.s3)
-        .frame(minHeight: SettingsMetrics.rowMinHeight)
+        .padding(.vertical, density.verticalPadding)
+        .padding(.horizontal, SettingsMetrics.rowInset)
+        .frame(minHeight: density.minHeight)
         .accessibilityElement(children: .contain)
+        .settingsRowTestHook(title, density)
     }
 }
 
-/// Help text under a row or group. It is always left aligned.
+/// Help text under a row or group. It is always left aligned, on the row inset.
 struct HelpText: View {
     private let text: String
 
@@ -333,15 +708,15 @@ struct HelpText: View {
     var body: some View {
         Text(text)
             .font(SettingsFont.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SettingsColor.text2)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, SettingsSpacing.s3)
+            .padding(.horizontal, SettingsMetrics.rowInset)
     }
 }
 
-/// The row under a group: help text on the left, Reset to Default on the right.
+/// The row under a group: help text on the left, a small capsule Reset to Default on the right.
 struct GroupFooter: View {
     private let help: String?
     private let isAtDefault: Bool
@@ -358,7 +733,7 @@ struct GroupFooter: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: SettingsSpacing.s3) {
+        HStack(alignment: .top, spacing: SettingsSpacing.s4) {
             if let help {
                 HelpText(help)
             } else {
@@ -366,28 +741,142 @@ struct GroupFooter: View {
             }
             if let reset {
                 Button("Reset to Default", action: reset)
+                    .controlSize(.small)
+                    .buttonBorderShape(.capsule)
                     .disabled(isAtDefault)
                     .fixedSize()
-                    .padding(.trailing, SettingsSpacing.s1)
+                    .padding(.trailing, SettingsMetrics.groupEdgeInset)
             }
         }
     }
 }
 
+/// A small uppercase label above a block of content, for example "Proportions".
+struct SettingsOverline: View {
+    private let text: String
+    private let tint: Color?
+
+    /// - Parameter tint: Nil uses Text 2. A status card passes its own colour.
+    init(_ text: String, tint: Color? = nil) {
+        self.text = text
+        self.tint = tint
+    }
+
+    var body: some View {
+        Text(text)
+            .textCase(.uppercase)
+            .font(SettingsFont.overline)
+            .tracking(SettingsMetrics.overlineTracking)
+            .foregroundStyle(tint ?? SettingsColor.text2)
+    }
+}
+
 // MARK: - Choices and values
+
+/// The two selection treatments in Settings. There are no others.
+enum SettingsSelection: CaseIterable {
+    /// Sidebar, list rows, and wheel group contents: the selected row floats as a glass pill with a lit rim.
+    /// Unselected rows have no fill.
+    case navigation
+    /// Picture tiles, icon tiles, layout cards, zone cards, and wheel slots: unselected choices sit on the
+    /// neutral fill; the chosen one gets the soft accent fill and a 1.5 pt accent ring.
+    case choice
+
+    /// The width of the accent ring around a chosen choice.
+    static let choiceRingWidth: CGFloat = 1.5
+
+    /// The fill drawn behind an item. Nil for an unselected navigation row. A selected navigation row is
+    /// floating glass, so its fill follows Reduce Transparency. A choice under the pointer gets the hover
+    /// fill until it is chosen.
+    func fill(isSelected: Bool, isHovered: Bool = false, reduceTransparency: Bool = false) -> Color? {
+        switch (self, isSelected) {
+        case (.navigation, false): nil
+        case (.navigation, true): SettingsFloatingGlass<Rectangle>.fill(reduceTransparency: reduceTransparency)
+        case (.choice, false): isHovered ? SettingsColor.neutralChoiceHover : SettingsColor.neutralChoice
+        case (.choice, true): SettingsColor.accentSoft
+        }
+    }
+}
+
+/// Draws one of the two selection treatments behind `content`, in `shape`.
+private struct SettingsSelectionSurface<S: InsettableShape>: ViewModifier {
+    let treatment: SettingsSelection
+    let isSelected: Bool
+    let isHovered: Bool
+    let shape: S
+
+    func body(content: Content) -> some View {
+        switch treatment {
+        case .navigation:
+            if isSelected {
+                content.settingsFloatingGlass(shape)
+            } else {
+                content
+            }
+        case .choice:
+            content
+                .background(shape.fill(treatment.fill(isSelected: isSelected, isHovered: isHovered) ?? .clear))
+                .overlay {
+                    if isSelected {
+                        shape.strokeBorder(Color.accentColor, lineWidth: SettingsSelection.choiceRingWidth)
+                    }
+                }
+        }
+    }
+}
+
+extension View {
+    /// Draws `treatment` behind this view in `shape`: a glass pill for navigation, or the neutral fill and,
+    /// when chosen, the soft accent fill and accent ring for a choice.
+    func settingsSelection<S: InsettableShape>(
+        _ treatment: SettingsSelection, isSelected: Bool, isHovered: Bool = false, in shape: S
+    ) -> some View {
+        modifier(SettingsSelectionSurface(treatment: treatment, isSelected: isSelected, isHovered: isHovered, shape: shape))
+    }
+}
+
+/// The button style of a picture or icon tile: the choice treatment in the tile shape, with the hover
+/// fill under the pointer. The button stays a native button, so a click, an Accessibility Press, and
+/// Space with keyboard navigation all choose it.
+struct SettingsChoiceButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        ChoiceBody(label: configuration.label, isSelected: isSelected)
+    }
+
+    private struct ChoiceBody: View {
+        let label: Configuration.Label
+        let isSelected: Bool
+        @State private var isHovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle.settings(SettingsRadius.tile)
+            label
+                .settingsSelection(.choice, isSelected: isSelected, isHovered: isHovered, in: shape)
+                .contentShape(shape)
+                .onHover { isHovered = $0 }
+        }
+    }
+}
 
 /// Shared measurements of `PictureChoice`.
 enum PictureChoiceMetrics {
-    /// Space around each choice. The 2 pt selection ring draws inside it, after a 2 pt gap from the picture.
+    /// Space between the tile edge and its picture. The picture radius is the tile radius minus this inset.
     static let padding: CGFloat = 4
+    /// Space under the caption, so the text clears the tile's rounded bottom corners.
+    static let bottomPadding: CGFloat = 7
+    /// The picture radius: tile (12) - padding (4) = thumbnail (8).
+    static let pictureRadius: CGFloat = SettingsRadius.tile - padding
 }
 
 /// One choice in a set of picture choices. Picture choices replace sliders for a few discrete values.
-/// The title, an optional detail line, and an optional badge sit left aligned under the thumbnail.
+/// The tile sits on the neutral fill; the chosen tile gets the soft accent fill and the accent ring.
+/// The title, an optional detail line, and an optional badge sit left aligned under the picture.
 struct PictureChoice<Thumbnail: View>: View {
-    /// Columns for a grid of picture choices: at least 96 pt wide, 12 pt apart.
+    /// Columns for a grid of picture choices: at least 96 pt wide, 8 pt apart.
     static var gridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 96), spacing: SettingsSpacing.s3, alignment: .top)]
+        [GridItem(.adaptive(minimum: 96), spacing: SettingsSpacing.s2, alignment: .top)]
     }
 
     private let title: String
@@ -431,19 +920,7 @@ struct PictureChoice<Thumbnail: View>: View {
                     .modifier(ThumbnailSize(height: thumbnailHeight))
                     .overlay { thumbnail }
                     .background(SettingsColor.fill)
-                    .clipShape(.settings(SettingsRadius.inner))
-                    .overlay {
-                        RoundedRectangle.settings(SettingsRadius.inner)
-                            .strokeBorder(SettingsColor.groupBorder, lineWidth: 0.5)
-                    }
-                    .overlay {
-                        // The ring follows the thumbnail outline with a 2 pt gap: radius 8 + 4 = 12.
-                        if isSelected {
-                            RoundedRectangle.settings(SettingsRadius.inner + 4)
-                                .strokeBorder(Color.accentColor, lineWidth: 2)
-                                .padding(-4)
-                        }
-                    }
+                    .clipShape(.settings(PictureChoiceMetrics.pictureRadius))
                 VStack(alignment: .leading, spacing: 1) {
                     // The badge moves under the title when both do not fit on one line.
                     ViewThatFits(in: .horizontal) {
@@ -457,18 +934,19 @@ struct PictureChoice<Thumbnail: View>: View {
                     }
                     if let detail {
                         Text(detail)
-                            .foregroundStyle(.secondary)
+                            .font(SettingsFont.caption)
+                            .foregroundStyle(SettingsColor.text2)
                     }
                 }
-                .font(SettingsFont.caption)
                 .multilineTextAlignment(.leading)
+                .padding(.horizontal, PictureChoiceMetrics.padding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(PictureChoiceMetrics.padding)
-            .contentShape(Rectangle())
+            .padding([.top, .horizontal], PictureChoiceMetrics.padding)
+            .padding(.bottom, PictureChoiceMetrics.bottomPadding)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(SettingsChoiceButtonStyle(isSelected: isSelected))
+        // The label, value, and selection go on the native button element, which keeps its press action.
         .accessibilityLabel(title)
         .accessibilityValue([detail, badge].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -476,8 +954,9 @@ struct PictureChoice<Thumbnail: View>: View {
 
     private var titleText: some View {
         Text(title)
-            .fontWeight(isSelected ? .semibold : .regular)
-            .foregroundStyle(isSelected ? .primary : .secondary)
+            .font(SettingsFont.control)
+            .fontWeight(isSelected ? .semibold : .medium)
+            .foregroundStyle(SettingsColor.text1)
             .fixedSize()
     }
 
@@ -501,6 +980,42 @@ private struct ThumbnailSize: ViewModifier {
     }
 }
 
+/// A compact choice: a monochrome glyph above a short label, for a few options that a small icon
+/// explains, such as New window side. It uses the same choice treatment as `PictureChoice`.
+struct IconChoice<Icon: View>: View {
+    private let title: String
+    private let isSelected: Bool
+    private let action: () -> Void
+    private let icon: Icon
+
+    init(_ title: String, isSelected: Bool, action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) {
+        self.title = title
+        self.isSelected = isSelected
+        self.action = action
+        self.icon = icon()
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                icon
+                Text(title)
+                    .font(SettingsFont.caption)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(isSelected ? Color.accentColor : SettingsColor.text2)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .frame(minWidth: SettingsMetrics.iconChoiceMinWidth, minHeight: SettingsMetrics.iconChoiceHeight)
+        }
+        .buttonStyle(SettingsChoiceButtonStyle(isSelected: isSelected))
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 /// A small status pill: switch-sized corners, caption text.
 struct SettingsPill: View {
     private let text: String
@@ -520,6 +1035,210 @@ struct SettingsPill: View {
             .padding(.vertical, 1)
             .background(tint.map { $0.opacity(0.16) } ?? SettingsColor.fill, in: Capsule())
             .fixedSize()
+    }
+}
+
+/// A slider for a continuous value, with optional end labels under it and the value at its right.
+/// Use it only for truly continuous values; a few values become picture choices or a number field.
+struct SettingsSlider: View {
+    private let title: String
+    @Binding private var value: Double
+    private let range: ClosedRange<Double>
+    private let step: Double?
+    private let ends: (String, String)?
+    private let width: CGFloat
+    private let valueText: (Double) -> String
+    private let onEditingChanged: (Bool) -> Void
+
+    /// - Parameters:
+    ///   - title: The accessibility name. The visible label belongs to the row.
+    ///   - ends: Labels under the two ends of the track, for example ("Opaque", "Transparent").
+    ///   - valueText: The trailing value, for example "50 %".
+    init(
+        _ title: String,
+        value: Binding<Double>,
+        in range: ClosedRange<Double>,
+        step: Double? = nil,
+        ends: (String, String)? = nil,
+        width: CGFloat = SettingsMetrics.sliderWidth,
+        onEditingChanged: @escaping (Bool) -> Void = { _ in },
+        valueText: @escaping (Double) -> String
+    ) {
+        self.title = title
+        _value = value
+        self.range = range
+        self.step = step
+        self.ends = ends
+        self.width = width
+        self.onEditingChanged = onEditingChanged
+        self.valueText = valueText
+    }
+
+    var body: some View {
+        HStack(alignment: ends == nil ? .center : .top, spacing: 10) {
+            VStack(spacing: 3) {
+                Group {
+                    if let step {
+                        Slider(value: $value, in: range, step: step, onEditingChanged: onEditingChanged) { Text(title) }
+                    } else {
+                        Slider(value: $value, in: range, onEditingChanged: onEditingChanged) { Text(title) }
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                if let ends {
+                    HStack {
+                        Text(ends.0)
+                        Spacer(minLength: SettingsSpacing.s2)
+                        Text(ends.1)
+                    }
+                    .font(SettingsFont.small)
+                    .foregroundStyle(SettingsColor.text2)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+                }
+            }
+            .frame(width: width)
+            Text(valueText(value))
+                .font(SettingsFont.control)
+                .monospacedDigit()
+                .foregroundStyle(SettingsColor.text1)
+                .frame(minWidth: SettingsMetrics.sliderValueWidth, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// A number field with a stepper beside it. Typed and stepped values stay inside `range`.
+/// The field is a capsule well; the unit sits inside it after the number.
+struct SettingsNumberField: View {
+    private let title: String
+    @Binding private var value: Double
+    private let range: ClosedRange<Double>
+    private let step: Double
+    private let unit: String
+    private let fractionDigits: Int
+
+    init(
+        _ title: String,
+        value: Binding<Double>,
+        in range: ClosedRange<Double>,
+        step: Double = 1,
+        unit: String = "",
+        fractionDigits: Int = 0
+    ) {
+        self.title = title
+        _value = value
+        self.range = range
+        self.step = step
+        self.unit = unit
+        self.fractionDigits = fractionDigits
+    }
+
+    private var clampedValue: Binding<Double> {
+        Binding(
+            get: { value },
+            set: { value = StepperRow.clamped($0, to: range) }
+        )
+    }
+
+    @State private var edit = SettingsNumberFieldEdit()
+    @FocusState private var isFocused: Bool
+
+    /// The value as the field shows it.
+    nonisolated static func text(for value: Double, fractionDigits: Int) -> String {
+        value.formatted(.number.precision(.fractionLength(0 ... fractionDigits)))
+    }
+
+    /// The result of committing typed text: the parsed number rounded to `fractionDigits` and clamped to
+    /// `range`, and the text the field then shows. Text that is not a number keeps `current`.
+    nonisolated static func commit(
+        _ text: String, current: Double, in range: ClosedRange<Double>, fractionDigits: Int
+    ) -> (value: Double, text: String) {
+        var value = current
+        if let parsed = try? Double(text.trimmingCharacters(in: .whitespaces), format: .number) {
+            let scale = pow(10, Double(fractionDigits))
+            value = StepperRow.clamped((parsed * scale).rounded() / scale, to: range)
+        }
+        return (value, Self.text(for: value, fractionDigits: fractionDigits))
+    }
+
+    /// Stores typed text. Nothing happens when the text was not edited since it was last shown or committed.
+    private func commitText() {
+        guard let committed = edit.commit(current: value, in: range, fractionDigits: fractionDigits) else { return }
+        if committed != value { value = committed }
+    }
+
+    var body: some View {
+        let spoken = StepperRow.spokenValue(value, unit: unit, fractionDigits: fractionDigits)
+        HStack(spacing: 6) {
+            HStack(spacing: SettingsSpacing.s1) {
+                TextField(title, text: Binding(get: { edit.text }, set: { edit.type($0) }))
+                    .focused($isFocused)
+                    .onSubmit(commitText)
+                    .textFieldStyle(.plain)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .foregroundStyle(SettingsColor.text1)
+                    .frame(width: SettingsMetrics.numberFieldWidth)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .foregroundStyle(SettingsColor.text2)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(SettingsFont.control)
+            .padding(.horizontal, 10)
+            .frame(height: SettingsMetrics.controlHeight)
+            .background(SettingsColor.well, in: Capsule())
+            .overlay(Capsule().strokeBorder(SettingsColor.controlBorder, lineWidth: 0.5))
+            Stepper(title, value: clampedValue, in: range, step: step)
+                .labelsHidden()
+        }
+        .fixedSize()
+        .onAppear { edit.show(value, fractionDigits: fractionDigits) }
+        // A stepper press or an outside change shows the new value. Typing does not change `value` until
+        // the text is committed, so this never rewrites text being typed.
+        .onChange(of: value) { _, newValue in edit.show(newValue, fractionDigits: fractionDigits) }
+        .onChange(of: isFocused) { _, focused in if !focused { commitText() } }
+        // The field and stepper are AppKit cells that ignore SwiftUI labels. VoiceOver gets one adjustable
+        // element instead: "Pane gap, 5 points". Keyboard focus still reaches the field for typing.
+        .accessibilityRepresentation {
+            Slider(value: clampedValue, in: range, step: step) { Text(title) }
+                .accessibilityValue(spoken)
+        }
+    }
+}
+
+/// The text in a `SettingsNumberField` and whether the person has edited it. Return and focus loss commit
+/// only an edit, once: tabbing through the field keeps a stored value that the field shows rounded.
+struct SettingsNumberFieldEdit: Equatable {
+    private(set) var text = ""
+    private(set) var isEdited = false
+
+    /// The person typed `newText`.
+    mutating func type(_ newText: String) {
+        guard newText != text else { return }
+        text = newText
+        isEdited = true
+    }
+
+    /// Shows `value` and drops any pending edit.
+    mutating func show(_ value: Double, fractionDigits: Int) {
+        text = SettingsNumberField.text(for: value, fractionDigits: fractionDigits)
+        isEdited = false
+    }
+
+    /// Commits the pending edit: returns the value to store and shows it. Returns nil when there is no edit.
+    mutating func commit(current: Double, in range: ClosedRange<Double>, fractionDigits: Int) -> Double? {
+        guard isEdited else { return nil }
+        let result = SettingsNumberField.commit(text, current: current, in: range, fractionDigits: fractionDigits)
+        // The text always shows the kept value, so a clamped or rejected entry does not stay on screen.
+        text = result.text
+        isEdited = false
+        return result.value
     }
 }
 
@@ -569,56 +1288,26 @@ struct StepperRow: View {
         return word.isEmpty ? number : "\(number) \(word)"
     }
 
-    private var clampedValue: Binding<Double> {
-        Binding(
-            get: { value },
-            set: { value = Self.clamped($0, to: range) }
-        )
-    }
-
     var body: some View {
-        let spoken = Self.spokenValue(value, unit: unit, fractionDigits: fractionDigits)
         SettingsRow(title, caption: caption) {
-            HStack(spacing: 6) {
-                HStack(spacing: 2) {
-                    TextField(
-                        title,
-                        value: clampedValue,
-                        format: .number.precision(.fractionLength(0 ... fractionDigits))
-                    )
-                    .textFieldStyle(.plain)
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    if !unit.isEmpty {
-                        Text(unit)
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .font(SettingsFont.body)
-                .padding(.horizontal, 6)
-                .frame(minWidth: 44, idealWidth: 64, maxWidth: 72, minHeight: 22)
-                .fixedSize(horizontal: true, vertical: false)
-                .background(SettingsColor.controlBackground, in: .settings(SettingsRadius.control))
-                .overlay(RoundedRectangle.settings(SettingsRadius.control).strokeBorder(SettingsColor.controlBorder, lineWidth: 0.5))
-                Stepper(title, value: clampedValue, in: range, step: step)
-                    .labelsHidden()
-            }
-            // The field and stepper are AppKit cells that ignore SwiftUI labels. VoiceOver gets one adjustable
-            // element instead: "Pane gap, 5 points". Keyboard focus still reaches the field for typing.
-            .accessibilityRepresentation {
-                Slider(value: clampedValue, in: range, step: step) { Text(title) }
-                    .accessibilityValue(spoken)
-            }
+            SettingsNumberField(title, value: $value, in: range, step: step, unit: unit, fractionDigits: fractionDigits)
         }
+    }
+}
+
+extension View {
+    /// The Settings segmented control: the native capsule segmented picker at its natural width, with the
+    /// label hidden because the row names it.
+    func settingsSegmented() -> some View {
+        pickerStyle(.segmented).labelsHidden().fixedSize()
     }
 }
 
 // MARK: - Status
 
 /// A tinted message with one main action and an optional plain secondary action, such as Dismiss.
-/// Standalone it uses the panel radius; inside a group, the inner radius.
+/// A 22 pt solid symbol carries the state. It sits at the top of the page it affects, or directly
+/// above the action it blocks. Standalone it uses the group radius; inside a group, the tile radius.
 struct NoticeBanner: View {
     enum Kind {
         case info
@@ -628,23 +1317,23 @@ struct NoticeBanner: View {
         var symbol: String {
             switch self {
             case .info: "info.circle.fill"
-            case .warning, .problem: "exclamationmark.triangle.fill"
+            case .warning, .problem: "exclamationmark.circle.fill"
             }
         }
 
         var tint: Color {
             switch self {
             case .info: .accentColor
-            case .warning: SettingsColor.orange
-            case .problem: SettingsColor.red
+            case .warning: SettingsColor.attention
+            case .problem: SettingsColor.problem
             }
         }
 
         var background: Color {
             switch self {
             case .info: SettingsColor.accentSoft
-            case .warning: SettingsColor.orange.opacity(0.14)
-            case .problem: SettingsColor.red.opacity(0.12)
+            case .warning: SettingsColor.attention.opacity(0.15)
+            case .problem: SettingsColor.problem.opacity(0.13)
             }
         }
     }
@@ -656,9 +1345,9 @@ struct NoticeBanner: View {
         let perform: () -> Void
     }
 
-    /// The corner radius: panel (12) on its own, inner (8) inside a `SettingsGroup`.
+    /// The corner radius: group (18) on its own, tile (12) inside a `SettingsGroup`.
     static func cornerRadius(insideGroup: Bool) -> CGFloat {
-        insideGroup ? SettingsRadius.inner : SettingsRadius.panel
+        insideGroup ? SettingsRadius.tile : SettingsRadius.group
     }
 
     private let kind: Kind
@@ -679,20 +1368,23 @@ struct NoticeBanner: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let shape = RoundedRectangle.settings(Self.cornerRadius(insideGroup: insideGroup))
+        HStack(alignment: .center, spacing: SettingsSpacing.s3) {
             Image(systemName: kind.symbol)
-                .font(.system(size: 14))
-                .foregroundStyle(kind.tint)
-                .frame(width: 16, height: 16)
-                .padding(.top, 1)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, kind.tint)
+                .font(.system(size: SettingsMetrics.noticeSymbol))
+                .frame(width: SettingsMetrics.noticeSymbol, height: SettingsMetrics.noticeSymbol)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(SettingsFont.headline)
+                    .foregroundStyle(SettingsColor.text1)
                 if let message {
                     Text(message)
-                        .font(SettingsFont.caption)
-                        .foregroundStyle(.secondary)
+                        .font(SettingsFont.control)
+                        .foregroundStyle(SettingsColor.text2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -712,19 +1404,23 @@ struct NoticeBanner: View {
                         }
                     }
                 }
+                .buttonBorderShape(.capsule)
                 .fixedSize()
             }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, SettingsSpacing.s3)
+        .padding(.vertical, 11)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(kind.background, in: .settings(Self.cornerRadius(insideGroup: insideGroup)))
+        .background(kind.background, in: shape)
+        .overlay { SettingsRim(shape: shape) }
         .accessibilityElement(children: .contain)
     }
 }
 
-/// A summary card: an uppercase label with an icon, a large value, and a caption of up to two lines.
-/// Four cards fit in one row from about 900 pt; at narrower widths use a 2 × 2 grid.
+/// A summary card: an uppercase coloured label with its icon, a large value, and a caption of up to two lines.
+/// The icon and label keep their own colour (Accessibility green, Default mode blue, Updates grey, Shortcuts
+/// purple); the card itself is a group surface. Four cards fit in one row from about 900 pt; at narrower
+/// widths use a 2 × 2 grid.
 struct StatusCard: View {
     /// An SF Symbol, or a layout or mode icon.
     private enum Icon {
@@ -755,8 +1451,8 @@ struct StatusCard: View {
         self.valueTint = valueTint
     }
 
-    /// A card whose icon is a layout or mode icon. It is drawn beside the 10 pt overline, at
-    /// 1.265 times that symbol size.
+    /// A card whose icon is a layout or mode icon. It is drawn beside the overline at
+    /// 1.265 times the overline's symbol size.
     init(
         _ title: String,
         glyph: LayoutGlyph,
@@ -774,35 +1470,43 @@ struct StatusCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SettingsSpacing.s1) {
-            HStack(spacing: 5) {
-                switch icon {
-                case let .symbol(name):
-                    Image(systemName: name)
-                        .font(.system(size: 10, weight: .semibold))
-                        .accessibilityHidden(true)
-                case let .glyph(glyph):
-                    LayoutGlyphView(glyph, size: CGFloat(LayoutGlyph.canvasSize(besideSymbolSize: 10)))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Group {
+                    switch icon {
+                    case let .symbol(name):
+                        Image(systemName: name)
+                            .font(.system(size: SettingsMetrics.statusSymbol, weight: .semibold))
+                    case let .glyph(glyph):
+                        LayoutGlyphView(glyph, size: CGFloat(LayoutGlyph.canvasSize(besideSymbolSize: Double(SettingsMetrics.statusSymbol))))
+                    }
                 }
-                Text(title.uppercased())
-                    .tracking(0.4)
+                .frame(width: SettingsMetrics.statusIconBox, height: SettingsMetrics.statusIconBox)
+                .accessibilityHidden(true)
+                Text(title)
+                    .textCase(.uppercase)
+                    .font(SettingsFont.statusOverline)
+                    .tracking(SettingsMetrics.statusOverlineTracking)
+                    .lineLimit(1)
             }
-            .font(SettingsFont.overline)
             .foregroundStyle(tint)
             Text(value)
                 .font(SettingsFont.statusValue)
-                .foregroundStyle(valueTint ?? .primary)
+                .foregroundStyle(valueTint ?? SettingsColor.text1)
+                .padding(.top, 6)
             if let caption {
                 Text(caption)
                     .font(SettingsFont.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SettingsColor.text2)
                     .lineLimit(2, reservesSpace: true)
+                    .padding(.top, 1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(SettingsSpacing.s3)
-        .background(SettingsColor.group, in: .settings(SettingsRadius.panel))
-        .overlay(RoundedRectangle.settings(SettingsRadius.panel).strokeBorder(SettingsColor.groupBorder, lineWidth: 0.5))
+        .padding(.top, SettingsSpacing.s3)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 13)
+        .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
         .accessibilityElement(children: .combine)
     }
 }
@@ -839,8 +1543,8 @@ struct SidebarTile: View {
             SidebarLayoutGlyph(glyph: glyph)
                 .frame(width: 20, height: 20)
         case .wheel:
-            SidebarWheelGlyph()
-                .frame(width: 20, height: 20)
+            LayoutWheelMark()
+                .frame(width: 13, height: 13)
         }
     }
 }
@@ -954,32 +1658,59 @@ private struct SidebarLayoutGlyph: View {
     }
 }
 
-/// The D′ Hub dot sidebar mark, isolated so it can change independently.
-struct SidebarWheelGlyph: View {
-    @Environment(\.displayScale) private var displayScale
+/// The Layout Wheel mark: eight dots on a ring around a small centre ring. The dots sit where the
+/// wheel's eight slots sit, starting at the top and going round.
+struct LayoutWheelMark: Shape {
+    /// Dot radius, ring radius, centre-ring radius, and centre-ring stroke, as fractions of the
+    /// smaller side of the drawing rectangle.
+    static let dotRadius: CGFloat = 0.085
+    static let ringRadius: CGFloat = 0.39
+    static let hubRadius: CGFloat = 0.13
+    static let hubStroke: CGFloat = 0.075
+
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var path = Path()
+        for slot in 0 ..< 8 {
+            let angle = (Double(slot) * 45 - 90) * .pi / 180
+            let dot = CGPoint(x: center.x + cos(angle) * Self.ringRadius * side,
+                              y: center.y + sin(angle) * Self.ringRadius * side)
+            let radius = Self.dotRadius * side
+            path.addEllipse(in: CGRect(x: dot.x - radius, y: dot.y - radius, width: radius * 2, height: radius * 2))
+        }
+        let hub = Self.hubRadius * side
+        let ring = Path(ellipseIn: CGRect(x: center.x - hub, y: center.y - hub, width: hub * 2, height: hub * 2))
+        path.addPath(ring.strokedPath(StrokeStyle(lineWidth: Self.hubStroke * side)))
+        return path
+    }
+}
+
+/// A sidebar page glyph: an outline drawn in the page's colour, without a tile.
+struct SidebarGlyph: View {
+    let destination: SettingsDestination
 
     var body: some View {
-        Canvas { context, size in
-            let canvas: CGFloat = 13
-            let unit = canvas / 24
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = 9.25 * unit
-            var outline = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
-                                                width: radius * 2, height: radius * 2))
-            for spoke in 0..<8 {
-                let angle = (22.5 + Double(spoke) * 45) * .pi / 180
-                outline.move(to: CGPoint(x: center.x + cos(angle) * 5 * unit,
-                                         y: center.y + sin(angle) * 5 * unit))
-                outline.addLine(to: CGPoint(x: center.x + cos(angle) * 9.25 * unit,
-                                           y: center.y + sin(angle) * 9.25 * unit))
-            }
-            let stroke = LayoutGlyph.strokeWidth(canvasSize: Double(canvas), weight: .semibold,
-                                                 displayScale: Double(displayScale))
-            context.stroke(outline, with: .foreground,
-                           style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
-            let hub = 1.5 * unit
-            context.fill(Path(ellipseIn: CGRect(x: center.x - hub, y: center.y - hub,
-                                                width: hub * 2, height: hub * 2)), with: .foreground)
+        glyph
+            .foregroundStyle(destination.tileColor)
+            .frame(width: SettingsMetrics.sidebarGlyph, height: SettingsMetrics.sidebarGlyph)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var glyph: some View {
+        switch destination.icon {
+        case let .symbol(name):
+            Image(systemName: name)
+                .resizable()
+                .symbolRenderingMode(.monochrome)
+                .fontWeight(.regular)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 17, height: 17)
+        case let .layoutGlyph(glyph):
+            LayoutGlyphView(glyph, size: 17, weight: .regular)
+        case .wheel:
+            LayoutWheelMark()
+                .frame(width: 16, height: 16)
         }
     }
 }

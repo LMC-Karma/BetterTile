@@ -116,6 +116,9 @@ struct SavedLayoutSettings: View {
         .onChange(of: editor.entries) { model?.savedLayoutActions.checkForChanges() }
         .task { initializePage() }
         .task(id: preferenceAppIDs) { resolvePageApplications() }
+        // Every row on this page, its inspector, and its sheets keeps today's 36 pt row until the Saved Layouts
+        // lane restyles the page.
+        .environment(\.settingsRowDensity, .unrestyled)
     }
 
     private var observedPage: some View {
@@ -769,7 +772,7 @@ struct SavedLayoutSettings: View {
             .accessibilityLabel("Layout file actions")
         }
         .font(SettingsFont.body)
-        .frame(minHeight: SettingsMetrics.rowMinHeight)
+        .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
     }
 
     /// The five preset shapes, each with its layout icon as a template image (1.265 times the 14 pt menu size).
@@ -857,7 +860,7 @@ struct SavedLayoutSettings: View {
         }
         .buttonStyle(.borderless)
         .font(SettingsFont.body)
-        .frame(minHeight: SettingsMetrics.rowMinHeight)
+        .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
     }
 
     private var sidePreferencePopover: some View {
@@ -886,26 +889,26 @@ struct SavedLayoutSettings: View {
                     }
                     if document.mode == .tabbed, let pane = selectedPane(document),
                        case let .group(groupID) = pane.node {
-                        SettingsSeparator().padding(.horizontal, -SettingsSpacing.s3)
+                        SettingsSeparator().padding(.horizontal, -SettingsMetrics.rowInset)
                         Text("Tabs").font(SettingsFont.body.weight(.medium))
                         ForEach(SavedLayoutCanvasGeometry.slotIDs(in: pane.node, document: document), id: \.self) {
                             slotRow($0, group: groupID)
                         }
                     }
                     if let pane = selectedPane(document) {
-                        SettingsSeparator().padding(.horizontal, -SettingsSpacing.s3)
+                        SettingsSeparator().padding(.horizontal, -SettingsMetrics.rowInset)
                         paneActions(pane, document: document)
                     }
-                    SettingsSeparator().padding(.horizontal, -SettingsSpacing.s3)
+                    SettingsSeparator().padding(.horizontal, -SettingsMetrics.rowInset)
                     SettingsRow("Pane gap") {
                         Stepper("\(document.paneGap.formatted(.number)) pt",
                                 value: Binding(get: { document.paneGap }, set: { gap in editor.edit { $0.paneGap = gap } }), in: 0...12)
                             .fixedSize().accessibilityLabel("Pane gap in points")
                     }
-                    .padding(.horizontal, -SettingsSpacing.s3)
+                    .padding(.horizontal, -SettingsMetrics.rowInset)
                     if selectedPane(document) == nil {
                         Button("Add Floating Window…") { floatPicker = true }.controlSize(.small)
-                            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowMinHeight, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.unrestyledRowMinHeight, alignment: .leading)
                     }
                 }
             }
@@ -955,17 +958,17 @@ struct SavedLayoutSettings: View {
         return VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
                 SettingsRow("Pane") { splitButtons }
-                    .padding(.horizontal, -SettingsSpacing.s3)
+                    .padding(.horizontal, -SettingsMetrics.rowInset)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Pane").font(SettingsFont.body.weight(.medium))
-                    splitButtons.frame(minHeight: SettingsMetrics.rowMinHeight)
+                    splitButtons.frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
                 }
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: SettingsSpacing.s2) { removeButton; addButton }
                 VStack(alignment: .leading, spacing: SettingsSpacing.s2) { removeButton; addButton }
             }
-            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowMinHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.unrestyledRowMinHeight, alignment: .leading)
         }
     }
 
@@ -987,7 +990,7 @@ struct SavedLayoutSettings: View {
                     .fixedSize()
                     .accessibilityLabel("Share of this pane in percent")
             }
-            .padding(.horizontal, -SettingsSpacing.s3)
+            .padding(.horizontal, -SettingsMetrics.rowInset)
             if children.count == 2 {
                 Picker("Presets", selection: Binding(get: { presetIndex(ratios) }, set: { index in
                     guard let index else { return }
@@ -1046,7 +1049,7 @@ struct SavedLayoutSettings: View {
                 HStack(spacing: SettingsSpacing.s2) { moveMenu; removeButton }
                 VStack(alignment: .leading, spacing: SettingsSpacing.s2) { moveMenu; removeButton }
             }
-            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowMinHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: SettingsMetrics.unrestyledRowMinHeight, alignment: .leading)
         } else {
             Text("Window").font(SettingsFont.body.weight(.medium))
         }
@@ -1167,7 +1170,7 @@ struct SavedLayoutSettings: View {
             }
         }
         .buttonStyle(.borderless).controlSize(.small)
-        .frame(minHeight: SettingsMetrics.rowMinHeight)
+        .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
     }
 
     private func rectangleControls(_ rectangle: SavedLayoutRectangle) -> some View {
@@ -1187,7 +1190,7 @@ struct SavedLayoutSettings: View {
             .textFieldStyle(.roundedBorder).accessibilityLabel("\(label) percent of work area")
             .frame(width: 80)
         }
-        .padding(.horizontal, -SettingsSpacing.s3)
+        .padding(.horizontal, -SettingsMetrics.rowInset)
     }
 
     private func appName(_ slot: String) -> String {

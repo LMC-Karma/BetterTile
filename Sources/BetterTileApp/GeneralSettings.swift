@@ -294,7 +294,7 @@ struct GeneralSettings: View {
             }
             .padding(.vertical, 6)
             .padding(.horizontal, SettingsSpacing.s3)
-            .frame(minHeight: SettingsMetrics.rowMinHeight)
+            .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
         }
     }
 

@@ -194,6 +194,146 @@ import Testing
         }
     }
 
+    @Test func backAndForwardMoveThroughTheVisitedPages() async throws {
+        let model = makeModel(system: FakeAppWindowSystem())
+        let shell = try ShellWindow(model: model, selection: .general)
+        defer { shell.close() }
+        try await shell.waitFor("the General page") { shell.pageSubtitleIsShown(.general) }
+        model.requestedSettingsDestination = .menuBar
+        try await shell.waitFor("the Menu Bar page") { shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.menuBar) }
+        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
+        try await shell.waitFor("General again") { shell.selectedSidebarRow == 1 && shell.pageSubtitleIsShown(.general) }
+        try await shell.waitFor("the Forward button") { shell.element(labelled: "Forward") != nil }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Forward"))))
+        try await shell.waitFor("Menu Bar again") { shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.menuBar) }
+    }
+
+    /// The selected row's label is semibold and the others regular. The weight follows the
+    /// selection on every move, including Back, for the row that loses it and the row that gains it.
+    @Test func theSelectedRowLabelIsTheOnlyBoldOne() async throws {
+        let model = makeModel(system: FakeAppWindowSystem())
+        let shell = try ShellWindow(model: model, selection: .general)
+        defer { shell.close() }
+        // Sidebar rows: 1 General, 5 Shortcuts, 6 Snap Zones.
+        try await shell.waitFor("the General page") { shell.selectedSidebarRow == 1 }
+        // A semibold label carries clearly more ink than the same label in regular weight.
+        let generalBold = try shell.labelInk(row: 1), snapRegular = try shell.labelInk(row: 6)
+        model.requestedSettingsDestination = .snapZones
+        try await shell.waitFor("Snap Zones") { shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) }
+        #expect(try shell.labelInk(row: 1) * 1.08 < generalBold, "General stays bold after Snap Zones")
+        let snapBold = try shell.labelInk(row: 6)
+        #expect(snapBold > snapRegular * 1.08, "Snap Zones is not bold when selected")
+        model.requestedSettingsDestination = .shortcuts
+        try await shell.waitFor("Shortcuts") { shell.selectedSidebarRow == 5 && shell.pageSubtitleIsShown(.shortcuts) }
+        #expect(try shell.labelInk(row: 6) * 1.08 < snapBold, "Snap Zones stays bold after Shortcuts")
+        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
+        try await shell.waitFor("Snap Zones again") { shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) }
+        #expect(try shell.labelInk(row: 6) > snapRegular * 1.08, "Snap Zones is not bold after Back")
+    }
+
+    /// Back can return to a page that the current search hides; the search then clears so the page
+    /// and its sidebar row show.
+    @Test func goingBackToAPageTheSearchHidesClearsTheSearch() async throws {
+        let model = makeModel(system: FakeAppWindowSystem())
+        let shell = try ShellWindow(model: model, selection: .layoutWheel)
+        defer { shell.close() }
+        try await shell.waitFor("the Layout Wheel page") { shell.pageSubtitleIsShown(.layoutWheel) }
+        model.requestedSettingsDestination = .menuBar
+        try await shell.waitFor("the Menu Bar page") { shell.pageSubtitleIsShown(.menuBar) }
+        try shell.type("reorder")
+        try await shell.waitFor("Menu Bar kept for “reorder”") { shell.sidebarRows == 2 && shell.pageSubtitleIsShown(.menuBar) }
+        #expect(!SettingsDestination.layoutWheel.matchesSearch("reorder"))
+        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
+        try await shell.waitFor("the Layout Wheel page with an empty search") {
+            shell.findBox?.stringValue == "" && shell.sidebarRows == Self.unfilteredRowCount
+                && shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.layoutWheel)
+        }
+    }
+
+    /// A page the search picked is not a visit: Back returns to the page chosen before it.
+    @Test func aPageTheSearchPickedIsNotAVisit() async throws {
+        let model = makeModel(system: FakeAppWindowSystem())
+        let shell = try ShellWindow(model: model, selection: .general)
+        defer { shell.close() }
+        try await shell.waitFor("the General page") { shell.pageSubtitleIsShown(.general) }
+        model.requestedSettingsDestination = .shortcuts
+        try await shell.waitFor("the Shortcuts page") { shell.pageSubtitleIsShown(.shortcuts) }
+        try shell.type("reorder")
+        try await shell.waitFor("Menu Bar for “reorder”") { shell.pageSubtitleIsShown(.menuBar) }
+        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
+        try await shell.waitFor("General, not Shortcuts") {
+            shell.pageSubtitleIsShown(.general) && shell.findBox?.stringValue == ""
+        }
+        #expect(!shell.pageSubtitleIsShown(.shortcuts))
+    }
+
+    /// From Shortcuts, the search picks General; Back and then Forward return to Shortcuts, and
+    /// the search clears because Shortcuts does not match it.
+    @Test func forwardAfterASearchPickReturnsToTheChosenPage() async throws {
+        let model = makeModel(system: FakeAppWindowSystem())
+        let shell = try ShellWindow(model: model, selection: .general)
+        defer { shell.close() }
+        try await shell.waitFor("the General page") { shell.pageSubtitleIsShown(.general) }
+        model.requestedSettingsDestination = .shortcuts
+        try await shell.waitFor("the Shortcuts page") { shell.pageSubtitleIsShown(.shortcuts) }
+        try shell.type("privacy")
+        #expect(!SettingsDestination.shortcuts.matchesSearch("privacy"))
+        try await shell.waitFor("General for “privacy”") { shell.pageSubtitleIsShown(.general) }
+        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
+        try await shell.waitFor("General after Back") { shell.pageSubtitleIsShown(.general) }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Forward"))))
+        try await shell.waitFor("Shortcuts with an empty search") {
+            shell.pageSubtitleIsShown(.shortcuts) && shell.findBox?.stringValue == ""
+        }
+    }
+
+    /// The page header sits beside the window buttons, so the sidebar under them never collapses.
+    @Test func theSidebarDoesNotCollapse() async throws {
+        let shell = try ShellWindow(selection: .general)
+        defer { shell.close() }
+        try await shell.waitFor("the split view") { (shell.sidebarWidth ?? 0) > 150 }
+        let controller = try #require(shell.splitView?.delegate as? NSSplitViewController)
+        controller.toggleSidebar(nil)
+        try await shell.waitFor("the sidebar shown again") {
+            (shell.sidebarWidth ?? 0) > 150 && controller.splitViewItems.first?.isCollapsed == false
+        }
+    }
+
+    /// Per-App Rules has its own list. Opening Settings on it turns off only the sidebar's highlight.
+    @Test func openingOnPerAppRulesLeavesThePageListAlone() async throws {
+        let model = makeModel(system: FakeAppWindowSystem())
+        model.configuration.applicationRules.set(.ignoreEverywhere, for: "test.rule")
+        let shell = try ShellWindow(model: model, selection: .applicationRules)
+        defer { shell.close() }
+        try await shell.waitFor("the sidebar without its highlight") {
+            shell.outline?.selectionHighlightStyle == NSTableView.SelectionHighlightStyle.none
+        }
+        let pageTables = shell.pageTables
+        #expect(!pageTables.isEmpty, "Per-App Rules shows its list")
+        // Even at its own centre, a page list is never taken for the sidebar.
+        for table in pageTables {
+            let centre = table.convert(NSPoint(x: table.visibleRect.midX, y: table.visibleRect.midY), to: nil)
+            #expect(!SidebarHighlightRemover.FinderView.isSidebar(table, covering: centre))
+        }
+        let sidebar = try #require(shell.outline)
+        let sidebarCentre = sidebar.convert(NSPoint(x: sidebar.visibleRect.midX, y: sidebar.visibleRect.midY), to: nil)
+        #expect(SidebarHighlightRemover.FinderView.isSidebar(sidebar, covering: sidebarCentre))
+    }
+
+    /// Only the glass pill marks the selected row; the list keeps its selection and keyboard moves.
+    @Test func theSidebarDrawsNoSystemSelectionHighlight() async throws {
+        let shell = try ShellWindow(selection: .snapZones)
+        defer { shell.close() }
+        try await shell.waitFor("the plain sidebar list") {
+            shell.outline?.selectionHighlightStyle == NSTableView.SelectionHighlightStyle.none && shell.selectedSidebarRow == 6
+        }
+    }
+
     @Test(arguments: [1060.0, 980.0])
     func sidebarStaysWithinItsColumnLimits(width: Double) async throws {
         let shell = try ShellWindow(selection: .general, width: width, height: 760)
@@ -290,6 +430,11 @@ import Testing
         return views(NSOutlineView.self, in: sidebar).first
     }
     var splitView: NSSplitView? { views(NSSplitView.self).first }
+    /// Table and outline views in the page column.
+    var pageTables: [NSTableView] {
+        guard let split = splitView, split.arrangedSubviews.count >= 2 else { return [] }
+        return views(NSTableView.self, in: split.arrangedSubviews[1])
+    }
     var sidebarRows: Int? { outline?.numberOfRows }
 
     var selectedSidebarRow: Int? {
@@ -303,6 +448,27 @@ import Testing
     }
 
     var switchCount: Int { views(NSSwitch.self).count }
+
+    /// The dark text pixels in a sidebar row's label, past its glyph and before its trailing mark.
+    /// A semibold label has clearly more than a regular one.
+    func labelInk(row: Int) throws -> Double {
+        let outline = try #require(outline)
+        turnNativeRunLoop(5, layout: host.view, display: true)
+        let rowRect = outline.convert(outline.rect(ofRow: row), to: host.view)
+        let bitmap = try host.render()
+        let scale = Double(bitmap.pixelsWide) / host.view.bounds.width
+        // The label starts after the 20 pt glyph and ends before the trailing count or dot.
+        let flippedTop = host.view.isFlipped ? rowRect.minY : host.view.bounds.height - rowRect.maxY
+        var ink = 0.0
+        for y in Int(flippedTop * scale) ..< Int((flippedTop + rowRect.height) * scale) {
+            for x in Int((rowRect.minX + 44) * scale) ..< Int((rowRect.maxX - 30) * scale) {
+                guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let luminance = 0.2126 * pixel.redComponent + 0.7152 * pixel.greenComponent + 0.0722 * pixel.blueComponent
+                ink += max(0, 0.6 - luminance)
+            }
+        }
+        return ink
+    }
 
     /// Replaces the search text through the field editor, the way typing does.
     func type(_ text: String) throws {

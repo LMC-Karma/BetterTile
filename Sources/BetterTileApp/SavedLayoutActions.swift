@@ -200,6 +200,9 @@ extension SavedLayoutWatching { var hasUnwatchedFiles: Bool { false } }
     /// A readable listing includes invalid files. A temporarily missing folder
     /// does not prove that its layouts were deleted.
     var knownLibraryFiles: Set<String>? { libraryIdentity.map { _ in Set(signature.keys) } }
+    /// Every layout file in the library at the last refresh, unreadable ones included, as the
+    /// Saved Layouts page lists them.
+    var libraryFileCount: Int { signature.count }
     var menuEntries: [SavedLayoutActionEntry] { entries.filter { store.settings(for: $0.file).showInMenuBar } }
     var wheelEntries: [SavedLayoutActionEntry] { entries.filter { store.settings(for: $0.file).showInWheel } }
 
