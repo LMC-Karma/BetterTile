@@ -1131,16 +1131,6 @@ struct StatusMessage: View {
     }
 }
 
-struct SettingsFormPresentation: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .formStyle(.grouped)
-            .toggleStyle(SettingsSwitchStyle())
-            .controlSize(.regular)
-            .font(.system(size: 13))
-    }
-}
-
 struct SettingsSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 16) {

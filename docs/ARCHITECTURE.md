@@ -167,8 +167,8 @@ changed arrangement.
 Snap Zones settings keeps zone selection directly below the diagram, followed
 by Activation area. Activation area offers picture choices: Narrow (3-point
 edge, 48-point corner reach), Standard (5 and 69, the default), Wide (12 and
-120), and Custom. Each preset picture is a small screen with a menu bar, edge
-bands and corner squares, grey until chosen. The pictures exaggerate the bands
+120), and Custom. Each preset picture is a small screen with edge bands and
+corner squares and no menu bar, grey until chosen. The pictures exaggerate the bands
 so the presets compare at a glance; the caption states the current values in
 one sentence. Custom shows two steppers: Edge width, from 1 to 40 points, and
 Corner reach, the side of each corner square from the display edge. Corner
