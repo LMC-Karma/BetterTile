@@ -10,8 +10,11 @@ import Testing
 /// The Settings window's title bar after layout, in the window the app builds. On macOS 26 release
 /// 0.7.3 showed the window title over the page header, beside the back and forward capsule, and the
 /// owner saw the title-bar band over the page column let windows behind show through. macOS 27 drew
-/// neither. These checks read what the window shows, so they fail whatever part of the system causes it.
-/// The offscreen checks run everywhere; `NativeFocusSettingsWindowChromeTests` repeats them on a real display.
+/// neither. The title did not show when the window opened: it showed after the first page change in
+/// the sidebar, when SwiftUI scene bridging set the window's `titleVisibility` to `.visible`, and it
+/// then stayed. The checks therefore run after page changes too. They read what the window shows, so
+/// they fail whatever part of the system causes it. The offscreen checks run everywhere;
+/// `NativeFocusSettingsWindowChromeTests` repeats them on a real display.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct SettingsWindowChromeTests {
     /// SwiftUI adds no toolbar and AppKit draws no title text, on the shell's own pages and on Saved
     /// Layouts, which draws its own header.
@@ -20,6 +23,18 @@ import Testing
         let window = try await SettingsChromeWindow(selection: page)
         defer { window.close() }
         window.expectNoTitle()
+    }
+
+    /// The title stays hidden after the person changes the page in the sidebar. This is the step that
+    /// showed the title in 0.7.3 on macOS 26.
+    @Test func changingThePageShowsNoTitle() async throws {
+        let window = try await SettingsChromeWindow(selection: .general)
+        defer { window.close() }
+        for page in SettingsChromeWindow.pageChanges {
+            try await window.choose(page)
+            window.expectNoTitle(after: page)
+        }
+        window.expectThePageLayerCoversTheBand()
     }
 
     /// The page layer runs up to the window top over the whole page column, so the band beside the
@@ -52,8 +67,9 @@ import Testing
     }
 }
 
-// The fault showed only in the shown app window, not in offscreen test windows (macOS 26.7.2 CI,
-// 2026-12-03). These tests show the Settings window on a real display, activated and key, as
+// The first checks opened the window and never changed the page, so they missed the fault offscreen
+// and on screen alike (macOS 26.6.2 and 26.7.2, 2026-12-03). With a page change the offscreen checks
+// reproduce it too. These tests repeat the checks in a shown window, activated and key, as
 // `showSettings()` does. They need a display the test may use and permission to activate the test
 // process, so they run only in the native focus lane with window-server checks on
 // (`BETTERTILE_LOCAL_WINDOW_TESTS=1`, set by CI), and only with a named display
@@ -62,8 +78,9 @@ import Testing
                     && SettingsChromeWindow.onScreenDisplayIsNamed,
                 "Set BETTERTILE_NATIVE_FOCUS_TESTS=1, BETTERTILE_LOCAL_WINDOW_TESTS=1 and BT_SETTINGS_CHROME_SCREEN"), .nativeFocus)
 @MainActor struct NativeFocusSettingsWindowChromeTests {
-    /// With a Dock icon (`.regular`, the owner's setting) and without one (`.accessory`): no title, the
-    /// band covered, and the header clear of the window buttons, the sidebar and any title text. With
+    /// With a Dock icon (`.regular`, the owner's setting) and without one (`.accessory`): no title when
+    /// the window opens and after each page change in the sidebar, the band covered, and the header clear
+    /// of the window buttons, the sidebar and any title text. With
     /// `BT_SETTINGS_CHROME_PNG` set, it then writes the window frame view (`-onscreen-<policy>`) and,
     /// where the test may record the screen, the composited window (`-onscreen-<policy>-screen`).
     @Test(.appTestApplication, .serialized, .settingsUI, arguments: [true, false])
@@ -84,6 +101,10 @@ import Testing
               + " key \(window.window.isKeyWindow), active \(NSApp.isActive), frame \(window.window.frame),"
               + " display \(screen.localizedName)")
         window.expectNoTitle()
+        for page in SettingsChromeWindow.pageChanges {
+            try await window.choose(page)
+            window.expectNoTitle(after: page)
+        }
         window.expectThePageLayerCoversTheBand()
         try window.expectTheHeaderClearsTheChrome()
         if let path = ProcessInfo.processInfo.environment["BT_SETTINGS_CHROME_PNG"] {
@@ -161,16 +182,46 @@ import Testing
         UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(Self.frameAutosaveName)")
     }
 
+    // MARK: Pages
+
+    /// Page changes that end on General, so the header check that follows reads the General header.
+    static let pageChanges: [SettingsDestination] = [.savedLayouts, .layoutWheel, .general]
+
+    /// Chooses `page` in the sidebar as a click does: the outline view behind the SwiftUI list selects
+    /// the row, and the list writes the choice to the Settings navigator.
+    func choose(_ page: SettingsDestination) async throws {
+        let outline = try #require(Self.views(NSOutlineView.self, in: content, skipping: nil).first,
+                                   "No sidebar outline view")
+        let row = try #require((0 ..< outline.numberOfRows).first { row in
+            // The row's text is the accessibility value of its static text, not a label.
+            outline.view(atColumn: 0, row: row, makeIfNecessary: true).map { cell in
+                AXProbe.all(under: cell).contains {
+                    AXProbe.string($0, #selector(NSAccessibilityProtocol.accessibilityValue)) == page.rawValue
+                }
+            } ?? false
+        }, "No sidebar row for \(page.rawValue)")
+        outline.selectRowIndexes([row], byExtendingSelection: false)
+        let content = content
+        let subtitle = page == .savedLayouts ? nil : page.subtitle
+        try await waitForSettingsUI("the \(page.rawValue) page", in: content, timeout: .seconds(10)) {
+            outline.selectedRow == row
+                && subtitle.map { text in AXProbe.all(under: content).contains { AXProbe.label($0).contains(text) } } ?? true
+        }
+        // SwiftUI updates the window title bar after the page's own update.
+        turnNativeRunLoop(10, layout: content, display: true)
+    }
+
     // MARK: Checks
 
     /// No toolbar, no visible title text in the title bar or the page, the title kept for the Window
     /// menu. The bridging option is the fix's own setting, a secondary check only.
-    func expectNoTitle(sourceLocation: SourceLocation = #_sourceLocation) {
+    func expectNoTitle(after page: SettingsDestination? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
+        let step = page.map { " after choosing \($0.rawValue)" } ?? ""
         let shown = visibleTitleFields
-        #expect(shown.isEmpty, "The title bar shows the title at \(shown.map { $0.convert($0.bounds, to: nil) })",
+        #expect(shown.isEmpty, "The title bar shows the title\(step) at \(shown.map { $0.convert($0.bounds, to: nil) })",
                 sourceLocation: sourceLocation)
-        #expect(window.toolbar.map { !$0.isVisible } ?? true, "The window shows a toolbar", sourceLocation: sourceLocation)
-        #expect(window.titleVisibility == .hidden, sourceLocation: sourceLocation)
+        #expect(window.toolbar.map { !$0.isVisible } ?? true, "The window shows a toolbar\(step)", sourceLocation: sourceLocation)
+        #expect(window.titleVisibility == .hidden, "The window title is visible\(step)", sourceLocation: sourceLocation)
         #expect(window.titlebarAppearsTransparent, sourceLocation: sourceLocation)
         #expect(window.title == Self.title, sourceLocation: sourceLocation)
         #expect(!AXProbe.all(under: content).contains { AXProbe.label($0) == Self.title },
