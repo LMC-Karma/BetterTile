@@ -319,6 +319,10 @@ struct SettingsView: View {
             if shown != .all { columns = .all }
         }
         .frame(minWidth: 980, maxWidth: .infinity, minHeight: 640, maxHeight: .infinity)
+        // The page layer lies behind the whole split view, from the window top. Where AppKit puts
+        // the page column then does not matter: the title-bar band over the page is always covered,
+        // and the system sidebar material lies over the same layer as before.
+        .background { SettingsContentBackground().ignoresSafeArea() }
         .font(.system(size: 13))
         .controlSize(.regular)
         .background(FindShortcutCatcher { finderHasFocus = true })
@@ -474,7 +478,6 @@ struct SettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { SettingsContentBackground().ignoresSafeArea() }
         .environment(\.settingsNavigator, navigator)
         .environment(\.settingsSaveBlockedReason, model.configurationSaveBlockedReason)
     }
@@ -545,6 +548,32 @@ private struct SidebarGroup: Identifiable {
     func narrowed(to phrase: String) -> SidebarGroup? {
         let kept = members.filter { $0.matchesSearch(phrase) }
         return kept.isEmpty ? nil : SidebarGroup(heading: heading, members: kept)
+    }
+}
+
+/// The Settings window's title bar. The page header sits in the title-bar band, beside the window
+/// buttons, so the bar shows no title and draws no background.
+enum SettingsWindowChrome {
+    static let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+
+    /// A window for `host` with the Settings title bar. `make` builds the window around the
+    /// controller; tests pass their own window class.
+    @MainActor static func makeWindow(
+        host: NSHostingController<some View>,
+        make: (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }
+    ) -> NSWindow {
+        // A hosting controller that becomes a window's content view controller passes its view's
+        // navigation title and toolbar items to the window: `sceneBridgingOptions` becomes `.all`
+        // unless it was set. The shell uses neither, so SwiftUI must never add a toolbar or show
+        // the title. Set before the window exists, so SwiftUI never bridges either one.
+        host.sceneBridgingOptions = []
+        let window = make(host)
+        window.styleMask = styleMask
+        // The page header names the page; the title stays for the Window menu and Mission Control.
+        window.titleVisibility = .hidden
+        // A transparent title bar keeps an empty bar from banding the top of the page column.
+        window.titlebarAppearsTransparent = true
+        return window
     }
 }
 
