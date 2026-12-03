@@ -430,6 +430,25 @@ func previewShapesRetainTheirArmsAndFollowAcceptedGeometry(shape: DividerPreview
     #expect(Set(arms.keys) == expected)
 }
 
+/// The preview letters its sample windows in reading order inside the 8 pt stage inset, whatever the
+/// engine names them: Plus reads A B over C D.
+@Test(.macOSTestApplication) @MainActor func dividerPreviewLabelsWindowsInReadingOrderInsideTheStageInset() {
+    let inset = DividerResizePreview.windowInset
+    let bounds = BTRect(x: inset, y: inset, width: 600 - inset * 2, height: 250 - inset * 2)
+    let sample = DividerPreviewShape.plus.sample(in: bounds, position: CGPoint(x: 0.5, y: 0.5), paneGap: 4)
+    let labels = DividerResizePreview.readingOrderLabels(sample.placements)
+    let byLabel = Dictionary(uniqueKeysWithValues: sample.placements.map { (labels[$0.windowID] ?? "?", $0.frame) })
+    #expect(Set(byLabel.keys) == ["A", "B", "C", "D"])
+    if let a = byLabel["A"], let b = byLabel["B"], let c = byLabel["C"], let d = byLabel["D"] {
+        #expect(a.minX < b.minX && abs(a.minY - b.minY) < 1)
+        #expect(c.minY > a.minY && abs(c.minX - a.minX) < 1 && d.minX > c.minX)
+    }
+    for placement in sample.placements {
+        #expect(placement.frame.minX >= inset - 0.5 && placement.frame.minY >= inset - 0.5)
+        #expect(placement.frame.maxX <= 600 - inset + 0.5 && placement.frame.maxY <= 250 - inset + 0.5)
+    }
+}
+
 @Test(.macOSTestApplication) @MainActor func nativeResizePreviewFitsAndRenders() throws {
     let view = NSHostingView(rootView: DividerResizePreview(thickness: 6, feedback: .ghost, paneGap: 6).padding(16))
     view.frame = CGRect(x: 0, y: 0, width: 680, height: 390)

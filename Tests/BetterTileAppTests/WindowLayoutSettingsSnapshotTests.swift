@@ -71,7 +71,7 @@ import Testing
 // Native pointer capture and window ordering are process-wide. Share the UI
 // lease with other pointer tests so an ordered snapshot host cannot steal input.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct FeedbackPageControlInputTests {
-    @Test func rendersLiveSliderChanges() async throws {
+    @Test func rendersLiveStepperAndSliderChanges() async throws {
         let directory = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"]
         for dark in [false, true] {
             for width in [980.0, 1280] {
@@ -88,20 +88,28 @@ import Testing
                 // The test runner's window stays offscreen; no BetterTile app runs.
                 host.window.setFrameOrigin(CGPoint(x: 12000, y: 0))
                 host.window.orderFront(nil)
-                try await waitForSettingsUI("the live controls", in: host.view) { !previewViews(host.view).isEmpty }
+                try await waitForSettingsUI("the live controls", in: host.view) {
+                    !previewViews(host.view).isEmpty && !steppers(host.view).isEmpty
+                }
                 host.settle()
-                // SwiftUI draws these sliders itself, with no AppKit view to measure, so the tracks come from the row
-                // layout. macOS 26 does not deliver a queued synthetic drag to a control that tracks the press, so the
-                // test clicks the track instead: the same native press moves the knob to the clicked point.
-                let trackX = width - SettingsMetrics.rowInset - 44 - 8 - 220
-                let gapTrack = CGRect(x: trackX, y: 40, width: 220, height: 20)
-                let glassTrack = CGRect(x: trackX, y: 131, width: 220, height: 20)
+                // Pane gap is a number field with a native stepper. Its sample sits 12 pt before the field's capsule,
+                // whose text starts 10 pt inside it.
+                let stepper = try #require(steppers(host.view).first)
+                let stepperFrame = stepper.convert(stepper.bounds, to: host.view)
+                let field = try #require(textFields(host.view).first { $0.stringValue == "4" })
+                let fieldFrame = field.convert(field.bounds, to: host.view)
+                let picture = CGRect(x: fieldFrame.minX - 10 - 12 - 64, y: fieldFrame.midY - 20, width: 64, height: 40)
+                // SwiftUI draws the slider itself, with no AppKit view to measure, so the track comes from the row
+                // layout: the 170 pt track ends 10 pt before the 40 pt value, on the row inset. macOS 26 does not
+                // deliver a queued synthetic drag to a control that tracks the press, so the test clicks the track
+                // instead: the same native press moves the knob to the clicked point.
+                let trackX = width - SettingsMetrics.rowInset - SettingsMetrics.sliderValueWidth - 10 - SettingsMetrics.sliderWidth
+                let glassTrack = CGRect(x: trackX, y: 132, width: SettingsMetrics.sliderWidth, height: 20)
                 func point(on track: CGRect, at fraction: Double) -> CGPoint {
                     host.view.convert(CGPoint(x: track.minX + 8 + (track.width - 16) * fraction, y: track.midY), to: nil)
                 }
                 // Just inside the track's end, past the knob's last centre, every slider clamps to its maximum.
                 func end(of track: CGRect) -> CGPoint { host.view.convert(CGPoint(x: track.maxX - 2, y: track.midY), to: nil) }
-                let picture = CGRect(x: gapTrack.minX - 8 - 64, y: gapTrack.midY - 20, width: 64, height: 40)
                 let preview = try #require(previewViews(host.view).max { $0.bounds.width < $1.bounds.width })
                 let lens = try #require(preview as? DividerLensPreviewView)
                 let previewFrame = preview.convert(preview.bounds, to: host.view)
@@ -111,12 +119,17 @@ import Testing
                 let clickBudget = Duration.seconds(5)
                 let before = try png(host)
                 let beforePicture = try png(host, in: picture)
-                // Check only the picture, excluding the label and readout. A stale picture must fail independently.
-                try performNativeMouseClick(at: end(of: gapTrack), in: host.window)
-                try await waitForSettingsUI("the clicked pane gap and its picture", in: host.view, timeout: clickBudget) {
-                    model.configuration.bentoInnerGap == 12 && (try? png(host, in: picture)) != beforePicture
+                // Check only the picture, excluding the label and field. A stale picture must fail independently.
+                // A click on the stepper's upper arrow adds one point.
+                let increment = host.view.convert(CGPoint(x: stepperFrame.midX, y: stepperFrame.minY + stepperFrame.height * 0.25), to: nil)
+                try performNativeMouseClick(at: increment, in: host.window)
+                try await waitForSettingsUI("the stepped pane gap and its picture", in: host.view, timeout: clickBudget) {
+                    model.configuration.bentoInnerGap == 5 && (try? png(host, in: picture)) != beforePicture
                 }
-                #expect(model.configuration.bentoInnerGap == 12)
+                #expect(model.configuration.bentoInnerGap == 5)
+                try await waitForSettingsUI("the field to show the stepped gap", in: host.view, timeout: clickBudget) {
+                    field.stringValue == "5"
+                }
                 let afterPicture = try png(host, in: picture)
                 #expect(afterPicture != beforePicture)
                 host.settle()
@@ -172,6 +185,14 @@ import Testing
                 #expect(model.configuration.overlayAppearance.transparency == disabledValue)
             }
         }
+    }
+
+    private func steppers(_ view: NSView) -> [NSStepper] {
+        ((view as? NSStepper).map { [$0] } ?? []) + view.subviews.flatMap(steppers)
+    }
+
+    private func textFields(_ view: NSView) -> [NSTextField] {
+        ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(textFields)
     }
 
     private func previewViews(_ view: NSView) -> [NSView] {

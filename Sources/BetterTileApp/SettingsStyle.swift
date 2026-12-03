@@ -58,8 +58,8 @@ enum SettingsMetrics {
     /// until their own lane restyles the list.
     static let listRowMinHeight: CGFloat = 36
     /// Today's row height, kept by hand-built rows on pages that have not moved to the 44 pt row yet:
-    /// the Saved Layouts header, editor inspector and display binding card (P6), and General's Privacy
-    /// row (P3). Each page lane replaces it with `rowMinHeight`.
+    /// the Saved Layouts header, editor inspector and display binding card (P6). Each page lane replaces
+    /// it with `rowMinHeight`.
     static let unrestyledRowMinHeight: CGFloat = 36
     /// Today's space above and below a row's text, kept with `unrestyledRowMinHeight`.
     static let unrestyledRowVerticalPadding: CGFloat = 6
@@ -67,6 +67,10 @@ enum SettingsMetrics {
     static let rowInset: CGFloat = 16
     /// The space above and below a row's text.
     static let rowVerticalPadding: CGFloat = 9
+    /// The space above and below a block in a group: a title and caption over wide content, such as
+    /// Starting layout or Try a divider.
+    static let blockTopPadding: CGFloat = 12
+    static let blockBottomPadding: CGFloat = 14
     /// The inset of a group title, its aside, and the footer button from the group's edges.
     static let groupEdgeInset: CGFloat = 6
     /// The height of a regular control: field, button, segmented control.
@@ -401,6 +405,37 @@ enum SettingsRowDensity: Sendable {
     }
 }
 
+/// Records the frame, in window coordinates, of each view marked with `settingsFrameProbe(_:)` inside the
+/// view it is set on, through the `settingsFrameProbe` environment value. Like `SettingsRowProbe`, only
+/// builds with `BETTERTILE_TEST_HOOKS` record into it.
+@MainActor final class SettingsFrameProbe {
+    private(set) var frames: [String: CGRect] = [:]
+
+    func record(_ name: String, _ frame: CGRect) {
+        frames[name] = frame
+    }
+}
+
+private struct SettingsFrameProbeRecorder: ViewModifier {
+    let name: String
+    @Environment(\.settingsFrameProbe) private var probe
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { probe?.record(name, $0) }
+    }
+}
+
+extension View {
+    /// Lets a test's `SettingsFrameProbe` find this view's frame by `name`. It does nothing outside tests.
+    func settingsFrameProbe(_ name: String) -> some View {
+#if BETTERTILE_TEST_HOOKS
+        modifier(SettingsFrameProbeRecorder(name: name))
+#else
+        self
+#endif
+    }
+}
+
 private struct SettingsRowProbeRecorder: ViewModifier {
     let title: String
     let density: SettingsRowDensity
@@ -426,6 +461,11 @@ extension EnvironmentValues {
     @Entry var settingsRowDensity = SettingsRowDensity.standard
     /// A test's probe for the rows inside this view. Nil outside tests.
     @Entry var settingsRowProbe: SettingsRowProbe? = nil
+    /// A test's probe for named view frames inside this view. Nil outside tests.
+    @Entry var settingsFrameProbe: SettingsFrameProbe? = nil
+    /// A fill drawn on a status card between its surface and its text, such as the hover fill of a card
+    /// that opens a page. Nil draws none.
+    @Entry var statusCardHighlight: Color? = nil
     /// True for content inside a `SettingsGroup`. A nested notice uses the tile radius.
     @Entry var settingsInsideGroup = false
     /// The Settings shell's page history. A page header shows the back and forward capsule when set.
@@ -538,6 +578,7 @@ struct SettingsScrollEdgeFade: ViewModifier {
 struct SettingsGroup<Content: View, Footer: View>: View {
     private let title: String?
     private let aside: String?
+    private let header: AnyView?
     private let content: Content
     private let footer: Footer
 
@@ -549,13 +590,31 @@ struct SettingsGroup<Content: View, Footer: View>: View {
     ) {
         self.title = title
         self.aside = aside
+        header = nil
+        self.content = content()
+        self.footer = footer()
+    }
+
+    /// A group whose header holds controls, such as Window Layout's "Show settings for" switch. The header
+    /// sits on the same inset as a title; it lays out its own title and controls.
+    init<Header: View>(
+        @ViewBuilder header: () -> Header,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        title = nil
+        aside = nil
+        self.header = AnyView(header())
         self.content = content()
         self.footer = footer()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            if let title {
+            if let header {
+                header
+                    .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+            } else if let title {
                 HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
                     Text(title)
                         .font(SettingsFont.headline)
@@ -1434,6 +1493,7 @@ struct StatusCard: View {
     private let caption: String?
     private let tint: Color
     private let valueTint: Color?
+    @Environment(\.statusCardHighlight) private var highlight
 
     init(
         _ title: String,
@@ -1506,6 +1566,11 @@ struct StatusCard: View {
         .padding(.top, SettingsSpacing.s3)
         .padding(.horizontal, 14)
         .padding(.bottom, 13)
+        .background {
+            if let highlight {
+                RoundedRectangle.settings(SettingsRadius.group).fill(highlight)
+            }
+        }
         .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
         .accessibilityElement(children: .combine)
     }

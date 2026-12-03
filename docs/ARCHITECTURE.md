@@ -2596,11 +2596,14 @@ convention. Window Layout exposes the setting with the native switch and include
 it in the Window mode reset. Changing it affects future matching, not current
 window positions. Only the preference is saved; runtime desktop memory is not.
 
-Pane gap changes publish to Settings immediately. Window placement consumes the
-latest value once per 75 ms interval, with one final pass when the slider is
-released. Pending changes share one task and retain the previous runtime gap
-until that pass. Window drags, divider drags, linked resizing, Space
-stabilization, and pending layout placements defer the pass. It reflows only
+Pane gap changes publish to Settings immediately. Settings edits the gap with a
+number field and a stepper, so each typed value or step is one change. Window
+placement consumes the latest value once per 75 ms interval; steps made within
+one interval share one pass. Pending changes share one task and retain the
+previous runtime gap until that pass. A pressed primary mouse button (a held
+stepper arrow, or a native window resize that no controller tracks), window
+drags, divider drags, linked resizing, Space stabilization, and pending layout
+placements defer the pass. It reflows only
 active Adaptive displays through their normal constraint, coordinator,
 and rollback paths. Reconciliation changes the session metrics; changing them
 before reconciliation would hide the geometry change from Adaptive. A failed
