@@ -107,15 +107,12 @@ public struct LayoutWheelEditorBodyPicture {
     public private(set) var revision = 0
     /// Completed renders, for tests and diagnostics.
     public private(set) var renderCount = 0
-    /// Instances alive in this process, so tests can prove a closed page frees its cache.
-    public private(set) static var liveCount = 0
 
     public override convenience init() { self.init(render: Self.renderPicture) }
 
     init(render: @escaping (Key) -> LayoutWheelEditorBodyPicture?) {
         self.render = render
         super.init()
-        Self.liveCount += 1
         NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
                                                name: NSWindow.willCloseNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
@@ -124,7 +121,6 @@ public struct LayoutWheelEditorBodyPicture {
 
     isolated deinit {
         NotificationCenter.default.removeObserver(self)
-        Self.liveCount -= 1
     }
 
     /// Ties the cache to the page's window. Leaving every window frees the picture.

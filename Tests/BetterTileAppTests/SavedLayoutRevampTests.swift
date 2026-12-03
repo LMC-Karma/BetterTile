@@ -137,8 +137,10 @@ import Testing
         }
     }
 
-    /// The selected App Group's glass pill stands out from the list column in light and dark appearance.
-    @Test(arguments: [false, true]) func theSelectedAppGroupStandsOutFromTheList(dark: Bool) async throws {
+    /// The selected App Group's glass pill is lighter than the list column in light and dark appearance, with
+    /// Reduce Transparency on and off.
+    @Test(arguments: [false, true], [false, true])
+    func theSelectedAppGroupStandsOutFromTheList(dark: Bool, reduceTransparency: Bool) async throws {
         let root = directory("groups")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = AppGroupsStore(directory: root, catalog: { [] }, preferences: InMemoryAppGroupsPreferences(), defaultBrowserURL: { nil })
@@ -149,7 +151,8 @@ import Testing
         await store.reload()
         let probe = SettingsFrameProbe()
         let host = try SettingsSnapshotHost(AppGroupsSection(store: store, didChange: {}).padding(20)
-            .environment(\.settingsFrameProbe, probe), dark: dark, width: 700, height: 460, fitHeight: false)
+            .environment(\.settingsFrameProbe, probe)
+            .environment(\._accessibilityReduceTransparency, reduceTransparency), dark: dark, width: 700, height: 460, fitHeight: false)
         defer { host.close() }
         try await waitForSettingsUI("the group rows", in: host.view) {
             probe.frames["app-group-Readers"] != nil && probe.frames["app-group-Writers"] != nil
@@ -165,7 +168,7 @@ import Testing
         let selected = try #require(probe.frames["app-group-Readers"])
         let other = try #require(probe.frames["app-group-Writers"])
         // Inside the pill, by its leading edge, against the list column at the same height on an unselected row.
-        let contrast = abs(try brightness(selected, dx: 3) - brightness(other, dx: 3))
-        #expect(contrast > 0.03, "The selected group is \(contrast) apart from the list column")
+        let contrast = try brightness(selected, dx: 3) - brightness(other, dx: 3)
+        #expect(contrast > 0.03, "The selected group is \(contrast) lighter than the list column")
     }
 }
