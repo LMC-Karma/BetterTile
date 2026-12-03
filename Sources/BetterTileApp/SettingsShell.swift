@@ -25,7 +25,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         .windowLayout, .savedLayouts, .shortcuts, .snapZones, .menuBar, .layoutWheel,
     ]
 
-    var icon: SidebarTile.Icon {
+    var icon: SidebarGlyph.Icon {
         switch self {
         case .general: .symbol("gearshape")
         case .windowLayout: .layoutGlyph(.layouts)

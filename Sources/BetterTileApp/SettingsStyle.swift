@@ -92,7 +92,6 @@ enum SettingsMetrics {
     /// Letter spacing of an overline (0.06 em at 10 pt) and of a status card label (0.05 em at 11 pt).
     static let overlineTracking: CGFloat = 0.6
     static let statusOverlineTracking: CGFloat = 0.55
-    static let sidebarTile: CGFloat = 20
     /// The box that holds a sidebar glyph.
     static let sidebarGlyph: CGFloat = 20
     /// The height of a sidebar row and of its selection pill.
@@ -211,11 +210,16 @@ enum SettingsColor {
     static let neutralChoice = Color(light: srgb(0x000000, 0.045), dark: srgb(0xFFFFFF, 0.07))
     /// An unselected choice under the pointer.
     static let neutralChoiceHover = Color(light: srgb(0x000000, 0.075), dark: srgb(0xFFFFFF, 0.11))
+    /// The tint over a group surface that holds a navigation list, such as the Per-App Rules list. The selected
+    /// row's glass pill stands out against it, as it does against the sidebar.
+    static let listPanelTint = Color(light: srgb(0x000000, 0.075), dark: srgb(0xFFFFFF, 0.11))
     /// A well: the recessed background of a text or number field.
     static let well = Color(light: srgb(0x000000, 0.05), dark: srgb(0x000000, 0.26))
     /// Floating glass: the selected sidebar row and the back and forward capsule.
     static let floatingGlass = Color(light: srgb(0xFFFFFF, 0.78), dark: srgb(0xFFFFFF, 0.13))
-    static let floatingGlassOpaque = Color(light: srgb(0xFFFFFF), dark: srgb(0x3A3C41))
+    /// Floating glass with Reduce Transparency on. In dark appearance it is lighter than every opaque surface
+    /// it sits on, the tinted list panels included (about 0x4F on a group), so a selection still reads.
+    static let floatingGlassOpaque = Color(light: srgb(0xFFFFFF), dark: srgb(0x5A5C62))
     /// The shadow under floating glass.
     static let floatingShadow = Color(light: srgb(0x000000, 0.1), dark: srgb(0x000000, 0.24))
     /// The hairline that replaces the lit rim when Reduce Transparency is on.
@@ -445,7 +449,9 @@ private struct SettingsRowProbeRecorder: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
+    /// Records `title` in the `settingsRowProbe` of the hosted view, so a test can see that it was drawn. A
+    /// `SettingsRow` records itself; other content, such as a page note, can call this directly.
     func settingsRowTestHook(_ title: String, _ density: SettingsRowDensity) -> some View {
 #if BETTERTILE_TEST_HOOKS
         modifier(SettingsRowProbeRecorder(title: title, density: density))
@@ -778,15 +784,19 @@ struct HelpText: View {
 struct GroupFooter: View {
     private let help: String?
     private let isAtDefault: Bool
+    private let resetTitle: String
     private let reset: (() -> Void)?
 
     /// - Parameters:
     ///   - help: Text under the group. Nil shows only the button.
     ///   - isAtDefault: Disables Reset to Default when the group already has its default values.
+    ///   - resetTitle: The button title, for a page that names its reset, such as "Reset All Shortcuts".
     ///   - reset: Nil hides the button.
-    init(help: String? = nil, isAtDefault: Bool = false, reset: (() -> Void)? = nil) {
+    init(help: String? = nil, isAtDefault: Bool = false, resetTitle: String = "Reset to Default",
+         reset: (() -> Void)? = nil) {
         self.help = help
         self.isAtDefault = isAtDefault
+        self.resetTitle = resetTitle
         self.reset = reset
     }
 
@@ -798,7 +808,7 @@ struct GroupFooter: View {
                 Spacer(minLength: 0)
             }
             if let reset {
-                Button("Reset to Default", action: reset)
+                Button(resetTitle, action: reset)
                     .controlSize(.small)
                     .buttonBorderShape(.capsule)
                     .disabled(isAtDefault)
@@ -1577,151 +1587,6 @@ struct StatusCard: View {
 
 // MARK: - Sidebar
 
-/// The 20 pt colored icon tile beside a sidebar item.
-struct SidebarTile: View {
-    enum Icon: Equatable {
-        case symbol(String)
-        case layoutGlyph(LayoutGlyph)
-        case wheel
-    }
-
-    let icon: Icon
-    let color: Color
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        glyph
-            .foregroundStyle(.white)
-            .frame(width: 13, height: 13)
-            .frame(width: SettingsMetrics.sidebarTile, height: SettingsMetrics.sidebarTile)
-            .background(color, in: .settings(SettingsRadius.mini))
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private var glyph: some View {
-        switch icon {
-        case let .symbol(name):
-            Image(nsImage: SidebarGlyphImages.image(name: name, scale: displayScale))
-                .renderingMode(.template)
-        case let .layoutGlyph(glyph):
-            SidebarLayoutGlyph(glyph: glyph)
-                .frame(width: 20, height: 20)
-        case .wheel:
-            LayoutWheelMark()
-                .frame(width: 13, height: 13)
-        }
-    }
-}
-
-/// SF Symbol alignment boxes contain font bearings. Rasterize once at a fixed
-/// point size and centre the visible ink, independently of a Label's font metrics.
-@MainActor private enum SidebarGlyphImages {
-    private struct Key: Hashable {
-        let name: String
-        let scale: CGFloat
-        var glyph: LayoutGlyph? = nil
-    }
-    private static var images: [Key: NSImage] = [:]
-
-    static func image(name: String, scale: CGFloat) -> NSImage {
-        let key = Key(name: name, scale: scale)
-        if let image = images[key] { return image }
-        let image = makeImage(name: name, scale: scale)
-        images[key] = image
-        return image
-    }
-
-    static func image(glyph: LayoutGlyph, scale: CGFloat) -> NSImage {
-        let key = Key(name: "", scale: scale, glyph: glyph)
-        if let image = images[key] { return image }
-        let canvas = Int(20 * scale)
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
-            pixelsWide: canvas, pixelsHigh: canvas, bitsPerSample: 8,
-            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-            bytesPerRow: 0, bitsPerPixel: 0), let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { return NSImage() }
-        let drawing = glyph.drawing(canvasSize: 15, weight: .semibold, displayScale: scale)
-        let points = drawing.paths.flatMap { $0 }.compactMap { command -> CGPoint? in
-            switch command {
-            case let .move(x, y), let .line(x, y), let .arc(_, x, y): CGPoint(x: x, y: y)
-            case .close: nil
-            }
-        }
-        guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
-              let minY = points.map(\.y).min(), let maxY = points.map(\.y).max() else { return NSImage() }
-        let x = ((10 - (minX + maxX) / 2) * scale).rounded() / scale
-        let y = ((10 - (minY + maxY) / 2) * scale).rounded() / scale
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = graphics
-        graphics.cgContext.scaleBy(x: scale, y: scale)
-        // Give stroke the same explicit display scale as drawing, so its
-        // existing pixel-snapping rule also stays correct at 2x.
-        glyph.stroke(in: graphics.cgContext, origin: CGPoint(x: x, y: 20 - 15 - y),
-                     canvasSize: 15, weight: .semibold, color: NSColor.white.cgColor, flipped: false)
-        NSGraphicsContext.restoreGraphicsState()
-        guard let rendered = bitmap.cgImage else { return NSImage() }
-        let result = NSImage(cgImage: rendered, size: CGSize(width: 20, height: 20))
-        result.isTemplate = true
-        images[key] = result
-        return result
-    }
-
-    private static func makeImage(name: String, scale: CGFloat) -> NSImage {
-        let canvas = Int(20 * scale)
-        // Keep the user's reference gear. The other symbols use the audit's
-        // fixed 10.5 pt medium weight, without scaling their strokes.
-        let configuration = name == "gearshape"
-            ? NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-            : NSImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration) else { return NSImage() }
-        func render(origin: CGPoint) -> NSBitmapImageRep? {
-            guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
-                pixelsWide: canvas, pixelsHigh: canvas, bitsPerSample: 8,
-                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-                  let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = graphics
-            graphics.cgContext.scaleBy(x: scale, y: scale)
-            symbol.draw(in: CGRect(origin: origin, size: symbol.size))
-            NSGraphicsContext.restoreGraphicsState()
-            return bitmap
-        }
-        let initialOrigin = CGPoint(x: (((20 - symbol.size.width) / 2) * scale).rounded() / scale,
-                                    y: (((20 - symbol.size.height) / 2) * scale).rounded() / scale)
-        guard let probe = render(origin: initialOrigin) else { return NSImage() }
-        var left = canvas, top = canvas, right = 0, bottom = 0
-        for y in 0..<canvas {
-            for x in 0..<canvas where (probe.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 {
-                left = min(left, x); right = max(right, x)
-                top = min(top, y); bottom = max(bottom, y)
-            }
-        }
-        guard right >= left, bottom >= top else { return NSImage() }
-        // Translate the vector symbol by whole device pixels only. An odd ink
-        // width can retain half a pixel of residual; keep its native sharpness.
-        let correction = CGPoint(x: (CGFloat(canvas - left - right - 1) / 2).rounded(.toNearestOrEven) / scale,
-                                 y: (CGFloat(top + bottom + 1 - canvas) / 2).rounded(.toNearestOrEven) / scale)
-        guard let final = render(origin: CGPoint(x: initialOrigin.x + correction.x,
-                                                y: initialOrigin.y + correction.y))?.cgImage else { return NSImage() }
-        let result = NSImage(cgImage: final, size: CGSize(width: 20, height: 20))
-        result.isTemplate = true
-        return result
-    }
-
-}
-
-/// The existing 15 pt drawing, centred from its snapped source bounds.
-private struct SidebarLayoutGlyph: View {
-    let glyph: LayoutGlyph
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        Image(nsImage: SidebarGlyphImages.image(glyph: glyph, scale: displayScale))
-            .renderingMode(.template)
-    }
-}
-
 /// The Layout Wheel mark: eight dots on a ring around a small centre ring. The dots sit where the
 /// wheel's eight slots sit, starting at the top and going round.
 struct LayoutWheelMark: Shape {
@@ -1752,6 +1617,13 @@ struct LayoutWheelMark: Shape {
 
 /// A sidebar page glyph: an outline drawn in the page's colour, without a tile.
 struct SidebarGlyph: View {
+    /// What a page's glyph draws.
+    enum Icon: Equatable {
+        case symbol(String)
+        case layoutGlyph(LayoutGlyph)
+        case wheel
+    }
+
     let destination: SettingsDestination
 
     var body: some View {
@@ -1776,5 +1648,49 @@ struct SidebarGlyph: View {
             LayoutWheelMark()
                 .frame(width: 16, height: 16)
         }
+    }
+}
+
+// MARK: - Search
+
+/// A search field on a capsule well: a magnifier, the text, and an optional clear button. Used by the
+/// in-page searches on Shortcuts, Menu Bar, and Per-App Rules.
+struct SettingsSearchField: View {
+    private let prompt: String
+    @Binding private var text: String
+    private let showsClearButton: Bool
+
+    /// - Parameter showsClearButton: Shows a clear button while the field has text.
+    init(_ prompt: String, text: Binding<String>, showsClearButton: Bool = false) {
+        self.prompt = prompt
+        _text = text
+        self.showsClearButton = showsClearButton
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SettingsColor.text2)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(SettingsFont.control)
+                .foregroundStyle(SettingsColor.text1)
+                .accessibilityLabel(prompt)
+            if showsClearButton, !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(SettingsColor.text2)
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: SettingsMetrics.controlHeight)
+        .background(SettingsColor.well, in: Capsule())
+        .overlay(Capsule().strokeBorder(SettingsColor.controlBorder, lineWidth: 0.5))
     }
 }

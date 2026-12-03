@@ -143,6 +143,31 @@ struct SettingsLazyListTests {
         #expect(document.frame.height == height)
     }
 
+    /// A drag in Your menu starts in the native collection view. Nothing the page draws around the menu replica,
+    /// such as its rim, shadow or glass, may take the pointer from a tile.
+    @Test func menuPageTilesReceiveThePointerInTheCollectionView() async throws {
+        let model = makeModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        let host = NSHostingView(rootView: MenuBarSettings(model: model).frame(width: 800, height: 1400))
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 1400)
+        let window = OffscreenTestWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host
+        defer { window.close(); window.contentView = nil }
+        try await settle(host)
+        let collection = try #require(find(MenuReorderCollectionView.self, in: host))
+        try await waitForSettingsUI("the menu tiles", in: host) { collection.numberOfItems(inSection: 0) > 3 }
+        for index in 0..<4 {
+            let frame = try #require(collection.layoutAttributesForItem(at: IndexPath(item: index, section: 0))).frame
+            let point = collection.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
+            let hit = try #require(window.contentView?.superview?.hitTest(point) ?? window.contentView?.hitTest(point))
+            #expect(hit.isDescendant(of: collection), "Tile \(index) hit \(type(of: hit)), not the collection view")
+            // A tile's label hands mouse events on to the collection view, which starts the drag.
+            var responder: NSResponder? = hit
+            while let current = responder, current !== collection { responder = current.nextResponder }
+            #expect(responder === collection)
+        }
+    }
+
     private func settle(_ view: NSView) async throws {
         var previous: NSRect?
         try await waitForSettingsUI("stable native list geometry", in: view) {

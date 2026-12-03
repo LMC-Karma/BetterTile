@@ -182,72 +182,79 @@ struct ApplicationRuleSettings: View {
     private var addButton: some View {
         Button("Add Rule…", systemImage: "plus") { sheet = .add }
             .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
     }
 
     private var emptyState: some View {
         SettingsGroup {
-            VStack(spacing: SettingsSpacing.s3) {
-                SidebarTile(icon: SettingsDestination.applicationRules.icon,
-                            color: SettingsDestination.applicationRules.tileColor)
-                    .scaleEffect(1.6)
-                    .frame(width: SettingsSpacing.s8, height: SettingsSpacing.s8)
-                Text("Every app is managed normally.").font(SettingsFont.headline)
+            VStack(spacing: 0) {
+                emptyStateIcon
+                Text("Every app is managed normally.")
+                    .font(SettingsFont.itemTitle)
+                    .foregroundStyle(SettingsColor.text1)
+                    .padding(.top, SettingsSpacing.s3)
+                    .padding(.bottom, SettingsSpacing.s1)
                 // Keep this compressible during the Settings split view's minimum-width probe.
                 Text("Add a rule to keep an app out of automatic tiling, or out of every BetterTile action. "
                     + "Good for a floating calculator or a call you place by hand.")
-                    .font(SettingsFont.caption)
-                    .foregroundStyle(.secondary)
+                    .font(SettingsFont.control)
+                    .foregroundStyle(SettingsColor.text2)
+                    .frame(maxWidth: 440)
                 addButton
-                    .padding(.top, SettingsSpacing.s1)
+                    .padding(.top, 14)
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            .padding(SettingsSpacing.s6)
+            .padding(.vertical, 26)
+            .padding(.horizontal, SettingsSpacing.s6)
         }
         .frame(maxWidth: 560)
+        // Centred in the detail area, as today.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The page's glyph, white on its green tile.
+    private var emptyStateIcon: some View {
+        Group {
+            if case let .symbol(name) = SettingsDestination.applicationRules.icon {
+                Image(systemName: name)
+                    .font(.system(size: 20, weight: .regular))
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: 40, height: 40)
+        .background(SettingsDestination.applicationRules.tileColor, in: .settings(SettingsRadius.tile))
+        .accessibilityHidden(true)
     }
 
     // MARK: - List
 
     private var ruleList: some View {
         VStack(spacing: 0) {
-            HStack(spacing: SettingsSpacing.s2) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Find an app", text: $list.search)
-                    .textFieldStyle(.plain)
-                if !list.search.isEmpty {
-                    Button { list.search = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Clear search")
-                }
-            }
-            .padding(.horizontal, SettingsSpacing.s2)
-            .frame(height: SettingsSpacing.s8)
-            .background(SettingsColor.fill, in: .settings(SettingsRadius.control))
-            .padding(.horizontal, SettingsSpacing.s3)
-            .padding(.vertical, SettingsSpacing.s2)
+            SettingsSearchField("Find an app", text: $list.search, showsClearButton: true)
+                .padding([.horizontal, .top], Self.listInset)
+                .padding(.bottom, SettingsSpacing.s2)
             SettingsSeparator()
-                .padding(.trailing, SettingsSpacing.s3)
             List(selection: $list.selection) {
                 ForEach(filteredEntries, id: \.bundleIdentifier) { entry in
                     ruleRow(entry)
                         .tag(entry.bundleIdentifier)
                         .listRowBackground(
-                            RoundedRectangle.settings(SettingsRadius.control)
-                                .fill(list.selection == entry.bundleIdentifier ? SettingsColor.fillStrong : Color.clear)
-                                .padding(.horizontal, SettingsSpacing.s2)
+                            // The selected rule floats as a glass pill, like the selected sidebar page.
+                            Color.clear
+                                .settingsSelection(.navigation, isSelected: list.selection == entry.bundleIdentifier,
+                                                   in: RoundedRectangle.settings(SettingsRadius.tile))
+                                .padding(.horizontal, Self.listInset)
+                                .padding(.vertical, 1)
                         )
-                        // Plain List adds 8 pt; 4 pt inside it aligns content to the 12 pt group inset.
-                        .listRowInsets(EdgeInsets(top: 0, leading: SettingsSpacing.s1,
-                                                  bottom: 0, trailing: SettingsSpacing.s1))
+                        // Plain List adds 8 pt; the list inset inside it keeps 8 pt between the pill and the row.
+                        .listRowInsets(EdgeInsets(top: 0, leading: Self.listInset,
+                                                  bottom: 0, trailing: Self.listInset))
                         .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
                 }
             }
             .listStyle(.plain)
-            .environment(\.defaultMinListRowHeight, SettingsSpacing.s8 + SettingsSpacing.s3)
+            .environment(\.defaultMinListRowHeight, SettingsMetrics.rowMinHeight)
             .contentMargins(.horizontal, 0, for: .scrollContent)
             .contentMargins(.vertical, SettingsSpacing.s1, for: .scrollContent)
             .scrollContentBackground(.hidden)
@@ -255,10 +262,14 @@ struct ApplicationRuleSettings: View {
             .overlay {
                 if !entries.isEmpty, filteredEntries.isEmpty {
                     VStack(spacing: SettingsSpacing.s2) {
-                        Text("No rules match “\(list.search)”").fontWeight(.medium)
+                        Text("No rules match “\(list.search)”")
+                            .font(SettingsFont.headline)
+                            .foregroundStyle(SettingsColor.text1)
                         Text("Try another app name.")
-                            .font(SettingsFont.caption).foregroundStyle(.secondary)
+                            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                         Button("Clear Search") { list.search = "" }
+                            .controlSize(.small)
+                            .buttonBorderShape(.capsule)
                     }
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -266,17 +277,24 @@ struct ApplicationRuleSettings: View {
                 }
             }
             SettingsSeparator()
-                .padding(.trailing, SettingsSpacing.s3)
             Text("One rule per app. Rules survive relaunch and missing apps.")
                 .font(SettingsFont.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SettingsColor.text2)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(SettingsSpacing.s3)
+                .padding(.horizontal, SettingsMetrics.rowInset)
+                .padding(.top, SettingsSpacing.s2)
+                .padding(.bottom, Self.listInset + 2)
         }
-        .background(SettingsColor.group, in: .settings(SettingsRadius.panel))
-        .clipShape(.settings(SettingsRadius.panel))
-        .overlay(RoundedRectangle.settings(SettingsRadius.panel).strokeBorder(SettingsColor.groupBorder, lineWidth: 0.5))
+        // A tint over the group surface, as the sidebar has behind its glass pill, so the selected rule's pill
+        // stands out in light appearance too.
+        .background(SettingsColor.listPanelTint, in: .settings(SettingsRadius.group))
+        .clipShape(.settings(SettingsRadius.group))
+        .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
     }
+
+    /// The space between the rule list panel's edge and its search field.
+    private static let listInset: CGFloat = 10
 
     private func ruleRow(_ entry: Entry) -> some View {
         let id = entry.bundleIdentifier
@@ -284,7 +302,8 @@ struct ApplicationRuleSettings: View {
             ApplicationChoiceIcon(url: applications[id]?.url, size: SettingsSpacing.s6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name(for: id))
-                    .fontWeight(.medium)
+                    .font(SettingsFont.control.weight(.medium))
+                    .foregroundStyle(SettingsColor.text1)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(name(for: id))
@@ -302,7 +321,7 @@ struct ApplicationRuleSettings: View {
                 .controlSize(.mini)
         }
         .padding(.vertical, SettingsSpacing.s1)
-        .frame(minHeight: SettingsSpacing.s8 + SettingsSpacing.s3)
+        .frame(minHeight: SettingsMetrics.rowMinHeight)
         .background(RuleListSelectionAppearance())
         // Help on the whole row would replace the name's and the summary's own help, so the row has none.
     }
@@ -312,14 +331,14 @@ struct ApplicationRuleSettings: View {
         let id = entry.bundleIdentifier
         if id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Label("No app identifier", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(SettingsColor.red)
+                .foregroundStyle(SettingsColor.problem)
         } else if appState(for: id) == .missing {
             Label("Not installed", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(SettingsColor.orange)
+                .foregroundStyle(SettingsColor.attention)
         } else {
             let summary = entry.isEnabled ? entry.rule.title : "Off · \(entry.rule.title)"
             Text(summary)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SettingsColor.text2)
                 .help(summary)
         }
     }
@@ -334,12 +353,15 @@ struct ApplicationRuleSettings: View {
         } else {
             SettingsGroup {
                 VStack(alignment: .leading, spacing: SettingsSpacing.s1) {
-                    Text("Select a rule").font(SettingsFont.headline)
+                    Text("Select a rule")
+                        .font(SettingsFont.headline)
+                        .foregroundStyle(SettingsColor.text1)
                     Text("Its participation and matching windows appear here.")
                         .font(SettingsFont.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SettingsColor.text2)
                 }
-                .padding(SettingsSpacing.s4)
+                .padding(.horizontal, SettingsMetrics.rowInset)
+                .padding(.vertical, SettingsSpacing.s4)
             }
         }
     }
@@ -364,12 +386,14 @@ struct ApplicationRuleSettings: View {
                 HStack(spacing: SettingsSpacing.s3) {
                     ApplicationChoiceIcon(url: applications[id]?.url, size: SettingsSpacing.s8)
                     Text(name(for: id))
-                        .font(SettingsFont.statusValue)
+                        .font(SettingsFont.itemTitle)
+                        .foregroundStyle(SettingsColor.text1)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
                 }
-                .padding(SettingsSpacing.s3)
+                .padding(.horizontal, SettingsMetrics.rowInset)
+                .padding(.vertical, SettingsSpacing.s3)
                 // The bundle identifier appears only as a tooltip.
                 .help(isInvalid ? "No app identifier" : id)
                 SettingsRow("Enabled", caption: "Turn off to keep the rule without applying it.") {
@@ -392,15 +416,14 @@ struct ApplicationRuleSettings: View {
                 HelpText(entry.rule.explanation)
             }
             matchingWindows(entry)
-            HStack {
-                Spacer()
-                Button("Remove Rule", role: .destructive) { model.clearRule(for: id) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(SettingsColor.red)
-                    .help("Remove the rule and manage this app normally")
+            Button(role: .destructive) { model.clearRule(for: id) } label: {
+                Text("Remove Rule").foregroundStyle(SettingsColor.problem)
             }
-            .frame(minHeight: SettingsSpacing.s8)
-            .padding(.trailing, SettingsSpacing.s3)
+            .controlSize(.small)
+            .buttonBorderShape(.capsule)
+            .fixedSize()
+            .help("Remove the rule and manage this app normally")
+            .padding(.leading, SettingsMetrics.groupEdgeInset)
         }
     }
 
@@ -577,13 +600,14 @@ struct AddApplicationRuleSheet: View {
 
     private func participationOption(_ option: ApplicationRule) -> some View {
         Button { rule = option } label: {
-            HStack(alignment: .top, spacing: SettingsSpacing.s2) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: rule == option ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(rule == option ? Color.accentColor : .secondary)
+                    .foregroundStyle(rule == option ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(PopupGlass.secondaryText))
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: SettingsSpacing.s1) {
                         Text(option.title)
+                            .fontWeight(.semibold)
                         if option == .excludeFromBento {
                             ApplicationRuleSuggestedBadge()
                         }
@@ -595,12 +619,12 @@ struct AddApplicationRuleSheet: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 10)
             .padding(.horizontal, SettingsSpacing.s3)
             .frame(minHeight: SettingsSpacing.s8)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        // Each option is a choice card: neutral fill, and the accent ring on the chosen one.
+        .buttonStyle(SettingsChoiceButtonStyle(isSelected: rule == option))
         .accessibilityAddTraits(rule == option ? .isSelected : [])
     }
 }

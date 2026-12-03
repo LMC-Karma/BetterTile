@@ -110,24 +110,29 @@ struct MenuBarSettings: View {
         .font(SettingsFont.body)
     }
 
+    /// The title row above a column: a headline, an optional accent pill, and a caption on the right.
+    /// It matches a `SettingsGroup` title.
+    private func columnHeader(_ title: String, pill: String? = nil, aside: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s2) {
+            Text(title)
+                .font(SettingsFont.headline)
+                .foregroundStyle(SettingsColor.text1)
+                .accessibilityAddTraits(.isHeader)
+            if let pill { SettingsPill(pill, tint: .accentColor) }
+            Spacer(minLength: SettingsSpacing.s3)
+            Text(aside)
+                .font(SettingsFont.caption)
+                .foregroundStyle(SettingsColor.text2)
+        }
+        .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+    }
+
     private var actionCatalog: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            HStack {
-                Text("Available actions").font(SettingsFont.headline)
-                Spacer()
-                Text("\(WindowActionGroup.flattenedActions.count) actions in \(WindowActionGroup.allCases.count) groups")
-                    .font(SettingsFont.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, SettingsSpacing.s1)
-            HStack(spacing: SettingsSpacing.s2) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search actions", text: $search)
-                    .textFieldStyle(.plain)
-                    .accessibilityLabel("Search actions")
-            }
-            .padding(SettingsSpacing.s2)
-            .background(SettingsColor.fill, in: .settings(SettingsRadius.control))
+            columnHeader("Available actions",
+                         aside: "\(WindowActionGroup.flattenedActions.count) actions in \(WindowActionGroup.allCases.count) groups")
+            SettingsSearchField("Search actions", text: $search)
+                .padding(.bottom, SettingsSpacing.s1)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: SettingsSpacing.s4) {
@@ -137,16 +142,18 @@ struct MenuBarSettings: View {
                             SettingsGroup(group.title, aside: "\(actions.filter { selectedActions.contains($0) }.count) of \(actions.count)") {
                                 ForEach(actions) { action in
                                     Toggle(isOn: actionBinding(action)) {
-                                        HStack(spacing: SettingsSpacing.s2) {
+                                        HStack(spacing: 10) {
                                             WindowActionGlyph(action: action)
                                             Text(action.title)
+                                                .foregroundStyle(SettingsColor.text1)
                                             Spacer(minLength: 0)
                                             ShortcutLabel(shortcut: shortcut(for: action), emptyLabel: "")
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(SettingsColor.text2)
                                         }
+                                        .font(SettingsFont.control)
                                     }
                                     .toggleStyle(.checkbox)
-                                    .padding(.horizontal, SettingsSpacing.s3)
+                                    .padding(.horizontal, SettingsMetrics.rowInset)
                                     .frame(minHeight: SettingsMetrics.listRowMinHeight)
                                     .catalogueRowTestHook(action)
                                 }
@@ -158,40 +165,46 @@ struct MenuBarSettings: View {
                             .padding(.vertical, SettingsSpacing.s4)
                     }
                 }
+                // Room for the overlay scroller beside the groups.
+                .padding(.trailing, SettingsSpacing.s1)
             }
-            .frame(height: 600)
-            // The shared footer layout: help on the left, buttons on the right.
-            HStack(alignment: .top, spacing: SettingsSpacing.s2) {
+            .frame(height: Self.catalogueHeight)
+            // The shared footer layout: help on the left, small capsule buttons on the right.
+            HStack(alignment: .top, spacing: SettingsSpacing.s4) {
                 HelpText("Hiding an action keeps its shortcut and Layout Wheel assignments unchanged.")
-                Button("Deselect All") { setActions([]) }
-                    .disabled(selectedActions.isEmpty)
-                    .fixedSize()
-                Button("Reset to Default") { setActions(WindowAction.menuBarDefaultOrder) }
-                    .disabled(selectedActions == WindowAction.menuBarDefaultOrder)
-                    .fixedSize()
+                HStack(spacing: SettingsSpacing.s2) {
+                    Button("Deselect All") { setActions([]) }
+                        .disabled(selectedActions.isEmpty)
+                    Button("Reset to Default") { setActions(WindowAction.menuBarDefaultOrder) }
+                        .disabled(selectedActions == WindowAction.menuBarDefaultOrder)
+                }
+                .controlSize(.small)
+                .buttonBorderShape(.capsule)
+                .fixedSize()
+                .padding(.trailing, SettingsMetrics.groupEdgeInset)
             }
-            .padding(.trailing, SettingsSpacing.s1)
         }
     }
 
+    /// The fixed height of the scrolling action catalogue.
+    static let catalogueHeight: CGFloat = 600
+
     private var editablePreview: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            HStack {
-                Text("Your menu").font(SettingsFont.headline)
-                SettingsPill("\(selectedActions.count) of \(WindowActionGroup.flattenedActions.count) in menu", tint: .accentColor)
-                Spacer()
-                Text("Drag tiles to arrange").font(SettingsFont.caption).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, SettingsSpacing.s1)
+            columnHeader("Your menu",
+                         pill: "\(selectedActions.count) of \(WindowActionGroup.flattenedActions.count) in menu",
+                         aside: "Drag tiles to arrange")
 
+            let shape = RoundedRectangle.settings(SettingsRadius.group)
             MenuPanelContent(model: model, isEditing: true) {
                 actionGrid
             } notice: {
                 EmptyView()
             }
             .background { GlassBacking(model.configuration.overlayAppearance) }
-            .clipShape(.settings(SettingsRadius.panel))
-            .overlay(RoundedRectangle.settings(SettingsRadius.panel).strokeBorder(SettingsColor.groupBorder, lineWidth: 0.5))
+            .clipShape(shape)
+            .overlay { SettingsRim(shape: shape) }
+            .shadow(color: SettingsColor.floatingShadow, radius: 4, y: 2)
 
             HelpText("Window mode, drag snapping, Repair Layout, Settings, and Quit always stay in your menu. Move onto a neighboring tile to reorder. Hold Option and press an arrow key to move the focused tile.")
         }
@@ -283,8 +296,8 @@ struct MenuBarIconsGroup: View {
             VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
                 SettingsRow("Icon style", caption: Self.styleCaption, hint: Self.styleHint) { EmptyView() }
                 MenuBarIconPicker(selectedRawValue: $styleRawValue)
-                    .padding(.leading, SettingsSpacing.s3 - 4)
-                    .padding(.bottom, SettingsSpacing.s2)
+                    .padding(.horizontal, SettingsMetrics.rowInset)
+                    .padding(.bottom, SettingsMetrics.rowVerticalPadding)
             }
         }
     }
@@ -341,9 +354,10 @@ private struct RepairIconPreview: View {
         Image(systemName: "arrow.triangle.2.circlepath")
             .font(.system(size: 12, weight: .semibold))
             .opacity(isOn ? 1 : 0.35)
+            .foregroundStyle(SettingsColor.text1)
             .frame(width: 32, height: 22)
-            .background(SettingsColor.fill, in: .settings(SettingsRadius.control))
-            .overlay(RoundedRectangle.settings(SettingsRadius.control).strokeBorder(SettingsColor.groupBorder, lineWidth: 0.5))
+            .background(SettingsColor.fill, in: .settings(SettingsRadius.thumbnail))
+            .overlay(RoundedRectangle.settings(SettingsRadius.thumbnail).strokeBorder(SettingsColor.controlBorder, lineWidth: 0.5))
             .accessibilityHidden(true)
     }
 }

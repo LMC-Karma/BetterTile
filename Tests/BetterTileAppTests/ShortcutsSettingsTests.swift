@@ -99,4 +99,27 @@ import Testing
             #expect(model.configuration.shortcuts == bindings)
         }
     }
+
+    /// Without Accessibility, a note under the Shortcuts title says why Try is unavailable; recording stays open.
+    @Test(arguments: [false, true])
+    func accessibilityNoteFollowsPermission(permission: Bool) async throws {
+        let system = FakeAppWindowSystem()
+        system.permission = permission
+        let model = makeModel(system: system)
+        defer { model.shutdown() }
+        #expect(model.hasAccessibilityPermission == permission)
+        #expect(ShortcutsSettings.accessibilityNote(hasAccessibilityPermission: permission)
+            == (permission ? nil : "Trying an action needs Accessibility access. You can still record and change shortcuts."))
+        // The probe belongs to this hosted page only. It records each row, and the note, that the page draws.
+        let probe = SettingsRowProbe()
+        let host = try SettingsSnapshotHost(ShortcutsSettings(model: model).environment(\.settingsRowProbe, probe),
+                                            dark: false, width: 770, height: 900, fitHeight: false)
+        defer { host.close() }
+        try await waitForSettingsUI("the Shortcuts page", in: host.view) {
+            probe.densities["BetterTile keyboard shortcuts"] != nil
+        }
+        #expect(try host.render().pixelsHigh >= 900)
+        let note = "Trying an action needs Accessibility access. You can still record and change shortcuts."
+        #expect((probe.densities[note] != nil) == !permission, "Drawn: \(probe.densities.keys.sorted())")
+    }
 }

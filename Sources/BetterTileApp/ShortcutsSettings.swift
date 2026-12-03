@@ -88,66 +88,83 @@ struct ShortcutsSettings: View {
         }
     }
 
+    /// The group title with its aside, drawn outside `SettingsGroup` so the Accessibility note can sit
+    /// between the title and the card.
+    private var shortcutsHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
+            Text("Shortcuts")
+                .font(SettingsFont.headline)
+                .foregroundStyle(SettingsColor.text1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: SettingsSpacing.s3)
+            Text("\(WindowActionGroup.flattenedActions.count) actions in \(WindowActionGroup.allCases.count) groups")
+                .font(SettingsFont.caption)
+                .foregroundStyle(SettingsColor.text2)
+        }
+        .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+    }
+
+    /// The note under the Shortcuts title while Accessibility is off. Nil when access is granted.
+    static func accessibilityNote(hasAccessibilityPermission: Bool) -> String? {
+        hasAccessibilityPermission ? nil
+            : "Trying an action needs Accessibility access. You can still record and change shortcuts."
+    }
+
     private var shortcutsGroup: some View {
-        SettingsGroup("Shortcuts", aside: "\(WindowActionGroup.flattenedActions.count) actions in \(WindowActionGroup.allCases.count) groups") {
-            HStack(spacing: SettingsSpacing.s2) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search actions", text: $shortcutSearch)
-                    .textFieldStyle(.plain)
+        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            shortcutsHeader
+            if let note = Self.accessibilityNote(hasAccessibilityPermission: model.hasAccessibilityPermission) {
+                Text(note)
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SettingsColor.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+                    .settingsRowTestHook(note, .standard)
             }
-            .padding(SettingsSpacing.s3)
-            if filteredGroups.isEmpty {
-                HelpText("No actions match “\(shortcutSearch)”. Try another action name.")
-                    .padding(.vertical, SettingsSpacing.s3)
-            }
-            ForEach(filteredGroups) { group in
-                VStack(alignment: .leading, spacing: 0) {
-                    Button {
-                        if expandedGroups.contains(group) { expandedGroups.remove(group) }
-                        else { expandedGroups.insert(group) }
-                    } label: {
-                        HStack(spacing: SettingsSpacing.s2) {
-                            Image(systemName: isExpanded(group) ? "chevron.down" : "chevron.right")
-                                .font(SettingsFont.caption).frame(width: 12)
-                            Text(group.title).font(SettingsFont.headline)
-                            Spacer()
-                            Text(shortcutCount(group)).font(SettingsFont.caption).foregroundStyle(.secondary)
+            SettingsGroup {
+                SettingsSearchField("Search actions", text: $shortcutSearch)
+                    .padding(.horizontal, SettingsSpacing.s3)
+                    .padding(.vertical, 10)
+                if filteredGroups.isEmpty {
+                    HelpText("No actions match “\(shortcutSearch)”. Try another action name.")
+                        .padding(.vertical, SettingsSpacing.s3)
+                }
+                ForEach(filteredGroups) { group in
+                    VStack(alignment: .leading, spacing: 0) {
+                        ShortcutGroupRow(title: group.title, count: shortcutCount(group), isExpanded: isExpanded(group)) {
+                            if expandedGroups.contains(group) { expandedGroups.remove(group) }
+                            else { expandedGroups.insert(group) }
                         }
-                        .padding(SettingsSpacing.s3)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if isExpanded(group) {
-                        ForEach(filteredActions(group)) { action in
-                            SettingsSeparator()
-                            ShortcutActionRow(model: model, action: action, isRecording: recordingAction == action) {
-                                shortcutError = nil
-                                model.setShortcutCaptureActive(true)
-                                recordingAction = action
-                            }
-                            .id(action)
-                            if let error = shortcutError, error.action == action {
-                                Label(error.message, systemImage: "exclamationmark.circle")
-                                    .font(SettingsFont.caption)
-                                    .foregroundStyle(SettingsColor.red)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, SettingsSpacing.s3)
-                                    .padding(.bottom, SettingsSpacing.s2)
+                        if isExpanded(group) {
+                            ForEach(filteredActions(group)) { action in
+                                ShortcutActionRow(model: model, action: action, isRecording: recordingAction == action) {
+                                    shortcutError = nil
+                                    model.setShortcutCaptureActive(true)
+                                    recordingAction = action
+                                }
+                                .id(action)
+                                if let error = shortcutError, error.action == action {
+                                    Label(error.message, systemImage: "exclamationmark.circle")
+                                        .font(SettingsFont.caption)
+                                        .foregroundStyle(SettingsColor.problem)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.leading, ShortcutActionRow.leadingInset)
+                                        .padding(.trailing, SettingsMetrics.rowInset)
+                                        .padding(.bottom, SettingsSpacing.s2)
+                                }
                             }
                         }
                     }
                 }
-            }
-        } footer: {
-            HStack(alignment: .top, spacing: SettingsSpacing.s3) {
-                HelpText("Click an action to try it. Select its shortcut to record a replacement; duplicate combinations are rejected. Changed shortcuts show Reset.")
-                Button("Reset All Shortcuts") {
+            } footer: {
+                GroupFooter(
+                    help: "Click an action to try it. Select its shortcut to record a replacement; duplicate combinations are rejected. Changed shortcuts show Reset.",
+                    isAtDefault: model.configuration.shortcuts == BetterTileConfiguration.defaultShortcuts,
+                    resetTitle: "Reset All Shortcuts"
+                ) {
                     model.updateConfiguration { $0.shortcuts = BetterTileConfiguration.defaultShortcuts }
                     shortcutError = nil
                 }
-                .disabled(model.configuration.shortcuts == BetterTileConfiguration.defaultShortcuts)
-                .fixedSize()
-                .padding(.trailing, SettingsSpacing.s1)
             }
         }
     }
@@ -174,7 +191,46 @@ struct ShortcutsSettings: View {
 
 }
 
+/// A collapsible action group in the Shortcuts list: chevron, title, and how many of its actions have a shortcut.
+private struct ShortcutGroupRow: View {
+    let title: String
+    let count: String
+    let isExpanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: SettingsSpacing.s2) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(SettingsColor.text2)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: ShortcutActionRow.chevronWidth)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(SettingsFont.headline)
+                    .foregroundStyle(SettingsColor.text1)
+                Spacer(minLength: SettingsSpacing.s3)
+                Text(count)
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SettingsColor.text2)
+            }
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            .frame(minHeight: SettingsMetrics.rowMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+    }
+}
+
 private struct ShortcutActionRow: View {
+    /// The width of a group row's chevron. Action rows start after it, under the group title.
+    static let chevronWidth: CGFloat = 12
+    static let leadingInset = SettingsMetrics.rowInset + chevronWidth + SettingsSpacing.s2
+    /// The width of the shortcut button, so every keycap lines up in one column.
+    static let shortcutWidth: CGFloat = 112
+
     @Bindable var model: BetterTileModel
     let action: WindowAction
     let isRecording: Bool
@@ -195,29 +251,47 @@ private struct ShortcutActionRow: View {
             Button {
                 model.perform(action)
             } label: {
-                HStack(spacing: SettingsSpacing.s2) {
+                HStack(spacing: 10) {
                     WindowActionGlyph(action: action)
                     Text(action.title)
+                        .foregroundStyle(SettingsColor.text1)
                         .lineLimit(1)
                 }
                 .frame(minWidth: 145, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!model.hasAccessibilityPermission)
+            .help("Try it on the focused window")
 
             if shortcut != defaultShortcut { SettingsPill("Modified") }
-            Spacer()
+            Spacer(minLength: SettingsSpacing.s2)
+
+            // Reset sits before the shortcut, so the shortcuts stay in one column.
+            if shortcut != defaultShortcut {
+                Button("Reset") { model.assign(shortcut: defaultShortcut, to: action) }
+                    .controlSize(.small)
+                    .fixedSize()
+            }
 
             Button(action: beginRecording) {
                 Group {
                     if isRecording {
-                        Text("Press keys…").font(SettingsFont.body)
+                        Text("Press keys…")
+                            .font(SettingsFont.control)
+                            .foregroundStyle(Color.accentColor)
                     } else {
-                        ShortcutLabel(shortcut: shortcut, emptyLabel: "None", size: 13)
-                            .foregroundStyle(.secondary)
+                        ShortcutLabel(shortcut: shortcut, emptyLabel: "None", size: 12)
+                            .foregroundStyle(shortcut == nil ? SettingsColor.text2 : SettingsColor.text1)
                     }
                 }
-                .frame(width: 112, height: 26)
+                .frame(width: Self.shortcutWidth - 16)
+            }
+            .overlay {
+                if isRecording {
+                    Capsule().strokeBorder(Color.accentColor, lineWidth: SettingsSelection.choiceRingWidth)
+                        .allowsHitTesting(false)
+                }
             }
             .accessibilityLabel("Shortcut for \(action.title)")
 
@@ -225,18 +299,19 @@ private struct ShortcutActionRow: View {
                 model.assign(shortcut: nil, to: action)
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SettingsColor.text2)
+                    .opacity(shortcut == nil ? 0.35 : 1)
             }
             .buttonStyle(.plain)
             .disabled(shortcut == nil)
             .help("Clear shortcut")
-
-            if shortcut != defaultShortcut {
-                Button("Reset") { model.assign(shortcut: defaultShortcut, to: action) }
-            }
+            .accessibilityLabel("Clear shortcut")
         }
-        .padding(.horizontal, SettingsSpacing.s3)
-        .padding(.vertical, SettingsSpacing.s2)
+        .buttonBorderShape(.capsule)
+        .padding(.leading, Self.leadingInset)
+        .padding(.trailing, SettingsMetrics.rowInset)
+        .padding(.vertical, SettingsSpacing.s1)
+        .frame(minHeight: SettingsMetrics.rowMinHeight)
     }
 }
 
