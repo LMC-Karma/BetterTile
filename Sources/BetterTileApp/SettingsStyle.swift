@@ -217,7 +217,9 @@ enum SettingsColor {
     static let well = Color(light: srgb(0x000000, 0.05), dark: srgb(0x000000, 0.26))
     /// Floating glass: the selected sidebar row and the back and forward capsule.
     static let floatingGlass = Color(light: srgb(0xFFFFFF, 0.78), dark: srgb(0xFFFFFF, 0.13))
-    static let floatingGlassOpaque = Color(light: srgb(0xFFFFFF), dark: srgb(0x3A3C41))
+    /// Floating glass with Reduce Transparency on. In dark appearance it is lighter than every opaque surface
+    /// it sits on, the tinted list panels included (about 0x4F on a group), so a selection still reads.
+    static let floatingGlassOpaque = Color(light: srgb(0xFFFFFF), dark: srgb(0x5A5C62))
     /// The shadow under floating glass.
     static let floatingShadow = Color(light: srgb(0x000000, 0.1), dark: srgb(0x000000, 0.24))
     /// The hairline that replaces the lit rim when Reduce Transparency is on.

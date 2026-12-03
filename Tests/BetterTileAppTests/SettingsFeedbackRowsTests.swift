@@ -5,13 +5,15 @@ import Testing
 @testable import BetterTileApp
 
 @Suite(.appTestApplication, .settingsUI) @MainActor struct SettingsFeedbackRowsTests {
-    @Test(arguments: [false, true]) func twoLineRuleListRowsAre44Points(dark: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func twoLineRuleListRowsAre44Points(dark: Bool, reduceTransparency: Bool) async throws {
         let model = makeModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
         for index in 0..<6 {
             model.configuration.applicationRules.set(.excludeFromBento, for: "com.example.app-\(index)")
         }
-        let host = try SettingsSnapshotHost(ApplicationRuleSettings(model: model), dark: dark,
+        let host = try SettingsSnapshotHost(ApplicationRuleSettings(model: model)
+                                                .environment(\._accessibilityReduceTransparency, reduceTransparency), dark: dark,
                                             width: 980, height: 640, fitHeight: false)
         defer { host.close() }
         func tables(in view: NSView) -> [NSTableView] {
