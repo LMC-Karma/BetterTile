@@ -192,21 +192,25 @@ import Testing
         }
     }
 
+    /// This page's own cache, watched through a weak reference. (A process-wide count of caches raced with
+    /// other tests running at the same time.)
     @Test func closingTheWindowFreesTheBodyCacheAndThePage() async throws {
         let model = makeModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
-        let live = LayoutWheelEditorBody.liveCount
         weak var hosting: NSView?
         weak var window: NSWindow?
+        weak var cache: LayoutWheelEditorBody?
         try autoreleasepool {
-            let host = try SettingsSnapshotHost(LayoutWheelSettings(model: model, initiallyShowsAllFans: true),
+            let bodies = LayoutWheelEditorBody()
+            cache = bodies
+            let host = try SettingsSnapshotHost(LayoutWheelSettings(model: model, initiallyShowsAllFans: true, bodies: bodies),
                 dark: false, width: 830, height: 760, fitHeight: false)
             hosting = host.view
             window = host.window
             for _ in 0..<3 { host.settle() }
             model.updateConfiguration { $0.layoutWheel.style = .grouped }
             for _ in 0..<3 { host.settle() }
-            #expect(LayoutWheelEditorBody.liveCount > live)
+            #expect(bodies.renderCount > 0, "The page used its cache")
             host.close()
         }
         // Tasks the page started (style pictures) finish on the main actor once this test yields to it.
@@ -216,7 +220,7 @@ import Testing
         }
         #expect(hosting == nil)
         #expect(window == nil)
-        #expect(LayoutWheelEditorBody.liveCount == live)
+        #expect(cache == nil, "Closing the window frees the page's body cache")
     }
 
     @Test func escapeCancelsOnlyInItsWindowWhileArmedAndPassesOtherKeys() {
