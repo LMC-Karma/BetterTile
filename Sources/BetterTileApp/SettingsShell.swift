@@ -575,6 +575,40 @@ enum SettingsWindowChrome {
         window.titlebarAppearsTransparent = true
         return window
     }
+
+    /// The name under which AppKit keeps the Settings window's frame.
+    static let frameAutosaveName = "BetterTileSettingsWindow"
+
+    /// The Settings window exactly as `showSettings()` builds it, before it is placed and shown.
+    /// Tests pass their own `make` and autosave name; everything else is the app's.
+    @MainActor static func makeSettingsWindow(
+        host: NSHostingController<some View>,
+        title: String,
+        frameAutosaveName: String = frameAutosaveName,
+        make: (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }
+    ) -> NSWindow {
+        let window = makeWindow(host: host, make: make)
+        window.title = title
+        // Full-size content includes the title bar, where the page header sits. 1060 × 812 is the
+        // first size. The hosting controller replaces this minimum with the view's own (980 × 640
+        // plus the title bar, 980 × 672 today), as it does on main.
+        window.contentMinSize = NSSize(width: 980, height: 692)
+        window.setContentSize(NSSize(width: 1060, height: 812))
+        window.isReleasedWhenClosed = false
+        ApplicationWindowPresentation.configure(window)
+        window.setFrameAutosaveName(frameAutosaveName)
+        return window
+    }
+
+    /// Activates the app and brings `window` to the front, as `showSettings()` does. A new window is
+    /// placed first; `place` centres it unless a test gives a screen of its own.
+    @MainActor static func present(_ window: NSWindow, created: Bool,
+                                   place: (NSWindow) -> Void = { $0.center() }) {
+        NSApp.activate(ignoringOtherApps: true)
+        if created { place(window) }
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
 }
 
 /// With Reduce Transparency on, the sidebar's own opaque colour; otherwise nothing, so the

@@ -10,7 +10,8 @@ import Testing
 /// The Settings window's title bar after layout, in the window the app builds. On macOS 26 release
 /// 0.7.3 showed the window title over the page header, beside the back and forward capsule, and the
 /// owner saw the title-bar band over the page column let windows behind show through. macOS 27 drew
-/// neither. These checks read the outcome, so they fail whatever part of the system causes it.
+/// neither. These checks read what the window shows, so they fail whatever part of the system causes it.
+/// The offscreen checks run everywhere; `NativeFocusSettingsWindowChromeTests` repeats them on a real display.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct SettingsWindowChromeTests {
     /// SwiftUI adds no toolbar and AppKit draws no title text, on the shell's own pages and on Saved
     /// Layouts, which draws its own header.
@@ -18,16 +19,7 @@ import Testing
     func theWindowShowsNoTitle(page: SettingsDestination) async throws {
         let window = try await SettingsChromeWindow(selection: page)
         defer { window.close() }
-        #expect(window.host.sceneBridgingOptions == [])
-        #expect(window.window.toolbar == nil)
-        #expect(window.window.titleVisibility == .hidden)
-        #expect(window.window.titlebarAppearsTransparent)
-        // The title stays for the Window menu and Mission Control.
-        #expect(window.window.title == SettingsChromeWindow.title)
-        let shown = window.visibleTitleFields
-        #expect(shown.isEmpty, "The title bar shows the title at \(shown.map { $0.convert($0.bounds, to: nil) })")
-        #expect(!AXProbe.all(under: window.content).contains { AXProbe.label($0) == SettingsChromeWindow.title },
-                "The page shows the window title")
+        window.expectNoTitle()
     }
 
     /// The page layer runs up to the window top over the whole page column, so the band beside the
@@ -36,12 +28,7 @@ import Testing
     func thePageLayerCoversTheTitleBarBand(page: SettingsDestination) async throws {
         let window = try await SettingsChromeWindow(selection: page)
         defer { window.close() }
-        let band = window.titleBarBandOverThePageColumn
-        #expect(band.height >= 28, "Title bar band \(band)")
-        let layers = window.pageLayers
-        #expect(!layers.isEmpty, "No page layer")
-        #expect(layers.contains { $0.convert($0.bounds, to: nil).insetBy(dx: -0.5, dy: -0.5).contains(band) },
-                "No page layer covers the band \(band): \(layers.map { $0.convert($0.bounds, to: nil) })")
+        window.expectThePageLayerCoversTheBand()
     }
 
     /// The page header and the back and forward capsule sit in the band, right of the sidebar column
@@ -50,39 +37,68 @@ import Testing
     func thePageHeaderClearsTheWindowButtonsAndTheSidebar(size: NSSize) async throws {
         let window = try await SettingsChromeWindow(selection: .general, size: size)
         defer { window.close() }
-        let header = try #require(window.screenFrame(containing: SettingsDestination.general.subtitle))
-        let back = try #require(window.screenFrame(labelled: "Back"))
-        let sidebarRight = try #require(window.sidebarScreenFrame).maxX
-        let top = window.window.frame.maxY
-        for (name, frame) in [("Header", header), ("Back", back)] {
-            #expect(frame.minX >= sidebarRight - 0.5, "\(name) \(frame) starts left of the sidebar edge \(sidebarRight)")
-            #expect(frame.maxY <= top + 0.5, "\(name) \(frame) reaches above the window top \(top)")
-            for button in window.windowButtonScreenFrames {
-                #expect(!frame.intersects(button), "\(name) \(frame) overlaps a window button \(button)")
-            }
-        }
-        #expect(top - back.maxY < window.titleBarHeight, "The capsule left the title-bar band")
+        try window.expectTheHeaderClearsTheChrome()
     }
 
-    /// Writes a picture of the window, title bar included, to the PNG path in `BT_SETTINGS_CHROME_PNG`, for
-    /// a CI job to upload as evidence. AppKit draws behind-window blur and glass only on screen, so these
-    /// regions come out flat; the title text and the layout show as they are.
+    /// Writes a picture of the offscreen window, title bar included, next to the PNG path in
+    /// `BT_SETTINGS_CHROME_PNG` (suffix `-offscreen`), for a CI job to upload. AppKit draws behind-window
+    /// blur and glass only on screen, so these regions come out flat.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_SETTINGS_CHROME_PNG"] != nil))
     func writesAPictureOfTheWindow() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["BT_SETTINGS_CHROME_PNG"])
         let window = try await SettingsChromeWindow(selection: .general, reduceTransparency: nil)
         defer { window.close() }
-        let frame = try #require(window.content.superview)
-        let bitmap = try #require(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
-        frame.cacheDisplay(in: frame.bounds, to: bitmap)
-        let png = try #require(bitmap.representation(using: .png, properties: [:]))
-        try png.write(to: URL(fileURLWithPath: path))
+        try window.writePicture(to: SettingsChromeWindow.path(path, suffix: "-offscreen"))
     }
 }
 
-/// The Settings window as `showSettings()` builds it, offscreen, after layout.
+// The fault showed only in the shown app window, not in offscreen test windows (macOS 26.7.2 CI,
+// 2026-12-03). These tests show the Settings window on a real display, activated and key, as
+// `showSettings()` does. They need a display the test may use and permission to activate the test
+// process, so they run only in the native focus lane with window-server checks on
+// (`BETTERTILE_LOCAL_WINDOW_TESTS=1`, set by CI), and only with a named display
+// (`BT_SETTINGS_CHROME_SCREEN`, a display's localized name) or on CI, which has one display.
+@Suite(.enabled(if: NativeFocusTestLane.isEnabled && OffscreenTestWindows.localWindowTestsEnabled
+                    && SettingsChromeWindow.onScreenDisplayIsNamed,
+                "Set BETTERTILE_NATIVE_FOCUS_TESTS=1, BETTERTILE_LOCAL_WINDOW_TESTS=1 and BT_SETTINGS_CHROME_SCREEN"), .nativeFocus)
+@MainActor struct NativeFocusSettingsWindowChromeTests {
+    /// With a Dock icon (`.regular`, the owner's setting) and without one (`.accessory`): no title, the
+    /// band covered, and the header clear of the window buttons, the sidebar and any title text. With
+    /// `BT_SETTINGS_CHROME_PNG` set, it then writes the window frame view (`-onscreen-<policy>`) and,
+    /// where the test may record the screen, the composited window (`-onscreen-<policy>-screen`).
+    @Test(.appTestApplication, .serialized, .settingsUI, arguments: [true, false])
+    func theShownWindowShowsNoTitleAndCoversTheBand(dockIcon: Bool) async throws {
+        let screen = try #require(SettingsChromeWindow.onScreenDisplay, "No display for the on-screen check")
+        let previousPolicy = NSApp.activationPolicy()
+        let previousApp = NSWorkspace.shared.frontmostApplication
+        NSApp.setActivationPolicy(dockIcon ? .regular : .accessory)
+        defer {
+            NSApp.setActivationPolicy(previousPolicy == .regular ? .accessory : previousPolicy)
+            NSApp.deactivate()
+            previousApp?.activate()
+        }
+        let window = try await SettingsChromeWindow(selection: .general, onScreen: screen)
+        defer { window.close() }
+        let policy = dockIcon ? "regular" : "accessory"
+        print("Settings chrome on screen (\(policy)): macOS \(ProcessInfo.processInfo.operatingSystemVersionString),"
+              + " key \(window.window.isKeyWindow), active \(NSApp.isActive), frame \(window.window.frame),"
+              + " display \(screen.localizedName)")
+        window.expectNoTitle()
+        window.expectThePageLayerCoversTheBand()
+        try window.expectTheHeaderClearsTheChrome()
+        if let path = ProcessInfo.processInfo.environment["BT_SETTINGS_CHROME_PNG"] {
+            let picture = dockIcon ? path : SettingsChromeWindow.path(path, suffix: "-onscreen-\(policy)")
+            try window.writePicture(to: picture)
+            window.recordScreen(to: SettingsChromeWindow.path(path, suffix: "-onscreen-\(policy)-screen"))
+        }
+    }
+}
+
+/// The Settings window as `showSettings()` builds it, after layout: offscreen by default, or shown
+/// on a display, activated and key.
 @MainActor struct SettingsChromeWindow {
     static let title = "BetterTile Settings"
+    static let frameAutosaveName = "BetterTileSettingsWindowChromeTest"
 
     let model: BetterTileModel
     let host: NSHostingController<AnyView>
@@ -91,8 +107,9 @@ import Testing
 
     /// - Parameter reduceTransparency: Forces the setting; nil keeps the machine's own. Off by default,
     ///   so the page layer is an AppKit view the checks can find on every runner.
+    /// - Parameter onScreen: Shows the window on this display, as the app does, instead of offscreen.
     init(selection: SettingsDestination, size: NSSize = NSSize(width: 1060, height: 704),
-         reduceTransparency: Bool? = false) async throws {
+         reduceTransparency: Bool? = false, onScreen screen: NSScreen? = nil) async throws {
         model = makeModel(system: FakeAppWindowSystem())
         var root = AnyView(SettingsTestFactory.makeSettingsView(model: model, openSetup: {}, selection: selection)
             // SwiftUI builds its accessibility tree only while accessibility is in use.
@@ -101,11 +118,24 @@ import Testing
             root = AnyView(root.environment(\._accessibilityReduceTransparency, reduceTransparency))
         }
         host = NSHostingController(rootView: root)
-        window = SettingsWindowChrome.makeWindow(host: host) { OffscreenTestWindow(contentViewController: $0) }
-        window.title = Self.title
-        window.isReleasedWhenClosed = false
-        window.setContentSize(size)
-        window.orderFrontRegardless()
+        UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(Self.frameAutosaveName)")
+        if let screen {
+            window = SettingsWindowChrome.makeSettingsWindow(host: host, title: Self.title,
+                                                             frameAutosaveName: Self.frameAutosaveName)
+            SettingsWindowChrome.present(window, created: true) { window in
+                // The app centres the window on the main display; the test centres it on its own display.
+                let area = screen.visibleFrame
+                window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2,
+                                              y: area.midY - window.frame.height / 2))
+            }
+        } else {
+            window = SettingsWindowChrome.makeSettingsWindow(host: host, title: Self.title,
+                                                             frameAutosaveName: Self.frameAutosaveName) {
+                OffscreenTestWindow(contentViewController: $0)
+            }
+            window.setContentSize(size)
+            window.orderFrontRegardless()
+        }
         content = try #require(window.contentView)
         let subtitle = selection == .savedLayouts ? nil : selection.subtitle
         let content = content
@@ -113,13 +143,120 @@ import Testing
             Self.splitView(in: content)?.arrangedSubviews.count ?? 0 >= 2
                 && subtitle.map { text in AXProbe.all(under: content).contains { AXProbe.label($0).contains(text) } } ?? true
         }
-        turnNativeRunLoop(10, layout: content)
+        if screen != nil {
+            // Give AppKit time to make the window key and to draw a few frames. A hosted runner may not
+            // make it key; the checks still read the shown window.
+            let window = window
+            _ = await settleSettingsUI(in: content, timeout: .seconds(3)) { window.isKeyWindow && window.isVisible }
+            turnNativeRunLoop(40, layout: content, display: true)
+        } else {
+            turnNativeRunLoop(10, layout: content)
+        }
     }
 
     func close() {
+        window.orderOut(nil)
         window.close()
         model.shutdown()
+        UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(Self.frameAutosaveName)")
     }
+
+    // MARK: Checks
+
+    /// No toolbar, no visible title text in the title bar or the page, the title kept for the Window
+    /// menu. The bridging option is the fix's own setting, a secondary check only.
+    func expectNoTitle(sourceLocation: SourceLocation = #_sourceLocation) {
+        let shown = visibleTitleFields
+        #expect(shown.isEmpty, "The title bar shows the title at \(shown.map { $0.convert($0.bounds, to: nil) })",
+                sourceLocation: sourceLocation)
+        #expect(window.toolbar.map { !$0.isVisible } ?? true, "The window shows a toolbar", sourceLocation: sourceLocation)
+        #expect(window.titleVisibility == .hidden, sourceLocation: sourceLocation)
+        #expect(window.titlebarAppearsTransparent, sourceLocation: sourceLocation)
+        #expect(window.title == Self.title, sourceLocation: sourceLocation)
+        #expect(!AXProbe.all(under: content).contains { AXProbe.label($0) == Self.title },
+                "The page shows the window title", sourceLocation: sourceLocation)
+        #expect(host.sceneBridgingOptions == [], sourceLocation: sourceLocation)
+    }
+
+    func expectThePageLayerCoversTheBand(sourceLocation: SourceLocation = #_sourceLocation) {
+        let band = titleBarBandOverThePageColumn
+        #expect(band.height >= 28, "Title bar band \(band)", sourceLocation: sourceLocation)
+        let layers = pageLayers
+        #expect(layers.contains { $0.convert($0.bounds, to: nil).insetBy(dx: -0.5, dy: -0.5).contains(band) },
+                "No page layer covers the band \(band): \(layers.map { $0.convert($0.bounds, to: nil) })",
+                sourceLocation: sourceLocation)
+    }
+
+    /// The header and Back start right of the sidebar column, stay below the window top, and overlap no
+    /// window button and no title text; Back stays in the band.
+    func expectTheHeaderClearsTheChrome(sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let header = try #require(screenFrame(containing: SettingsDestination.general.subtitle), sourceLocation: sourceLocation)
+        let back = try #require(screenFrame(labelled: "Back"), sourceLocation: sourceLocation)
+        let sidebarRight = try #require(sidebarScreenFrame, sourceLocation: sourceLocation).maxX
+        let top = window.frame.maxY
+        let titles = visibleTitleFields.map { window.convertToScreen($0.convert($0.bounds, to: nil)) }
+        for (name, frame) in [("Header", header), ("Back", back)] {
+            #expect(frame.minX >= sidebarRight - 0.5, "\(name) \(frame) starts left of the sidebar edge \(sidebarRight)",
+                    sourceLocation: sourceLocation)
+            #expect(frame.maxY <= top + 0.5, "\(name) \(frame) reaches above the window top \(top)", sourceLocation: sourceLocation)
+            for button in windowButtonScreenFrames + titles {
+                #expect(!frame.intersects(button), "\(name) \(frame) overlaps the title bar item at \(button)",
+                        sourceLocation: sourceLocation)
+            }
+        }
+        #expect(top - back.maxY < titleBarHeight, "The capsule left the title-bar band", sourceLocation: sourceLocation)
+    }
+
+    // MARK: Pictures
+
+    /// The window frame view, title bar included, drawn by AppKit into a bitmap.
+    func writePicture(to path: String) throws {
+        let frame = try #require(content.superview)
+        let bitmap = try #require(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+        frame.cacheDisplay(in: frame.bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// The window as the window server composites it, with `screencapture`. Needs screen recording
+    /// permission; without it the file is missing or blank, and the test only notes that.
+    func recordScreen(to path: String) {
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), path]
+        do {
+            try capture.run()
+            capture.waitUntilExit()
+            print("screencapture exit \(capture.terminationStatus): \(path)")
+        } catch {
+            print("screencapture failed: \(error)")
+        }
+    }
+
+    static func path(_ path: String, suffix: String) -> String {
+        let url = URL(fileURLWithPath: path)
+        let name = url.deletingPathExtension().lastPathComponent + suffix
+        return url.deletingLastPathComponent().appending(path: name).appendingPathExtension("png").path
+    }
+
+    // MARK: Displays
+
+    /// The display named in `BT_SETTINGS_CHROME_SCREEN`, or on CI the main display. Never any other
+    /// display: on a developer Mac the other displays belong to the user.
+    static var onScreenDisplay: NSScreen? {
+        let environment = ProcessInfo.processInfo.environment
+        if let name = environment["BT_SETTINGS_CHROME_SCREEN"] {
+            return NSScreen.screens.first { $0.localizedName == name }
+        }
+        return environment["CI"] != nil ? NSScreen.main : nil
+    }
+
+    nonisolated static var onScreenDisplayIsNamed: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["BT_SETTINGS_CHROME_SCREEN"] != nil || environment["CI"] != nil
+    }
+
+    // MARK: Geometry
 
     /// The height of the title bar over the full-size content.
     var titleBarHeight: CGFloat { window.frame.height - window.contentLayoutRect.height }
