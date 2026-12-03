@@ -24,25 +24,26 @@ struct SavedLayoutAnywhereSettings: View {
                     if recording { Text("Press keys…") }
                     else { ShortcutLabel(shortcut: settings.shortcut, emptyLabel: "Record shortcut", size: 13) }
                 }
+                .buttonBorderShape(.capsule)
                 Button { update { $0.shortcut = nil } } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).disabled(settings.shortcut == nil).help("Clear shortcut")
+                    .buttonStyle(.plain).foregroundStyle(SettingsColor.text3)
+                    .disabled(settings.shortcut == nil).help("Clear shortcut")
             }
-            SettingsSeparator()
             SettingsRow("Show in the menu bar panel") {
                 Toggle("Show in the menu bar panel", isOn: Binding(get: { settings.showInMenuBar }, set: { on in update { $0.showInMenuBar = on } }))
                     .labelsHidden().toggleStyle(.switch)
             }
-            SettingsSeparator()
             SettingsRow("Show in the Layout Wheel") {
                 Toggle("Show in the Layout Wheel", isOn: Binding(get: { settings.showInWheel }, set: { on in update { $0.showInWheel = on } }))
                     .labelsHidden().toggleStyle(.switch)
             }
             if let problem = model.savedLayoutShortcutProblem(file) ?? model.savedLayoutActions.message ?? model.savedLayoutActions.store.loadError {
-                Text(problem).font(SettingsFont.caption).foregroundStyle(SettingsColor.red)
-                    .padding(SettingsSpacing.s3).fixedSize(horizontal: false, vertical: true)
+                Text(problem).font(SettingsFont.caption).foregroundStyle(SettingsColor.problem)
+                    .padding(.horizontal, SettingsMetrics.rowInset).padding(.vertical, SettingsSpacing.s3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 HelpText("Saved on this Mac only. Export does not include shortcuts.")
                 HelpText("Some system or other app shortcuts cannot be checked. If a shortcut does not respond, choose another.")
             }

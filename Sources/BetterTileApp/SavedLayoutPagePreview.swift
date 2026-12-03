@@ -18,9 +18,9 @@ struct SavedLayoutPagePreview: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
-                RoundedRectangle.settings(SettingsRadius.inner)
-                    .fill(LinearGradient(colors: [.blue.opacity(0.42), .purple.opacity(0.30), .orange.opacity(0.28)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                SavedLayoutStageBackdrop()
+                    .clipShape(.settings(SavedLayoutStage.radius))
+                    .overlay(RoundedRectangle.settings(SavedLayoutStage.radius).strokeBorder(Color.black.opacity(0.08)))
                 ForEach(document.layout.map { SavedLayoutCanvas.leaves($0, paneGap: document.paneGap) } ?? []) { leaf in
                     tile(SavedLayoutCanvas.slotIDs(in: leaf.node, document: document), rect: leaf.rect, size: proxy.size)
                 }
@@ -41,7 +41,10 @@ struct SavedLayoutPagePreview: View {
         }
         .scrollIndicators(.hidden)
         .frame(width: width, height: height)
-        .background(.background.opacity(0.85), in: RoundedRectangle.settings(SettingsRadius.inner))
+        // A frosted window on the stage, with the stage ink for its text.
+        .background(SavedLayoutStage.window, in: RoundedRectangle.settings(SettingsRadius.pane))
+        .overlay(RoundedRectangle.settings(SettingsRadius.pane).strokeBorder(SavedLayoutStage.windowRim, lineWidth: 1))
+        .foregroundStyle(SavedLayoutStage.ink)
         .position(x: size.width * (rect.x + rect.width / 2), y: size.height * (rect.y + rect.height / 2))
     }
 
@@ -96,7 +99,7 @@ struct SavedLayoutPreviewTileContent: View {
             }
         } else {
             Text(slots.first.map(preferenceTitle) ?? label ?? "Empty pane")
-                .font(SettingsFont.caption).lineLimit(1).foregroundStyle(.secondary)
+                .font(SettingsFont.caption).lineLimit(1).foregroundStyle(SavedLayoutStage.secondaryInk)
         }
     }
 
@@ -107,8 +110,8 @@ struct SavedLayoutPreviewTileContent: View {
 
     private var expandedContent: some View {
         VStack(spacing: 8) {
-            if let label { Text(label).font(SettingsFont.caption).foregroundStyle(.secondary) }
-            if slots.isEmpty { Text("Empty pane").font(SettingsFont.caption).foregroundStyle(.secondary) }
+            if let label { Text(label).font(SettingsFont.caption).foregroundStyle(SavedLayoutStage.secondaryInk) }
+            if slots.isEmpty { Text("Empty pane").font(SettingsFont.caption).foregroundStyle(SavedLayoutStage.secondaryInk) }
             ForEach(slots, id: \.self) { id in
                 if let slot = document.slots.first(where: { $0.id == id }) {
                     SavedLayoutPreferenceLabel(preferences: slot.prefer, applications: applications, groups: appGroups,

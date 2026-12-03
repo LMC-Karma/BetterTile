@@ -35,7 +35,9 @@ import Testing
         var model: BetterTileModel?
     }
 
-    private func makeHost(_ scene: Scene, dark: Bool, width: Double = 640, rowProbe: SettingsRowProbe? = nil) throws -> Host {
+    private func makeHost(_ scene: Scene, dark: Bool, width: Double = 640, rowProbe: SettingsRowProbe? = nil,
+                          frameProbe: SettingsFrameProbe? = nil, resultPills: ResultPillVisibility = .always,
+                          accessibility: Bool = false) throws -> Host {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "DisplayTriggerCard-" + UUID().uuidString)
         let editor = SavedLayoutEditor(files: SavedLayoutFiles(directory: directory.appending(path: "Saved Layouts")))
@@ -69,6 +71,7 @@ import Testing
             let value = makeOffscreenModel(store: .init(fileURL: directory.appending(path: "configuration.json")),
                                         system: FakeAppWindowSystem(), startRuntime: false)
             value.hasAccessibilityPermission = true
+            value.updateConfiguration { $0.resultPills = resultPills }
             let result: SavedLayoutApplyResult = switch scene {
             case .autoApplied: .init(placed: 2, unplaced: 1, issues: [.init(.notRunning, "Safari is not running. Skipped.")])
             case .autoCancelled: .init(unplaced: 2, issues: [.init(.stopped, "Not applied. You were moving windows.")])
@@ -89,6 +92,9 @@ import Testing
             .environment(\.colorScheme, dark ? .dark : .light)
             .environment(\.controlActiveState, .active)
             .environment(\.settingsRowProbe, rowProbe)
+            .environment(\.settingsFrameProbe, frameProbe)
+            // SwiftUI builds its accessibility tree only while accessibility is in use.
+            .environment(\.accessibilityEnabled, accessibility)
         let view = NSHostingView(rootView: AnyView(content))
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.appearance = appearance
@@ -145,15 +151,45 @@ import Testing
         }
     }
 
-    /// The bound card's rows keep today's 36 pt row until the Saved Layouts lane restyles the page.
-    @Test func boundCardRowsKeepTodaysRowHeight() throws {
+    /// With Result pills set to Never, an automatic offer shows no pill. The card's Last run row is the way to
+    /// take the offer, so its Apply stays enabled.
+    @Test func anOfferedBindingKeepsAnEnabledApplyUnderNever() throws {
+        let host = try makeHost(.autoOffered, dark: false, resultPills: .never, accessibility: true)
+        defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }
+        #expect(host.model?.configuration.resultPills == .never)
+        let elements = AXProbe.all(under: host.view)
+        let apply = try #require(elements.first { AXProbe.label($0) == "Apply Main + 2 · Studio Display now" },
+                                 "Apply not shown: \(elements.map(AXProbe.label).filter { !$0.isEmpty })")
+        #expect(AXProbe.isEnabled(apply))
+    }
+
+    /// The restyled bound card uses the standard 44 pt Settings row, like every other group.
+    @Test func boundCardRowsUseTheStandardRowHeight() throws {
         // Matching, with no automatic run: the card shows the fallback Last run row. The probe sees only this card.
         let probe = SettingsRowProbe()
         let host = try makeHost(.matching, dark: false, rowProbe: probe)
         defer { host.window.close() }
         let densities = probe.densities
         for title in ["Use current displays", "Apply when these displays connect", "Also after wake", "Last run"] {
-            #expect(densities[title] == [.unrestyled], "\(title): \(densities[title] ?? [])")
+            #expect(densities[title] == [.standard], "\(title): \(densities[title] ?? [])")
+        }
+    }
+
+    /// The bound card shows the display picture beside its rows at the page widths of a 1100 and a 1060 pt
+    /// Settings window (840 and 800 pt cards), and stacks them only when the card is genuinely narrow.
+    @Test(arguments: [(840.0, true), (800.0, true), (560.0, true), (420.0, false)])
+    func boundCardPutsThePictureBesideTheRows(cardWidth: Double, sideBySide: Bool) throws {
+        // The host pads the card by 16 pt on each side.
+        let probe = SettingsFrameProbe()
+        let host = try makeHost(.matching, dark: false, width: cardWidth + 32, frameProbe: probe)
+        defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }
+        let picture = try #require(probe.frames["display-picture"])
+        let rows = try #require(probe.frames["display-rows"])
+        if sideBySide {
+            #expect(rows.minX > picture.maxX, "Rows \(rows), picture \(picture)")
+            #expect(abs(rows.minY - picture.minY) < 40, "Rows \(rows), picture \(picture)")
+        } else {
+            #expect(rows.minY >= picture.maxY, "Rows \(rows), picture \(picture)")
         }
     }
 

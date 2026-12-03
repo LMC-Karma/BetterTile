@@ -180,6 +180,24 @@ struct ResultPillsSettingTests {
         #expect(recorded.actions.map(\.title) == ["Undo", "Details"], "The outcome keeps its Undo")
         #expect(recorder.visibleKinds.isEmpty, "No success pill under \(value.rawValue)")
         #expect(session.canUndo, "Settings › Saved Layouts shows Undo Apply")
+        // What this checks on the hosted page: Undo Apply is drawn for the layout it applied (found by a frame
+        // probe, because SwiftUI does not expose a hosted scroll view's content to an offscreen accessibility
+        // walk); the page says it shows Undo Apply; and the applier is idle, the only state that disables
+        // the button. It does not read the button's enabled state directly. The session's Undo below then
+        // restores the window's frame.
+        let editor = SavedLayoutEditor(files: f.files)
+        #expect(editor.load(f.url))
+        let probe = SettingsFrameProbe()
+        let page = SavedLayoutSettings(editor: editor, model: f.model, suppliedSession: session,
+                                       targetOverride: .init(displayID: f.other.id, spaceID: .init(rawValue: 2)))
+        let host = try SettingsSnapshotHost(page.defaultAppStorage(MemoryDefaults()).environment(\.settingsFrameProbe, probe),
+                                            dark: false, width: 980, height: 1200, fitHeight: false)
+        defer { host.close() }
+        try await waitForSettingsUI("Undo Apply", in: host.view) { probe.frames["undo-apply"] != nil }
+        let undo = try #require(probe.frames["undo-apply"])
+        #expect(undo.width > 0 && undo.height > 0)
+        #expect(page.showsUndoApply(try #require(editor.document)))
+        #expect(f.model.savedLayoutApplier?.isBusy == false, "Undo Apply is disabled only while a layout applies")
         session.undo()
         await f.finish()
         #expect(f.system.windows[0].frame == original)

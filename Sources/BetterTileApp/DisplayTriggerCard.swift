@@ -85,25 +85,35 @@ struct DisplayTriggerCard: View {
     // MARK: Card
 
     private var card: some View {
-        SettingsGroup("Displays") {
+        SettingsGroup {
             VStack(alignment: .leading, spacing: 12) {
                 if let error = store.loadError {
-                    header(subtitle: "Display Triggers.json can’t be used.")
-                    notice("Saved display bindings are unavailable", error, warning: true)
-                    HStack {
-                        Button("Reload") { store.load() }
-                        Button("Reveal File") { NSWorkspace.shared.activateFileViewerSelecting([store.url]) }
+                    padded {
+                        SettingsOverline("Displays")
+                        header(subtitle: "Display Triggers.json can’t be used.")
+                        notice("Saved display bindings are unavailable", error, warning: true)
+                        HStack {
+                            Button("Reload") { store.load() }
+                            Button("Reveal File") { NSWorkspace.shared.activateFileViewerSelecting([store.url]) }
+                        }
                     }
                 } else if layoutFile == nil {
-                    header(subtitle: "Save this layout to a file before binding it to displays.")
+                    padded {
+                        SettingsOverline("Displays")
+                        header(subtitle: "Save this layout to a file before binding it to displays.")
+                    }
                 } else if let trigger {
                     bound(trigger)
                 } else {
-                    unbound
+                    padded { unbound }
                 }
-                if let message = store.message, store.loadError == nil { notice("Couldn’t update display bindings", message, warning: true) }
+                if let message = store.message, store.loadError == nil {
+                    notice("Couldn’t update display bindings", message, warning: true)
+                        .padding([.horizontal, .bottom], SettingsSpacing.s2)
+                }
             }
-            .padding(SettingsSpacing.s3).frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonBorderShape(.capsule)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Display set for this layout")
         } footer: {
@@ -120,11 +130,18 @@ struct DisplayTriggerCard: View {
         }
     }
 
+    /// A state of the card without the picture-and-rows layout, on the group's padding.
+    private func padded<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) { content() }
+            .padding(SettingsSpacing.s3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func header(subtitle: String, status: (String, Color)? = nil) -> some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Use current displays").font(SettingsFont.body.weight(.semibold))
-                Text(subtitle).font(SettingsFont.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Use current displays").font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
+                Text(subtitle).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             if let status {
@@ -139,14 +156,16 @@ struct DisplayTriggerCard: View {
 
     private var unbound: some View {
         VStack(alignment: .leading, spacing: 12) {
+            SettingsOverline("Displays")
             header(subtitle: "Not bound to a display set. Choose a display below to bind this layout. Apply still works.")
             if live.isEmpty {
-                Text("No connected display could be identified.").font(SettingsFont.body).foregroundStyle(.secondary)
+                Text("No connected display could be identified.").font(SettingsFont.body).foregroundStyle(SettingsColor.text2)
             } else {
                 DisplaySetPicture(displays: liveSet, names: liveNames, target: currentTarget,
                                   layoutName: editor.document?.name ?? "This layout", others: [:], connected: true,
                                   selectTarget: { currentTarget = $0 })
-                HStack { Spacer(); useCurrentDisplays() }.frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+                    .displaySetStage()
+                HStack { Spacer(); useCurrentDisplays() }.frame(minHeight: SettingsMetrics.controlHeight)
             }
         }
     }
@@ -172,34 +191,48 @@ struct DisplayTriggerCard: View {
         case .uncertain: ("Can’t tell the two displays apart", SettingsColor.orange)
         case .none: ("Not connected", .secondary)
         }
-        return VStack(alignment: .leading, spacing: 12) {
-            if match.kind != .exact {
-                SettingsPill(status.0, tint: status.1)
+        // The display picture on the left; the binding's rows on the right. Narrow, the rows move below.
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: SettingsSpacing.s1) {
+                left(trigger, match, names, status: status).frame(width: Self.pictureColumnWidth)
+                // The ideal width keeps the rows' long captions from asking for one line each, so the card
+                // fits side by side whenever the rows get 320 pt; the rows then take the rest of the width.
+                right(trigger, match, setName)
+                    .frame(minWidth: Self.rowsMinWidth, idealWidth: Self.rowsMinWidth, maxWidth: .infinity)
+                    .settingsFrameProbe("display-rows")
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 16) {
-                    left(trigger, match, names).frame(width: 200)
-                    right(trigger, match, setName).frame(width: 320)
-                }
-                VStack(alignment: .leading, spacing: 16) { left(trigger, match, names); right(trigger, match, setName) }
+            VStack(alignment: .leading, spacing: 0) {
+                left(trigger, match, names, status: status)
+                right(trigger, match, setName).settingsFrameProbe("display-rows")
             }
         }
     }
 
-    private func left(_ trigger: DisplayTrigger, _ match: DisplaySetMatch, _ names: [String]) -> some View {
-        DisplaySetPicture(displays: trigger.displays, names: names, target: trigger.target,
-                          layoutName: editor.document?.name ?? "This layout",
-                          others: others(of: trigger), connected: match.kind != .none,
-                          selectTarget: { index in selectTarget(index, in: trigger) })
-            .disabled(editor.hasInvalidSource)
+    /// The picture column: 12 pt from the group edge and a 200 pt picture.
+    static let pictureColumnWidth: CGFloat = 212
+    static let rowsMinWidth: CGFloat = 320
+
+    private func left(_ trigger: DisplayTrigger, _ match: DisplaySetMatch, _ names: [String], status: (String, Color)) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SettingsOverline("Displays")
+            // On its own line, so "Can’t tell the two displays apart" fits the 200 pt column.
+            if match.kind != .exact { SettingsPill(status.0, tint: status.1) }
+            DisplaySetPicture(displays: trigger.displays, names: names, target: trigger.target,
+                              layoutName: editor.document?.name ?? "This layout",
+                              others: others(of: trigger), connected: match.kind != .none,
+                              selectTarget: { index in selectTarget(index, in: trigger) })
+                .displaySetStage()
+                .disabled(editor.hasInvalidSource)
+                .settingsFrameProbe("display-picture")
+        }
+        .padding(.leading, SettingsSpacing.s3).padding(.top, 10).padding(.bottom, SettingsSpacing.s3)
     }
 
     private func right(_ trigger: DisplayTrigger, _ match: DisplaySetMatch, _ setName: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsRow("Use current displays", caption: "Binds “\(editor.document?.name ?? "This layout")” to \(liveNames.joined(separator: " + ")). Click a display to choose where it applies.") {
                 useCurrentDisplays()
             }
-            .padding(.horizontal, -SettingsMetrics.rowInset)
             SettingsSeparator()
             automaticSwitch("Apply when these displays connect",
                             "BetterTile applies it, or offers it, when this exact set connects.",
@@ -208,11 +241,15 @@ struct DisplayTriggerCard: View {
             automaticSwitch("Also after wake", "Runs again when the Mac wakes with these displays.",
                             isOn: Binding(get: { trigger.alsoAfterWake }, set: { value in update { $0.alsoAfterWake = value } }),
                             disabled: !trigger.enabled)
-            if match.kind == .uncertain {
-                notice("Will ask before applying", "These displays report no serial number, or the same one. BetterTile tells them apart by position only, so it will show an Apply button instead of applying on its own.", warning: true)
-            } else if match.kind == .none {
-                notice("Waiting for these displays", "This layout is bound to \(displayTriggerNames(trigger.displays)[trigger.target]). The binding matches only when \(setName) are all connected and nothing else is.", warning: false)
+            Group {
+                if match.kind == .uncertain {
+                    notice("Will ask before applying", "These displays report no serial number, or the same one. BetterTile tells them apart by position only, so it will show an Apply button instead of applying on its own.", warning: true)
+                } else if match.kind == .none {
+                    notice("Waiting for these displays", "This layout is bound to \(displayTriggerNames(trigger.displays)[trigger.target]). The binding matches only when \(setName) are all connected and nothing else is.", warning: false)
+                }
             }
+            .environment(\.settingsInsideGroup, true)
+            .padding(.horizontal, SettingsSpacing.s2).padding(.bottom, SettingsSpacing.s2)
             SettingsSeparator()
             if let model, let run = lastRun(trigger, match: match) {
                 let automatic = model.displayTriggerRuntime?.runs[trigger.layoutFile]?.date == run.date
@@ -222,6 +259,7 @@ struct DisplayTriggerCard: View {
                     if automatic { model.displayTriggerRuntime?.applyNow(trigger.layoutFile) }
                     else if let index = match.pairs[trigger.target] { apply(live[index].id) }
                 }
+                .padding(.horizontal, SettingsMetrics.rowInset).padding(.vertical, 6)
             } else {
                 SettingsRow("Last run", caption: "\(editor.document?.name ?? "This layout") · Not applied yet") {
                     Button("Apply") {
@@ -229,18 +267,17 @@ struct DisplayTriggerCard: View {
                     }
                     .disabled(match.kind == .none || model?.hasAccessibilityPermission != true || editor.hasInvalidSource || onApply == nil)
                 }
-                .padding(.horizontal, -SettingsMetrics.rowInset)
             }
+            SettingsSeparator()
             HStack {
                 Spacer()
                 Button("Remove", role: .destructive) { removal = true }.accessibilityLabel("Remove display binding")
+                    .foregroundStyle(SettingsColor.problem)
             }
-            .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            .frame(minHeight: SettingsMetrics.rowMinHeight)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // The bound card keeps today's row height until the Saved Layouts lane restyles it. The page sets the
-        // same density; the card sets it too because it is also hosted on its own.
-        .environment(\.settingsRowDensity, .unrestyled)
     }
 
     /// The newer of the automatic run for this binding and an Apply of this layout on its target display
@@ -261,7 +298,6 @@ struct DisplayTriggerCard: View {
                 .toggleStyle(.switch).disabled(disabled || editor.hasInvalidSource)
                 .accessibilityLabel(title)
         }
-        .padding(.horizontal, -SettingsMetrics.rowInset)
     }
 
     /// The layout names bound to the other displays of the same set.
@@ -311,14 +347,15 @@ struct DisplayTriggerCard: View {
                 ForEach(missing, id: \.layoutFile) { trigger in
                     HStack {
                         Label("Layout missing · \(displayTriggerNames(trigger.displays).joined(separator: " + "))", systemImage: "exclamationmark.triangle")
-                            .font(SettingsFont.body).lineLimit(2)
+                            .font(SettingsFont.body).foregroundStyle(SettingsColor.text1).lineLimit(2)
                         Spacer()
                         Button("Remove") { store.remove(trigger.layoutFile) }
+                            .buttonBorderShape(.capsule)
                             .accessibilityLabel("Remove binding for missing layout file \(trigger.layoutFile)")
                     }
-                    .padding(.horizontal, SettingsSpacing.s3)
+                    .padding(.horizontal, SettingsMetrics.rowInset)
                     .padding(.vertical, 6)
-                    .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+                    .frame(minHeight: SettingsMetrics.rowMinHeight)
                 }
             }
         }
@@ -392,7 +429,7 @@ struct DisplaySetTile: View {
     let detail: String
     let width: CGFloat
     let height: CGFloat
-    private let tileRadius = SettingsRadius.inner
+    private let tileRadius = SettingsRadius.thumbnail
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -402,17 +439,20 @@ struct DisplaySetTile: View {
                 .fixedSize(horizontal: false, vertical: true)
             let text = caption
             if !text.isEmpty {
-                Text(text).font(SettingsFont.caption).foregroundStyle(isTarget ? Color.accentColor : .secondary)
+                Text(text).font(SettingsFont.caption).foregroundStyle(isTarget ? Color.accentColor : SavedLayoutStage.secondaryInk)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
         }
         .help([name, caption, detail].filter { !$0.isEmpty }.joined(separator: " · "))
+        .foregroundStyle(SavedLayoutStage.ink)
         .padding(8)
         .frame(width: width, height: max(80, height), alignment: .bottomLeading)
-        .background(isTarget ? Color.accentColor.opacity(0.14) : Color(nsColor: .quaternarySystemFill), in: RoundedRectangle.settings(tileRadius))
+        // A frosted display on the stage. The chosen display gets the soft accent fill and the accent ring.
+        .background(SavedLayoutStage.window, in: RoundedRectangle.settings(tileRadius))
+        .background(isTarget ? SettingsColor.accentSoft : .clear, in: RoundedRectangle.settings(tileRadius))
         .overlay(RoundedRectangle.settings(tileRadius)
-            .strokeBorder(isTarget ? Color.accentColor : Color(nsColor: .separatorColor),
-                          style: StrokeStyle(lineWidth: 1.5, dash: connected ? [] : [4, 3])))
+            .strokeBorder(isTarget ? Color.accentColor : SavedLayoutStage.windowRim,
+                          style: StrokeStyle(lineWidth: isTarget ? SettingsSelection.choiceRingWidth : 1, dash: connected ? [] : [4, 3])))
     }
 }
 
@@ -439,8 +479,8 @@ struct DisplayTriggerLastRun: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Last run").font(SettingsFont.body.weight(.medium))
-                    Text("\(run.layoutName) · \(run.presentation.summary)").font(SettingsFont.caption).foregroundStyle(.secondary)
+                    Text("Last run").font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
+                    Text("\(run.layoutName) · \(run.presentation.summary)").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                         .fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 statusPill
@@ -448,7 +488,7 @@ struct DisplayTriggerLastRun: View {
                     .accessibilityLabel("Apply \(run.layoutName) now")
                     .help("Place the apps of this layout now. It does not open apps.")
             }
-            .frame(minHeight: SettingsMetrics.unrestyledRowMinHeight)
+            .frame(minHeight: SettingsMetrics.controlHeight + SettingsSpacing.s2)
             // The reason is the point of a run that did not start, so it is not left in the collapsed Details.
             if run.status == .notApplied || run.status == .cancelled || run.status == .offered, let reason = run.presentation.issues.first?.message {
                 Text(reason).font(SettingsFont.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -474,5 +514,14 @@ struct DisplayTriggerLastRun: View {
         .font(SettingsFont.body)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Last automatic run, \(run.status.rawValue)")
+    }
+}
+
+extension View {
+    /// Draws a display set picture on the preview stage, 8 pt inside its edges.
+    func displaySetStage() -> some View {
+        padding(SettingsSpacing.s2)
+            .background(SavedLayoutStageBackdrop().clipShape(.settings(SavedLayoutStage.radius)))
+            .overlay(RoundedRectangle.settings(SavedLayoutStage.radius).strokeBorder(Color.black.opacity(0.08)))
     }
 }

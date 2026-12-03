@@ -1233,9 +1233,12 @@ struct SettingsNumberField: View {
     }
 
     /// Stores typed text. Nothing happens when the text was not edited since it was last shown or committed.
+    /// The owner of the value can reject or adjust it, so the field then shows the value the owner kept.
     private func commitText() {
-        guard let committed = edit.commit(current: value, in: range, fractionDigits: fractionDigits) else { return }
-        if committed != value { value = committed }
+        edit.commit(current: value, in: range, fractionDigits: fractionDigits) { committed in
+            if committed != value { value = committed }
+            return value
+        }
     }
 
     var body: some View {
@@ -1297,6 +1300,14 @@ struct SettingsNumberFieldEdit: Equatable {
     mutating func show(_ value: Double, fractionDigits: Int) {
         text = SettingsNumberField.text(for: value, fractionDigits: fractionDigits)
         isEdited = false
+    }
+
+    /// Commits the pending edit through `store`, which stores the value and returns the value it kept. The field
+    /// then shows the kept value, also when the owner rejected or adjusted the typed one and nothing changed.
+    mutating func commit(current: Double, in range: ClosedRange<Double>, fractionDigits: Int,
+                         store: (Double) -> Double) {
+        guard let committed = commit(current: current, in: range, fractionDigits: fractionDigits) else { return }
+        show(store(committed), fractionDigits: fractionDigits)
     }
 
     /// Commits the pending edit: returns the value to store and shows it. Returns nil when there is no edit.

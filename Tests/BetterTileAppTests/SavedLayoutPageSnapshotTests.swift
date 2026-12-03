@@ -24,11 +24,17 @@ import Testing
         #expect(SavedLayoutMetrics.chipRadius == 4)
         #expect(SavedLayoutMetrics.chipIcon == 40)
         #expect(SavedLayoutMetrics.chipNameGap == 6)
+        // The restyled stage: a tile-radius stage in a group, with thumbnail-radius panes 4 pt inside it.
+        #expect(SavedLayoutStage.radius == SettingsRadius.tile)
+        #expect(SavedLayoutStage.paneRadius == SavedLayoutStage.radius - 4)
     }
 
     enum Scene: String, CaseIterable, CustomTestStringConvertible {
         case populated, emptySelected = "empty-selected", tabbed, manual, firstUse = "first-use", long, many, applying, failed, done, already
+        case editor, editorTabbed = "editor-tabbed", editorManual = "editor-manual"
         var testDescription: String { rawValue }
+        /// The scenes that open the layout editor in place of the selected layout.
+        var edits: Bool { [.editor, .editorTabbed, .editorManual].contains(self) }
     }
 
     private static func app(_ id: String, _ name: String, _ path: String) -> ApplicationChoice {
@@ -60,13 +66,13 @@ import Testing
         editor.select(path: [1, 0])
         switch scene {
         case .emptySelected: editor.select(path: [1, 1])
-        case .tabbed:
+        case .tabbed, .editorTabbed:
             editor.setMode(.tabbed)
             let document = try #require(editor.document)
             let pane = try #require(SavedLayoutCanvasGeometry.panes(document).first)
             editor.assign(bundleID: "com.apple.Notes", pane: pane)
             editor.selectedPane = pane.id
-        case .manual:
+        case .manual, .editorManual:
             editor.setMode(.manual)
             editor.selectedRectangle = "editor"
         case .many:
@@ -86,10 +92,10 @@ import Testing
         ? [Variant(dark: false, width: 760)]
         : [false, true].flatMap { dark in [640.0, 980, 1280].map { Variant(dark: dark, width: $0) } }
 
-    /// Every row on the Saved Layouts page, its inspector included, keeps today's 36 pt row until the page is
-    /// restyled: Pane gap and Pane in an Adaptive draft, and X, Y, Width and Height in a Manual draft.
+    /// The restyled page has no 36 pt rows left: every row, the side card included, uses the standard 44 pt row.
+    /// This pane and Pane gap in an Adaptive draft, and X, Y, Width and Height in a Manual draft.
     @Test(arguments: [LayoutMode.bento, .manual])
-    func everyRowKeepsTodaysRowHeight(mode: LayoutMode) async throws {
+    func everyRowUsesTheStandardRowHeight(mode: LayoutMode) async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "SavedLayoutDensity-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -120,10 +126,10 @@ import Testing
         defer { window.close() }
         try await waitForSavedLayoutSnapshot(in: host)
         let densities = probe.densities
-        let expected = mode == .manual ? ["X", "Y", "Width", "Height"] : ["Pane gap", "Pane"]
+        let expected = mode == .manual ? ["X", "Y", "Width", "Height"] : ["This pane", "Pane gap"]
         for title in expected { #expect(densities[title] != nil, "\(title) row not shown: \(densities.keys.sorted())") }
-        let standard = densities.filter { $0.value.contains(.standard) }.keys.sorted()
-        #expect(standard.isEmpty, "44 pt rows: \(standard)")
+        let unrestyled = densities.filter { $0.value.contains(.unrestyled) }.keys.sorted()
+        #expect(unrestyled.isEmpty, "36 pt rows: \(unrestyled)")
     }
 
     @Test(arguments: Scene.allCases, variants)
@@ -163,7 +169,7 @@ import Testing
         }
         let size = NSSize(width: variant.width, height: scene == .firstUse ? 560 : 1000)
         let page = SavedLayoutSettings(editor: editor, model: model, displayTriggers: nil, paletteSource: source,
-            suppliedSession: fixture.session, targetOverride: desktop, targetNameOverride: "Virtual 16:9")
+            suppliedSession: fixture.session, targetOverride: desktop, targetNameOverride: "Virtual 16:9", editing: scene.edits)
             .frame(width: size.width, height: size.height)
             .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, dark ? .dark : .light)

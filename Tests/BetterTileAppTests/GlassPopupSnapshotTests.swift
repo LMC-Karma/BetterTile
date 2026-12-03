@@ -135,9 +135,11 @@ import Testing
             let rows = GlassPixels.solidNeutralRows(content, excluding: fields)
             #expect(rows.isEmpty, "\(variant.name): \(rows.count) rows paint an opaque neutral fill, first at \(rows.first ?? -1) px")
         } else {
-            // On the opaque Settings page, the palette uses the Settings card fill, not a text background.
+            // On the opaque Settings page, the palette uses the Settings group surface, not a text background:
+            // the group fill, or its opaque value with Reduce Transparency on.
             let appearance = scene.root.effectiveAppearance
-            let card = try #require(GlassPixels.resolved(SettingsColor.group, over: .windowBackgroundColor, in: appearance))
+            let groupFill = variant.mode == .reduceTransparency ? SettingsColor.groupFillOpaque : SettingsColor.groupFill
+            let card = try #require(GlassPixels.resolved(groupFill, over: .windowBackgroundColor, in: appearance))
             #expect(GlassPixels.rows(content, matching: card).count >= 16, "\(variant.name): no card-filled rows")
             let text = try #require(GlassPixels.resolved(Color(nsColor: .textBackgroundColor), over: .windowBackgroundColor, in: appearance))
             let page = try #require(GlassPixels.resolved(.clear, over: .windowBackgroundColor, in: appearance))
