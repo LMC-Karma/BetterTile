@@ -12,7 +12,7 @@ import Testing
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let routes = [
             "Sources/BetterTileApp/BetterTileApp.swift": ["WindowActionGlyph(action: action)", "LayoutWheelActionGlyph(action: action"],
-            "Sources/BetterTileApp/LayoutWheelSettings.swift": ["LayoutWheelCommandIcon(command:"],
+            "Sources/BetterTileApp/LayoutWheelSlotList.swift": ["LayoutWheelCommandIcon(command:"],
             "Sources/BetterTileApp/LayoutWheelEditor.swift": ["LayoutWheelActionGlyph(action: action"],
             "Sources/BetterTileApp/WindowLayoutSettings.swift": ["WindowActionGlyph.image(for: action)"],
             "Sources/BetterTileApp/ShortcutsSettings.swift": ["WindowActionGlyph(action: action)"],

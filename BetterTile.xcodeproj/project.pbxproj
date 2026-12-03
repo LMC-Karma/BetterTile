@@ -74,6 +74,7 @@
 		B3A100000000000000000001 /* SettingsPickerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A100000000000000000002 /* SettingsPickerPanel.swift */; };
 		A781BC3E2AA94961B461D101 /* PaneApplicationPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A781BC3E2AA94961B461D102 /* PaneApplicationPicker.swift */; };
 		BB7100000000000000000001 /* LayoutWheelEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7200000000000000000001 /* LayoutWheelEditor.swift */; };
+		BB7100000000000000000071 /* LayoutWheelSlotList.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7200000000000000000071 /* LayoutWheelSlotList.swift */; };
 		BB7100000000000000000002 /* LayoutWheelSettingsPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7200000000000000000002 /* LayoutWheelSettingsPreview.swift */; };
 /* End PBXBuildFile section */
 
@@ -170,6 +171,7 @@
 		B3A100000000000000000002 /* SettingsPickerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPickerPanel.swift; sourceTree = "<group>"; };
 		A781BC3E2AA94961B461D102 /* PaneApplicationPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneApplicationPicker.swift; sourceTree = "<group>"; };
 		BB7200000000000000000001 /* LayoutWheelEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutWheelEditor.swift; sourceTree = "<group>"; };
+		BB7200000000000000000071 /* LayoutWheelSlotList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutWheelSlotList.swift; sourceTree = "<group>"; };
 		BB7200000000000000000002 /* LayoutWheelSettingsPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutWheelSettingsPreview.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -266,6 +268,7 @@
 				BB7200000000000000000001 /* LayoutWheelEditor.swift */,
 				BB7200000000000000000002 /* LayoutWheelSettingsPreview.swift */,
 				20000000000000000000000C /* LayoutWheelSettings.swift */,
+				BB7200000000000000000071 /* LayoutWheelSlotList.swift */,
 				C02410240000000000000012 /* LayoutWheelFeelSlider.swift */,
 				C02410240000000000000011 /* LayoutWheelFineTuningSheet.swift */,
 				C02410240000000000000010 /* LayoutWheelAppearanceControls.swift */,
@@ -451,6 +454,7 @@
 				BB7100000000000000000001 /* LayoutWheelEditor.swift in Sources */,
 				BB7100000000000000000002 /* LayoutWheelSettingsPreview.swift in Sources */,
 				10000000000000000000000A /* LayoutWheelSettings.swift in Sources */,
+				BB7100000000000000000071 /* LayoutWheelSlotList.swift in Sources */,
 				C02410240000000000000002 /* LayoutWheelFeelSlider.swift in Sources */,
 				C02410240000000000000001 /* LayoutWheelFineTuningSheet.swift in Sources */,
 				C02410240000000000000000 /* LayoutWheelAppearanceControls.swift in Sources */,

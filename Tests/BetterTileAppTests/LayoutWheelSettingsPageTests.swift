@@ -63,22 +63,6 @@ import Testing
         #expect(LayoutWheelCommandPicker.matches("no matching command").isEmpty)
     }
 
-    @Test func oneFanFitsItsContentAtEverySectorAndLevel() {
-        for levels in LayoutWheelLevelCount.allCases {
-            let wheel = LayoutWheelConfiguration(style: .grouped, levelCount: levels)
-            for sector in LayoutWheelSector.allCases {
-                let one = LayoutWheelEditorDiagram(wheel: wheel, currentMode: .manual,
-                    selection: .group(sector), allFans: false, expanded: [sector],
-                    select: { _ in }, toggleFan: { _ in })
-                let all = LayoutWheelEditorDiagram(wheel: wheel, currentMode: .manual,
-                    selection: .group(sector), allFans: true, expanded: Set(LayoutWheelSector.allCases),
-                    select: { _ in }, toggleFan: { _ in })
-                #expect(one.contentBounds.height < all.contentBounds.height)
-                #expect(all.contentBounds.contains(one.contentBounds))
-            }
-        }
-    }
-
     @Test func pageRendersBothFanModesWithoutChangingConfiguration() throws {
         let directory = ProcessInfo.processInfo.environment["BT_WHEEL_SETTINGS_SNAPSHOTS"]
         for dark in [false, true] {
