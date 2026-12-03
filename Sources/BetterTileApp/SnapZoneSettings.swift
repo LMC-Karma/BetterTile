@@ -6,104 +6,180 @@ import BetterTileCore
 import BetterTileMacOS
 import SwiftUI
 
+/// The Snap Zones settings page.
 struct ZoneSettings: View {
+    @Bindable var model: BetterTileModel
+    private let showsCustomActivation: Bool
+    private let reachAdjustment: String?
+    private let openSystemSettings: @MainActor (URL) -> Void
+
+    /// - Parameter openSystemSettings: Opens a System Settings pane. Tests pass a recorder.
+    init(
+        model: BetterTileModel,
+        showsCustomActivation: Bool = false,
+        reachAdjustment: String? = nil,
+        openSystemSettings: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
+    ) {
+        self.model = model
+        self.showsCustomActivation = showsCustomActivation
+        self.reachAdjustment = reachAdjustment
+        self.openSystemSettings = openSystemSettings
+    }
+
+    var body: some View {
+        ScrollView {
+            ZoneSettingsPage(model: model, showsCustomActivation: showsCustomActivation,
+                             reachAdjustment: reachAdjustment, openSystemSettings: openSystemSettings)
+                .padding(SettingsSpacing.s6)
+        }
+        .font(SettingsFont.body)
+    }
+}
+
+extension ZoneSettings {
+    /// System Settings › Desktop & Dock, where macOS tiling is turned off.
+    static let desktopAndDockSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension")!
+
+    /// Whole points, as the steppers show them. A hand-edited fractional value is kept, only rounded here.
+    static func points(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0)))
+    }
+
+    /// The note after an edge change moved corner reach. Nil when the reach shown in whole points did not change.
+    static func reachAdjustment(from previous: Double, to next: Double) -> String? {
+        guard points(next) != points(previous) else { return nil }
+        return "Corner reach \(next > previous ? "rose" : "fell") to \(points(next)) pt."
+    }
+
+    /// The values after an Edge width edit, and the note to show when the edit moved corner reach.
+    static func editingEdge(_ edge: Double, from previous: SnapZoneActivation)
+        -> (activation: SnapZoneActivation, note: String?) {
+        let next = previous.settingEdge(edge)
+        return (next, reachAdjustment(from: previous.reach, to: next.reach))
+    }
+
+    /// Sets one zone's action. Nil disables the zone.
+    static func assign(_ action: WindowAction?, to area: SnapArea, in configuration: inout BetterTileConfiguration) {
+        guard let index = configuration.snapAreaBindings.firstIndex(where: { $0.area == area }) else { return }
+        configuration.snapAreaBindings[index].action = action
+    }
+
+    /// Restores the eight default zone actions. Drag snapping and the Activation area stay as they are.
+    static func resetZoneActions(_ configuration: inout BetterTileConfiguration) {
+        configuration.snapAreaBindings = BetterTileConfiguration.defaultSnapAreaBindings
+    }
+
+    /// True when every zone has its default action, whatever the stored order.
+    static func zoneActionsAreAtDefault(_ configuration: BetterTileConfiguration) -> Bool {
+        Set(configuration.snapAreaBindings) == Set(BetterTileConfiguration.defaultSnapAreaBindings)
+            && configuration.snapAreaBindings.count == BetterTileConfiguration.defaultSnapAreaBindings.count
+    }
+}
+
+/// The Snap Zones page content, without its scroll view.
+struct ZoneSettingsPage: View {
     @Bindable var model: BetterTileModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedArea: SnapArea = .topLeft
     @State private var showsCustomActivation: Bool
     @State private var reachAdjustment: String?
+    private let openSystemSettings: @MainActor (URL) -> Void
 
-    init(model: BetterTileModel, showsCustomActivation: Bool = false, reachAdjustment: String? = nil) {
+    init(
+        model: BetterTileModel,
+        showsCustomActivation: Bool,
+        reachAdjustment: String?,
+        openSystemSettings: @escaping @MainActor (URL) -> Void
+    ) {
         self.model = model
+        self.openSystemSettings = openSystemSettings
         _showsCustomActivation = State(initialValue: showsCustomActivation)
         _reachAdjustment = State(initialValue: reachAdjustment)
     }
 
     var body: some View {
-        Form {
-            Section {
+        VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
+            notices
+            SettingsGroup {
                 SettingsRow("Drag snapping", caption: "Hold Option (⌥) while dragging to skip snapping.") {
                     Toggle("Drag snapping", isOn: configurationBinding(\.snappingEnabled))
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
             } footer: {
-                Text("Your zone actions stay saved when Drag snapping is disabled.")
+                GroupFooter(help: "Your zone actions stay saved when Drag snapping is disabled.")
             }
-            if !model.configuration.macOSTilingRecommendationAcknowledged {
-                Section {
-                    HStack(alignment: .top, spacing: SettingsSpacing.s3) {
-                        Label("macOS tiling also reacts to drags. Turn it off if both previews appear.",
-                              systemImage: "info.circle")
-                            .font(SettingsFont.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: SettingsSpacing.s2)
-                        Button("Desktop & Dock…") {
-                            guard let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") else { return }
-                            NSWorkspace.shared.open(url)
-                        }
-                        Button("Dismiss") {
-                            model.updateConfiguration { $0.macOSTilingRecommendationAcknowledged = true }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            if !model.configuration.snappingEnabled {
-                Section {
-                    HStack {
-                        Label("Drag snapping is off. Edits stay saved until you turn it on.", systemImage: "info.circle")
-                            .font(SettingsFont.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Turn On") { model.updateConfiguration { $0.snappingEnabled = true } }
-                    }
-                }
-            }
-            Section {
-                SnapZoneDiagram(selectedArea: $selectedArea, bindings: model.configuration.snapAreaBindings,
-                                edgeWidth: activation.edge, cornerExtension: activation.cornerExtension)
-                    .frame(minHeight: 360)
-                HStack(alignment: .center, spacing: SettingsSpacing.s4) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(selectedArea.title).font(.headline)
-                        Text(selectedAction.map { "Window placement: \($0.title)" } ?? "Disabled")
-                            .font(SettingsFont.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("Action for \(selectedArea.title)", selection: snapActionBinding(selectedArea)) {
-                        Label("Disabled", systemImage: "minus.rectangle").tag(nil as WindowAction?)
-                        ForEach(WindowAction.snapAssignableActions) { action in
-                            Label { Text(action.title) } icon: { WindowActionGlyph.image(for: action) }
-                                .tag(Optional(action))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 250)
-                }
-            } header: {
-                HStack {
-                    Text("Screen edge actions")
-                    Spacer()
-                    Button("Reset to Default") {
-                        model.updateConfiguration { $0.snapAreaBindings = BetterTileConfiguration.defaultSnapAreaBindings }
-                    }
-                }
-            } footer: {
-                Text("Assignments apply across displays. Hold Option (⌥) while dragging to skip snapping. The accent marker shows where to drag. The window shows the resulting placement.")
-            }
+            screenEdgeActions
             activationControls
-            Section("Window top") {
-                Toggle("Double-click the top of a window to maximize or restore",
-                       isOn: configurationBinding(\.doubleClickTitleBarToMaximize))
-                Text("Choose Maximize in System Settings › Desktop & Dock for native handling, or Do Nothing to let BetterTile provide maximize and restore.")
-                    .font(SettingsFont.caption)
-                    .foregroundStyle(.secondary)
+            SettingsGroup("Window top") {
+                SettingsRow("Double-click the top of a window to maximize or restore",
+                            caption: "Choose Maximize in System Settings › Desktop & Dock for native handling, or Do Nothing to let BetterTile provide maximize and restore.") {
+                    Toggle("Double-click the top of a window to maximize or restore",
+                           isOn: configurationBinding(\.doubleClickTitleBarToMaximize))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
             }
             StatusMessage(model: model)
         }
-        .modifier(SettingsFormPresentation())
+    }
+
+    /// The page's notices, at the top above Drag snapping: the macOS tiling advice until it is dismissed,
+    /// and a reminder while Drag snapping is off.
+    @ViewBuilder private var notices: some View {
+        if !model.configuration.macOSTilingRecommendationAcknowledged {
+            NoticeBanner(.info, title: "macOS tiling also reacts to drags",
+                         message: "Turn it off if both previews appear.",
+                         action: .init(title: "Desktop & Dock…") { openSystemSettings(ZoneSettings.desktopAndDockSettingsURL) },
+                         secondaryAction: .init(title: "Dismiss") {
+                model.updateConfiguration { $0.macOSTilingRecommendationAcknowledged = true }
+            })
+        }
+        if !model.configuration.snappingEnabled {
+            NoticeBanner(.warning, title: "Drag snapping is off",
+                         message: "Edits stay saved until you turn it on.",
+                         action: .init(title: "Turn On", isPrimary: true) {
+                model.updateConfiguration { $0.snappingEnabled = true }
+            })
+        }
+    }
+
+    private var screenEdgeActions: some View {
+        SettingsGroup("Screen edge actions") {
+            SnapZoneDiagram(selectedArea: $selectedArea, bindings: model.configuration.snapAreaBindings,
+                            edgeWidth: activation.edge, cornerExtension: activation.cornerExtension)
+                .padding(SettingsMetrics.groupEdgeInset)
+            HStack(alignment: .center, spacing: SettingsSpacing.s4) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(selectedArea.title)
+                        .font(SettingsFont.headline)
+                        .foregroundStyle(SettingsColor.text1)
+                    Text(selectedAction.map { "Window placement: \($0.title)" } ?? "Disabled")
+                        .font(SettingsFont.caption)
+                        .foregroundStyle(SettingsColor.text2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Picker("Action for \(selectedArea.title)", selection: snapActionBinding(selectedArea)) {
+                    Label("Disabled", systemImage: "minus.rectangle").tag(nil as WindowAction?)
+                    ForEach(WindowAction.snapAssignableActions) { action in
+                        Label { Text(action.title) } icon: { WindowActionGlyph.image(for: action) }
+                            .tag(Optional(action))
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 250)
+            }
+            .padding(.vertical, SettingsMetrics.rowVerticalPadding)
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            .frame(minHeight: SettingsMetrics.rowMinHeight)
+        } footer: {
+            GroupFooter(
+                help: "Assignments apply across displays. Hold Option (⌥) while dragging to skip snapping. The accent marker shows where to drag. The window shows the resulting placement.",
+                isAtDefault: ZoneSettings.zoneActionsAreAtDefault(model.configuration)
+            ) {
+                model.updateConfiguration(ZoneSettings.resetZoneActions)
+            }
+        }
     }
 
     private var activation: SnapZoneActivation {
@@ -123,17 +199,28 @@ struct ZoneSettings: View {
     }
 
     private var activationControls: some View {
-        Section {
-            SettingsRow("Activation area", caption: activationSentence) {
+        SettingsGroup("Activation area") {
+            // The pictures need the row's full width, so they sit under the title and caption.
+            VStack(alignment: .leading, spacing: SnapActivationChoices.captionSpacing) {
+                VStack(alignment: .leading, spacing: SnapActivationChoices.titleSpacing) {
+                    Text("Activation area")
+                        .font(SettingsFont.body)
+                        .foregroundStyle(SettingsColor.text1)
+                    Text(activationSentence)
+                        .font(SettingsFont.caption)
+                        .foregroundStyle(SettingsColor.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 SnapActivationChoices(selectedPreset: selectedPreset, choose: chooseActivation)
-                .padding(.vertical, SettingsSpacing.s2)
             }
+            .padding(SnapActivationChoices.blockInsets)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if selectedPreset == nil {
                 VStack(spacing: 0) {
                     StepperRow("Edge width", caption: "Distance from a screen edge. 1 to 40 pt.",
                                value: Binding(get: { activation.edge }, set: { changeEdge($0) }),
                                in: SnapZoneDetector.edgeActivationRange, unit: "pt")
-                    Divider().padding(.horizontal, SettingsSpacing.s3)
+                    SettingsSeparator()
                     StepperRow("Corner reach", caption: reachCaption,
                                value: Binding(get: { activation.reach }, set: {
                         showsCustomActivation = true
@@ -145,42 +232,30 @@ struct ZoneSettings: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         } footer: {
-            Text("Same on every display.")
+            GroupFooter(help: "Same on every display.")
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selectedPreset == nil)
-    }
-
-    /// Whole points, as the steppers show them. A hand-edited fractional value is kept, only rounded here.
-    static func points(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0)))
-    }
-
-    /// The note after an edge change moved corner reach. Nil when the reach shown in whole points did not change.
-    static func reachAdjustment(from previous: Double, to next: Double) -> String? {
-        guard points(next) != points(previous) else { return nil }
-        return "Corner reach \(next > previous ? "rose" : "fell") to \(points(next)) pt."
     }
 
     /// The live values, so the row explains itself without the diagram above it. It states the zone
     /// geometry only: a zone whose action is Disabled still has this size.
     private var activationSentence: String {
-        "Edge zones are \(Self.points(activation.edge)) pt wide. "
-            + "Corner zones are \(Self.points(activation.reach)) × \(Self.points(activation.reach)) pt."
+        "Edge zones are \(ZoneSettings.points(activation.edge)) pt wide. "
+            + "Corner zones are \(ZoneSettings.points(activation.reach)) × \(ZoneSettings.points(activation.reach)) pt."
     }
 
     private var reachCaption: String {
         let range = activation.reachRange
-        let caption = "Side of each corner square. \(Self.points(range.lowerBound)) to "
-            + "\(Self.points(range.upperBound)) pt at this edge width."
+        let caption = "Side of each corner square. \(ZoneSettings.points(range.lowerBound)) to "
+            + "\(ZoneSettings.points(range.upperBound)) pt at this edge width."
         return reachAdjustment.map { caption + " " + $0 } ?? caption
     }
 
     private func changeEdge(_ edge: Double) {
         showsCustomActivation = true
-        let previous = activation
-        let next = previous.settingEdge(edge)
-        reachAdjustment = Self.reachAdjustment(from: previous.reach, to: next.reach)
-        setActivation(next)
+        let edit = ZoneSettings.editingEdge(edge, from: activation)
+        reachAdjustment = edit.note
+        setActivation(edit.activation)
     }
 
     private func setActivation(_ value: SnapZoneActivation) {
@@ -196,10 +271,7 @@ struct ZoneSettings: View {
 
     private func snapActionBinding(_ area: SnapArea) -> Binding<WindowAction?> {
         Binding(get: { model.configuration.snapAreaBindings.first(where: { $0.area == area })?.action }, set: { action in
-            model.updateConfiguration { configuration in
-                guard let index = configuration.snapAreaBindings.firstIndex(where: { $0.area == area }) else { return }
-                configuration.snapAreaBindings[index].action = action
-            }
+            model.updateConfiguration { ZoneSettings.assign(action, to: area, in: &$0) }
         })
     }
 
@@ -210,8 +282,8 @@ struct ZoneSettings: View {
     }
 }
 
-/// A small screen for one Activation area preset: a menu bar, crisp edge bands and soft corner
-/// squares. The bands are exaggerated so the presets compare at a glance; the caption gives the
+/// A small screen for one Activation area preset: crisp edge bands and soft corner squares, with no
+/// menu bar. The bands are exaggerated so the presets compare at a glance; the caption gives the
 /// exact values. Grey until chosen, then the accent colour.
 struct SnapActivationScreen: View {
     let preset: SnapZonePreset
@@ -219,15 +291,16 @@ struct SnapActivationScreen: View {
 
     @Environment(\.displayScale) private var displayScale
 
-    /// Each picture is 96 × 60 pt. `PictureChoice` pads each choice for its selection ring, so the
-    /// spacing subtracts that padding to leave 12 pt between the pictures themselves.
-    static let pictureWidth: CGFloat = 96
-    static let choiceSpacing = SettingsSpacing.s3 - 2 * PictureChoiceMetrics.padding
-    static let rowWidth = 4 * (pictureWidth + 2 * PictureChoiceMetrics.padding) + 3 * choiceSpacing
+    /// Each picture is 104 × 66 pt, with the screen inset 4 pt inside it.
+    static let pictureSize = CGSize(width: 104, height: 66)
+    static let screenInset: CGFloat = 4
+    /// Each tile is the picture plus its `PictureChoice` padding.
+    static let tileWidth = pictureSize.width + 2 * PictureChoiceMetrics.padding
+    /// Space between two tiles.
+    static let choiceSpacing = SettingsSpacing.s2
+    static let rowWidth = 4 * tileWidth + 3 * choiceSpacing
     /// The rounding of each corner square's inner corner, the one that faces the middle of the screen.
     static let cornerRadius: CGFloat = 2
-    /// The menu bar reaches below the widest edge band, so every preset still reads as a screen.
-    static let menuBarHeight: CGFloat = 8
 
     /// Edge band and corner square sizes in points. Each preset is larger than the one before.
     nonisolated static func bands(for preset: SnapZonePreset) -> (edge: CGFloat, corner: CGFloat) {
@@ -250,10 +323,6 @@ struct SnapActivationScreen: View {
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
                 Gradient(colors: [SettingsColor.snapScreenTop, SettingsColor.snapScreenBottom]),
                 startPoint: .zero, endPoint: CGPoint(x: width, y: height)))
-            // The menu bar sits between the top corner squares and under the top band.
-            let menuBar = CGRect(x: corner, y: edge, width: width - 2 * corner,
-                                 height: max(0, snapped(Self.menuBarHeight) - edge))
-            context.fill(Path(menuBar), with: .color(SettingsColor.snapScreenMenuBar))
             // Slightly below full accent, so the selection ring stays the strongest line.
             let line: Color = isSelected ? .accentColor.opacity(0.8) : SettingsColor.snapZoneLine
             // The chosen picture's corner squares carry more colour, so its thin bands read as
@@ -280,6 +349,8 @@ struct SnapActivationScreen: View {
                 CGRect(x: width - edge, y: corner, width: edge, height: height - 2 * corner),
             ] { context.fill(Path(band), with: .color(line)) }
         }
+        .clipShape(.settings(SettingsRadius.pane))
+        .padding(Self.screenInset)
         .reportsSnapActivationPictureFrame()
         .accessibilityHidden(true)
     }
@@ -291,24 +362,35 @@ struct SnapActivationChoices: View {
     let choose: (SnapZonePreset?) -> Void
 
     static let coordinateSpace = "SnapActivationChoices"
+    /// Space between the row title and its caption, as in `SettingsRow`.
+    static let titleSpacing: CGFloat = 1
+    /// Space between the caption and the pictures.
+    static let captionSpacing: CGFloat = 10
+    /// The Activation area row's insets: the row inset at the sides, more room under the pictures.
+    static let blockInsets = EdgeInsets(top: SettingsSpacing.s3, leading: SettingsMetrics.rowInset,
+                                        bottom: 14, trailing: SettingsMetrics.rowInset)
 
     var body: some View {
         HStack(alignment: .top, spacing: SnapActivationScreen.choiceSpacing) {
             ForEach(SnapZonePreset.allCases) { preset in
-                PictureChoice(preset.title, isSelected: selectedPreset == preset, action: { choose(preset) }) {
+                PictureChoice(preset.title, isSelected: selectedPreset == preset,
+                              thumbnailHeight: SnapActivationScreen.pictureSize.height, action: { choose(preset) }) {
                     SnapActivationScreen(preset: preset, isSelected: selectedPreset == preset)
                 }
+                .frame(width: SnapActivationScreen.tileWidth)
             }
-            PictureChoice("Custom", isSelected: selectedPreset == nil, action: { choose(nil) }) {
+            PictureChoice("Custom", isSelected: selectedPreset == nil,
+                          thumbnailHeight: SnapActivationScreen.pictureSize.height, action: { choose(nil) }) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 18))
-                    .foregroundStyle(selectedPreset == nil ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(selectedPreset == nil ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(SettingsColor.text2))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .reportsSnapActivationPictureFrame()
                     .accessibilityHidden(true)
             }
+            .frame(width: SnapActivationScreen.tileWidth)
         }
-        .frame(width: SnapActivationScreen.rowWidth)
+        .frame(width: SnapActivationScreen.rowWidth, alignment: .leading)
         .coordinateSpace(.named(Self.coordinateSpace))
     }
 }
@@ -391,13 +473,33 @@ enum SnapZonePreviewGeometry {
     }
 }
 
+/// The Snap Zones diagram's measurements at one width. From 620 pt the eight zone cards sit around the
+/// monitor; below that the monitor comes first and the cards follow in a grid.
 struct SnapZoneLayout {
+    static let sideColumnWidth: CGFloat = 132
+    static let spacing: CGFloat = SettingsSpacing.s2
+    static let cardHeight: CGFloat = 62
+    static let maximumMonitorWidth: CGFloat = 480
+    /// The legend line under the diagram and the space above it.
+    static let legendHeight: CGFloat = 30
+    /// The monitor stand under the screen and the space it needs.
+    static let standHeight: CGFloat = 10
+    /// Space between the two legend labels.
+    static let legendSpacing: CGFloat = 22
+
     var width: CGFloat
     var isWide: Bool { width >= 620 }
     var columns: Int { width >= 300 ? 2 : 1 }
-    var monitorWidth: CGFloat { max(1, min(480, isWide ? width - 280 : width)) }
+    var monitorWidth: CGFloat {
+        let sides = 2 * (Self.sideColumnWidth + Self.spacing)
+        return max(1, min(Self.maximumMonitorWidth, isWide ? width - sides : width))
+    }
+    var monitorHeight: CGFloat { monitorWidth / 1.6 }
     var height: CGFloat {
-        monitorWidth / 1.6 + (isWide ? 156 : CGFloat(8 / columns) * 76 + 8) + 36
+        let cards = isWide
+            ? 2 * (Self.cardHeight + Self.spacing)
+            : CGFloat(8 / columns) * (Self.cardHeight + Self.spacing)
+        return monitorHeight + Self.standHeight + cards + Self.legendHeight
     }
 }
 
@@ -413,38 +515,35 @@ private struct SnapZoneDiagram: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = SnapZoneLayout(width: proxy.size.width)
-            VStack(spacing: 16) {
+            let side = SnapZoneLayout.sideColumnWidth
+            VStack(spacing: SnapZoneLayout.spacing) {
                 if layout.isWide {
-                    Grid(horizontalSpacing: 12, verticalSpacing: 10) {
+                    Grid(horizontalSpacing: SnapZoneLayout.spacing, verticalSpacing: SnapZoneLayout.spacing) {
                         GridRow {
-                            zoneControl(.topLeft).frame(width: 128)
+                            zoneControl(.topLeft).frame(width: side)
                             zoneControl(.top).frame(width: layout.monitorWidth)
-                            zoneControl(.topRight).frame(width: 128)
+                            zoneControl(.topRight).frame(width: side)
                         }
                         GridRow {
-                            zoneControl(.left).frame(width: 128)
-                            screen.frame(width: layout.monitorWidth, height: layout.monitorWidth / 1.6)
-                            zoneControl(.right).frame(width: 128)
+                            zoneControl(.left).frame(width: side)
+                            monitor(layout)
+                            zoneControl(.right).frame(width: side)
                         }
                         GridRow {
-                            zoneControl(.bottomLeft).frame(width: 128)
+                            zoneControl(.bottomLeft).frame(width: side)
                             zoneControl(.bottom).frame(width: layout.monitorWidth)
-                            zoneControl(.bottomRight).frame(width: 128)
+                            zoneControl(.bottomRight).frame(width: side)
                         }
                     }
                 } else {
-                    screen.frame(width: layout.monitorWidth, height: layout.monitorWidth / 1.6)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: layout.columns), spacing: 8) {
+                    monitor(layout)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: SnapZoneLayout.spacing),
+                                             count: layout.columns),
+                              spacing: SnapZoneLayout.spacing) {
                         ForEach(SnapArea.allCases) { zoneControl($0) }
                     }
                 }
-                HStack(spacing: 16) {
-                    Label("Drag here", systemImage: "arrow.up.left")
-                        .foregroundStyle(Color.accentColor)
-                    Label("Window placement", systemImage: "rectangle")
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                legend
             }
             .frame(maxWidth: .infinity)
         }
@@ -452,14 +551,28 @@ private struct SnapZoneDiagram: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
     }
 
+    /// "Drag here" in the accent colour, then "Window placement", centred under the diagram.
+    private var legend: some View {
+        HStack(spacing: SnapZoneLayout.legendSpacing) {
+            Label("Drag here", systemImage: "arrow.up.left")
+                .foregroundStyle(Color.accentColor)
+            Label("Window placement", systemImage: "rectangle")
+                .foregroundStyle(SettingsColor.text2)
+        }
+        .font(.system(size: 12))
+        .frame(height: SnapZoneLayout.legendHeight - SnapZoneLayout.spacing)
+    }
+
     private func select(_ area: SnapArea) {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { selectedArea = area }
     }
 
+    /// One zone card in the choice style: its action glyph, the zone name and the assigned action.
     private func zoneControl(_ area: SnapArea) -> some View {
         let assignedAction = assignment(for: area)
+        let isMiddle = area == .top || area == .bottom
         return Button { select(area) } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 if let assignedAction {
                     WindowActionGlyph(action: assignedAction)
                 } else {
@@ -467,46 +580,60 @@ private struct SnapZoneDiagram: View {
                         .font(.system(size: 20))
                         .frame(width: 30, height: 26)
                 }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(area.shortTitle)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SettingsColor.text1)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
                     Text(assignedAction?.title ?? "Disabled")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
+                        .font(SettingsFont.caption)
+                        .foregroundStyle(SettingsColor.text2)
+                        .lineLimit(2)
                 }
             }
+            .foregroundStyle(SettingsColor.text1)
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68,
-                   alignment: area == .top || area == .bottom ? .center : .leading)
-            .background(
-                selectedArea == area ? Color.accentColor.opacity(0.13) : Color.clear,
-                in: RoundedRectangle.settings(SettingsRadius.inner)
-            )
-
+            .padding(.horizontal, SettingsSpacing.s2)
+            .frame(maxWidth: .infinity, minHeight: SnapZoneLayout.cardHeight, maxHeight: SnapZoneLayout.cardHeight,
+                   alignment: isMiddle ? .center : .leading)
         }
-        .buttonStyle(ZonePickerButtonStyle(isSelected: selectedArea == area))
+        .buttonStyle(SettingsChoiceButtonStyle(isSelected: selectedArea == area))
         .accessibilityLabel(area.title)
         .accessibilityValue(assignedAction?.title ?? "Disabled")
         .accessibilityAddTraits(selectedArea == area ? .isSelected : [])
     }
 
+    /// Today's plain monitor: a dark (or light) screen with an accent rim, the drag markers, the
+    /// selected zone's window placement, and a stand under it.
+    private func monitor(_ layout: SnapZoneLayout) -> some View {
+        VStack(spacing: 0) {
+            screen
+                .frame(width: layout.monitorWidth, height: layout.monitorHeight)
+            Capsule()
+                .fill(SettingsColor.text3)
+                .frame(width: layout.monitorWidth * 0.4, height: 3)
+                .padding(.top, SnapZoneLayout.standHeight - 5)
+                .padding(.bottom, 2)
+                .accessibilityHidden(true)
+        }
+    }
+
     private var screen: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let content = CGRect(origin: .zero, size: size).insetBy(dx: 14, dy: 14)
+            let content = CGRect(origin: .zero, size: size).insetBy(dx: 10, dy: 10)
+            let outline = RoundedRectangle.settings(SettingsRadius.thumbnail)
             ZStack(alignment: .topLeading) {
-                RoundedRectangle.settings(SettingsRadius.inner)
-                    .fill(.background.opacity(0.5))
-                    .overlay(RoundedRectangle.settings(SettingsRadius.inner).stroke(.secondary.opacity(0.5), lineWidth: 1.5))
+                outline.fill(SettingsColor.well)
 
                 if let action = assignment(for: selectedArea),
                    let placement = SnapZonePreviewGeometry.placement(for: action) {
-                    RoundedRectangle.settings(SettingsRadius.mini)
-                        .fill(Color.accentColor.opacity(0.1))
-                        .overlay(RoundedRectangle.settings(SettingsRadius.mini).stroke(.secondary.opacity(0.7), lineWidth: 1))
-                        .overlay { WindowActionGlyph(action: action) }
+                    let window = RoundedRectangle.settings(SettingsRadius.pane)
+                    window
+                        .fill(Color.accentColor.opacity(0.13))
+                        .overlay(window.strokeBorder(SettingsColor.text3, lineWidth: 1))
+                        .overlay { WindowActionGlyph(action: action).foregroundStyle(SettingsColor.text1) }
                         .frame(width: content.width * placement.width, height: content.height * placement.height)
                         .offset(x: content.minX + content.width * placement.x,
                                 y: content.minY + content.height * placement.y)
@@ -514,7 +641,8 @@ private struct SnapZoneDiagram: View {
                 }
 
                 SnapActivationBands.diagram(width: size.width, edgeWidth: edgeWidth, cornerExtension: cornerExtension,
-                                            selectedArea: selectedArea)
+                                            selectedArea: SnapActivationBands.litArea(
+                                                selectedArea: selectedArea, action: assignment(for: selectedArea)))
 
                 // Generous selection targets are separate from the small edge
                 // markers. Neither changes the actual snap detector.
@@ -530,10 +658,8 @@ private struct SnapZoneDiagram: View {
                     .accessibilityAddTraits(selectedArea == area ? .isSelected : [])
                 }
             }
-            .clipShape(.settings(SettingsRadius.inner))
-            .overlay(alignment: .bottom) {
-                Capsule().fill(.secondary).frame(width: size.width * 0.4, height: 2).offset(y: 6)
-            }
+            .clipShape(outline)
+            .overlay { outline.strokeBorder(Color.accentColor.opacity(0.4), lineWidth: 1.5) }
         }
     }
 
@@ -542,47 +668,14 @@ private struct SnapZoneDiagram: View {
     }
 }
 
-/// The selector button for one snap area on the Snap Zones page.
-struct ZonePickerButtonStyle: ButtonStyle {
-    let isSelected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        ZoneFace(label: configuration.label, isPressed: configuration.isPressed, isSelected: isSelected)
-    }
-
-    private struct ZoneFace: View {
-        let label: Configuration.Label
-        let isPressed: Bool
-        let isSelected: Bool
-        @State private var isHovered = false
-        @Environment(\.colorScheme) private var colorScheme
-        @Environment(\.colorSchemeContrast) private var contrast
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-        var body: some View {
-            let outline = RoundedRectangle.settings(SettingsRadius.inner)
-            let edge: Color = isSelected || isHovered
-                ? .accentColor
-                : MenuChromePalette.cardBorder(for: colorScheme, increasedContrast: contrast == .increased)
-            label
-                .background {
-                    ZStack {
-                        outline.fill(MenuChromePalette.raisedSurface(for: colorScheme))
-                        outline.fill(ChromeButtonFeedback.tint(pressed: isPressed, hovered: isHovered))
-                    }
-                }
-                .overlay { outline.strokeBorder(edge, lineWidth: isSelected ? 2 : 1) }
-                .onHover { isHovered = $0 }
-                .animation(ChromeButtonFeedback.hoverAnimation(reduceMotion: reduceMotion), value: isHovered)
-                .animation(ChromeButtonFeedback.pressAnimation(reduceMotion: reduceMotion), value: isPressed)
-        }
-    }
-}
-
+/// The drag markers on the Snap Zones monitor: square corners and thin edge bands, live-sized from the
+/// Activation area. The selected zone is full accent while it has an action; the others are a soft accent tint.
 struct SnapActivationBands: View {
     let edge: CGFloat
     let reach: CGFloat
     let selectedArea: SnapArea?
+
+    @Environment(\.colorScheme) private var colorScheme
 
     /// The diagram's bands at display scale. An edge band is at least 4 points thick so that it stays visible.
     nonisolated static func diagram(
@@ -593,32 +686,31 @@ struct SnapActivationBands: View {
                     selectedArea: selectedArea)
     }
 
+    /// The accent opacity of one marker. A marker that is not selected stays visible, so corner size still reads.
+    nonisolated static func opacity(for area: SnapArea, selectedArea: SnapArea?, dark: Bool) -> Double {
+        area == selectedArea ? 1 : (dark ? 0.28 : 0.2)
+    }
+
+    /// The zone whose marker is full accent: the selected zone, only while it has an action. A selected zone
+    /// set to Disabled keeps the soft tint, because dragging there does nothing.
+    nonisolated static func litArea(selectedArea: SnapArea?, action: WindowAction?) -> SnapArea? {
+        action == nil ? nil : selectedArea
+    }
+
     var body: some View {
         GeometryReader { proxy in
             ForEach(SnapArea.allCases) { area in
                 let rect = band(for: area, in: proxy.size)
-                RoundedRectangle.settings(SettingsRadius.mini)
-                    .fill(Color.accentColor.opacity(opacity(for: area)))
-                    .overlay {
-                        if selectedArea == area {
-                            RoundedRectangle.settings(SettingsRadius.mini)
-                                .strokeBorder(Color.accentColor, lineWidth: 1)
-                        }
-                    }
+                let isCorner = ![SnapArea.top, .bottom, .left, .right].contains(area)
+                RoundedRectangle.settings(isCorner ? SettingsRadius.pane : 0)
+                    .fill(Color.accentColor.opacity(
+                        Self.opacity(for: area, selectedArea: selectedArea, dark: colorScheme == .dark)))
                     .frame(width: rect.width, height: rect.height)
                     .offset(x: rect.minX, y: rect.minY)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    private func opacity(for area: SnapArea) -> Double {
-        if selectedArea == area { return 0.9 }
-        let corner = ![SnapArea.top, .bottom, .left, .right].contains(area)
-        if selectedArea == nil { return corner ? 0.35 : 0.8 }
-        // A dimmed corner stays visible next to the selected zone, so corner size still reads.
-        return corner ? 0.22 : 0.18
     }
 
     /// A corner is never thinner than the edge band beside it, as on a real display.

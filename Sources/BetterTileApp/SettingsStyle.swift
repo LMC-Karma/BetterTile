@@ -172,7 +172,6 @@ enum SettingsColor {
     // The small screens in the Activation area pictures.
     static let snapScreenTop = Color(light: srgb(0xDFE4EC), dark: srgb(0x3A4250))
     static let snapScreenBottom = Color(light: srgb(0xC9D0DB), dark: srgb(0x2B2F38))
-    static let snapScreenMenuBar = Color(light: srgb(0xFFFFFF, 0.6), dark: srgb(0xFFFFFF, 0.16))
     static let snapZoneLine = Color(light: srgb(0x000000, 0.42), dark: srgb(0xFFFFFF, 0.4))
     static let snapZoneFill = Color(light: srgb(0x000000, 0.16), dark: srgb(0xFFFFFF, 0.14))
 
