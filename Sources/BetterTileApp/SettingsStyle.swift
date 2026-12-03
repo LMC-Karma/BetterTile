@@ -57,12 +57,6 @@ enum SettingsMetrics {
     /// The minimum height of a compact list row, such as a checkbox in a long catalogue. Pages keep it
     /// until their own lane restyles the list.
     static let listRowMinHeight: CGFloat = 36
-    /// Today's row height, kept by hand-built rows on pages that have not moved to the 44 pt row yet:
-    /// the Saved Layouts header, editor inspector and display binding card (P6). Each page lane replaces
-    /// it with `rowMinHeight`.
-    static let unrestyledRowMinHeight: CGFloat = 36
-    /// Today's space above and below a row's text, kept with `unrestyledRowMinHeight`.
-    static let unrestyledRowVerticalPadding: CGFloat = 6
     /// The leading and trailing inset of a row, a separator, and help text.
     static let rowInset: CGFloat = 16
     /// The space above and below a row's text.
@@ -373,36 +367,15 @@ extension Shape where Self == RoundedRectangle {
     }
 }
 
-/// How tall a `SettingsRow` is. Restyled pages use `standard`. A page that has not moved to the 44 pt row
-/// yet sets `unrestyled` on its rows until its own lane restyles it.
-enum SettingsRowDensity: Sendable {
-    case standard
-    case unrestyled
-
-    var minHeight: CGFloat {
-        switch self {
-        case .standard: SettingsMetrics.rowMinHeight
-        case .unrestyled: SettingsMetrics.unrestyledRowMinHeight
-        }
-    }
-
-    var verticalPadding: CGFloat {
-        switch self {
-        case .standard: SettingsMetrics.rowVerticalPadding
-        case .unrestyled: SettingsMetrics.unrestyledRowVerticalPadding
-        }
-    }
-}
-
-/// Records the title and density of each `SettingsRow` that appears inside the view it is set on, through
+/// Records the title of each `SettingsRow` that appears inside the view it is set on, through
 /// the `settingsRowProbe` environment value. A test sets its own probe on the view it hosts, so rows in
 /// other tests never reach it. The class exists in every build; only builds with `BETTERTILE_TEST_HOOKS`
 /// (debug package builds, which the tests use) record into it.
 @MainActor final class SettingsRowProbe {
-    private(set) var densities: [String: Set<SettingsRowDensity>] = [:]
+    private(set) var titles: Set<String> = []
 
-    func record(_ title: String, _ density: SettingsRowDensity) {
-        densities[title, default: []].insert(density)
+    func record(_ title: String) {
+        titles.insert(title)
     }
 }
 
@@ -415,14 +388,29 @@ enum SettingsRowDensity: Sendable {
     func record(_ name: String, _ frame: CGRect) {
         frames[name] = frame
     }
+
+    func forget(_ name: String) {
+        frames[name] = nil
+    }
 }
 
 private struct SettingsFrameProbeRecorder: ViewModifier {
     let name: String
     @Environment(\.settingsFrameProbe) private var probe
+    @State private var frame: CGRect?
 
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { probe?.record(name, $0) }
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                frame = $0
+                probe?.record(name, $0)
+            }
+            // A view whose name changes without moving, such as a row whose app name arrives late, records its
+            // frame under the new name and drops the old one.
+            .onChange(of: name) { old, new in
+                probe?.forget(old)
+                if let frame { probe?.record(new, frame) }
+            }
     }
 }
 
@@ -439,20 +427,19 @@ extension View {
 
 private struct SettingsRowProbeRecorder: ViewModifier {
     let title: String
-    let density: SettingsRowDensity
     @Environment(\.settingsRowProbe) private var probe
 
     func body(content: Content) -> some View {
-        content.onAppear { probe?.record(title, density) }
+        content.onAppear { probe?.record(title) }
     }
 }
 
 extension View {
     /// Records `title` in the `settingsRowProbe` of the hosted view, so a test can see that it was drawn. A
     /// `SettingsRow` records itself; other content, such as a page note, can call this directly.
-    func settingsRowTestHook(_ title: String, _ density: SettingsRowDensity) -> some View {
+    func settingsRowTestHook(_ title: String) -> some View {
 #if BETTERTILE_TEST_HOOKS
-        modifier(SettingsRowProbeRecorder(title: title, density: density))
+        modifier(SettingsRowProbeRecorder(title: title))
 #else
         self
 #endif
@@ -460,8 +447,6 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// The height of every `SettingsRow` inside this view.
-    @Entry var settingsRowDensity = SettingsRowDensity.standard
     /// A test's probe for the rows inside this view. Nil outside tests.
     @Entry var settingsRowProbe: SettingsRowProbe? = nil
     /// A test's probe for named view frames inside this view. Nil outside tests.
@@ -471,6 +456,8 @@ extension EnvironmentValues {
     @Entry var statusCardHighlight: Color? = nil
     /// True for content inside a `SettingsGroup`. A nested notice uses the tile radius.
     @Entry var settingsInsideGroup = false
+    /// Why the configuration cannot be saved, for the strip under the page header. Nil while saving works.
+    @Entry var settingsSaveBlockedReason: String? = nil
     /// The Settings shell's page history. A page header shows the back and forward capsule when set.
     @Entry var settingsNavigator: SettingsNavigator? = nil
 }
@@ -685,7 +672,6 @@ struct SettingsRow<Control: View>: View {
     private let controlAlignment: VerticalAlignment
     private let control: Control
     @Namespace private var accessibilityNamespace
-    @Environment(\.settingsRowDensity) private var density
 
     /// - Parameters:
     ///   - valueCaption: A second caption line about the current value. Nil shows nothing.
@@ -751,11 +737,11 @@ struct SettingsRow<Control: View>: View {
                 .accessibilityLabeledPair(role: .content, id: "title", in: accessibilityNamespace)
                 .accessibilityHint(hint.map { Text($0) } ?? Text(verbatim: ""))
         }
-        .padding(.vertical, density.verticalPadding)
+        .padding(.vertical, SettingsMetrics.rowVerticalPadding)
         .padding(.horizontal, SettingsMetrics.rowInset)
-        .frame(minHeight: density.minHeight)
+        .frame(minHeight: SettingsMetrics.rowMinHeight)
         .accessibilityElement(children: .contain)
-        .settingsRowTestHook(title, density)
+        .settingsRowTestHook(title)
     }
 }
 

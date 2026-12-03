@@ -521,7 +521,7 @@ extension View {
     /// Draws a display set picture on the preview stage, 8 pt inside its edges.
     func displaySetStage() -> some View {
         padding(SettingsSpacing.s2)
-            .background(SavedLayoutStageBackdrop().clipShape(.settings(SavedLayoutStage.radius)))
+            .background(SettingsStageBackdrop().clipShape(.settings(SavedLayoutStage.radius)))
             .overlay(RoundedRectangle.settings(SavedLayoutStage.radius).strokeBorder(Color.black.opacity(0.08)))
     }
 }

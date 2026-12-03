@@ -333,7 +333,7 @@ struct SavedLayoutCanvasView: View {
             let size = proxy.size
             ZStack(alignment: .topLeading) {
                 // The canvas draws on the preview stage picture, like the page's layout preview.
-                SavedLayoutStageBackdrop().clipShape(.settings(SavedLayoutStage.radius))
+                SettingsStageBackdrop().clipShape(.settings(SavedLayoutStage.radius))
                 RoundedRectangle.settings(SavedLayoutStage.radius).strokeBorder(Color.black.opacity(0.08))
                 SavedLayoutStageAnchor(presentation: .init(
                     document: shown, selectedPane: editor.selectedPane, selectedRectangle: editor.selectedRectangle,
@@ -911,6 +911,8 @@ struct SavedLayoutCanvasView: View {
         let columns = paletteColumns
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
+                // Not the shared SettingsSearchField: the editor moves keyboard focus into this field
+                // (`searchFocused`), and the shared field does not take a focus binding.
                 TextField("Search apps", text: $search)
                     .focused($searchFocused)
                     .accessibilityLabel("Search apps")

@@ -4,8 +4,8 @@ import SwiftUI
 import Testing
 @testable import BetterTileApp
 
-/// The revamped General and Window Layout pages: every row from the inventory shows at the 44 pt row
-/// density, each mode group shows only its own rows, and the resets restore the defaults. With
+/// The revamped General and Window Layout pages: every row from the inventory shows as a shared 44 pt
+/// `SettingsRow`, each mode group shows only its own rows, and the resets restore the defaults. With
 /// `BT_SNAPSHOT_DIR` set, the pages are also written as PNG files for a visual check.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct RevampedPageLayoutTests {
     private static let generalRows = [
@@ -26,10 +26,10 @@ import Testing
         .tabbed: ["Place windows", "Tab bar presentation", "Restore pane size when switching tabs"],
     ]
 
-    /// Hosts `page` and returns the density of every `SettingsRow` that appeared, by title.
+    /// Hosts `page` and returns the title of every `SettingsRow` that appeared.
     private func rows(
         _ page: some View, dark: Bool = false, width: Double = 770, snapshot name: String? = nil
-    ) throws -> [String: Set<SettingsRowDensity>] {
+    ) throws -> Set<String> {
         let probe = SettingsRowProbe()
         let host = try SettingsSnapshotHost(page.environment(\.settingsRowProbe, probe), dark: dark, width: width,
                                             height: 3600, fitHeight: false)
@@ -41,7 +41,7 @@ import Testing
             let data = try #require(host.render().representation(using: .png, properties: [:]))
             try data.write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light")-\(Int(width)).png"))
         }
-        return probe.densities
+        return probe.titles
     }
 
     @Test(arguments: [false, true])
@@ -53,9 +53,9 @@ import Testing
             model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {},
             launchAtLogin: FakeLaunchAtLogin(.off)
         )
-        let densities = try rows(page, dark: dark, snapshot: "general")
+        let shown = try rows(page, dark: dark, snapshot: "general")
         for title in Self.generalRows {
-            #expect(densities[title] == [.standard], "\(title): \(densities[title] ?? [])")
+            #expect(shown.contains(title), "\(title) row not shown: \(shown.sorted())")
         }
     }
 
@@ -63,8 +63,7 @@ import Testing
     @Test func resultPillsUsesTheSharedRow() throws {
         var selection = ResultPillVisibility.never
         let row = ResultPillsRow(selection: Binding(get: { selection }, set: { selection = $0 }))
-        let densities = try rows(row)
-        #expect(densities[ResultPillsRow.title] == [.standard])
+        #expect(try rows(row).contains(ResultPillsRow.title))
     }
 
     @Test(arguments: [LayoutMode.manual, .bento, .tabbed])
@@ -74,13 +73,13 @@ import Testing
         model.hasAccessibilityPermission = true
         let original = model.configuration
         for dark in [false, true] {
-            let densities = try rows(WindowLayoutSettings(model: model, settingsMode: mode), dark: dark,
-                                     snapshot: "window-layout-\(mode.title.lowercased())")
+            let shown = try rows(WindowLayoutSettings(model: model, settingsMode: mode), dark: dark,
+                                 snapshot: "window-layout-\(mode.title.lowercased())")
             for title in Self.windowModeRows + Self.allModeRows + (Self.modeRows[mode] ?? []) {
-                #expect(densities[title] == [.standard], "\(title): \(densities[title] ?? [])")
+                #expect(shown.contains(title), "\(title) row not shown: \(shown.sorted())")
             }
             for (other, titles) in Self.modeRows where other != mode {
-                for title in titles { #expect(densities[title] == nil, "\(title) shows for \(mode.title)") }
+                for title in titles { #expect(!shown.contains(title), "\(title) shows for \(mode.title)") }
             }
         }
         #expect(model.configuration == original, "Showing the page changes no setting")
@@ -91,9 +90,9 @@ import Testing
         defer { model.shutdown() }
         model.hasAccessibilityPermission = true
         model.setActiveMode(.bento)
-        #expect(try rows(WindowLayoutSettings(model: model, settingsMode: .tabbed))["Apply starting layout"] == nil)
+        #expect(try rows(WindowLayoutSettings(model: model, settingsMode: .tabbed)).contains("Apply starting layout") == false)
         model.setActiveMode(.tabbed)
-        #expect(try rows(WindowLayoutSettings(model: model, settingsMode: .tabbed))["Apply starting layout"] == [.standard])
+        #expect(try rows(WindowLayoutSettings(model: model, settingsMode: .tabbed)).contains("Apply starting layout"))
     }
 
     @Test func adaptiveControlsWriteAndResetRestoresDefaults() {
@@ -245,13 +244,13 @@ import Testing
         host.window.orderFront(nil)
         try await waitForSettingsUI("the mode cards", in: host.view) { frames.frames["mode card Tabbed"] != nil }
         host.settle()
-        #expect(rows.densities["Place windows"] == nil)
+        #expect(!rows.titles.contains("Place windows"))
         let card = try #require(frames.frames["mode card Tabbed"])
         try performNativeMouseClick(at: host.view.convert(CGPoint(x: card.midX, y: card.midY), to: nil), in: host.window)
         try await waitForSettingsUI("Tabbed and its settings", in: host.view) {
-            model.activeLayoutMode == .tabbed && rows.densities["Apply starting layout"] != nil
+            model.activeLayoutMode == .tabbed && rows.titles.contains("Apply starting layout")
         }
-        #expect(rows.densities["Place windows"] != nil)
+        #expect(rows.titles.contains("Place windows"))
         func segmented(_ view: NSView) -> [NSSegmentedControl] {
             ((view as? NSSegmentedControl).map { [$0] } ?? []) + view.subviews.flatMap(segmented)
         }
@@ -261,7 +260,7 @@ import Testing
         #expect(modeSwitch.selectedSegment == 2)
         modeSwitch.selectedSegment = 1
         _ = modeSwitch.sendAction(modeSwitch.action, to: modeSwitch.target)
-        try await waitForSettingsUI("the Adaptive settings", in: host.view) { rows.densities["Pane gap"] != nil }
+        try await waitForSettingsUI("the Adaptive settings", in: host.view) { rows.titles.contains("Pane gap") }
         #expect(model.activeLayoutMode == .tabbed, "Show settings for changes no setting")
     }
 

@@ -163,15 +163,14 @@ import Testing
         #expect(AXProbe.isEnabled(apply))
     }
 
-    /// The restyled bound card uses the standard 44 pt Settings row, like every other group.
-    @Test func boundCardRowsUseTheStandardRowHeight() throws {
+    /// The restyled bound card uses the shared Settings row (44 pt), like every other group.
+    @Test func boundCardRowsUseTheSharedRow() throws {
         // Matching, with no automatic run: the card shows the fallback Last run row. The probe sees only this card.
         let probe = SettingsRowProbe()
         let host = try makeHost(.matching, dark: false, rowProbe: probe)
         defer { host.window.close() }
-        let densities = probe.densities
         for title in ["Use current displays", "Apply when these displays connect", "Also after wake", "Last run"] {
-            #expect(densities[title] == [.standard], "\(title): \(densities[title] ?? [])")
+            #expect(probe.titles.contains(title), "\(title) row not shown: \(probe.titles.sorted())")
         }
     }
 

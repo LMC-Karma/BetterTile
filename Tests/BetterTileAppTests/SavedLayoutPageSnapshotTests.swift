@@ -92,10 +92,10 @@ import Testing
         ? [Variant(dark: false, width: 760)]
         : [false, true].flatMap { dark in [640.0, 980, 1280].map { Variant(dark: dark, width: $0) } }
 
-    /// The restyled page has no 36 pt rows left: every row, the side card included, uses the standard 44 pt row.
-    /// This pane and Pane gap in an Adaptive draft, and X, Y, Width and Height in a Manual draft.
+    /// The side card's rows are shared Settings rows (44 pt), not hand-built ones: This pane and Pane gap in an
+    /// Adaptive draft, and X, Y, Width and Height in a Manual draft.
     @Test(arguments: [LayoutMode.bento, .manual])
-    func everyRowUsesTheStandardRowHeight(mode: LayoutMode) async throws {
+    func sideCardRowsAreSharedSettingsRows(mode: LayoutMode) async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "SavedLayoutDensity-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -125,11 +125,8 @@ import Testing
         window.contentView = host
         defer { window.close() }
         try await waitForSavedLayoutSnapshot(in: host)
-        let densities = probe.densities
         let expected = mode == .manual ? ["X", "Y", "Width", "Height"] : ["This pane", "Pane gap"]
-        for title in expected { #expect(densities[title] != nil, "\(title) row not shown: \(densities.keys.sorted())") }
-        let unrestyled = densities.filter { $0.value.contains(.unrestyled) }.keys.sorted()
-        #expect(unrestyled.isEmpty, "36 pt rows: \(unrestyled)")
+        for title in expected { #expect(probe.titles.contains(title), "\(title) row not shown: \(probe.titles.sorted())") }
     }
 
     @Test(arguments: Scene.allCases, variants)

@@ -59,7 +59,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .menuBar: "Choose the menu bar icons and the window actions in your menu."
         case .layoutWheel: "A radial menu for placing the focused window."
         case .applicationRules: "Choose apps BetterTile leaves alone, in whole or in part."
-        case .savedLayouts: "Arrange apps once, then apply them to this desktop in one click."
+        case .savedLayouts: "Bring your apps back into place."
         }
     }
 
@@ -307,21 +307,16 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let reason = model.configurationSaveBlockedReason {
-                SaveBlockedBanner(reason: reason)
-            }
-            NavigationSplitView(columnVisibility: $columns) {
-                sidebarColumn
-            } detail: {
-                detailColumn
-            }
-            .navigationSplitViewStyle(.balanced)
-            .onChange(of: columns) { _, shown in
-                // The page header sits beside the window buttons, which stay over the sidebar
-                // only while it shows, so the sidebar never collapses.
-                if shown != .all { columns = .all }
-            }
+        NavigationSplitView(columnVisibility: $columns) {
+            sidebarColumn
+        } detail: {
+            detailColumn
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: columns) { _, shown in
+            // The page header sits beside the window buttons, which stay over the sidebar
+            // only while it shows, so the sidebar never collapses.
+            if shown != .all { columns = .all }
         }
         .frame(minWidth: 980, maxWidth: .infinity, minHeight: 640, maxHeight: .infinity)
         .font(.system(size: 13))
@@ -435,12 +430,18 @@ struct SettingsView: View {
     @ViewBuilder private var detailColumn: some View {
         Group {
             if nothingMatches {
-                ContentUnavailableView {
-                    Label("No Matching Settings", systemImage: "magnifyingglass")
-                } description: {
-                    Text("No settings page matches “\(lookupPhrase)”.")
-                } actions: {
-                    Button("Clear Search") { lookupPhrase = "" }
+                VStack(spacing: 0) {
+                    // The save warning stays in view while no page matches the search.
+                    SaveBlockedStrip()
+                    ContentUnavailableView {
+                        Label("No Matching Settings", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("No settings page matches “\(lookupPhrase)”.")
+                    } actions: {
+                        Button("Clear Search") { lookupPhrase = "" }
+                    }
+                    // Takes the rest of the column, so the strip stays at its top.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -450,6 +451,8 @@ struct SettingsView: View {
                             .padding(.horizontal, SettingsSpacing.s6)
                             .padding(.top, SettingsPageHeader.topInset)
                             .padding(.bottom, SettingsPageHeader.bottomInset)
+                        // Saved Layouts draws its own header, with the strip under it.
+                        SaveBlockedStrip()
                     }
                     // A zero minimum keeps a page's own minimum size out of the window's layout. Without
                     // it, a page that measures taller than the window pushes the whole split view up
@@ -473,6 +476,7 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SettingsContentBackground().ignoresSafeArea() }
         .environment(\.settingsNavigator, navigator)
+        .environment(\.settingsSaveBlockedReason, model.configurationSaveBlockedReason)
     }
 
     private var generalLinks: GeneralLinkActions { GeneralLinkActions(show: show) }
@@ -628,25 +632,34 @@ private struct FinderBoxChrome: ViewModifier {
     }
 }
 
-/// The warning shown above both columns while the configuration cannot be written to disk.
-private struct SaveBlockedBanner: View {
-    let reason: String
+/// The warning strip under the page header while the configuration cannot be written to disk. It shows on
+/// every page, from the `settingsSaveBlockedReason` environment value, and draws nothing while saving works.
+struct SaveBlockedStrip: View {
+    @Environment(\.settingsSaveBlockedReason) private var reason
 
     var body: some View {
-        HStack(alignment: .top) {
-            Image(systemName: "exclamationmark.triangle")
-                .accessibilityHidden(true)
-            // An ideal width of zero keeps a long reason from widening the window; it wraps instead.
-            Text(reason)
-                .lineLimit(4)
-                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-                .help(reason)
+        if let reason {
+            HStack(alignment: .center, spacing: SettingsSpacing.s3) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, SettingsColor.attention)
+                    .font(.system(size: SettingsMetrics.noticeSymbol))
+                    .accessibilityHidden(true)
+                // An ideal width of zero keeps a long reason from widening the window; it wraps instead.
+                Text(reason)
+                    .font(SettingsFont.control)
+                    .foregroundStyle(SettingsColor.text1)
+                    .lineLimit(4)
+                    .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .help(reason)
+            }
+            .padding(.horizontal, SettingsSpacing.s4)
+            .padding(.vertical, SettingsSpacing.s2)
+            .background(SettingsColor.attention.opacity(0.15), in: .settings(SettingsRadius.tile))
+            .padding(.horizontal, SettingsSpacing.s6)
+            .padding(.top, SettingsSpacing.s2)
         }
-        .font(.callout)
-        .frame(maxWidth: .infinity)
-        .padding()
-        .background(Color.yellow.opacity(0.12))
     }
 }
 

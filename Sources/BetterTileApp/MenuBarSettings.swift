@@ -169,21 +169,39 @@ struct MenuBarSettings: View {
                 .padding(.trailing, SettingsSpacing.s1)
             }
             .frame(height: Self.catalogueHeight)
-            // The shared footer layout: help on the left, small capsule buttons on the right.
-            HStack(alignment: .top, spacing: SettingsSpacing.s4) {
-                HelpText("Hiding an action keeps its shortcut and Layout Wheel assignments unchanged.")
-                HStack(spacing: SettingsSpacing.s2) {
-                    Button("Deselect All") { setActions([]) }
-                        .disabled(selectedActions.isEmpty)
-                    Button("Reset to Default") { setActions(WindowAction.menuBarDefaultOrder) }
-                        .disabled(selectedActions == WindowAction.menuBarDefaultOrder)
+            // The shared footer layout: help on the left, small capsule buttons on the right. In the narrow
+            // column at the minimum window width the help would wrap to a sliver, so it goes under the buttons.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: SettingsSpacing.s4) {
+                    catalogueHelp.frame(minWidth: Self.catalogueHelpMinWidth, alignment: .leading)
+                    catalogueButtons
                 }
-                .controlSize(.small)
-                .buttonBorderShape(.capsule)
-                .fixedSize()
-                .padding(.trailing, SettingsMetrics.groupEdgeInset)
+                VStack(alignment: .trailing, spacing: SettingsSpacing.s2) {
+                    catalogueButtons
+                    catalogueHelp.frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
+    }
+
+    /// The narrowest the catalogue help may be beside the footer buttons before it moves under them.
+    static let catalogueHelpMinWidth: CGFloat = 220
+
+    private var catalogueHelp: some View {
+        HelpText("Hiding an action keeps its shortcut and Layout Wheel assignments unchanged.")
+    }
+
+    private var catalogueButtons: some View {
+        HStack(spacing: SettingsSpacing.s2) {
+            Button("Deselect All") { setActions([]) }
+                .disabled(selectedActions.isEmpty)
+            Button("Reset to Default") { setActions(WindowAction.menuBarDefaultOrder) }
+                .disabled(selectedActions == WindowAction.menuBarDefaultOrder)
+        }
+        .controlSize(.small)
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .padding(.trailing, SettingsMetrics.groupEdgeInset)
     }
 
     /// The fixed height of the scrolling action catalogue.
@@ -204,7 +222,7 @@ struct MenuBarSettings: View {
             .background { GlassBacking(model.configuration.overlayAppearance) }
             .clipShape(shape)
             .overlay { SettingsRim(shape: shape) }
-            .shadow(color: SettingsColor.floatingShadow, radius: 4, y: 2)
+            .modifier(MenuReplicaShadow(shape: shape))
 
             HelpText("Window mode, drag snapping, Repair Layout, Settings, and Quit always stay in your menu. Move onto a neighboring tile to reorder. Hold Option and press an arrow key to move the focused tile.")
         }
@@ -741,5 +759,24 @@ final class MenuReorderCollectionView: NSCollectionView {
         } else {
             super.keyDown(with: event)
         }
+    }
+}
+
+/// The soft shadow under the menu replica. Over translucent glass it follows the drawn content. With Reduce
+/// Transparency on, the replica's backing is opaque, so the shadow comes from one opaque shape behind it
+/// instead of from every native control inside the replica.
+private struct MenuReplicaShadow<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    // One view tree for both settings, so turning Reduce Transparency on or off keeps the replica's controls.
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+                    .shadow(color: SettingsColor.floatingShadow, radius: 4, y: 2)
+                    .opacity(reduceTransparency ? 1 : 0)
+            }
+            .shadow(color: reduceTransparency ? .clear : SettingsColor.floatingShadow, radius: 4, y: 2)
     }
 }

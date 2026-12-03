@@ -288,6 +288,9 @@ struct LayoutWheelSettings: View {
                 .accessibilityHint("Use only the right Control key as the trigger.")
             }
         }
+        // Each keycap keeps its whole name, such as "Command" at the 980 pt minimum width; the row's short
+        // title gives way instead.
+        .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Trigger modifiers")
     }

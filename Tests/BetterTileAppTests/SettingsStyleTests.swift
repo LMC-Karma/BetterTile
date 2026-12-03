@@ -186,17 +186,15 @@ import Testing
         #expect(abs(rowFrame.maxX - control.maxX - SettingsMetrics.rowInset) < 1)
     }
 
-    /// A one-line row is 44 pt high; with the unrestyled density, today's 36 pt.
-    @Test(arguments: [false, true])
-    func rowDensitySetsTheRowHeight(unrestyled: Bool) throws {
+    /// A one-line row is 44 pt high.
+    @Test func aOneLineRowIs44PointsHigh() throws {
         let record = FrameRecord()
         let row = SettingsRow("Launch at login") { Color.red.frame(width: 40, height: 20) }
             .recordFrame("row", in: record)
-            .environment(\.settingsRowDensity, unrestyled ? .unrestyled : .standard)
         let host = try SettingsSnapshotHost(row, dark: false, width: 300)
         defer { host.close() }
         let frame = try #require(record.frames["row"])
-        #expect(abs(frame.height - (unrestyled ? 36 : 44)) < 0.5, "\(frame.height)")
+        #expect(abs(frame.height - 44) < 0.5, "\(frame.height)")
     }
 
     @Test func thereAreExactlyTwoSelectionTreatments() {

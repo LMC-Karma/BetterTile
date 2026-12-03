@@ -211,7 +211,7 @@ struct SavedLayoutSettings: View {
             // The header actions sit in the header row, centred on the title and subtitle. Their caption
             // moves under the layout cards.
             HStack(alignment: .center) {
-                SettingsPageHeader(title: "Saved Layouts", subtitle: "Bring your apps back into place.")
+                SettingsPageHeader(destination: .savedLayouts)
                 Spacer(minLength: 12)
                 if !isEmptyLibrary {
                     HStack(spacing: SettingsSpacing.s2) { newLayoutButton(prominent: false); saveCurrentButton(prominent: false) }
@@ -220,6 +220,7 @@ struct SavedLayoutSettings: View {
             }
             .padding(.horizontal, SettingsSpacing.s6).padding(.top, SettingsPageHeader.topInset)
             .padding(.bottom, SettingsSpacing.s2)
+            SaveBlockedStrip().padding(.bottom, SettingsSpacing.s2)
             ScrollView {
                 VStack(alignment: .leading, spacing: SavedLayoutPageMetrics.sectionSpacing) {
                     notices
@@ -346,8 +347,7 @@ struct SavedLayoutSettings: View {
                 Spacer()
                 Text("\(editor.entries.count) \(editor.entries.count == 1 ? "layout" : "layouts") · A–Z")
                     .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-                TextField("Find a layout", text: $search)
-                    .savedLayoutWell(search: true)
+                SettingsSearchField("Find a layout", text: $search)
                     .frame(maxWidth: SavedLayoutPageMetrics.searchWidth)
             }
             .padding(.leading, SettingsMetrics.groupEdgeInset)
@@ -1270,9 +1270,8 @@ struct SavedLayoutSettings: View {
         }
         .buttonStyle(.borderless).controlSize(.small)
         .frame(minHeight: SavedLayoutPageMetrics.tabRowHeight)
-        // A test finds the row by the name it shows. The row is rebuilt when the name changes.
+        // A test finds the row by the name it shows.
         .settingsFrameProbe("tab-row-" + appName(id))
-        .id(appName(id))
     }
 
     private func rectangleControls(_ rectangle: SavedLayoutRectangle) -> some View {
@@ -1617,8 +1616,9 @@ struct SavedLayoutTightLabelStyle: LabelStyle {
 }
 
 /// The preview stage under the Saved Layouts preview and canvas: a painted sky-and-land picture in light
-/// appearance and a dusk picture in dark appearance, the same picture as Try a divider's stage. It is
-/// drawn, never read from the user's desktop picture. Windows on it are frosted panes with a light rim.
+/// appearance and a dusk picture in dark appearance (`SettingsStageBackdrop`, shared with Try a divider's
+/// stage). It is drawn, never read from the user's desktop picture. Windows on it are frosted panes with a
+/// light rim.
 enum SavedLayoutStage {
     /// The stage corner radius: a stage inside a group uses the tile radius.
     static let radius = SettingsRadius.tile
@@ -1640,36 +1640,5 @@ enum SavedLayoutStage {
         Color(nsColor: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
         })
-    }
-}
-
-/// The painted stage picture. See `SavedLayoutStage`.
-struct SavedLayoutStageBackdrop: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    private static func rgb(_ hex: UInt32) -> Color {
-        Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
-    }
-
-    var body: some View {
-        if colorScheme == .dark {
-            ZStack {
-                LinearGradient(stops: [
-                    .init(color: Self.rgb(0x55636F), location: 0), .init(color: Self.rgb(0x2B3A41), location: 0.48),
-                    .init(color: Self.rgb(0x152027), location: 0.74), .init(color: Self.rgb(0x0D1418), location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Self.rgb(0x7D8FA1), .clear], center: UnitPoint(x: 0.18, y: 0), startRadius: 0, endRadius: 360)
-                RadialGradient(colors: [Self.rgb(0x1F4645), .clear], center: UnitPoint(x: 1, y: 1), startRadius: 0, endRadius: 300)
-            }
-        } else {
-            ZStack {
-                LinearGradient(stops: [
-                    .init(color: Self.rgb(0x76A8D8), location: 0), .init(color: Self.rgb(0xA9CBE8), location: 0.38),
-                    .init(color: Self.rgb(0xDDE9EF), location: 0.56), .init(color: Self.rgb(0xA2BF8E), location: 0.57),
-                    .init(color: Self.rgb(0x7AA071), location: 0.7), .init(color: Self.rgb(0x9FB8C2), location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Color.white.opacity(0.9), .clear], center: UnitPoint(x: 0.28, y: 0), startRadius: 0, endRadius: 320)
-            }
-        }
     }
 }

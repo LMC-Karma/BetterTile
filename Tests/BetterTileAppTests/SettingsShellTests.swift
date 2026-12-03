@@ -182,17 +182,15 @@ import Testing
         }
     }
 
+    /// Every page shows its header once. Saved Layouts draws its own header, with its buttons, and the shell
+    /// draws none over it.
     @Test(arguments: SettingsDestination.allCases)
-    func everyPageButSavedLayoutsHasAHeader(destination: SettingsDestination) async throws {
+    func everyPageHasOneHeader(destination: SettingsDestination) async throws {
         let shell = try ShellWindow(selection: destination)
         defer { shell.close() }
         try await shell.waitFor("the sidebar") { shell.sidebarRows == Self.unfilteredRowCount }
-        if destination == .savedLayouts {
-            try await shell.waitFor("the Saved Layouts page") { shell.switchCount > 0 || shell.hasElement(labelled: "Saved Layouts") }
-            #expect(!shell.pageSubtitleIsShown(destination))
-        } else {
-            try await shell.waitFor("the \(destination.rawValue) header") { shell.pageSubtitleIsShown(destination) }
-        }
+        try await shell.waitFor("the \(destination.rawValue) header") { shell.pageSubtitleIsShown(destination) }
+        #expect(shell.elementCount(labelled: destination.subtitle) == 1)
     }
 
     @Test func backAndForwardMoveThroughTheVisitedPages() async throws {
@@ -390,7 +388,10 @@ import Testing
         #expect(SettingsDestination.allCases.filter { $0.matchesSearch("saved") } == [.snapZones, .savedLayouts])
     }
 
-    @Test func aSaveWarningSitsAboveBothColumnsAtTheMinimumWidth() async throws {
+    /// While the configuration cannot be saved, a strip under the page header says why, on every page, Saved
+    /// Layouts (which draws its own header) included. It stays in the page column at the minimum width.
+    @Test(arguments: [SettingsDestination.general, .savedLayouts, .applicationRules])
+    func aSaveWarningSitsUnderThePageHeader(destination: SettingsDestination) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -399,16 +400,38 @@ import Testing
         let system = FakeAppWindowSystem()
         let model = makeOffscreenModel(store: ConfigurationStore(fileURL: file), system: system, startRuntime: false)
         let reason = try #require(model.configurationSaveBlockedReason)
-        let shell = try ShellWindow(model: model, selection: .general, width: 980, height: 640)
+        let shell = try ShellWindow(model: model, selection: destination, width: 980, height: 692)
         defer { shell.close() }
-        try await shell.waitFor("the warning and the split view") {
-            shell.element(containing: String(reason.prefix(24))) != nil && shell.splitView != nil
+        let subtitle = String(destination.subtitle.prefix(20))
+        try await shell.waitFor("the warning, the page subtitle and the split view") {
+            shell.element(containing: String(reason.prefix(24))) != nil && shell.element(containing: subtitle) != nil
+                && shell.splitView?.arrangedSubviews.count ?? 0 >= 2
         }
+        // Accessibility frames are in screen points, with y growing upward.
         let warning = AXProbe.frame(try #require(shell.element(containing: String(reason.prefix(24)))))
+        let header = AXProbe.frame(try #require(shell.element(containing: subtitle)))
         let split = try #require(shell.splitView)
-        let splitTop = shell.window.convertToScreen(split.convert(split.bounds, to: nil)).maxY
-        #expect(warning.minY >= splitTop - 0.5, "Warning \(warning) must sit above the split view top \(splitTop)")
+        let sidebar = split.arrangedSubviews[0]
+        let sidebarRight = shell.window.convertToScreen(sidebar.convert(sidebar.bounds, to: nil)).maxX
+        #expect(warning.maxY <= header.minY + 0.5, "Warning \(warning) must sit under the page header \(header)")
+        #expect(warning.minX >= sidebarRight - 0.5, "Warning \(warning) must stay in the page column (sidebar ends at \(sidebarRight))")
         #expect(warning.width > 0 && warning.maxX <= shell.window.frame.maxX + 0.5)
+
+        // A search that matches no page keeps the warning in view.
+        try shell.type("zzqx")
+        try await shell.waitFor("the no-match view") { shell.element(labelled: "Clear Search") != nil }
+        let duringSearch = AXProbe.frame(try #require(shell.element(containing: String(reason.prefix(24)))))
+        #expect(duringSearch.minX >= sidebarRight - 0.5)
+        // It stays at the top of the page column, not in the middle beside the no-match view.
+        let column = split.arrangedSubviews[1]
+        let columnTop = shell.window.convertToScreen(column.convert(column.bounds, to: nil)).maxY
+        #expect(columnTop - duringSearch.maxY <= 60, "Warning top \(duringSearch.maxY) must be near the column top \(columnTop)")
+        // Clearing the search puts it back under the page header.
+        try shell.type("")
+        try await shell.waitFor("the page header again") { shell.element(containing: subtitle) != nil }
+        let cleared = AXProbe.frame(try #require(shell.element(containing: String(reason.prefix(24)))))
+        let headerAgain = AXProbe.frame(try #require(shell.element(containing: subtitle)))
+        #expect(cleared.maxY <= headerAgain.minY + 0.5, "Warning \(cleared) must sit under the page header \(headerAgain)")
     }
 }
 
@@ -516,6 +539,10 @@ import Testing
 
     func hasElement(labelled text: String) -> Bool {
         elements.contains { AXProbe.label($0).contains(text) }
+    }
+
+    func elementCount(labelled text: String) -> Int {
+        elements.count { AXProbe.label($0).contains(text) }
     }
 
     /// The page header combines the title and subtitle, so the subtitle identifies the shown page.
