@@ -1719,7 +1719,12 @@ func aFocusRestoreDeadlineUsesItsInjectedClock() async throws {
     #expect(system.windows[2].isMinimized)
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(1)), arguments: [false, true], [false, true]) @MainActor
+/// The restore wait polls every 50 ms until its 1.5 s deadline, so the driver
+/// needs dozens of sequential main-queue turns. At the start of a full App test
+/// run, one turn took up to 25 s behind other tests' work, and this test failed
+/// its 60 s limit in 5 of 6 runs. The main-queue hold starts its time limit
+/// after that burst.
+@Test(.appTestApplication, .mainQueueSettled, .timeLimit(.minutes(1)), arguments: [false, true], [false, true]) @MainActor
 func aFocusPartitionReturnsAvailablePeersAfterARestoreFailure(fromWheel: Bool, slowPeer: Bool) async throws {
     let (system, model, captured) = try await makeFocusPartitionContext(peerCount: 2, system: makeManualWindowSystem())
     defer { system.onVisibleWindowSweep = nil; model.shutdown() }

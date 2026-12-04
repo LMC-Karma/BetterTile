@@ -324,7 +324,12 @@ private actor HeldSampler {
 
 /// While a sleeper that an advance resumed has not reached its actor, its next
 /// wait does not exist yet. The driver must keep virtual time still until it runs.
-@Test(.appTestApplication, .timeLimit(.minutes(1))) @MainActor
+///
+/// The test needs about 100 sequential main-queue turns. At the start of a full
+/// App test run, one turn took up to 25 s behind other tests' work, and this
+/// test failed its 60 s limit in 5 of 6 runs. The main-queue hold starts its
+/// time limit after that burst.
+@Test(.appTestApplication, .mainQueueSettled, .timeLimit(.minutes(1))) @MainActor
 func advanceWaitsForAResumedSleeperToReachItsActor() async throws {
     let system = makeManualWindowSystem()
     let manual = try #require(system.manualClock)
