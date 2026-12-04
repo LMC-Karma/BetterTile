@@ -408,9 +408,15 @@ product run: a lane activation can remain active when following default tests ru
 Their strict activity guard will fail, and the process can keep the user's keyboard
 focus. The filtered commands keep these two kinds of checks in separate processes.
 
-`NativeLaneMembershipTests` pins the exact 18 macOS and 13 App function names by
+`NativeLaneMembershipTests` pins the exact 18 macOS and 14 App function names by
 reading the gated suite declarations, including tests inside nested suites. Review
 any membership change and update the documented lane list together with the pin.
+
+`NativeFocusSettingsWindowChromeTests` shows the Settings window on a real display.
+It also needs `BETTERTILE_LOCAL_WINDOW_TESTS=1`, which CI sets. On a developer Mac
+it runs only with `BT_SETTINGS_CHROME_SCREEN` set to the name of a display the test
+may use, such as a test display. On CI it uses the main display.
+With `BT_SETTINGS_CHROME_PNG` set, it also writes pictures of the window.
 
 UI test leases are acquired in the outer function scope, before Swift Testing
 starts each case's time limit. `.settingsUI` and `.macOSUI` serialize a function's

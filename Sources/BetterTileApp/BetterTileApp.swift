@@ -913,31 +913,15 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             )
 #endif
             let host = NSHostingController(rootView: settingsView)
-            let window = NSWindow(contentViewController: host)
-            window.title = "\(BetterTileVariant.displayName) Settings"
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            // The page header names the page; the title stays for the Window menu and Mission Control.
-            // A transparent title bar keeps an empty bar from banding the top of the page column.
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            // Full-size content includes the title bar, where the page header sits. 1060 × 812 is the
-            // first size. The hosting controller replaces this minimum with the view's own (980 × 640
-            // plus the title bar, 980 × 672 today), as it does on main.
-            window.contentMinSize = NSSize(width: 980, height: 692)
-            window.setContentSize(NSSize(width: 1060, height: 812))
-            window.isReleasedWhenClosed = false
-            ApplicationWindowPresentation.configure(window)
-            window.setFrameAutosaveName("BetterTileSettingsWindow")
+            let window = SettingsWindowChrome.makeSettingsWindow(
+                host: host, title: "\(BetterTileVariant.displayName) Settings")
             window.delegate = self
             settingsWindow = window
             Self.signposter.endInterval("createSettings", creation)
         }
-        NSApp.activate(ignoringOtherApps: true)
-        if created {
-            settingsWindow?.center()
+        if let settingsWindow {
+            SettingsWindowChrome.present(settingsWindow, created: created)
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        settingsWindow?.orderFrontRegardless()
     }
 
     private func showSetupAtLaunchIfNeeded() {
