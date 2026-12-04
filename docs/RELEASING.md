@@ -191,8 +191,17 @@ them, so these release artifacts never acquire them in the first place.
 
 The validation-only `swift package resolve`, `Tools/test.sh`, and `swift build`
 commands continue to use the checkout's normal `.build`; their outputs are not
-copied into the application or DMG. `Tools/test.sh` runs `swift test`, checks
-complete passing products, and records `tests.log` in the private release workspace.
+copied into the application or DMG. `Tools/test.sh` runs `swift test` once for
+each test product, with the Swift Testing parallel width that CI uses for that
+product. It checks complete passing products and records
+`tests.log` in the private release workspace. See
+[Verify complete test runs](DEVELOPMENT.md#verify-complete-test-runs).
+
+If a launchd job starts the release script, add
+`<key>ProcessType</key><string>Interactive</string>` to the job's property
+list. Without a `ProcessType`, launchd throttles the job's CPU and I/O. In
+measurements on one Mac, throttled release runs took 428–440 s for the App tests
+instead of about 267 s, and tests with a one-minute time limit failed.
 
 Appcast hardware validation requires an arm64 requirement on the requested build.
 It accepts the legacy Sparkle namespace and the literal `sparkle:` prefix

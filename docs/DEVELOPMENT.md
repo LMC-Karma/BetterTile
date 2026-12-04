@@ -186,7 +186,9 @@ build. For build-affecting pull requests, these jobs run in parallel:
   source selection, appcast handling,
   signing policy and bundled licenses. Appcast tests use `xmllint` from Ubuntu's
   `libxml2-utils` package; all build and signing commands in these tests are stubs.
-- `unit-tests` (macOS): the Core, MacOS and App test targets. SwiftPM builds all
+- `unit-tests` (macOS): the Core, MacOS and App test targets, each with its own
+  `Tools/test.sh --filter` call and that product's parallel width (see
+  [Verify complete test runs](#verify-complete-test-runs)). SwiftPM builds all
   targets while running these suites.
 - `app` (macOS, 60-minute limit): the Debug Xcode build, the Release Xcode build,
   the release workspace cleanup and dry-run key tests, then `swift build -c release`.
@@ -264,6 +266,33 @@ use `Tools/test.sh LOG --expected-runs 1 --filter PATTERN`. A filter that select
 several products needs `--expected-runs` set to that product count. Do not accept a
 missing summary or replace a failing full run with isolated passing tests.
 
+`Tools/test.sh` also sets each product's Swift Testing parallel width: the
+largest number of tests that run at the same time. Its `product_width` function
+is the only definition. CI and `Tools/release-beta.sh` get the widths from it.
+
+| Test product | Parallel width |
+| --- | --- |
+| `BetterTileCoreTests` | Swift Testing's default |
+| `BetterTileMacOSTests` | 8 |
+| `BetterTileAppTests` | 32 |
+
+A full run calls `swift test --filter PRODUCT` once for each product, with that
+product's width, as CI does, and writes all three into one log. A
+failing product does not stop the run, so the log reports every product. A
+product that fails before its test run starts, such as a build failure, stops
+the run, because later products would fail the same way. A filter that starts
+with a product name, such as `BetterTileAppTests` or
+`'BetterTileMacOSTests.*NativeFocus'`, gets that product's width. Any other
+filter runs in one `swift test` call with Swift Testing's default width. Without
+the App cap, about 1,500 App tests run at once. One main-queue turn can then take
+more than 20 s, and tests with a one-minute time limit fail. Plain `swift test`
+runs every product without a cap.
+
+The runner refuses an inherited `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`,
+because one value would apply to every product and could put a release run on a
+width that CI does not use. To try another width, run `swift test` directly and
+check its log with `Tools/check-test-log.sh`.
+
 Native test products bootstrap an empty application before any test body runs.
 The shared `NativeApplicationTrait` applies at suite level where possible;
 global `@Test` functions need `.appTestApplication` or `.macOSTestApplication`.
@@ -327,7 +356,8 @@ Tools/test.sh /tmp/bettertile-release-tests.log --release
 `--release` passes `-c release -Xswiftc -enable-testing -Xswiftc
 -DBETTERTILE_TEST_HOOKS` to SwiftPM. It does not define `DEBUG`. On a shared
 machine, pass `--release` through the prescribed full-suite lock helper.
-The log must contain all three complete passing product summaries. Filters
+The log must contain all three complete passing product summaries. Each
+product uses the parallel width in the table above. Filters
 still require the matching `--expected-runs N` before `--release`.
 
 `BETTERTILE_TEST_HOOKS` exposes instrumentation read only by tests. Never use it

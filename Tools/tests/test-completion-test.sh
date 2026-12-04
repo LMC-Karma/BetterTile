@@ -1,5 +1,6 @@
 #!/bin/bash
-# Exercise completion checks and runner exit propagation without launching AppKit.
+# Exercise completion checks, per-product widths and runner exit propagation
+# without launching AppKit.
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 tools="$script_dir/.."
@@ -33,16 +34,35 @@ sed 's/passed after/failed after/' "$work/complete" > "$work/failed"
 reject "$work/failed"
 cat "$work/complete" "$work/complete" > "$work/duplicate"
 reject "$work/duplicate"
-mkdir "$work/bin"
+
+# The stub records each call's width and arguments, one line per call, and
+# prints the fixture for its --filter value when one exists.
+mkdir "$work/bin" "$work/fixtures"
 cat > "$work/bin/swift" <<'STUB'
 #!/bin/bash
-printf '%s\n' "$@" > "$TEST_COMPLETION_ARGUMENTS"
+filter=""
+previous=""
+for argument in "$@"; do
+    if [[ $previous == --filter ]]; then filter="$argument"; fi
+    previous="$argument"
+done
+{
+    printf '%s' "${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH-unset}"
+    printf ' [%s]' "$@"
+    printf '\n'
+} >> "$TEST_COMPLETION_CALLS"
 # The runner compiles the shader before the tests and names its folder.
 printf '%s\n' "${BETTERTILE_TEST_SHADER_DIRECTORY:-}" > "$TEST_COMPLETION_SHADER"
 [[ -f "$BETTERTILE_TEST_SHADER_DIRECTORY/BetterTile_BetterTileMacOS.bundle/Contents/Resources/default.metallib" ]] ||
     { echo 'No compiled shader before swift test.' >&2; exit 1; }
-cat "$TEST_COMPLETION_FIXTURE"
-exit "${TEST_COMPLETION_EXIT:-0}"
+if [[ -n $filter && -f "$TEST_COMPLETION_FIXTURES/$filter" ]]; then
+    cat "$TEST_COMPLETION_FIXTURES/$filter"
+else
+    cat "$TEST_COMPLETION_FIXTURE"
+fi
+if [[ -z ${TEST_COMPLETION_FAILING:-} || $filter == "$TEST_COMPLETION_FAILING" ]]; then
+    exit "${TEST_COMPLETION_EXIT:-0}"
+fi
 STUB
 # Stands in for the Metal compiler: writes the file named after -o.
 cat > "$work/bin/xcrun" <<'STUB'
@@ -53,28 +73,93 @@ while [[ $# -gt 0 ]]; do
 done
 STUB
 chmod +x "$work/bin/swift" "$work/bin/xcrun"
-export PATH="$work/bin:$PATH" TEST_COMPLETION_FIXTURE="$work/complete" TEST_COMPLETION_ARGUMENTS="$work/arguments"
-export TEST_COMPLETION_SHADER="$work/shader"
-"$tools/test.sh" "$work/output" > /dev/null
-cmp "$work/complete" "$work/output"
-printf '%s\n' test > "$work/expected-arguments"
-cmp "$work/expected-arguments" "$work/arguments"
+unset SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH TEST_COMPLETION_FAILING TEST_COMPLETION_EXIT
+export PATH="$work/bin:$PATH" TEST_COMPLETION_FIXTURE="$work/single" TEST_COMPLETION_FIXTURES="$work/fixtures"
+export TEST_COMPLETION_CALLS="$work/calls" TEST_COMPLETION_SHADER="$work/shader"
+expect_calls() {
+    printf '%s\n' "$@" > "$work/expected-calls"
+    cmp "$work/expected-calls" "$work/calls" || { echo 'Unexpected swift test calls:' >&2; cat "$work/calls" >&2; exit 1; }
+}
+run() {
+    : > "$work/calls"
+    "$tools/test.sh" "$work/output" "$@" > /dev/null
+}
+fails() {
+    : > "$work/calls"
+    if "$tools/test.sh" "$work/output" "$@" > /dev/null 2>&1; then
+        echo "Runner accepted: $*" >&2; exit 1
+    else
+        failure=$?
+    fi
+}
+core_line="Tools/test.sh: BetterTileCoreTests runs with Swift Testing's default parallel width."
+macos_line='Tools/test.sh: BetterTileMacOSTests runs with Swift Testing parallel width 8.'
+app_line='Tools/test.sh: BetterTileAppTests runs with Swift Testing parallel width 32.'
+default_line="Tools/test.sh: the filters name no single test product; Swift Testing's default parallel width applies."
+
+# A full run tests each product in its own process with CI's width for it.
+run
+expect_calls 'unset [test] [--filter] [BetterTileCoreTests]' \
+    '8 [test] [--filter] [BetterTileMacOSTests]' \
+    '32 [test] [--filter] [BetterTileAppTests]'
+{ echo "$core_line"; cat "$work/single"; echo "$macos_line"; cat "$work/single"; echo "$app_line"; cat "$work/single"; } \
+    > "$work/expected-output"
+cmp "$work/expected-output" "$work/output"
 shader_dir="$(cat "$work/shader")"
 [[ -n "$shader_dir" && ! -e "$shader_dir" ]] || { echo 'Runner left its shader folder behind.' >&2; exit 1; }
-"$tools/test.sh" "$work/output" --release --filter Example > /dev/null
-printf '%s\n' test -c release -Xswiftc -enable-testing -Xswiftc -DBETTERTILE_TEST_HOOKS --filter Example > "$work/expected-arguments"
-cmp "$work/expected-arguments" "$work/arguments"
-cmp "$work/complete" "$work/output"
-TEST_COMPLETION_FIXTURE="$work/single" "$tools/test.sh" "$work/output" --expected-runs 1 --release --filter Example > /dev/null
-cmp "$work/expected-arguments" "$work/arguments"
-export TEST_COMPLETION_FIXTURE="$work/truncated"
-if "$tools/test.sh" "$work/output" --release > /dev/null; then
-    echo 'Runner accepted a truncated successful exit.' >&2; exit 1
-fi
-export TEST_COMPLETION_FIXTURE="$work/complete" TEST_COMPLETION_EXIT=7
-if "$tools/test.sh" "$work/output" --release > /dev/null; then
-    echo 'Runner ignored a failing helper exit.' >&2; exit 1
-else
-    [[ $? == 7 ]] || { echo 'Runner changed the failing exit status.' >&2; exit 1; }
-fi
+release_arguments='[test] [-c] [release] [-Xswiftc] [-enable-testing] [-Xswiftc] [-DBETTERTILE_TEST_HOOKS]'
+run --release
+expect_calls "unset $release_arguments [--filter] [BetterTileCoreTests]" \
+    "8 $release_arguments [--filter] [BetterTileMacOSTests]" \
+    "32 $release_arguments [--filter] [BetterTileAppTests]"
+
+# CI tests one product per call and gets the same width from the runner.
+run --expected-runs 1 --parallel --filter BetterTileCoreTests
+expect_calls 'unset [test] [--parallel] [--filter] [BetterTileCoreTests]'
+run --expected-runs 1 --parallel --filter BetterTileMacOSTests
+expect_calls '8 [test] [--parallel] [--filter] [BetterTileMacOSTests]'
+run --expected-runs 1 --parallel --filter BetterTileAppTests
+expect_calls '32 [test] [--parallel] [--filter] [BetterTileAppTests]'
+{ echo "$app_line"; cat "$work/single"; } > "$work/expected-output"
+cmp "$work/expected-output" "$work/output"
+# A filter that starts with a product name gets that product's width.
+run --expected-runs 1 --filter 'BetterTileMacOSTests.*NativeFocus'
+expect_calls '8 [test] [--filter] [BetterTileMacOSTests.*NativeFocus]'
+run --expected-runs 1 --release --filter='^BetterTileAppTests\.LayoutWheelModelTests'
+expect_calls "32 $release_arguments [--filter=^BetterTileAppTests\\.LayoutWheelModelTests]"
+# Other filters keep Swift Testing's default width.
+TEST_COMPLETION_FIXTURE="$work/complete" run --release --filter Example
+expect_calls "unset $release_arguments [--filter] [Example]"
+{ echo "$default_line"; cat "$work/complete"; } > "$work/expected-output"
+cmp "$work/expected-output" "$work/output"
+cat "$work/single" "$work/single" > "$work/double"
+TEST_COMPLETION_FIXTURE="$work/double" run --expected-runs 2 --filter BetterTileAppTests.A --filter BetterTileMacOSTests.B
+expect_calls 'unset [test] [--filter] [BetterTileAppTests.A] [--filter] [BetterTileMacOSTests.B]'
+
+# An inherited width would apply to every product. Refuse it before testing.
+SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=4 fails
+[[ $failure == 2 && ! -s "$work/calls" ]] || { echo 'Runner accepted an inherited width.' >&2; exit 1; }
+SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH= fails --expected-runs 1 --filter BetterTileAppTests
+[[ $failure == 2 && ! -s "$work/calls" ]] || { echo 'Runner accepted an empty inherited width.' >&2; exit 1; }
+
+# A product that exits 0 without its summary fails the full run.
+sed '$d' "$work/single" > "$work/fixtures/BetterTileMacOSTests"
+fails --release
+[[ $(grep -c '' "$work/calls") == 3 ]] || { echo 'Runner stopped after an incomplete product.' >&2; exit 1; }
+rm "$work/fixtures/BetterTileMacOSTests"
+# A failing product keeps its exit status; later products still report.
+export TEST_COMPLETION_EXIT=7 TEST_COMPLETION_FAILING=BetterTileMacOSTests
+fails --release
+[[ $failure == 7 ]] || { echo 'Runner changed the failing exit status.' >&2; exit 1; }
+[[ $(grep -c '' "$work/calls") == 3 ]] || { echo 'Runner skipped products after a test failure.' >&2; exit 1; }
+# A build failure would repeat for every product, so the run stops there.
+printf '%s\n' 'error: compile failed' > "$work/fixtures/BetterTileCoreTests"
+export TEST_COMPLETION_EXIT=1 TEST_COMPLETION_FAILING=BetterTileCoreTests
+fails
+[[ $failure == 1 ]] || { echo 'Runner changed the build failure status.' >&2; exit 1; }
+expect_calls 'unset [test] [--filter] [BetterTileCoreTests]'
+rm "$work/fixtures/BetterTileCoreTests"
+export TEST_COMPLETION_EXIT=7 TEST_COMPLETION_FAILING=BetterTileAppTests
+fails --expected-runs 1 --filter BetterTileAppTests
+[[ $failure == 7 ]] || { echo 'Runner changed a filtered failing exit status.' >&2; exit 1; }
 echo 'test completion checks passed'
