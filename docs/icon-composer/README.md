@@ -124,9 +124,10 @@ identities for equality only.
 - Applying Classic or Ice Blue sets `pending`. While a value is saved, so does
   Dark when a custom Finder icon remains on the app (also after a failed clear),
   or when the Finder icon record names another copy that still has a custom
-  icon. `pending` never releases the flat Dark tile. Without a saved value,
-  BetterTile writes neither preference, so an icon you set yourself after the
-  release stays the Dock's picture.
+  icon, or whose icon BetterTile cannot look up (for example on a volume that is
+  not available). `pending` never releases the flat Dark tile. Without a saved
+  value, BetterTile writes neither preference, so an icon you set yourself after
+  the release stays the Dock's picture.
 - Clearing BetterTile's own icon, or forgetting the record of this copy with no
   icon left, sets the current session (`pending` when the Dock is not found).
   Either one writes `dark` when no value is saved, and never overwrites another
@@ -152,7 +153,9 @@ Classic or Ice Blue at the recorded path and never opens again holds it: open
 or delete that copy. A custom Finder icon left on the app holds it: remove the
 custom icon. While `pending` is saved for one of these reasons, the caption's
 Dock sentence is not true until the copy or icon is gone. An unknown value from
-a newer version also keeps the flat Dark tile.
+a newer version also keeps the flat Dark tile. After a downgrade with such a
+value saved, the marker can stay and the caption's Dock sentence can show until
+that newer version runs again.
 
 macOS lists the plug-in in System Settings → General → Login Items &
 Extensions → Extensions, as "BetterTile — Dock Tile". When the Dock first loads

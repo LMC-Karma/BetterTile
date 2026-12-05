@@ -295,6 +295,8 @@ func dockTileDrawsTheSavedChoice(rawValue: String) {
     var digestReads = 0
     /// Other copies of the app, found by path for the file check at another path.
     var others: [FakeFinderIcon] = []
+    /// Other paths whose icon lookup fails for another reason than absence, such as denied access.
+    var deniedPaths: Set<String> = []
     /// The Dock session that `apply` reads. Nil means unknown (no Dock, or the read failed).
     var dockSession: String? = "S"
     /// The number of Dock session reads.
@@ -305,9 +307,10 @@ func dockTileDrawsTheSavedChoice(rawValue: String) {
     var state: AppIconStyle.FinderIconState {
         AppIconStyle.FinderIconState(path: path, build: build,
                                      hasCustomIcon: { self.fileChecks += 1; return self.digest != nil },
-                                     hasCustomIconAtPath: { path in
+                                     customIconAtPath: { path in
                                          self.fileChecks += 1
-                                         return self.others.first { $0.path == path }?.digest != nil
+                                         if self.deniedPaths.contains(path) { return .unknown }
+                                         return self.others.first { $0.path == path }?.digest != nil ? .present : .absent
                                      },
                                      digest: { self.digestReads += 1; return self.readable ? self.digest : nil })
     }
@@ -838,6 +841,40 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
     #expect(marker(defaults) == nil)
 }
 
+/// Astra E1: a lookup error on the recorded path is not absence. While copy B cannot inspect copy
+/// A's path, the marker stays pending in S and in T, also after A's icon is gone. Only a confirmed
+/// absence pins the session (T), and only a launch in a later session (U) releases.
+@Test(.appTestApplication) @MainActor func anUnreadableRecordedPathKeepsTheMarkerPending() {
+    let defaults = MemoryDefaults()
+    let copyA = FakeFinderIcon()
+    copyA.pick(.ice, defaults: defaults)
+    let copyB = FakeFinderIcon()
+    copyB.path = "/Users/me/Applications/BetterTile.app"
+    copyB.others = [copyA]
+    copyB.deniedPaths = [copyA.path]
+    copyB.pick(.dark, defaults: defaults)
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+    // A's icon is gone, but B cannot confirm it.
+    copyA.digest = nil
+    #expect(copyB.apply(defaults: defaults))
+    #expect(marker(defaults) == pending)
+    copyB.dockSession = "T"
+    #expect(copyB.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+    #expect(copyB.dockSessionReads == 0)
+    // Access returns: the absence is confirmed, so T is pinned and the key stays.
+    copyB.deniedPaths = []
+    #expect(copyB.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "T")
+    copyB.dockSession = "U"
+    #expect(copyB.apply(defaults: defaults))
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+}
+
 /// A value from a newer version shows Dark. Rules 2 and 3 never replace it, and it is never
 /// released.
 @Test(.appTestApplication) @MainActor func anUnknownSavedValueIsNeverOverwritten() {
@@ -862,7 +899,8 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
 }
 
 /// Fable B1: without a saved value, a user's own icon after the release stays the Dock's picture.
-/// Neither another copy's record nor an icon on either path writes a key or a marker.
+/// Neither another copy's record nor a user icon (a digest other than the record's) on either path
+/// writes a key or a marker, and the user icon survives both launches.
 @Test(.appTestApplication, arguments: [false, true])
 @MainActor func withoutASavedValueNoIconWritesAKeyOrAMarker(iconOnTheRecordedPath: Bool) {
     let defaults = MemoryDefaults()
@@ -870,13 +908,17 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
     copyA.pick(.ice, defaults: defaults)
     defaults.removeObject(forKey: AppIconStyle.defaultsKey)
     defaults.removeObject(forKey: markerKey)
-    copyA.digest = iconOnTheRecordedPath ? "betterTile-ice" : nil
-    let copyB = FakeFinderIcon(digest: iconOnTheRecordedPath ? nil : "user")
+    #expect(record(in: defaults)?.digest == "betterTile-ice")
+    copyA.digest = iconOnTheRecordedPath ? "user-A" : nil
+    let copyB = FakeFinderIcon(digest: iconOnTheRecordedPath ? nil : "user-B")
     copyB.path = "/Users/me/Applications/BetterTile.app"
     copyB.others = [copyA]
     #expect(copyB.apply(defaults: defaults))
     #expect(copyB.apply(defaults: defaults))
     #expect(copyB.writes.isEmpty)
+    #expect(copyA.writes == [.ice])
+    #expect(copyA.digest == (iconOnTheRecordedPath ? "user-A" : nil))
+    #expect(copyB.digest == (iconOnTheRecordedPath ? nil : "user-B"))
     #expect(saved(defaults) == nil)
     #expect(marker(defaults) == nil)
     #expect(copyB.dockSessionReads == 0)

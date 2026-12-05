@@ -49,6 +49,41 @@ import Testing
         }
     }
 
+    /// Fable E1: the hosted General page passes the stored choice and the Dock-wait marker into the
+    /// App icon caption. A constant in the view fails one of the cases. The row reports its caption
+    /// through a frame probe, not through the Accessibility tree.
+    @Test(.settingsUI, arguments: [
+        (nil as String?, "S" as String?, true),
+        (nil, nil, false),
+        ("dark", AppIconStyle.pendingDockSession, true),
+        ("ice", AppIconStyle.pendingDockSession, false),
+    ])
+    func hostedAppIconRowShowsTheStoredMarker(stored: String?, marker: String?, showsSentence: Bool) async throws {
+        let model = makeOffscreenModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        model.hasAccessibilityPermission = true
+        let defaults = MemoryDefaults()
+        defaults.set(stored, forKey: AppIconStyle.defaultsKey)
+        defaults.set(marker, forKey: AppIconStyle.darkWaitsForDockKey)
+        let page = SettingsTestFactory.makeGeneralSettingsPage(
+            model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {},
+            launchAtLogin: FakeLaunchAtLogin(.off)
+        )
+        let probe = SettingsFrameProbe()
+        let host = try SettingsSnapshotHost(page.defaultAppStorage(defaults).environment(\.settingsFrameProbe, probe),
+                                            dark: false, width: 850, height: 1600, fitHeight: false)
+        defer { host.close() }
+        let prefix = GeneralSettings.appIconCaptionProbePrefix
+        func captions() -> [String] {
+            probe.frames.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+        }
+        try await waitForSettingsUI("the App icon row", in: host.view) { !captions().isEmpty }
+        let selection = AppIconStyle(rawValue: stored ?? "dark") ?? .defaultStyle
+        #expect(captions() == [GeneralSettings.appIconCaption(showDockIcon: model.configuration.showDockIcon,
+                                                              selection: selection, darkWaitsForDock: showsSentence)])
+        #expect(captions().first?.contains("A pinned Dock icon follows after the Dock restarts") == showsSentence)
+    }
+
     /// A Dark pick after Ice Blue keeps `"dark"` until a launch in another Dock session removes it.
     /// Like `@AppStorage`, the binding then reads its default, so the picker shows Dark throughout.
     @Test func pickerShowsDarkWhileAndAfterTheSavedChoiceWaits() {

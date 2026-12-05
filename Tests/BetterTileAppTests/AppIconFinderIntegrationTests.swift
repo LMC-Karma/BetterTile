@@ -165,8 +165,14 @@ import Testing
     #expect(apply(.dark))
     #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == secondUserDigest)
 
-    // The file check at another copy's path reads only whether `Icon\r` exists there.
+    // The file check at another copy's path reads only whether `Icon\r` exists there. A path that
+    // cannot be inspected is unknown, not absent.
     let state = AppIconStyle.FinderIconState.live(bundle: bundle)
-    #expect(state.hasCustomIconAtPath(app.path))
-    #expect(!state.hasCustomIconAtPath(root.appendingPathComponent("Missing.app").path))
+    #expect(state.customIconAtPath(app.path) == .present)
+    #expect(state.customIconAtPath(root.appendingPathComponent("Missing.app").path) == .absent)
+    let locked = root.appendingPathComponent("Locked")
+    try fileManager.createDirectory(at: locked.appendingPathComponent("Other.app"), withIntermediateDirectories: true)
+    try fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    #expect(state.customIconAtPath(locked.appendingPathComponent("Other.app").path) == .unknown)
 }

@@ -1059,15 +1059,18 @@ Dock with `NSRunningApplication` and reads its start time with the public BSD
 `sysctl` call (`CTL_KERN`, `KERN_PROC`, `KERN_PROC_PID`). This reads only the
 Dock's process table entry, needs no permission, and sends nothing anywhere.
 BetterTile compares identities for equality only, so a clock change cannot
-release the flat Dark tile early. It reads the Dock identity only when it
-applies Dark with `dark` saved.
+release the flat Dark tile early. It reads the Dock identity only when applying
+Dark needs to pin or compare a Dock session while a value is saved: `dark`
+(also one that the same apply just wrote) or a value that a newer version
+saved.
 
 - `pending` means that another icon may be cached in a Dock session that
   BetterTile has not identified. BetterTile sets it when it applies Classic or
   Ice Blue. While `dark` or a newer version's value is saved, it also sets it
   when Dark is applied and a custom Finder icon remains on the app (also after
   a failed clear), or when the Finder icon record names another copy of the app
-  that still has a custom icon. `pending` never releases the flat Dark tile.
+  that still has a custom icon, or whose icon BetterTile cannot look up.
+  `pending` never releases the flat Dark tile.
 - An identity is set when BetterTile clears its own Finder icon, forgets the
   record of this copy with no icon left, applies Dark with `pending` saved and no
   custom icon, or launches with a `dark` from an earlier version and no marker.
@@ -1080,10 +1083,18 @@ applies Dark with `dark` saved.
   marker by itself.
 
 The check of another copy reads only whether that copy's `Icon\r` file exists
-at the recorded path. It reads no icon data from it. A live check that this
-file check raises no Files and Folders prompt for a copy under `~/Downloads`
-is still pending. When BetterTile launches before any Dock runs, the identity
-is unknown. BetterTile then observes `NSWorkspace.runningApplications` with
+at the recorded path, with `lstat`. It reads no icon data from it. Only "no
+such file" or "not a folder" counts as absent. Any other error, such as denied
+access or an unavailable volume, counts like an icon that is present, so the
+flat Dark tile stays. The check runs on the main thread when BetterTile applies
+the icon, for example at launch, so a recorded path on a network volume that
+does not respond can delay the launch. This is rare.
+
+TODO(live): A live check that this file check raises no Files and Folders
+prompt for a copy under `~/Downloads` is still pending.
+
+When BetterTile launches before any Dock runs, the identity is unknown.
+BetterTile then observes `NSWorkspace.runningApplications` with
 key-value observing until a Dock runs, applies the icon once more, and stops
 observing. It logs that event once. A Dock restart while BetterTile runs is
 seen at the next launch or icon pick.

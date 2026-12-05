@@ -239,7 +239,8 @@ extension AppIconStyle {
         guard storedValue != nil else { return }
         // Rule 1, with precedence over rule 2.
         let failedClear = finderStep.action == .clear && !finderStep.succeeded
-        if failedClear || finderIcon.hasCustomIcon() || anotherPathHasACustomIcon(defaults: defaults, finderIcon: finderIcon) {
+        if failedClear || finderIcon.hasCustomIcon()
+            || anotherPathMayHaveACustomIcon(defaults: defaults, finderIcon: finderIcon) {
             setMarker(pendingDockSession)
             return
         }
@@ -276,14 +277,15 @@ extension AppIconStyle {
         defaults.removeObject(forKey: darkWaitsForDockKey)
     }
 
-    /// True when the Finder icon record names another path that still has a custom icon: another
-    /// copy of the app may still show its alternate. A file check only.
+    /// True when the Finder icon record names another path that still has a custom icon, or whose
+    /// icon BetterTile cannot look up: another copy of the app may still show its alternate. Only a
+    /// confirmed absence returns false. A file check only.
     @MainActor
-    private static func anotherPathHasACustomIcon(defaults: UserDefaults, finderIcon: FinderIconState) -> Bool {
+    private static func anotherPathMayHaveACustomIcon(defaults: UserDefaults, finderIcon: FinderIconState) -> Bool {
         guard let record = FinderIconRecord(stored: defaults.object(forKey: finderIconRecordKey)),
               record.path != finderIcon.path
         else { return false }
-        return finderIcon.hasCustomIconAtPath(record.path)
+        return finderIcon.customIconAtPath(record.path) != .absent
     }
 
     /// Shows this icon on the running app's Dock tile. Nil restores the system-rendered primary
@@ -335,8 +337,8 @@ extension AppIconStyle {
         var build: String
         /// True when the bundle has a custom Finder icon (`Icon\r`). A file check only.
         var hasCustomIcon: @MainActor () -> Bool
-        /// True when the bundle at another path has a custom Finder icon. A file check only.
-        var hasCustomIconAtPath: @MainActor (String) -> Bool
+        /// Whether the bundle at another path has a custom Finder icon. A file check only.
+        var customIconAtPath: @MainActor (String) -> CustomIconPresence
         /// A digest of the custom icon data, or nil without one. Reads about 0.5 MB.
         var digest: @MainActor () -> String?
 
@@ -347,7 +349,7 @@ extension AppIconStyle {
                 path: path,
                 build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
                 hasCustomIcon: { FileManager.default.fileExists(atPath: iconPath) },
-                hasCustomIconAtPath: { FileManager.default.fileExists(atPath: customIconPath(bundlePath: $0)) },
+                customIconAtPath: { customIconPresence(atPath: customIconPath(bundlePath: $0)) },
                 digest: {
                     // Finder keeps the icon in the resource fork of `Icon\r`.
                     guard let data = try? Data(contentsOf: URL(fileURLWithPath: iconPath + "/..namedfork/rsrc")),
@@ -361,6 +363,26 @@ extension AppIconStyle {
         static func customIconPath(bundlePath: String) -> String {
             (bundlePath as NSString).appendingPathComponent("Icon\r")
         }
+
+        /// Looks up `Icon\r` with `lstat`. `fileExists(atPath:)` returns false both for a missing
+        /// file and for a path that BetterTile cannot inspect, such as a folder it may not read or
+        /// an unavailable volume. Only "no such file" and "not a folder" count as absent.
+        static func customIconPresence(atPath iconPath: String) -> CustomIconPresence {
+            var info = stat()
+            if lstat(iconPath, &info) == 0 { return .present }
+            switch errno {
+            case ENOENT, ENOTDIR: return .absent
+            default: return .unknown
+            }
+        }
+    }
+
+    /// The result of a file check for a custom Finder icon at another path.
+    enum CustomIconPresence: Equatable {
+        case present
+        case absent
+        /// The lookup failed for another reason than absence. BetterTile treats it like `present`.
+        case unknown
     }
 
     enum FinderIconAction: Equatable {

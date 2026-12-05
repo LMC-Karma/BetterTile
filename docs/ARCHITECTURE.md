@@ -68,7 +68,7 @@ saves `dark` after another icon was shown, so the plug-in draws flat Dark over a
 picture cached in the Dock session, until the first launch or pick in a later
 Dock session. `DockSession` in `BetterTileMacOS` reads the Dock's identity
 (process identifier and start time); `AppIconStyle.apply` in the app owns the
-rules. It compiles `Sources/BetterTileApp/AppIconStyle.swift`,
+rules. The plug-in compiles `Sources/BetterTileApp/AppIconStyle.swift`,
 `Sources/BetterTileApp/DockTileRefresh.swift`, and its own file, and links no
 package library. Its entry point is nonisolated and moves each call to the main
 queue without an actor isolation check, because the Dock can host several apps'

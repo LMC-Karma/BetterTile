@@ -170,6 +170,17 @@ struct GeneralSettings: View {
 
     // MARK: - Groups
 
+    /// The App icon row's caption from the stored choice and the Dock-wait marker.
+    private var appIconRowCaption: String {
+        Self.appIconCaption(
+            showDockIcon: model.configuration.showDockIcon,
+            selection: AppIconStyle(rawValue: appIconRawValue) ?? .defaultStyle,
+            darkWaitsForDock: darkWaitsForDock != nil
+        )
+    }
+
+    static let appIconCaptionProbePrefix = "app icon caption: "
+
     private var startup: some View {
         SettingsGroup("Startup") {
             SettingsRow("Launch at login", caption: launchAtLoginCaption) {
@@ -188,20 +199,15 @@ struct GeneralSettings: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
-            SettingsRow(
-                "App icon",
-                caption: Self.appIconCaption(
-                    showDockIcon: model.configuration.showDockIcon,
-                    selection: AppIconStyle(rawValue: appIconRawValue) ?? .defaultStyle,
-                    darkWaitsForDock: darkWaitsForDock != nil
-                )
-            ) {
+            SettingsRow("App icon", caption: appIconRowCaption) {
                 AppIconPicker(
                     selectedRawValue: $appIconRawValue,
                     finderIconUpdateFailed: $finderIconUpdateFailed,
                     applyAppIcon: applyAppIcon
                 )
             }
+            // A test reads the caption that the row shows, with the stored choice and marker.
+            .settingsFrameProbe(Self.appIconCaptionProbePrefix + appIconRowCaption)
             SettingsRow(
                 "Show overlays in screen recordings",
                 caption: "Lets screenshots and screen recordings show the Layout Wheel, snap and layout previews, and drop cues. "
