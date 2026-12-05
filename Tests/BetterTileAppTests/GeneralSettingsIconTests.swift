@@ -16,13 +16,40 @@ import Testing
 
     /// The caption tells a user with an older pin how to pin BetterTile again. Keep in Dock needs
     /// the running Dock icon, so with Show Dock icon off the caption points to that switch first.
-    @Test func appIconCaptionExplainsThePinnedDockIcon() {
-        #expect(GeneralSettings.appIconCaption(showDockIcon: true)
-            == "Changes BetterTile’s icon in Finder and in the Dock. If a pinned Dock icon keeps an old image, "
+    /// With Dark selected, it also says that Dark follows the macOS icon style.
+    @Test(arguments: AppIconStyle.allCases)
+    func appIconCaptionExplainsThePinnedDockIcon(selection: AppIconStyle) {
+        let follows = selection == .dark ? "Dark follows the macOS Icon & widget style, including Clear and Tinted. " : ""
+        #expect(GeneralSettings.appIconCaption(showDockIcon: true, selection: selection)
+            == "Changes BetterTile’s icon in Finder and in the Dock. " + follows
+            + "If a pinned Dock icon keeps an old image, "
             + "quit BetterTile and remove it from the Dock, then open BetterTile and choose Options › Keep in Dock.")
-        #expect(GeneralSettings.appIconCaption(showDockIcon: false)
-            == "Changes BetterTile’s icon in Finder and on a pinned Dock icon. If a pinned Dock icon keeps an old "
-            + "image, turn on Show Dock icon above to pin BetterTile again.")
+        #expect(GeneralSettings.appIconCaption(showDockIcon: false, selection: selection)
+            == "Changes BetterTile’s icon in Finder and on a pinned Dock icon. " + follows
+            + "If a pinned Dock icon keeps an old image, turn on Show Dock icon above to pin BetterTile again.")
+    }
+
+    /// A Dark pick writes `"dark"`, then apply removes it. Like `@AppStorage`, the binding then
+    /// reads its default, so the picker still shows Dark.
+    @Test func pickerShowsDarkAfterTheSavedChoiceIsRemoved() {
+        let defaults = MemoryDefaults()
+        defaults.set("ice", forKey: AppIconStyle.defaultsKey)
+        let finder = FakeFinderIcon()
+        var failed = false
+        let picker = AppIconPicker(
+            selectedRawValue: Binding(
+                get: { defaults.string(forKey: AppIconStyle.defaultsKey) ?? AppIconStyle.defaultStyle.rawValue },
+                set: { defaults.set($0, forKey: AppIconStyle.defaultsKey) }
+            ),
+            finderIconUpdateFailed: Binding(get: { failed }, set: { failed = $0 }),
+            applyAppIcon: { finder.apply($0, defaults: defaults) }
+        )
+        picker.select(.ice)
+        #expect(picker.selected == .ice)
+        picker.select(.dark)
+        #expect(!failed)
+        #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+        #expect(picker.selected == .dark)
     }
 
     @Test(arguments: AppIconStyle.allCases)

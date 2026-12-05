@@ -188,7 +188,10 @@ struct GeneralSettings: View {
             }
             SettingsRow(
                 "App icon",
-                caption: Self.appIconCaption(showDockIcon: model.configuration.showDockIcon)
+                caption: Self.appIconCaption(
+                    showDockIcon: model.configuration.showDockIcon,
+                    selection: AppIconStyle(rawValue: appIconRawValue) ?? .defaultStyle
+                )
             ) {
                 AppIconPicker(
                     selectedRawValue: $appIconRawValue,
@@ -467,13 +470,21 @@ extension GeneralSettings {
     /// The App icon row's caption. An older pin can keep a stale image after an upgrade. Removing
     /// and re-pinning BetterTile lets the Dock use the plug-in. After a Dock restart, the tile can
     /// keep its last image until BetterTile launches again. Keep in Dock appears only on the
-    /// running Dock icon, so a re-pin needs Show Dock icon on.
-    static func appIconCaption(showDockIcon: Bool) -> String {
-        showDockIcon
-            ? "Changes BetterTile’s icon in Finder and in the Dock. If a pinned Dock icon keeps an old image, "
-                + "quit BetterTile and remove it from the Dock, then open BetterTile and choose Options › Keep in Dock."
-            : "Changes BetterTile’s icon in Finder and on a pinned Dock icon. If a pinned Dock icon keeps an old "
-                + "image, turn on Show Dock icon above to pin BetterTile again."
+    /// running Dock icon, so a re-pin needs Show Dock icon on. With Dark selected, the caption also
+    /// says that Dark follows the macOS icon style. The rare custom Finder icon case, where the
+    /// pinned icon stays flat Dark, is in the documentation, not here.
+    static func appIconCaption(showDockIcon: Bool, selection: AppIconStyle) -> String {
+        let changes = showDockIcon
+            ? "Changes BetterTile’s icon in Finder and in the Dock. "
+            : "Changes BetterTile’s icon in Finder and on a pinned Dock icon. "
+        let follows = selection == .dark
+            ? "Dark follows the macOS Icon & widget style, including Clear and Tinted. "
+            : ""
+        let repin = showDockIcon
+            ? "If a pinned Dock icon keeps an old image, quit BetterTile and remove it from the Dock, "
+                + "then open BetterTile and choose Options › Keep in Dock."
+            : "If a pinned Dock icon keeps an old image, turn on Show Dock icon above to pin BetterTile again."
+        return changes + follows + repin
     }
 }
 

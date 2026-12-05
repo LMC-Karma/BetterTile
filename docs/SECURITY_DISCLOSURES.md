@@ -960,7 +960,9 @@ checks.
 ## App icon customization
 
 The App icon picker saves a local `BetterTileAppIcon` preference and changes
-BetterTile's Dock and Finder icons through public AppKit APIs. A Finder override
+BetterTile's Dock and Finder icons through public AppKit APIs. Dark, the
+default, is not saved: applying Dark removes the preference when the Finder step
+succeeds and no custom Finder icon remains. A missing preference means Dark. A Finder override
 writes generated icon data and Finder metadata at the running app bundle's root.
 It requires a writable app and never requests elevation. A failed write is
 reported in Settings when the user selects an icon, or resets Startup to its
@@ -973,7 +975,10 @@ alternate icon when the record matches the style, build, and path and a custom
 icon is still present. When BetterTile launches with Classic or Ice Blue saved,
 it replaces an existing custom Finder icon only if the record names the current
 bundle path and the icon's digest matches. Selecting Dark, launching with Dark
-saved, or Reset clears a custom icon only if its digest matches the record.
+saved, or Reset clears a custom icon only if its digest matches the record. A
+launch without a saved choice also runs this Finder step when a record exists,
+so a copy of the app whose icon was recorded clears that icon after Dark was
+picked in another copy.
 Selecting Classic or Ice Blue in Settings can replace an icon the user set in
 Finder. The record stays on the Mac.
 
@@ -992,7 +997,7 @@ A pinned Dock tile can keep showing a cached icon after the app's Finder icon
 changes. BetterTile therefore bundles
 `Contents/PlugIns/BetterTileDockTile.docktileplugin`. The Dock loads it through
 AppKit's public `NSDockTilePlugIn` extension point. Once loaded and attached to
-a pinned tile, it can draw the chosen App icon while BetterTile is closed or
+a pinned tile, it can draw the chosen Classic or Ice Blue icon while BetterTile is closed or
 while it runs with Show Dock icon off. Under the [code injection rule in
 SECURITY.md](../SECURITY.md#private-apis), a macOS process that loads a
 BetterTile plug-in into itself through a public, documented macOS extension
@@ -1000,7 +1005,11 @@ point is not code injection. The maintainer approved this one.
 
 The plug-in reads the app's bundle identifier, the `BetterTileAppIcon`
 preference, and the matching bundled image when needed. If there is no saved
-choice or the image cannot load, the Dock supplies the icon. BetterTile posts a
+choice or the image cannot load, the Dock supplies the icon. Dark is normally
+not saved, so the Dock supplies Dark in the current macOS icon style, including
+Clear and Tinted. A saved `dark` value remains only while a custom Finder icon
+remains on the app, for example an icon set outside BetterTile or a failed
+clear. The plug-in then draws a flat Dark image. BetterTile posts a
 local distributed notification named `<bundle identifier>.appIconChanged` when
 it applies an icon, including at launch. The notification carries no payload.
 The plug-in then rereads the preference and redraws if the choice changed or

@@ -127,17 +127,42 @@ extension AppIconStyle {
         notifyDockTile: @MainActor () -> Void = { postChangedNotification() }
     ) -> Bool {
         let selected = style ?? selected(in: defaults)
+        let storedValue = defaults.string(forKey: defaultsKey)
         // A fresh install already has the primary icon. Only an explicit or saved
         // choice should replace an icon the user may have set outside BetterTile.
-        let updatesFinder = style != nil || defaults.string(forKey: defaultsKey) != nil
+        // A Finder icon record also runs the step. Dark is not saved, so after another copy of
+        // the app picks Dark, only the record shows that this copy's icon may need a clear.
+        let updatesFinder = style != nil || storedValue != nil
+            || defaults.object(forKey: finderIconRecordKey) != nil
         let finderUpdated = !updatesFinder
             || updateFinderIfNeeded(selected, explicit: style != nil, defaults: defaults,
                                     finderIcon: finderIcon, updateFinder: updateFinder)
+        // Dark without a custom Finder icon is not saved. The Dock tile plug-in then hands the
+        // tile to the Dock, which draws Dark in the current macOS icon style.
+        if !keepsSavedChoice(selected: selected, storedValue: storedValue, finderUpdated: finderUpdated,
+                             hasCustomIcon: finderIcon.hasCustomIcon) {
+            defaults.removeObject(forKey: defaultsKey)
+        }
         // Clear the Finder override first so the Dock cannot pick up the old icon.
         updateDock(selected)
         // Notify the plug-in so it can refresh a pinned Dock tile that still shows a cached icon.
         notifyDockTile()
         return finderUpdated
+    }
+
+    /// False when `apply` removes the saved choice: the applied style is Dark, the saved value is
+    /// exactly `"dark"`, the Finder step succeeded, and no custom Finder icon remains. A missing key
+    /// means Dark, and the Dock tile plug-in leaves the tile to the Dock, so Dark follows the macOS
+    /// icon style (Clear, Tinted). While a custom Finder icon remains, `"dark"` stays, so the
+    /// plug-in keeps drawing flat Dark over the Dock's picture of that icon. An unknown value from
+    /// a newer version also stays. `hasCustomIcon` runs last, so a launch without a saved choice
+    /// does no file check.
+    @MainActor
+    static func keepsSavedChoice(
+        selected: Self, storedValue: String?, finderUpdated: Bool, hasCustomIcon: @MainActor () -> Bool
+    ) -> Bool {
+        guard selected == defaultStyle, storedValue == defaultStyle.rawValue, finderUpdated else { return true }
+        return hasCustomIcon()
     }
 
     /// Shows this icon on the running app's Dock tile. Nil restores the system-rendered primary

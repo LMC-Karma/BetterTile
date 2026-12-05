@@ -106,10 +106,11 @@ plug-in needs maintainer approval and a security disclosure entry.
 
 One plug-in is approved. The Dock loads BetterTile's Dock tile plug-in through
 AppKit's `NSDockTilePlugIn` extension point. Once the Dock attaches the plug-in
-to BetterTile's pinned Dock tile, the plug-in can show the saved App icon while
-BetterTile is closed or runs with Show Dock icon off. It reads the app's bundle
-identifier, the `BetterTileAppIcon` preference, and the matching bundled icon
-image. It sets no preferences, opens no network connection, and needs no
+to BetterTile's pinned Dock tile, the plug-in can show a saved Classic or Ice
+Blue icon while BetterTile is closed or runs with Show Dock icon off. For Dark,
+it leaves the tile to the Dock, except when a custom Finder icon remains on the
+app. It reads the app's bundle identifier, the `BetterTileAppIcon` preference,
+and the matching bundled icon image. It sets no preferences, opens no network connection, and needs no
 permission. To turn it off, open System Settings → General → Login Items &
 Extensions. Under Extensions, select By App. Click the info button next to
 BetterTile, then turn off Dock Tile. See the [Dock tile plug-in
