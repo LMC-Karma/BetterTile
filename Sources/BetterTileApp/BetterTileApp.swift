@@ -279,8 +279,9 @@ extension AppIconStyle {
 
     /// True when the Finder icon record names another path that still has a custom icon, or whose
     /// icon BetterTile cannot look up: another copy of the app may still show its alternate. Only a
-    /// confirmed absence, or a path in a privacy-protected location that the check skips (see
-    /// `ProtectedLocations`), returns false. A file check only.
+    /// confirmed absence, or a path that the check skips (in a privacy-protected location or
+    /// through a symbolic link, see `FinderIconState.otherCopyIconPresence`), returns false. A file
+    /// check only.
     @MainActor
     private static func anotherPathMayHaveACustomIcon(defaults: UserDefaults, finderIcon: FinderIconState) -> Bool {
         guard let record = FinderIconRecord(stored: defaults.object(forKey: finderIconRecordKey)),
@@ -344,14 +345,14 @@ extension AppIconStyle {
         var digest: @MainActor () -> String?
 
         /// True unless the bundle has no custom Finder icon. An icon that BetterTile cannot look up
-        /// counts as present: BetterTile then forgets no record, writes no `"dark"`, and releases
-        /// nothing.
+        /// counts as present. `finderIconAction` then keeps the record, so BetterTile forgets no
+        /// record, writes no `"dark"`, and releases nothing.
         @MainActor
         func hasCustomIcon() -> Bool { customIcon() != .absent }
 
         /// `protectedLocations` are skipped by the check at another path: a skipped path counts
-        /// as absent.
-        static func live(bundle: Bundle = .main, protectedLocations: ProtectedLocations = .current()) -> Self {
+        /// as absent. Nil uses `ProtectedLocations.current()`, computed only when that check runs.
+        static func live(bundle: Bundle = .main, protectedLocations: ProtectedLocations? = nil) -> Self {
             let path = bundle.bundleURL.path
             let iconPath = customIconPath(bundlePath: path)
             return Self(
@@ -359,10 +360,8 @@ extension AppIconStyle {
                 build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
                 customIcon: { customIconPresence(atPath: iconPath) },
                 customIconAtPath: { otherPath in
-                    // A file check in such a location can raise a macOS Files and Folders prompt,
-                    // which blocks the main thread until the user answers it.
-                    guard !protectedLocations.contains(otherPath) else { return .absent }
-                    return customIconPresence(atPath: customIconPath(bundlePath: otherPath))
+                    otherCopyIconPresence(bundlePath: otherPath,
+                                          protectedLocations: protectedLocations ?? .current())
                 },
                 digest: {
                     // Finder keeps the icon in the resource fork of `Icon\r`.
@@ -372,6 +371,37 @@ extension AppIconStyle {
                     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
                 }
             )
+        }
+
+        /// The check of another copy's custom icon at `bundlePath`. A file check in a protected
+        /// location can raise a macOS Files and Folders prompt, which blocks the main thread until
+        /// the user answers it. So a path in a protected location counts as absent, and so does a
+        /// path that passes through a symbolic link, which can lead into such a location.
+        static func otherCopyIconPresence(bundlePath: String, protectedLocations: ProtectedLocations) -> CustomIconPresence {
+            guard !protectedLocations.contains(bundlePath) else { return .absent }
+            if let result = symbolicLinkWalk(bundlePath) { return result }
+            return customIconPresence(atPath: customIconPath(bundlePath: bundlePath))
+        }
+
+        /// Looks up each component of the absolute `path` from the root with `lstat`, which never
+        /// follows a symbolic link. Nil when every component exists and none is a symbolic link.
+        /// Otherwise the result for the other copy: absent for a symbolic link (skipped like a
+        /// protected location) or a missing component, unknown when a component cannot be looked
+        /// up.
+        static func symbolicLinkWalk(_ path: String) -> CustomIconPresence? {
+            var prefix = ""
+            for component in path.split(separator: "/") {
+                prefix += "/" + component
+                var info = stat()
+                guard lstat(prefix, &info) == 0 else {
+                    switch errno {
+                    case ENOENT, ENOTDIR: return .absent
+                    default: return .unknown
+                    }
+                }
+                if info.st_mode & S_IFMT == S_IFLNK { return .absent }
+            }
+            return nil
         }
 
         static func customIconPath(bundlePath: String) -> String {
@@ -400,7 +430,7 @@ extension AppIconStyle {
     }
 
     /// Locations where a file check can raise a macOS privacy prompt, and other volumes. The check
-    /// of another copy's recorded path skips them, so it never raises a Files and Folders prompt.
+    /// of another copy's recorded path does not look inside them.
     struct ProtectedLocations: Equatable {
         /// The user's home folder.
         var home: String
@@ -439,8 +469,9 @@ extension AppIconStyle {
             }
         }
 
-        /// The lowercased components of an absolute path, with `.` and `..` resolved as text.
-        /// Nil for a relative path.
+        /// The lowercased components of an absolute path, with `.` and `..` resolved as text and
+        /// a leading `/System/Volumes/Data` removed: the data volume shows the same folders under
+        /// that prefix. Nil for a relative path.
         private static func components(_ path: String) -> [String]? {
             guard path.hasPrefix("/") else { return nil }
             var result: [String] = []
@@ -451,6 +482,7 @@ extension AppIconStyle {
                 default: result.append(component.lowercased())
                 }
             }
+            if result.starts(with: ["system", "volumes", "data"]) { result.removeFirst(3) }
             return result
         }
     }
@@ -487,8 +519,11 @@ extension AppIconStyle {
             // A record of another path may belong to another copy of the app, which may still need
             // it. Only this path's record is forgotten.
             let notOurs: FinderIconAction = record.path == finderIcon.path ? .forget : .keep
+            let presence = finderIcon.customIcon()
             // No icon left (for example after an update): nothing to remove.
-            guard finderIcon.hasCustomIcon() else { return notOurs }
+            guard presence != .absent else { return notOurs }
+            // An icon that cannot be looked up may still be BetterTile's. Keep both for a later try.
+            guard presence == .present else { return .keep }
             // Without a digest the record cannot prove ownership.
             guard let recorded = record.digest else { return notOurs }
             // An icon that cannot be read now may still be BetterTile's. Keep both for a later try.

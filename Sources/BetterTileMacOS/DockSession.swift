@@ -25,7 +25,7 @@ public enum DockSession {
     /// `"<pid>:<start seconds>.<microseconds>"`, or nil without a start time.
     public static func identity(pid: pid_t, startTime: timeval?) -> String? {
         guard let startTime else { return nil }
-        let microseconds = String(format: "%06d", Int(startTime.tv_usec))
+        let microseconds = String(format: "%06ld", Int(startTime.tv_usec))
         return "\(pid):\(startTime.tv_sec).\(microseconds)"
     }
 

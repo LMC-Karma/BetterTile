@@ -1092,13 +1092,17 @@ main thread when BetterTile applies the icon, for example at launch.
 
 The check of another copy skips the user's Desktop, Documents and Downloads
 folders, iCloud Drive (`~/Library/Mobile Documents`), cloud storage folders
-(`~/Library/CloudStorage`), and other volumes (`/Volumes`), so it never raises
-a Files and Folders prompt. BetterTile decides this from the path text alone. A
-copy kept there is not checked and counts as having no icon, so it never holds
-the flat Dark tile. Its own pinned tile can then show its own icon until it
-opens. In a live check on macOS 27.0.1, writing BetterTile's own icon into a
-copy inside `~/Downloads` raised the Downloads prompt. That is existing
-behavior of the Finder icon write, not of this check.
+(`~/Library/CloudStorage`), and other volumes (`/Volumes`), so it does not look
+inside those locations. BetterTile decides this from the path text, after it
+removes a leading `/System/Volumes/Data`. It then looks up each folder of the
+recorded path with `lstat`, which never follows a symbolic link. If the app or a
+folder above it is a symbolic link, the check stops there, because the link can
+lead into one of those locations. A copy that is skipped is not checked and
+counts as having no icon, so it never holds the flat Dark tile. Its own pinned
+tile can then show its own icon until it opens. In a live check on macOS
+27.0.1, writing BetterTile's own icon into a copy inside `~/Downloads` raised
+the Downloads prompt. That is existing behavior of the Finder icon write, not of
+this check.
 
 When BetterTile launches before any Dock runs, the identity is unknown.
 BetterTile then observes `NSWorkspace.runningApplications` with

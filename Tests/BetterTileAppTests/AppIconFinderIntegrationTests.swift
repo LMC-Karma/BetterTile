@@ -90,7 +90,7 @@ import Testing
 @Test(.appTestApplication, .enabled(if: ProcessInfo.processInfo.environment["BETTERTILE_TEST_FINDER_ICON"] == "1"))
 @MainActor func finderIconSetOutsideBetterTileSurvivesResetAndRelaunch() throws {
     let fileManager = FileManager.default
-    let root = fileManager.temporaryDirectory.appendingPathComponent("BetterTile-Icon-\(UUID().uuidString)")
+    let root = try resolvedTemporaryDirectory().appendingPathComponent("BetterTile-Icon-\(UUID().uuidString)")
     defer { try? fileManager.removeItem(at: root) }
     let app = root.appendingPathComponent("Probe.app")
     let contents = app.appendingPathComponent("Contents")

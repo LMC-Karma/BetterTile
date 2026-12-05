@@ -888,14 +888,22 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
 /// Astra E2: a lookup error on this bundle's own icon is not absence either. With a record of this
 /// path and no saved choice, a passive launch keeps the record and writes neither preference. With
 /// `"dark"` saved, the marker goes to pending and nothing is released, also in a different session.
-@Test(.appTestApplication) @MainActor func anUnreadableOwnIconCountsAsARemainingIcon() {
+/// Astra E3: the record stays also when it has no digest.
+@Test(.appTestApplication, arguments: [false, true])
+@MainActor func anUnreadableOwnIconCountsAsARemainingIcon(recordWithoutDigest: Bool) {
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon()
     finder.pick(.ice, defaults: defaults)
     defaults.removeObject(forKey: AppIconStyle.defaultsKey)
     defaults.removeObject(forKey: AppIconStyle.darkWaitsForDockKey)
+    if recordWithoutDigest {
+        var stored = defaults.object(forKey: AppIconStyle.finderIconRecordKey) as? [String: String]
+        stored?["digest"] = nil
+        defaults.set(stored, forKey: AppIconStyle.finderIconRecordKey)
+    }
     let record = defaults.object(forKey: AppIconStyle.finderIconRecordKey) as? [String: String]
     #expect(record?["path"] == finder.path)
+    #expect((record?["digest"] == nil) == recordWithoutDigest)
     finder.ownIconUnknown = true
     for _ in 0..<2 {
         #expect(finder.apply(defaults: defaults))
@@ -966,7 +974,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
 /// that copy has an icon. It still finds the icon of a copy outside them.
 @Test(.appTestApplication) @MainActor func theLiveCheckSkipsAProtectedRecordedPath() throws {
     let fileManager = FileManager.default
-    let root = fileManager.temporaryDirectory.appendingPathComponent("BetterTile-Protected-\(UUID().uuidString)")
+    let root = try resolvedTemporaryDirectory().appendingPathComponent("BetterTile-Protected-\(UUID().uuidString)")
     defer { try? fileManager.removeItem(at: root) }
     func copy(_ relativePath: String) throws -> String {
         let app = root.appendingPathComponent(relativePath)
@@ -985,6 +993,63 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
     #expect(state.customIconAtPath(protected) == .absent)
     #expect(state.customIconAtPath(volume) == .absent)
     #expect(state.customIconAtPath(outside) == .present)
+}
+
+/// Astra E3: a recorded path whose app, or one of its parent folders, is a symbolic link counts as
+/// absent, also when the link leads to a copy with an icon. `lstat` of `Icon\r` would follow such a
+/// link, for example into a protected folder.
+@Test(.appTestApplication) @MainActor func theLiveCheckSkipsARecordedPathThroughASymbolicLink() throws {
+    let fileManager = FileManager.default
+    let root = try resolvedTemporaryDirectory().appendingPathComponent("BetterTile-Link-\(UUID().uuidString)")
+    defer { try? fileManager.removeItem(at: root) }
+    // `Protected` stands in for a folder such as Downloads.
+    let protectedFolder = root.appendingPathComponent("Protected")
+    let target = protectedFolder.appendingPathComponent("BetterTile.app")
+    try fileManager.createDirectory(at: target, withIntermediateDirectories: true)
+    #expect(fileManager.createFile(atPath: AppIconStyle.FinderIconState.customIconPath(bundlePath: target.path),
+                                   contents: Data()))
+    let apps = root.appendingPathComponent("Applications")
+    try fileManager.createDirectory(at: apps, withIntermediateDirectories: true)
+    let linkedApp = apps.appendingPathComponent("BetterTile.app")
+    try fileManager.createSymbolicLink(at: linkedApp, withDestinationURL: target)
+    let linkedFolder = root.appendingPathComponent("Linked")
+    try fileManager.createSymbolicLink(at: linkedFolder, withDestinationURL: protectedFolder)
+    let plain = apps.appendingPathComponent("Plain.app")
+    try fileManager.createDirectory(at: plain, withIntermediateDirectories: true)
+    #expect(fileManager.createFile(atPath: AppIconStyle.FinderIconState.customIconPath(bundlePath: plain.path),
+                                   contents: Data()))
+    let locations = AppIconStyle.ProtectedLocations(
+        home: root.appendingPathComponent("Home").path, userFolders: [protectedFolder.path],
+        volumesRoot: root.appendingPathComponent("Volumes").path)
+    let state = AppIconStyle.FinderIconState.live(bundle: .main, protectedLocations: locations)
+    // Both links lead to the copy with an icon, which the protected check alone does not see.
+    #expect(fileManager.fileExists(atPath: AppIconStyle.FinderIconState.customIconPath(bundlePath: linkedApp.path)))
+    #expect(!locations.contains(linkedApp.path))
+    #expect(state.customIconAtPath(linkedApp.path) == .absent)
+    #expect(state.customIconAtPath(linkedFolder.appendingPathComponent("BetterTile.app").path) == .absent)
+    #expect(state.customIconAtPath(target.path) == .absent)
+    #expect(state.customIconAtPath(plain.path) == .present)
+    #expect(state.customIconAtPath(apps.appendingPathComponent("Missing.app").path) == .absent)
+}
+
+/// Fable E3: the data volume's `/System/Volumes/Data` prefix names the same folders.
+@Test(.appTestApplication) func protectedLocationsIgnoreTheDataVolumePrefix() {
+    let home = "/Users/me"
+    let locations = AppIconStyle.ProtectedLocations(home: home, userFolders: ["\(home)/Downloads"])
+    #expect(locations.contains("/System/Volumes/Data\(home)/Downloads/BetterTile.app"))
+    #expect(locations.contains("/system/volumes/data\(home)/Library/CloudStorage/Box/BetterTile.app"))
+    #expect(locations.contains("/System/Volumes/Data/Volumes/USB/BetterTile.app"))
+    #expect(!locations.contains("/System/Volumes/Data/Applications/BetterTile.app"))
+    #expect(!locations.contains("/System/Volumes/Preboot\(home)/Downloads/BetterTile.app"))
+}
+
+/// The temporary folder with symbolic links resolved: on macOS it lies under `/var`, a symbolic link
+/// to `/private/var`, which the check of another copy skips.
+func resolvedTemporaryDirectory() throws -> URL {
+    let path = FileManager.default.temporaryDirectory.path
+    guard let resolved = realpath(path, nil) else { throw CocoaError(.fileNoSuchFile) }
+    defer { free(resolved) }
+    return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
 }
 
 /// The live check of this bundle's own icon uses `lstat` too: a folder that BetterTile may not read

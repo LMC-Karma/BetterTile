@@ -128,10 +128,11 @@ identities for equality only.
   BetterTile may not read). An own icon that BetterTile cannot look up counts as
   present too. The check of another copy skips the Desktop, Documents and
   Downloads folders, iCloud Drive, cloud storage folders and other volumes, so
-  it never raises a Files and Folders prompt; a copy kept there counts as having
-  no icon. `pending` never releases the flat Dark tile. Without a saved
-  value, BetterTile writes neither preference, so an icon you set yourself after
-  the release stays the Dock's picture.
+  it does not look inside those locations. It also skips a copy reached through
+  a symbolic link. A skipped copy counts as having no icon. `pending` never
+  releases the flat Dark tile. Without a saved value, BetterTile writes neither
+  preference, so an icon you set yourself after the release stays the Dock's
+  picture.
 - Clearing BetterTile's own icon, or forgetting the record of this copy with no
   icon left, sets the current session (`pending` when the Dock is not found).
   Either one writes `dark` when no value is saved, and never overwrites another

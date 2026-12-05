@@ -111,7 +111,9 @@ Blue icon while BetterTile is closed or runs with Show Dock icon off. For Dark,
 it leaves the tile to the Dock unless `dark`, or a value that a newer version
 saved, is saved. BetterTile keeps `dark` saved after another icon was shown,
 until the Dock restarts, and while a custom Finder icon remains on the app or
-on another copy that the Finder icon record names. It tells Dock sessions apart
+on another copy that the Finder icon record names. It does not check a copy in
+Desktop, Documents, Downloads, iCloud Drive, `~/Library/CloudStorage` or another
+volume, or one reached through a symbolic link. It tells Dock sessions apart
 with the `BetterTileDarkWaitsForDock` preference and the Dock's process start
 time from the public `sysctl` call. See [Dark and Dock
 sessions](docs/SECURITY_DISCLOSURES.md#dark-and-dock-sessions). The plug-in
