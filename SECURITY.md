@@ -109,9 +109,13 @@ AppKit's `NSDockTilePlugIn` extension point. Once the Dock attaches the plug-in
 to BetterTile's pinned Dock tile, the plug-in can show a saved Classic or Ice
 Blue icon while BetterTile is closed or runs with Show Dock icon off. For Dark,
 it leaves the tile to the Dock unless `dark`, or a value that a newer version
-saved, is saved. BetterTile keeps `dark` saved only when it applies Dark and a
-custom Finder icon remains on the app, or the icon cannot be cleared. The
-plug-in reads the app's bundle identifier, the `BetterTileAppIcon` preference,
+saved, is saved. BetterTile keeps `dark` saved after another icon was shown,
+until the Dock restarts, and while a custom Finder icon remains on the app or
+on another copy that the Finder icon record names. It tells Dock sessions apart
+with the `BetterTileDarkWaitsForDock` preference and the Dock's process start
+time from the public `sysctl` call. See [Dark and Dock
+sessions](docs/SECURITY_DISCLOSURES.md#dark-and-dock-sessions). The plug-in
+reads the app's bundle identifier, the `BetterTileAppIcon` preference,
 and the matching bundled icon image. The plug-in sets no preferences, opens no
 network connection, and needs no permission. To turn it
 off, open System Settings → General → Login Items & Extensions. Under

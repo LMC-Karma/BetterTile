@@ -110,8 +110,10 @@ import Testing
             return true
         }
     }
+    var dockSession = "S"
     func apply(_ style: AppIconStyle?) -> Bool {
         AppIconStyle.apply(style, defaults: defaults, finderIcon: .live(bundle: bundle),
+                           currentDockSession: { dockSession },
                            updateFinder: { $0.updateFinderIcon(at: app, loadImage: { _ in square(.systemBlue) }) },
                            updateDock: { _ in }, notifyDockTile: {})
     }
@@ -124,12 +126,17 @@ import Testing
     #expect(record.digest != nil)
     #expect(record.build == "20")
 
-    // Reset to Default: the picker saves `"dark"`, and Dark removes BetterTile's own icon. No custom
-    // icon remains, so Dark removes the saved choice.
+    // Reset to Default: the picker saves `"dark"`, and Dark removes BetterTile's own icon. The Dock
+    // session may still hold Ice Blue, so `"dark"` stays until a launch in another Dock session.
     defaults.set("dark", forKey: AppIconStyle.defaultsKey)
     #expect(apply(.dark))
     #expect(!fileManager.fileExists(atPath: iconFile))
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == "S")
+    dockSession = "T"
+    #expect(apply(nil))
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == nil)
 
     // The user sets an icon in Finder. An earlier version saved `"dark"`, then BetterTile launches
     // twice. The custom icon remains, so `"dark"` stays saved.
@@ -141,6 +148,7 @@ import Testing
     #expect(apply(nil))
     #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == userDigest)
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == AppIconStyle.pendingDockSession)
 
     // An explicit Dark pick also leaves the user's icon and the saved `"dark"`.
     #expect(apply(.dark))
@@ -156,4 +164,9 @@ import Testing
     #expect(apply(nil))
     #expect(apply(.dark))
     #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == secondUserDigest)
+
+    // The file check at another copy's path reads only whether `Icon\r` exists there.
+    let state = AppIconStyle.FinderIconState.live(bundle: bundle)
+    #expect(state.hasCustomIconAtPath(app.path))
+    #expect(!state.hasCustomIconAtPath(root.appendingPathComponent("Missing.app").path))
 }

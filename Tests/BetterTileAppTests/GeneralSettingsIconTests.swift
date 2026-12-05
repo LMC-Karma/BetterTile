@@ -29,9 +29,29 @@ import Testing
             + "If a pinned Dock icon keeps an old image, turn on Show Dock icon above to pin BetterTile again.")
     }
 
-    /// A Dark pick writes `"dark"`, then apply removes it. Like `@AppStorage`, the binding then
-    /// reads its default, so the picker still shows Dark.
-    @Test func pickerShowsDarkAfterTheSavedChoiceIsRemoved() {
+    /// While the saved Dark choice waits for a different Dock session, the caption says when a
+    /// pinned Dock icon follows. Only Dark with the marker saved shows the sentence.
+    @Test(arguments: AppIconStyle.allCases)
+    func appIconCaptionSaysWhenAPinnedDockIconFollows(selection: AppIconStyle) {
+        let sentence = "A pinned Dock icon follows after the Dock restarts, for example at the next login, "
+            + "once BetterTile opens. "
+        for showDockIcon in [false, true] {
+            let waiting = GeneralSettings.appIconCaption(showDockIcon: showDockIcon, selection: selection,
+                                                         darkWaitsForDock: true)
+            let plain = GeneralSettings.appIconCaption(showDockIcon: showDockIcon, selection: selection)
+            #expect(waiting.contains(sentence) == (selection == .dark))
+            #expect(!plain.contains(sentence))
+            if selection == .dark {
+                #expect(waiting.contains("Clear and Tinted. " + sentence + "If a pinned Dock icon keeps an old image"))
+            } else {
+                #expect(waiting == plain)
+            }
+        }
+    }
+
+    /// A Dark pick after Ice Blue keeps `"dark"` until a launch in another Dock session removes it.
+    /// Like `@AppStorage`, the binding then reads its default, so the picker shows Dark throughout.
+    @Test func pickerShowsDarkWhileAndAfterTheSavedChoiceWaits() {
         let defaults = MemoryDefaults()
         defaults.set("ice", forKey: AppIconStyle.defaultsKey)
         let finder = FakeFinderIcon()
@@ -48,8 +68,56 @@ import Testing
         #expect(picker.selected == .ice)
         picker.select(.dark)
         #expect(!failed)
+        #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+        #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == "S")
+        #expect(picker.selected == .dark)
+        finder.dockSession = "T"
+        finder.apply(defaults: defaults)
         #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
         #expect(picker.selected == .dark)
+    }
+
+    /// Reset only applies Dark. With `"dark"` and a marker saved, it keeps both in the same Dock
+    /// session and removes both in another one.
+    @Test(arguments: ["S", "T"])
+    func startupResetReleasesTheSavedDarkOnlyInAnotherDockSession(session: String) {
+        let model = makeModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        let defaults = MemoryDefaults()
+        defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+        defaults.set("S", forKey: AppIconStyle.darkWaitsForDockKey)
+        let finder = FakeFinderIcon()
+        finder.dockSession = session
+        var rawValue = "dark"
+        let result = GeneralSettings.resetStartup(
+            model: model, iconRawValue: Binding(get: { rawValue }, set: { rawValue = $0 }), defaults: defaults,
+            applyAppIcon: { finder.apply($0, defaults: defaults) }
+        )
+        #expect(result)
+        let released = session != "S"
+        #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == (released ? nil : "dark"))
+        #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == (released ? nil : "S"))
+    }
+
+    /// Reset from a saved alternate clears BetterTile's icon. The Dock session may still hold the
+    /// alternate, so `"dark"` and the marker stay.
+    @Test func startupResetFromASavedAlternateKeepsDarkAndTheMarker() {
+        let model = makeModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        let defaults = MemoryDefaults()
+        let finder = FakeFinderIcon()
+        finder.pick(.classic, defaults: defaults)
+        var rawValue = "classic"
+        let result = GeneralSettings.resetStartup(
+            model: model,
+            iconRawValue: Binding(get: { rawValue }, set: { rawValue = $0; defaults.set($0, forKey: AppIconStyle.defaultsKey) }),
+            defaults: defaults,
+            applyAppIcon: { finder.apply($0, defaults: defaults) }
+        )
+        #expect(result)
+        #expect(finder.writes == [.classic, .dark])
+        #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+        #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == "S")
     }
 
     @Test(arguments: AppIconStyle.allCases)

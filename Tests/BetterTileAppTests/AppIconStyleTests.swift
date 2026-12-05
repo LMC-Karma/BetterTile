@@ -20,7 +20,7 @@ import Testing
 @Test(.appTestApplication) @MainActor func freshInstallPreservesAnExternalFinderIcon() {
     let defaults = MemoryDefaults()
     var dockChoices: [AppIconStyle] = []
-    let result = AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon(digest: "user").state, updateFinder: { _ in
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon(digest: "user").state, currentDockSession: { "S" }, updateFinder: { _ in
         Issue.record("A fresh install must preserve an external Finder icon")
         return false
     }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
@@ -35,7 +35,7 @@ import Testing
     defaults.set(rawValue, forKey: AppIconStyle.defaultsKey)
     let expected = AppIconStyle(rawValue: rawValue) ?? .defaultStyle
     var operations: [String] = []
-    let result = AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon().state, updateFinder: { style in
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon().state, currentDockSession: { "S" }, updateFinder: { style in
         #expect(style == expected)
         operations.append("Finder")
         return true
@@ -56,7 +56,7 @@ import Testing
     defaults.set(rawValue, forKey: AppIconStyle.defaultsKey)
     let finder = FakeFinderIcon(digest: "user")
     var operations: [String] = []
-    let result = AppIconStyle.apply(defaults: defaults, finderIcon: finder.state, updateFinder: { _ in
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: finder.state, currentDockSession: { "S" }, updateFinder: { _ in
         Issue.record("Dark must not remove an icon that BetterTile did not write")
         return false
     }, updateDock: { _ in operations.append("Dock") }, notifyDockTile: { operations.append("Dock tile") })
@@ -75,7 +75,7 @@ import Testing
     let finder = FakeFinderIcon(digest: "ours")
     defaults.set(AppIconStyle.FinderIconRecord(style: "ice", build: finder.build, path: finder.path, digest: "ours").stored,
                  forKey: AppIconStyle.finderIconRecordKey)
-    let result = AppIconStyle.apply(style, defaults: defaults, finderIcon: finder.state, updateFinder: {
+    let result = AppIconStyle.apply(style, defaults: defaults, finderIcon: finder.state, currentDockSession: { "S" }, updateFinder: {
         finderChoices.append($0)
         return true
     }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
@@ -89,7 +89,7 @@ import Testing
     defaults.set("classic", forKey: AppIconStyle.defaultsKey)
     var finderChoices: [AppIconStyle] = []
     var dockChoices: [AppIconStyle] = []
-    let result = AppIconStyle.apply(.ice, defaults: defaults, finderIcon: FakeFinderIcon().state, updateFinder: {
+    let result = AppIconStyle.apply(.ice, defaults: defaults, finderIcon: FakeFinderIcon().state, currentDockSession: { "S" }, updateFinder: {
         finderChoices.append($0)
         return false
     }, updateDock: { dockChoices.append($0) }, notifyDockTile: {})
@@ -220,7 +220,7 @@ import Testing
 @Test(.appTestApplication) @MainActor func freshInstallStillNotifiesTheDockTileWithoutAChoice() {
     let defaults = MemoryDefaults()
     var notifications = 0
-    AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon().state, updateFinder: { _ in true }, updateDock: { _ in },
+    AppIconStyle.apply(defaults: defaults, finderIcon: FakeFinderIcon().state, currentDockSession: { "S" }, updateFinder: { _ in true }, updateDock: { _ in },
                        notifyDockTile: { notifications += 1 })
     #expect(notifications == 1)
 }
@@ -289,17 +289,32 @@ func dockTileDrawsTheSavedChoice(rawValue: String) {
     var readable = true
     var writes: [AppIconStyle] = []
     var succeeds = true
-    /// The number of `hasCustomIcon` file checks.
+    /// The number of `hasCustomIcon` file checks, at this path and at other paths.
     var fileChecks = 0
     /// The number of icon data reads.
     var digestReads = 0
+    /// Other copies of the app, found by path for the file check at another path.
+    var others: [FakeFinderIcon] = []
+    /// The Dock session that `apply` reads. Nil means unknown (no Dock, or the read failed).
+    var dockSession: String? = "S"
+    /// The number of Dock session reads.
+    var dockSessionReads = 0
 
     init(digest: String? = nil) { self.digest = digest }
 
     var state: AppIconStyle.FinderIconState {
         AppIconStyle.FinderIconState(path: path, build: build,
                                      hasCustomIcon: { self.fileChecks += 1; return self.digest != nil },
+                                     hasCustomIconAtPath: { path in
+                                         self.fileChecks += 1
+                                         return self.others.first { $0.path == path }?.digest != nil
+                                     },
                                      digest: { self.digestReads += 1; return self.readable ? self.digest : nil })
+    }
+
+    func readDockSession() -> String? {
+        dockSessionReads += 1
+        return dockSession
     }
 
     /// Writes like `updateFinderIcon`: an alternate puts BetterTile's icon in place, Dark removes it.
@@ -312,8 +327,15 @@ func dockTileDrawsTheSavedChoice(rawValue: String) {
 
     @discardableResult
     func apply(_ style: AppIconStyle? = nil, defaults: UserDefaults) -> Bool {
-        AppIconStyle.apply(style, defaults: defaults, finderIcon: state, updateFinder: update,
-                           updateDock: { _ in }, notifyDockTile: {})
+        AppIconStyle.apply(style, defaults: defaults, finderIcon: state, currentDockSession: readDockSession,
+                           updateFinder: update, updateDock: { _ in }, notifyDockTile: {})
+    }
+
+    /// A pick in Settings: the picker saves the choice, then applies it.
+    @discardableResult
+    func pick(_ style: AppIconStyle, defaults: UserDefaults) -> Bool {
+        defaults.set(style.rawValue, forKey: AppIconStyle.defaultsKey)
+        return apply(style, defaults: defaults)
     }
 }
 
@@ -425,7 +447,12 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     #expect(finder.writes == [.ice, .dark, .dark])
     #expect(finder.digest == nil)
     #expect(record(in: defaults) == nil)
-    // The clear succeeded this time and no icon remains, so Dark is no longer saved.
+    // The clear succeeded this time. The Dock session may still hold Ice Blue, so `"dark"` waits for
+    // a launch in another Dock session.
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == "S")
+    finder.dockSession = "T"
+    #expect(finder.apply(defaults: defaults))
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
 }
 
@@ -512,26 +539,28 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     #expect(record(in: defaults)?.path == "/Applications/BetterTile.app")
 }
 
-/// Copy A wrote Ice Blue; copy B picks Dark. Dark is not saved, so A's next launch has no saved
-/// choice. The record of A's icon still runs the Finder step there, so A's icon goes too.
+/// Copy A wrote Ice Blue; copy B picks Dark. A's icon remains, so B keeps `"dark"` with a pending
+/// marker. The record of A's icon runs the Finder step at A's next launch, so A's icon goes too, and
+/// that launch pins the Dock session.
 @Test(.appTestApplication) @MainActor func anotherCopysRecordRunsTheFinderStepWithoutASavedChoice() {
     let defaults = MemoryDefaults()
     let copyA = FakeFinderIcon()
-    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
-    #expect(copyA.apply(.ice, defaults: defaults))
+    copyA.pick(.ice, defaults: defaults)
     let copyB = FakeFinderIcon()
     copyB.path = "/Users/me/Applications/BetterTile.app"
-    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
-    #expect(copyB.apply(.dark, defaults: defaults))
+    copyB.others = [copyA]
+    #expect(copyB.pick(.dark, defaults: defaults))
     #expect(copyB.writes.isEmpty)
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == AppIconStyle.pendingDockSession)
     #expect(record(in: defaults)?.path == copyA.path)
 
     #expect(copyA.apply(defaults: defaults))
     #expect(copyA.writes == [.ice, .dark])
     #expect(copyA.digest == nil)
     #expect(record(in: defaults) == nil)
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == "S")
 }
 
 /// Defaults after Dark was applied in another copy: no saved choice, and the record of this copy's
@@ -542,6 +571,8 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon()
     finder.apply(.ice, defaults: defaults)
+    // The other copy released its saved Dark: no key and no marker remain.
+    defaults.removeObject(forKey: AppIconStyle.darkWaitsForDockKey)
     #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
     prepare(finder)
     let result = finder.apply(defaults: defaults)
@@ -555,6 +586,9 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     #expect(finder.digest == "user")
     // The record names this path and cannot prove ownership of the icon in place, so it goes.
     #expect(record(in: defaults) == nil)
+    // Without a saved value, the user's icon stays the Dock's picture.
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == nil)
 }
 
 @Test(.appTestApplication) @MainActor func launchWithARecordAndNoSavedChoiceKeepsAnUnreadableIcon() {
@@ -570,13 +604,16 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     #expect(record(in: defaults)?.digest == "betterTile-ice")
 }
 
+/// The failed clear leaves BetterTile's icon, so the Dock may show it: `"dark"` comes back with a
+/// pending marker, and the plug-in draws flat Dark.
 @Test(.appTestApplication) @MainActor func launchWithARecordAndNoSavedChoiceKeepsTheRecordWhenTheClearFails() {
     let (finder, defaults, result) = launchWithARecordAndNoSavedChoice { $0.succeeds = false }
     #expect(!result)
     #expect(finder.writes == [.ice, .dark])
     #expect(finder.digest == "betterTile-ice")
     #expect(record(in: defaults)?.digest == "betterTile-ice")
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == AppIconStyle.pendingDockSession)
 }
 
 /// A launch with no saved choice and no record is the common case after Dark. It skips the Finder
@@ -585,86 +622,298 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon(digest: "user")
     var notifications = 0
-    let result = AppIconStyle.apply(defaults: defaults, finderIcon: finder.state, updateFinder: finder.update,
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: finder.state,
+                                    currentDockSession: finder.readDockSession, updateFinder: finder.update,
                                     updateDock: { _ in }, notifyDockTile: { notifications += 1 })
     #expect(result)
     #expect(finder.writes.isEmpty)
     #expect(finder.fileChecks == 0)
     #expect(finder.digestReads == 0)
+    #expect(finder.dockSessionReads == 0)
     #expect(notifications == 1)
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == nil)
 }
 
 // MARK: Saved Dark choice
 
-/// The rule for every saved value, Finder result and custom icon state. Only the applied Dark with
-/// exactly `"dark"` saved, a successful Finder step, and no custom icon removes the saved choice.
-@Test(.appTestApplication, arguments: ["dark", "classic", "ice", "future-icon", nil] as [String?])
-@MainActor func keepsSavedChoiceRule(storedValue: String?) {
-    for selected in AppIconStyle.allCases {
-        for finderUpdated in [false, true] {
-            for hasCustomIcon in [false, true] {
-                var checks = 0
-                let keeps = AppIconStyle.keepsSavedChoice(
-                    selected: selected, storedValue: storedValue, finderUpdated: finderUpdated,
-                    hasCustomIcon: { checks += 1; return hasCustomIcon }
-                )
-                let removes = selected == .dark && storedValue == "dark" && finderUpdated && !hasCustomIcon
-                #expect(keeps == !removes, "\(selected) \(String(describing: storedValue)) \(finderUpdated) \(hasCustomIcon)")
-                // The file check runs last, only when every other condition holds.
-                let checked = selected == .dark && storedValue == "dark" && finderUpdated
-                #expect(checks == (checked ? 1 : 0))
-            }
-        }
+private let markerKey = AppIconStyle.darkWaitsForDockKey
+private let pending = AppIconStyle.pendingDockSession
+
+private func saved(_ defaults: UserDefaults) -> String? { defaults.string(forKey: AppIconStyle.defaultsKey) }
+private func marker(_ defaults: UserDefaults) -> String? { defaults.string(forKey: markerKey) }
+
+/// Keeps values in memory and counts the writes of the Dock-wait marker.
+private final class CountingDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+    var markerWrites = 0
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+    override func set(_ value: Any?, forKey key: String) {
+        if key == AppIconStyle.darkWaitsForDockKey { markerWrites += 1 }
+        values[key] = value
     }
+    override func removeObject(forKey key: String) { values[key] = nil }
 }
 
-/// A Dark pick writes `"dark"` first, then applies it. With no custom icon, apply removes the
-/// saved choice before it tells the Dock tile plug-in, so the plug-in reads no choice and hands the
-/// tile to the Dock.
-@Test(.appTestApplication, arguments: [AppIconStyle.dark, nil])
-@MainActor func darkWithoutACustomIconRemovesTheSavedChoiceBeforeTheDockTileNotification(style: AppIconStyle?) {
+/// An explicit Dark pick with no marker and no custom icon removes the saved choice at once,
+/// before it tells the Dock tile plug-in. The plug-in then reads no choice and hands the tile to the
+/// Dock. No Dock lookup is needed.
+@Test(.appTestApplication) @MainActor func anExplicitDarkWithoutAMarkerRemovesTheSavedChoiceBeforeTheDockTileNotification() {
     let defaults = MemoryDefaults()
     defaults.set("dark", forKey: AppIconStyle.defaultsKey)
     let finder = FakeFinderIcon()
     var operations: [String] = []
-    let result = AppIconStyle.apply(style, defaults: defaults, finderIcon: finder.state, updateFinder: finder.update,
+    let result = AppIconStyle.apply(.dark, defaults: defaults, finderIcon: finder.state,
+                                    currentDockSession: finder.readDockSession, updateFinder: finder.update,
                                     updateDock: { _ in operations.append("Dock") },
-                                    notifyDockTile: {
-                                        let saved = defaults.string(forKey: AppIconStyle.defaultsKey) ?? "none"
-                                        operations.append("Dock tile: \(saved)")
-                                    })
+                                    notifyDockTile: { operations.append("Dock tile: \(saved(defaults) ?? "none")") })
     #expect(result)
     #expect(operations == ["Dock", "Dock tile: none"])
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+    #expect(finder.dockSessionReads == 0)
     #expect(AppIconStyle.selected(in: defaults) == .dark)
-    #expect(AppIconStyle.dockTileResourceName(storedValue: defaults.string(forKey: AppIconStyle.defaultsKey)) == nil)
+    #expect(AppIconStyle.dockTileResourceName(storedValue: saved(defaults)) == nil)
 }
 
-/// Dark removes BetterTile's own icon and then the saved choice, in the same apply.
-@Test(.appTestApplication) @MainActor func darkClearsBetterTilesIconAndThenTheSavedChoice() {
+/// Ice Blue, then Dark: the Dock session that showed Ice Blue may keep its picture after the
+/// plug-in hands the tile back. `"dark"` and the marker stay until an apply in another session.
+@Test(.appTestApplication) @MainActor func iceBlueToDarkKeepsFlatDarkUntilADifferentDockSession() {
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon()
-    defaults.set("ice", forKey: AppIconStyle.defaultsKey)
-    finder.apply(.ice, defaults: defaults)
+    finder.pick(.ice, defaults: defaults)
+    #expect(marker(defaults) == pending)
+    var notified: [String] = []
     defaults.set("dark", forKey: AppIconStyle.defaultsKey)
-    #expect(finder.apply(.dark, defaults: defaults))
+    let result = AppIconStyle.apply(.dark, defaults: defaults, finderIcon: finder.state, currentDockSession: finder.readDockSession,
+                                    updateFinder: finder.update, updateDock: { _ in },
+                                    notifyDockTile: { notified.append("\(saved(defaults) ?? "none") \(marker(defaults) ?? "none")") })
+    #expect(result)
     #expect(finder.writes == [.ice, .dark])
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(notified == ["dark S"])
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "S")
+    finder.dockSession = "T"
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
 }
 
-/// A failed clear keeps `"dark"`, also when no custom icon remains afterwards (for example a
-/// partial removal). Only the Finder result keeps the choice here.
+/// `"pending"` never releases the saved choice. A later apply in a known session pins it.
+@Test(.appTestApplication) @MainActor func aClearWithAnUnknownDockSessionWaitsForAKnownOne() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.ice, defaults: defaults)
+    finder.dockSession = nil
+    finder.pick(.dark, defaults: defaults)
+    #expect(marker(defaults) == pending)
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+    finder.dockSession = "S"
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "S")
+    finder.dockSession = "T"
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+}
+
+/// A launch with a saved alternate marks a pending session. An update then removes the icon, and
+/// Dark in session S pins S.
+@Test(.appTestApplication) @MainActor func anAlternateAtLaunchMarksAPendingSession() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.classic, defaults: defaults)
+    defaults.removeObject(forKey: markerKey)
+    #expect(finder.apply(defaults: defaults))
+    #expect(marker(defaults) == pending)
+    finder.digest = nil
+    finder.pick(.dark, defaults: defaults)
+    #expect(finder.writes == [.classic])
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "S")
+}
+
+/// After another copy released the saved Dark, this copy launches with only its own record. The
+/// clear shows that the Dock session may hold this copy's picture, so `"dark"` comes back with a
+/// marker.
+@Test(.appTestApplication) @MainActor func aRecordTriggeredClearWritesDarkAndTheMarker() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.ice, defaults: defaults)
+    defaults.removeObject(forKey: AppIconStyle.defaultsKey)
+    defaults.removeObject(forKey: markerKey)
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice, .dark])
+    #expect(record(in: defaults) == nil)
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "S")
+}
+
+/// The record of this path with no icon left (for example after an update): the record goes, and
+/// `"dark"` with a marker comes back, because the Dock session may still hold the old picture.
+@Test(.appTestApplication) @MainActor func aForgetWithNoIconLeftWritesDarkAndTheMarker() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.ice, defaults: defaults)
+    defaults.removeObject(forKey: AppIconStyle.defaultsKey)
+    defaults.removeObject(forKey: markerKey)
+    finder.digest = nil
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice])
+    #expect(record(in: defaults) == nil)
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "S")
+}
+
+/// A custom icon that BetterTile did not write keeps `"dark"` with a pending marker. Once the user
+/// removes it, the current session is pinned, and a later session releases.
+@Test(.appTestApplication) @MainActor func aForeignIconKeepsDarkUntilItGoesAndTheDockRestarts() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon(digest: "user")
+    finder.pick(.dark, defaults: defaults)
+    #expect(finder.writes.isEmpty)
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+    #expect(finder.dockSessionReads == 0)
+    finder.digest = nil
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "S")
+    finder.dockSession = "T"
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+}
+
+/// The record names another copy whose icon remains: that copy's picture may be on the tile, so
+/// `"dark"` stays pending. Once that icon is gone, the normal rule applies.
+@Test(.appTestApplication) @MainActor func anotherCopysRemainingIconKeepsDarkPending() {
+    let defaults = MemoryDefaults()
+    let copyA = FakeFinderIcon()
+    copyA.pick(.ice, defaults: defaults)
+    let copyB = FakeFinderIcon()
+    copyB.path = "/Users/me/Applications/BetterTile.app"
+    copyB.others = [copyA]
+    copyB.pick(.dark, defaults: defaults)
+    #expect(copyB.writes.isEmpty)
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+    copyA.digest = nil
+    #expect(copyB.apply(defaults: defaults))
+    #expect(marker(defaults) == "S")
+    copyB.dockSession = "T"
+    #expect(copyB.apply(defaults: defaults))
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+    // The other copy's record stays; it belongs to copy A.
+    #expect(record(in: defaults)?.path == copyA.path)
+}
+
+/// Two copies, sessions S, T and U. Copy B's Dark in S is pending while copy A's Ice Blue remains.
+/// The Dock restarts into T with A's icon still there, so T may hold A's picture. A's icon is
+/// removed by hand in T; B's launch in T pins T, and only a launch in U releases.
+@Test(.appTestApplication) @MainActor func twoCopiesReleaseOnlyAfterTheSessionThatSawTheIcon() {
+    let defaults = MemoryDefaults()
+    let copyA = FakeFinderIcon()
+    copyA.pick(.ice, defaults: defaults)
+    let copyB = FakeFinderIcon()
+    copyB.path = "/Users/me/Applications/BetterTile.app"
+    copyB.others = [copyA]
+    copyB.pick(.dark, defaults: defaults)
+    #expect(marker(defaults) == pending)
+    copyB.dockSession = "T"
+    #expect(copyB.apply(defaults: defaults))
+    #expect(marker(defaults) == pending)
+    copyA.digest = nil
+    #expect(copyB.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "T")
+    copyB.dockSession = "U"
+    #expect(copyB.apply(defaults: defaults))
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+}
+
+/// A value from a newer version shows Dark. Rules 2 and 3 never replace it, and it is never
+/// released.
+@Test(.appTestApplication) @MainActor func anUnknownSavedValueIsNeverOverwritten() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.ice, defaults: defaults)
+    defaults.set("future-icon", forKey: AppIconStyle.defaultsKey)
+    #expect(finder.apply(defaults: defaults))
+    #expect(finder.writes == [.ice, .dark])
+    #expect(saved(defaults) == "future-icon")
+    #expect(marker(defaults) == "S")
+    finder.dockSession = "T"
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "future-icon")
+    // A forget with no icon left does not overwrite it either.
+    finder.pick(.ice, defaults: defaults)
+    defaults.set("future-icon", forKey: AppIconStyle.defaultsKey)
+    finder.digest = nil
+    #expect(finder.apply(defaults: defaults))
+    #expect(record(in: defaults) == nil)
+    #expect(saved(defaults) == "future-icon")
+}
+
+/// Fable B1: without a saved value, a user's own icon after the release stays the Dock's picture.
+/// Neither another copy's record nor an icon on either path writes a key or a marker.
+@Test(.appTestApplication, arguments: [false, true])
+@MainActor func withoutASavedValueNoIconWritesAKeyOrAMarker(iconOnTheRecordedPath: Bool) {
+    let defaults = MemoryDefaults()
+    let copyA = FakeFinderIcon()
+    copyA.pick(.ice, defaults: defaults)
+    defaults.removeObject(forKey: AppIconStyle.defaultsKey)
+    defaults.removeObject(forKey: markerKey)
+    copyA.digest = iconOnTheRecordedPath ? "betterTile-ice" : nil
+    let copyB = FakeFinderIcon(digest: iconOnTheRecordedPath ? nil : "user")
+    copyB.path = "/Users/me/Applications/BetterTile.app"
+    copyB.others = [copyA]
+    #expect(copyB.apply(defaults: defaults))
+    #expect(copyB.apply(defaults: defaults))
+    #expect(copyB.writes.isEmpty)
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+    #expect(copyB.dockSessionReads == 0)
+}
+
+/// Rule 1 wins over rule 2: a clear on a moved copy while the recorded copy still has its icon.
+@Test(.appTestApplication) @MainActor func aClearWhileAnotherPathHasAnIconStaysPending() {
+    let defaults = MemoryDefaults()
+    let copyA = FakeFinderIcon()
+    copyA.pick(.ice, defaults: defaults)
+    let copyB = FakeFinderIcon(digest: "betterTile-ice")
+    copyB.path = "/Users/me/Applications/BetterTile.app"
+    copyB.others = [copyA]
+    copyB.pick(.dark, defaults: defaults)
+    #expect(copyB.writes == [.dark])
+    #expect(copyB.digest == nil)
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+    #expect(copyB.dockSessionReads == 0)
+}
+
+/// A failed clear keeps `"dark"` and a pending marker, also when no custom icon remains afterwards
+/// (for example a partial removal).
 @Test(.appTestApplication) @MainActor func aFailedClearKeepsTheSavedDarkChoice() {
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon()
-    finder.apply(.ice, defaults: defaults)
+    finder.pick(.ice, defaults: defaults)
     defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+    defaults.set("S", forKey: markerKey)
     let result = AppIconStyle.apply(.dark, defaults: defaults, finderIcon: finder.state,
+                                    currentDockSession: finder.readDockSession,
                                     updateFinder: { _ in finder.digest = nil; return false },
                                     updateDock: { _ in }, notifyDockTile: {})
     #expect(!result)
     #expect(finder.digest == nil)
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
 }
 
 /// While a failed clear leaves BetterTile's icon in place, each launch tries again and keeps
@@ -672,26 +921,92 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
 @Test(.appTestApplication) @MainActor func aFailedClearKeepsTheSavedDarkChoiceAcrossLaunches() {
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon()
-    finder.apply(.ice, defaults: defaults)
+    finder.pick(.ice, defaults: defaults)
     finder.succeeds = false
-    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
-    #expect(!finder.apply(.dark, defaults: defaults))
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(!finder.pick(.dark, defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    finder.dockSession = "T"
     #expect(!finder.apply(defaults: defaults))
     #expect(finder.writes == [.ice, .dark, .dark])
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
 }
 
 @Test(.appTestApplication) @MainActor func savedDarkStaysWhileBetterTilesIconCannotBeRead() {
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon()
-    finder.apply(.ice, defaults: defaults)
+    finder.pick(.ice, defaults: defaults)
     finder.readable = false
-    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
-    #expect(finder.apply(.dark, defaults: defaults))
+    finder.pick(.dark, defaults: defaults)
+    finder.dockSession = "T"
     #expect(finder.apply(defaults: defaults))
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
     #expect(record(in: defaults) != nil)
+}
+
+/// An alternate pick over a pinned session makes the marker pending again; Dark in the same session
+/// pins that session again, and the key stays.
+@Test(.appTestApplication) @MainActor func anAlternateOverAPinnedSessionIsPendingAgain() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.ice, defaults: defaults)
+    finder.pick(.dark, defaults: defaults)
+    #expect(marker(defaults) == "S")
+    finder.pick(.classic, defaults: defaults)
+    #expect(saved(defaults) == "classic")
+    #expect(marker(defaults) == pending)
+    finder.pick(.dark, defaults: defaults)
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == "S")
+}
+
+/// A `"dark"` from an older version may follow an alternate that the Dock still holds. A passive
+/// launch pins the session and keeps the key; a launch in a later session releases.
+@Test(.appTestApplication) @MainActor func aLegacyDarkWaitsOneDockSession() {
+    let defaults = MemoryDefaults()
+    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon()
+    var notified: [String] = []
+    let result = AppIconStyle.apply(defaults: defaults, finderIcon: finder.state,
+                                    currentDockSession: finder.readDockSession, updateFinder: finder.update,
+                                    updateDock: { _ in },
+                                    notifyDockTile: { notified.append(saved(defaults) ?? "none") })
+    #expect(result)
+    #expect(notified == ["dark"])
+    #expect(marker(defaults) == "S")
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    finder.dockSession = "T"
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == nil)
+    #expect(marker(defaults) == nil)
+}
+
+/// An unknown session at a passive launch with a legacy `"dark"` stays pending.
+@Test(.appTestApplication) @MainActor func aLegacyDarkWithAnUnknownSessionIsPending() {
+    let defaults = MemoryDefaults()
+    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+    let finder = FakeFinderIcon()
+    finder.dockSession = nil
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+}
+
+/// Each apply writes the marker only when its value changes.
+@Test(.appTestApplication) @MainActor func theMarkerIsWrittenOnlyWhenItChanges() {
+    let defaults = CountingDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.ice, defaults: defaults)
+    finder.apply(defaults: defaults)
+    finder.pick(.ice, defaults: defaults)
+    #expect(defaults.markerWrites == 1)
+    finder.pick(.dark, defaults: defaults)
+    finder.apply(defaults: defaults)
+    finder.apply(defaults: defaults)
+    #expect(marker(defaults) == "S")
+    #expect(defaults.markerWrites == 2)
 }
 
 /// Classic and Ice Blue stay saved, also when Dark was saved before an explicit pick that did not
@@ -704,14 +1019,17 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     let finder = FakeFinderIcon()
     #expect(finder.apply(style, defaults: defaults))
     #expect(finder.apply(defaults: defaults))
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == style.rawValue)
+    #expect(saved(defaults) == style.rawValue)
     defaults.set("dark", forKey: AppIconStyle.defaultsKey)
     let iconless = FakeFinderIcon()
+    iconless.dockSession = "T"
     let result = AppIconStyle.apply(style, defaults: defaults, finderIcon: iconless.state,
+                                    currentDockSession: iconless.readDockSession,
                                     updateFinder: { _ in true }, updateDock: { _ in }, notifyDockTile: {})
     #expect(result)
     #expect(iconless.digest == nil)
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
 }
 
 /// A newer version may save a choice this version does not know. It shows Dark but stays saved.
@@ -721,7 +1039,45 @@ private func record(in defaults: UserDefaults) -> AppIconStyle.FinderIconRecord?
     let finder = FakeFinderIcon()
     #expect(finder.apply(defaults: defaults))
     #expect(finder.writes.isEmpty)
-    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "future-icon")
+    #expect(saved(defaults) == "future-icon")
+    #expect(marker(defaults) == nil)
+}
+
+// MARK: Launch retry
+
+/// The launch could not identify the Dock: it applies once more when a Dock runs, and only once.
+@Test(.appTestApplication) @MainActor func launchAppliesOnceMoreWhenTheDockAppears() {
+    var sessions: [String?] = [nil, "S"]
+    var applies = 0
+    var waiting: [@MainActor () -> Void] = []
+    AppIconStyle.applyAtLaunch(
+        currentDockSession: { sessions.isEmpty ? nil : sessions.removeFirst() },
+        apply: { read in applies += 1; _ = read() },
+        waitForDock: { waiting.append($0) }
+    )
+    #expect(applies == 1)
+    #expect(waiting.count == 1)
+    waiting.removeFirst()()
+    #expect(applies == 2)
+    #expect(waiting.isEmpty)
+}
+
+@Test(.appTestApplication) @MainActor func launchDoesNotWaitWhenTheDockIsKnownOrNotRead() {
+    var waits = 0
+    AppIconStyle.applyAtLaunch(currentDockSession: { "S" }, apply: { _ = $0() }, waitForDock: { _ in waits += 1 })
+    AppIconStyle.applyAtLaunch(currentDockSession: { nil }, apply: { _ in }, waitForDock: { _ in waits += 1 })
+    #expect(waits == 0)
+}
+
+/// A retry that still finds no Dock does not wait again.
+@Test(.appTestApplication) @MainActor func launchRetriesOnlyOnce() {
+    var applies = 0
+    var waiting: [@MainActor () -> Void] = []
+    AppIconStyle.applyAtLaunch(currentDockSession: { nil }, apply: { applies += 1; _ = $0() },
+                               waitForDock: { waiting.append($0) })
+    waiting.removeFirst()()
+    #expect(applies == 2)
+    #expect(waiting.isEmpty)
 }
 
 @Test(.appTestApplication) func appIconChoicesFollowThePickerOrder() {

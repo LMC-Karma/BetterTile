@@ -122,6 +122,7 @@ extension AppIconStyle {
         _ style: Self? = nil,
         defaults: UserDefaults = .standard,
         finderIcon: FinderIconState = .live(),
+        currentDockSession: @MainActor () -> String? = { DockSession.current() },
         updateFinder: @MainActor (Self) -> Bool = { $0.updateFinderIcon() },
         updateDock: @MainActor (Self) -> Void = { $0.showInDock() },
         notifyDockTile: @MainActor () -> Void = { postChangedNotification() }
@@ -130,39 +131,159 @@ extension AppIconStyle {
         let storedValue = defaults.string(forKey: defaultsKey)
         // A fresh install already has the primary icon. Only an explicit or saved
         // choice should replace an icon the user may have set outside BetterTile.
-        // A Finder icon record also runs the step. Dark is not saved, so after another copy of
-        // the app picks Dark, only the record shows that this copy's icon may need a clear.
+        // A Finder icon record also runs the step. Dark is often not saved, so after another copy
+        // of the app picks Dark, only the record shows that this copy's icon may need a clear.
         let updatesFinder = style != nil || storedValue != nil
             || defaults.object(forKey: finderIconRecordKey) != nil
-        let finderUpdated = !updatesFinder
-            || updateFinderIfNeeded(selected, explicit: style != nil, defaults: defaults,
-                                    finderIcon: finderIcon, updateFinder: updateFinder)
-        // Dark without a custom Finder icon is not saved. The Dock tile plug-in then hands the
-        // tile to the Dock, which draws Dark in the current macOS icon style.
-        if !keepsSavedChoice(selected: selected, storedValue: storedValue, finderUpdated: finderUpdated,
-                             hasCustomIcon: finderIcon.hasCustomIcon) {
-            defaults.removeObject(forKey: defaultsKey)
-        }
+        let finderStep = updatesFinder
+            ? updateFinderIfNeeded(selected, explicit: style != nil, defaults: defaults,
+                                   finderIcon: finderIcon, updateFinder: updateFinder)
+            : FinderStep(action: nil, succeeded: true)
+        // Decide between the flat Dark picture and the Dock's own picture before the Dock tile
+        // plug-in reads the saved choice.
+        settleDockTile(selected: selected, explicit: style != nil, finderStep: finderStep,
+                       defaults: defaults, finderIcon: finderIcon, currentDockSession: currentDockSession)
         // Clear the Finder override first so the Dock cannot pick up the old icon.
         updateDock(selected)
         // Notify the plug-in so it can refresh a pinned Dock tile that still shows a cached icon.
         notifyDockTile()
-        return finderUpdated
+        return finderStep.succeeded
     }
 
-    /// False when `apply` removes the saved choice: the applied style is Dark, the saved value is
-    /// exactly `"dark"`, the Finder step succeeded, and no custom Finder icon remains. A missing key
-    /// means Dark, and the Dock tile plug-in leaves the tile to the Dock, so Dark follows the macOS
-    /// icon style (Clear, Tinted). While a custom Finder icon remains, `"dark"` stays, so the
-    /// plug-in keeps drawing flat Dark over the Dock's picture of that icon. An unknown value from
-    /// a newer version also stays. `hasCustomIcon` runs last, so a launch without a saved choice
-    /// and without a Finder icon record does no file check.
+    /// Applies the saved choice at launch. When the launch could not identify the Dock session, for
+    /// example because BetterTile started before the Dock, it applies once more when a Dock runs.
     @MainActor
-    static func keepsSavedChoice(
-        selected: Self, storedValue: String?, finderUpdated: Bool, hasCustomIcon: @MainActor () -> Bool
-    ) -> Bool {
-        guard selected == defaultStyle, storedValue == defaultStyle.rawValue, finderUpdated else { return true }
-        return hasCustomIcon()
+    static func applyAtLaunch(
+        currentDockSession: @escaping @MainActor () -> String? = { DockSession.current() },
+        apply: @escaping @MainActor (_ currentDockSession: @MainActor () -> String?) -> Void = {
+            AppIconStyle.apply(currentDockSession: $0)
+        },
+        waitForDock: @MainActor (@escaping @MainActor () -> Void) -> Void = { DockAppearanceObserver.waitOnce($0) }
+    ) {
+        var sessionUnknown = false
+        apply {
+            let session = currentDockSession()
+            if session == nil { sessionUnknown = true }
+            return session
+        }
+        guard sessionUnknown else { return }
+        // Once only: the retry does not wait again.
+        waitForDock { apply(currentDockSession) }
+    }
+
+    // MARK: Waiting for a different Dock session
+
+    /// Marks a saved Dark choice that must stay until the Dock restarts. The value is a Dock session
+    /// identity (see `DockSession`) or `pendingDockSession`.
+    ///
+    /// The Dock caches the picture of a pinned tile for its whole session. After an alternate icon
+    /// (Classic, Ice Blue, or a Finder icon) was shown, the Dock session may still hold that
+    /// picture when the plug-in hands the tile back, and no public call refreshes it. So the saved
+    /// `"dark"` stays, and the plug-in keeps drawing flat Dark, until the first apply in a different
+    /// Dock session.
+    static let darkWaitsForDockKey = "BetterTileDarkWaitsForDock"
+    /// A picture of an icon other than Dark may be cached in a Dock session that BetterTile has not
+    /// identified. This value never releases the saved Dark choice.
+    static let pendingDockSession = "pending"
+
+    /// The result of the Finder step. `action` is nil when the step did not run.
+    struct FinderStep {
+        var action: FinderIconAction?
+        var succeeded: Bool
+    }
+
+    /// Sets the Dock-wait marker, writes `"dark"`, or removes both, after the Finder step.
+    ///
+    /// 1. Pending: an alternate is applied; or, only while a value is saved, Dark is applied and a
+    ///    custom Finder icon remains on this bundle (including after a failed clear), or the record
+    ///    names another path that still has a custom icon. Then the marker is `"pending"`, and rule 2
+    ///    does not run.
+    /// 2. Session: the Finder step cleared BetterTile's icon, or forgot this path's record with no
+    ///    icon left; or the marker is `"pending"` and no icon remains; or a passive launch finds a
+    ///    `"dark"` from an older version without a marker. Then the marker is the current Dock
+    ///    session (`"pending"` when unknown in the first and last cases).
+    /// 3. A clear (also a failed one), or a forget with no icon left, writes `"dark"` when no value is
+    ///    saved. It never overwrites a saved value.
+    ///
+    /// Without a saved value and without rule 3, Dark does no file check and no Dock lookup: a
+    /// user's own icon then stays the Dock's picture. The release removes `"dark"` and the marker
+    /// only in a later Dock session than the one in the marker, or at once for an explicit Dark
+    /// with no marker. The Dock identity is read only for rule 2 and the release, at most once.
+    @MainActor
+    private static func settleDockTile(
+        selected: Self, explicit: Bool, finderStep: FinderStep, defaults: UserDefaults,
+        finderIcon: FinderIconState, currentDockSession: @MainActor () -> String?
+    ) {
+        func setMarker(_ value: String) {
+            // Write only a change: each write reaches the preferences daemon.
+            guard defaults.string(forKey: darkWaitsForDockKey) != value else { return }
+            defaults.set(value, forKey: darkWaitsForDockKey)
+        }
+        guard selected == defaultStyle else {
+            // Rule 1: the Dock session now holds, or may soon hold, an alternate picture.
+            setMarker(pendingDockSession)
+            return
+        }
+        var storedValue = defaults.string(forKey: defaultsKey)
+        let clearedOrForgot: Bool = switch finderStep.action {
+        case .clear: true
+        case .forget: !finderIcon.hasCustomIcon()
+        default: false
+        }
+        // Rule 3.
+        if clearedOrForgot, storedValue == nil {
+            storedValue = defaultStyle.rawValue
+            defaults.set(defaultStyle.rawValue, forKey: defaultsKey)
+        }
+        // Without a saved value, a user's own icon stays the Dock's picture.
+        guard storedValue != nil else { return }
+        // Rule 1, with precedence over rule 2.
+        let failedClear = finderStep.action == .clear && !finderStep.succeeded
+        if failedClear || finderIcon.hasCustomIcon() || anotherPathHasACustomIcon(defaults: defaults, finderIcon: finderIcon) {
+            setMarker(pendingDockSession)
+            return
+        }
+        var sessionRead: String??
+        func session() -> String? {
+            if let sessionRead { return sessionRead }
+            let value = currentDockSession()
+            sessionRead = .some(value)
+            return value
+        }
+        let marker = defaults.string(forKey: darkWaitsForDockKey)
+        // Rule 2.
+        if clearedOrForgot {
+            setMarker(session() ?? pendingDockSession)
+            return
+        }
+        if marker == pendingDockSession {
+            if let current = session() { setMarker(current) }
+            return
+        }
+        if marker == nil, !explicit, storedValue == defaultStyle.rawValue {
+            // A `"dark"` from an older version: an alternate may still be cached in this session.
+            setMarker(session() ?? pendingDockSession)
+            return
+        }
+        // The release.
+        guard storedValue == defaultStyle.rawValue, finderStep.succeeded else { return }
+        if let marker {
+            guard let current = session(), current != marker else { return }
+        }
+        // The Dock tile plug-in then hands the tile to the Dock, which draws Dark in the current
+        // macOS icon style.
+        defaults.removeObject(forKey: defaultsKey)
+        defaults.removeObject(forKey: darkWaitsForDockKey)
+    }
+
+    /// True when the Finder icon record names another path that still has a custom icon: another
+    /// copy of the app may still show its alternate. A file check only.
+    @MainActor
+    private static func anotherPathHasACustomIcon(defaults: UserDefaults, finderIcon: FinderIconState) -> Bool {
+        guard let record = FinderIconRecord(stored: defaults.object(forKey: finderIconRecordKey)),
+              record.path != finderIcon.path
+        else { return false }
+        return finderIcon.hasCustomIconAtPath(record.path)
     }
 
     /// Shows this icon on the running app's Dock tile. Nil restores the system-rendered primary
@@ -214,16 +335,19 @@ extension AppIconStyle {
         var build: String
         /// True when the bundle has a custom Finder icon (`Icon\r`). A file check only.
         var hasCustomIcon: @MainActor () -> Bool
+        /// True when the bundle at another path has a custom Finder icon. A file check only.
+        var hasCustomIconAtPath: @MainActor (String) -> Bool
         /// A digest of the custom icon data, or nil without one. Reads about 0.5 MB.
         var digest: @MainActor () -> String?
 
         static func live(bundle: Bundle = .main) -> Self {
             let path = bundle.bundleURL.path
-            let iconPath = (path as NSString).appendingPathComponent("Icon\r")
+            let iconPath = customIconPath(bundlePath: path)
             return Self(
                 path: path,
                 build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
                 hasCustomIcon: { FileManager.default.fileExists(atPath: iconPath) },
+                hasCustomIconAtPath: { FileManager.default.fileExists(atPath: customIconPath(bundlePath: $0)) },
                 digest: {
                     // Finder keeps the icon in the resource fork of `Icon\r`.
                     guard let data = try? Data(contentsOf: URL(fileURLWithPath: iconPath + "/..namedfork/rsrc")),
@@ -232,6 +356,10 @@ extension AppIconStyle {
                     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
                 }
             )
+        }
+
+        static func customIconPath(bundlePath: String) -> String {
+            (bundlePath as NSString).appendingPathComponent("Icon\r")
         }
     }
 
@@ -292,30 +420,31 @@ extension AppIconStyle {
     private static func updateFinderIfNeeded(
         _ selected: Self, explicit: Bool, defaults: UserDefaults, finderIcon: FinderIconState,
         updateFinder: @MainActor (Self) -> Bool
-    ) -> Bool {
+    ) -> FinderStep {
         let record = FinderIconRecord(stored: defaults.object(forKey: finderIconRecordKey))
-        switch finderIconAction(for: selected, explicit: explicit, record: record, finderIcon: finderIcon) {
+        let action = finderIconAction(for: selected, explicit: explicit, record: record, finderIcon: finderIcon)
+        switch action {
         case .keep:
-            return true
+            return FinderStep(action: action, succeeded: true)
         case .forget:
             // Forget the record so that a later Dark or Reset never removes an icon that is not
             // BetterTile's.
             defaults.removeObject(forKey: finderIconRecordKey)
-            return true
+            return FinderStep(action: action, succeeded: true)
         case .write:
-            guard updateFinder(selected) else { return false }
+            guard updateFinder(selected) else { return FinderStep(action: action, succeeded: false) }
             let written = FinderIconRecord(style: selected.rawValue, build: finderIcon.build,
                                            path: finderIcon.path, digest: finderIcon.digest())
             defaults.set(written.stored, forKey: finderIconRecordKey)
-            return true
+            return FinderStep(action: action, succeeded: true)
         case .clear:
             // On failure keep the record, so the next launch tries again.
-            guard updateFinder(selected) else { return false }
+            guard updateFinder(selected) else { return FinderStep(action: action, succeeded: false) }
             // A record of another path stays: another copy of the app may still use it.
             if record?.path == finderIcon.path {
                 defaults.removeObject(forKey: finderIconRecordKey)
             }
-            return true
+            return FinderStep(action: action, succeeded: true)
         }
     }
 
@@ -519,7 +648,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         model.openSettings = { [weak self] in self?.showSettings() }
         WindowActionGroup.assertComplete()
         ColorModePreference.apply()
-        AppIconStyle.apply()
+        AppIconStyle.applyAtLaunch()
         installMainMenu()
         createStatusItems()
 #if DEBUG

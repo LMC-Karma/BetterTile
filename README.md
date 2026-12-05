@@ -271,9 +271,13 @@ the plug-in can show Classic or Ice Blue while BetterTile is closed or runs with
 Show Dock icon off. For Dark, the default, it leaves the tile to the Dock, so
 the pinned icon follows the macOS icon style, including Clear and Tinted. The
 plug-in shows a flat Dark image while `dark` is saved, or a value that a newer
-version saved. BetterTile keeps `dark` saved when it applies Dark and a custom
-Finder icon remains on the app, or the icon cannot be cleared. The plug-in
-reads your saved icon choice and loads the matching bundled image when needed.
+version saved. After you switch from Classic or Ice Blue to Dark, a picture
+cached in the Dock session can stay on the tile. So BetterTile keeps `dark`
+saved until the Dock restarts, for example at the next login, and BetterTile
+opens again. It also keeps `dark` while a custom Finder icon remains on the app,
+or while another copy of BetterTile keeps Classic or Ice Blue: remove the custom
+icon, or open or delete that copy. To tell Dock sessions apart, BetterTile reads
+the Dock's process start time. The plug-in reads your saved icon choice and loads the matching bundled image when needed.
 The plug-in sets no preferences, opens no network connection, and needs no
 permission. To turn it off, open System Settings →
 General → Login Items & Extensions. Under Extensions, select By App. Click the
