@@ -464,8 +464,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var menuPanel: MenuPanelController<BetterTileMenuPanel>?
     private var statusItem: NSStatusItem!
     private var repairStatusItem: NSStatusItem!
-    private var updateDot: MenuBarUpdateDotView?
+    private var updateBadge: MenuBarUpdateBadgeView?
     private var renderedMenuBarIconStyle: MenuBarIconStyle?
+    private var renderedMenuBarUpdateMark: MenuBarUpdateMark = .defaultMark
     private var menuBarIconStyleObserver: (any NSObjectProtocol)?
     private var settingsWindow: NSWindow?
     private var setupWindow: NSWindow?
@@ -641,10 +642,10 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         main.behavior = []
         statusItem = main
         guard let mainButton = main.button else { return }
-        let dot = MenuBarUpdateDotView(frame: .zero)
-        dot.isHidden = true
-        mainButton.addSubview(dot)
-        updateDot = dot
+        let badge = MenuBarUpdateBadgeView(kind: .dot)
+        badge.isHidden = true
+        mainButton.addSubview(badge)
+        updateBadge = badge
         mainButton.target = self
         mainButton.action = #selector(statusItemClicked)
         MenuPanelStatusButton.configure(mainButton)
@@ -664,7 +665,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     /// The version of an update that is ready, or nil. Debug builds never show an update, except
-    /// with `--diagnostic-menu-bar-update-dot`, which shows the dot for a live check.
+    /// with `--diagnostic-menu-bar-update-dot`, which shows the selected update mark for a live check.
     private var availableUpdateVersion: String? {
 #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--diagnostic-menu-bar-update-dot") ? "0.0.0" : nil
@@ -673,31 +674,38 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 #endif
     }
 
-    /// Draws the status item from the chosen icon style and the update state.
+    /// Draws the status item from the chosen icon style, the update mark and the update state.
     private func renderStatusItem() {
         guard let button = statusItem?.button else { return }
-        let style = MenuBarIconStyle.selected()
-        let version = availableUpdateVersion
-        let description = MenuBarIconImage.accessibilityDescription(updateVersion: version)
-        button.image = MenuBarIconImage.image(style: style, updateAvailable: version != nil, description: description)
+        let presentation = MenuBarStatusPresentation(
+            style: MenuBarIconStyle.selected(), mark: MenuBarUpdateMark.selected(), updateVersion: availableUpdateVersion
+        )
+        button.image = presentation.image()
         button.contentTintColor = nil
-        button.toolTip = description
-        button.setAccessibilityLabel(description)
-        if let updateDot {
-            updateDot.isHidden = version == nil
-            button.layoutSubtreeIfNeeded()
-            updateDot.place(on: button)
+        button.toolTip = presentation.description
+        button.setAccessibilityLabel(presentation.description)
+        if let updateBadge {
+            updateBadge.isHidden = presentation.badge == nil
+            if let kind = presentation.badge {
+                updateBadge.kind = kind
+                button.layoutSubtreeIfNeeded()
+                updateBadge.place(on: button)
+            }
         }
-        renderedMenuBarIconStyle = style
+        renderedMenuBarIconStyle = presentation.style
+        renderedMenuBarUpdateMark = presentation.mark
     }
 
-    /// Settings → Menu Bar writes the style to user defaults. Redraw the status item at once.
+    /// Settings → Menu Bar writes the style and the update mark to user defaults. Redraw the status
+    /// item at once.
     private func observeMenuBarIconStyle() {
         menuBarIconStyleObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, MenuBarIconStyle.selected() != self.renderedMenuBarIconStyle else { return }
+                guard let self,
+                      MenuBarIconStyle.selected() != self.renderedMenuBarIconStyle
+                        || MenuBarUpdateMark.selected() != self.renderedMenuBarUpdateMark else { return }
                 self.renderStatusItem()
             }
         }

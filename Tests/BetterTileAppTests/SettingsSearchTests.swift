@@ -93,7 +93,7 @@ import Testing
         "Sub-menus", "Reset appearance",
     ]),
     (.applicationRules, ["Enabled", "Participation", "Matching live windows"]),
-    (.menuBar, ["Menu bar icons", "Show menu bar icon", "Icon style", "Show Repair Layout icon"]),
+    (.menuBar, ["Menu bar icons", "Show menu bar icon", "Icon style", "Update mark", "Show Repair Layout icon"]),
 ])
 func everyVisibleRowLabelFindsItsPage(destination: SettingsDestination, labels: [String]) {
     for label in labels {

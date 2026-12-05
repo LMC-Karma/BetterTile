@@ -61,6 +61,53 @@ enum MenuBarIconStyle: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the menu bar icon shows that an update is ready. Settings → Menu Bar offers every mark as a
+/// tile. A missing or unknown stored value means the blue dot, so existing users keep today's look.
+enum MenuBarUpdateMark: String, CaseIterable, Identifiable {
+    static let defaultsKey = "BetterTileMenuBarUpdateMark"
+    static let defaultMark: Self = .dot
+
+    case dot
+    case arrow
+    case arrowIcon
+    /// No mark. The case is not named `none`, so `== .none` on an optional can never mean nil.
+    case off = "none"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .dot: "Blue dot"
+        case .arrow: "Arrow"
+        case .arrowIcon: "Arrow icon"
+        case .off: "None"
+        }
+    }
+
+    /// The caption under the Update mark row.
+    static func caption(for mark: Self) -> String {
+        switch mark {
+        case .dot: "A blue dot on the menu bar icon means an update is ready."
+        case .arrow: "A blue arrow on the menu bar icon means an update is ready."
+        case .arrowIcon: "The menu bar icon turns into an arrow while an update is ready."
+        case .off: "No mark. Updates show in the BetterTile menu and in General."
+        }
+    }
+
+    /// The coloured badge view this mark puts on the status button, or nil.
+    var badge: MenuBarUpdateBadgeView.Kind? {
+        switch self {
+        case .dot: .dot
+        case .arrow: .arrow
+        case .arrowIcon, .off: nil
+        }
+    }
+
+    static func selected(in defaults: UserDefaults = .standard) -> Self {
+        defaults.string(forKey: defaultsKey).flatMap(Self.init(rawValue:)) ?? defaultMark
+    }
+}
+
 /// One rounded rectangle of a drawn menu bar icon. A stroke draws only a ring of that width inside the edge.
 struct MenuBarIconShape: Equatable {
     var rect: CGRect
@@ -96,34 +143,99 @@ struct MenuBarIconShape: Equatable {
 /// always matches the menu bar.
 enum MenuBarIconImage {
     static let canvas = CGSize(width: 22, height: 18)
-    /// The update cut-out and dot centre on the canvas, top-left origin.
+    /// The blue dot's cut-out centre on the canvas, top-left origin.
     static let updateCentre = CGPoint(x: 20, y: 2)
-    /// The radius cleared around the dot, so the mark keeps a gap from it.
+    /// The radius cleared around the blue dot, so the mark keeps a gap from it.
     static let cutRadius: CGFloat = 3
+    /// The radius cleared around the 7 pt Arrow badge: a 1 pt gap.
+    static let arrowCutRadius: CGFloat = 4.5
     static let classicSymbolName = "rectangle.3.group"
+    static let arrowIconSymbolName = "arrow.down.circle"
+    static var symbolConfiguration: NSImage.SymbolConfiguration { NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold) }
 
     static func accessibilityDescription(updateVersion: String?) -> String {
         updateVersion.map { "BetterTile update available, version \($0)" } ?? BetterTileVariant.displayName
     }
 
-    /// A template image. With `updateAvailable`, styles that reach the dot clear a circle around it.
-    /// The dot is not part of the image: a template image cannot keep a colour.
-    static func image(style: MenuBarIconStyle, updateAvailable: Bool, description: String? = nil) -> NSImage {
+    /// A template image. Without an update, or with the `.off` mark, it is the plain icon. With an
+    /// update, the Blue dot and Arrow marks clear a circle under their badge, and Arrow icon replaces
+    /// the icon with `arrow.down.circle`. The badge is not part of the image: a template image cannot
+    /// keep a colour.
+    static func image(
+        style: MenuBarIconStyle, mark: MenuBarUpdateMark = .defaultMark, updateAvailable: Bool, description: String? = nil
+    ) -> NSImage {
         let description = description ?? accessibilityDescription(updateVersion: nil)
-        guard style != .classic else { return classicImage(description: description) }
+        guard updateAvailable else { return plainImage(style: style, description: description) }
+        switch mark {
+        case .off:
+            return plainImage(style: style, description: description)
+        case .dot:
+            guard style != .classic, style.cutsForUpdate else { return plainImage(style: style, description: description) }
+            return canvasImage(style: style, cut: Cut(centre: updateCentre, radius: cutRadius), description: description)
+        case .arrow:
+            guard style != .classic else { return classicArrowImage(description: description) }
+            let centre = badgeCentre(.arrow, imageSize: canvas, alignmentRect: CGRect(origin: .zero, size: canvas))
+            return canvasImage(style: style, cut: Cut(centre: centre, radius: arrowCutRadius), description: description)
+        case .arrowIcon:
+            return arrowIconImage(description: description) ?? plainImage(style: style, description: description)
+        }
+    }
+
+    /// The badge centre in an image's own top-left coordinates: the centre of the image's alignment
+    /// rect plus the kind's offset. The status button centres the alignment rect, so the cut, the
+    /// status button's badge and the Settings tile's badge all use this one point.
+    static func badgeCentre(_ kind: MenuBarUpdateBadgeView.Kind, in image: NSImage) -> CGPoint {
+        badgeCentre(kind, imageSize: image.size, alignmentRect: image.alignmentRect)
+    }
+
+    /// `alignmentRect` is in AppKit's bottom-left image coordinates.
+    static func badgeCentre(_ kind: MenuBarUpdateBadgeView.Kind, imageSize: CGSize, alignmentRect: CGRect) -> CGPoint {
+        CGPoint(x: alignmentRect.midX + kind.offsetFromImageCentre.dx,
+                y: imageSize.height - alignmentRect.midY + kind.offsetFromImageCentre.dy)
+    }
+
+    /// The Classic symbol at 13 pt semibold, or nil if the system lacks it.
+    static func classicSymbol(description: String?) -> NSImage? {
+        NSImage(systemSymbolName: classicSymbolName, accessibilityDescription: description)?
+            .withSymbolConfiguration(symbolConfiguration)
+    }
+
+    /// The `arrow.down.circle` symbol at 13 pt semibold, like Classic.
+    static func arrowIconSymbol(description: String?) -> NSImage? {
+        NSImage(systemSymbolName: arrowIconSymbolName, accessibilityDescription: description)?
+            .withSymbolConfiguration(symbolConfiguration)
+    }
+
+    /// The Arrow icon's whole-point origin on the canvas, centred: (3, 1) for a 16 × 16 symbol.
+    static func arrowIconOrigin(symbolSize: CGSize) -> CGPoint {
+        CGPoint(x: ((canvas.width - symbolSize.width) / 2).rounded(),
+                y: ((canvas.height - symbolSize.height) / 2).rounded())
+    }
+
+    private struct Cut {
+        let centre: CGPoint
+        let radius: CGFloat
+
+        /// Clips the current context to everything outside the circle. The context is top-left.
+        func addClip(in bounds: CGRect) {
+            let clip = NSBezierPath(rect: bounds)
+            clip.append(NSBezierPath(ovalIn: CGRect(
+                x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2
+            )))
+            clip.windingRule = .evenOdd
+            clip.addClip()
+        }
+    }
+
+    private static func plainImage(style: MenuBarIconStyle, description: String) -> NSImage {
+        style == .classic ? classicImage(description: description) : canvasImage(style: style, cut: nil, description: description)
+    }
+
+    private static func canvasImage(style: MenuBarIconStyle, cut: Cut?, description: String) -> NSImage {
         let shapes = style.shapes
-        let cuts = updateAvailable && style.cutsForUpdate
         let image = NSImage(size: canvas, flipped: true) { _ in
             NSGraphicsContext.saveGraphicsState()
-            if cuts {
-                let clip = NSBezierPath(rect: CGRect(origin: .zero, size: canvas))
-                clip.append(NSBezierPath(ovalIn: CGRect(
-                    x: updateCentre.x - cutRadius, y: updateCentre.y - cutRadius,
-                    width: cutRadius * 2, height: cutRadius * 2
-                )))
-                clip.windingRule = .evenOdd
-                clip.addClip()
-            }
+            cut?.addClip(in: CGRect(origin: .zero, size: canvas))
             NSColor.black.setFill()
             for shape in shapes { shape.path.fill() }
             NSGraphicsContext.restoreGraphicsState()
@@ -134,13 +246,66 @@ enum MenuBarIconImage {
         return image
     }
 
-    /// Today's SF Symbol, unchanged in both states: the dot sits beside it without touching it.
+    /// Today's SF Symbol, unchanged. The blue dot sits beside it without touching it.
     private static func classicImage(description: String) -> NSImage {
-        let symbol = NSImage(systemSymbolName: classicSymbolName, accessibilityDescription: description)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-        let image = symbol ?? NSImage(size: canvas)
+        let image = classicSymbol(description: description) ?? NSImage(size: canvas)
         image.isTemplate = true
         return image
+    }
+
+    /// The Classic symbol at its own size, with a circle cleared under the Arrow badge. It keeps the
+    /// symbol's alignment rect, so the status button places it exactly where it places the symbol.
+    private static func classicArrowImage(description: String) -> NSImage {
+        guard let symbol = classicSymbol(description: description) else { return classicImage(description: description) }
+        let size = symbol.size
+        let cut = Cut(centre: badgeCentre(.arrow, in: symbol), radius: arrowCutRadius)
+        let image = NSImage(size: size, flipped: true) { rect in
+            NSGraphicsContext.saveGraphicsState()
+            cut.addClip(in: rect)
+            symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            return true
+        }
+        image.alignmentRect = symbol.alignmentRect
+        image.isTemplate = true
+        image.accessibilityDescription = description
+        return image
+    }
+
+    /// `arrow.down.circle` on the 22 × 18 canvas. The canvas keeps the image rect stable.
+    private static func arrowIconImage(description: String) -> NSImage? {
+        guard let symbol = arrowIconSymbol(description: nil) else { return nil }
+        let frame = CGRect(origin: arrowIconOrigin(symbolSize: symbol.size), size: symbol.size)
+        let image = NSImage(size: canvas, flipped: true) { _ in
+            symbol.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = description
+        return image
+    }
+}
+
+/// What the status item shows for one icon style, update mark and update state. It is a pure value,
+/// so tests cover an update arriving, clearing and a mark change without a live update.
+struct MenuBarStatusPresentation: Equatable {
+    let style: MenuBarIconStyle
+    let mark: MenuBarUpdateMark
+    let updateVersion: String?
+
+    var updateAvailable: Bool { updateVersion != nil }
+
+    /// The same text for every mark, including None.
+    var description: String { MenuBarIconImage.accessibilityDescription(updateVersion: updateVersion) }
+
+    /// The mark the image is drawn for, or nil for the plain icon.
+    var imageMark: MenuBarUpdateMark? { updateAvailable && mark != .off ? mark : nil }
+
+    /// The coloured badge on the status button, or nil to hide it.
+    var badge: MenuBarUpdateBadgeView.Kind? { updateAvailable ? mark.badge : nil }
+
+    func image() -> NSImage {
+        MenuBarIconImage.image(style: style, mark: mark, updateAvailable: updateAvailable, description: description)
     }
 }
 
@@ -159,16 +324,42 @@ struct MenuBarItemVisibility: Equatable {
     }
 }
 
-/// The blue update dot on the status button. It is a separate view so it stays blue while the
-/// button's template image takes the menu bar tint. It draws at draw time, so `systemBlue`
-/// resolves for the bar's appearance, and it never takes a click.
-final class MenuBarUpdateDotView: NSView {
-    static let diameter: CGFloat = 4
-    /// The dot centre relative to the image centre, in top-left canvas points: (20, 2) on 22 × 18.
-    static let offsetFromImageCentre = CGVector(dx: 9, dy: -7)
+/// The update badge on the status button: the blue dot or the blue Arrow badge. It is a separate
+/// view so it stays blue while the button's template image takes the menu bar tint. It draws at draw
+/// time, so `systemBlue` resolves for the bar's appearance, and it never takes a click.
+final class MenuBarUpdateBadgeView: NSView {
+    enum Kind: Equatable, CaseIterable {
+        case dot
+        case arrow
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+        var diameter: CGFloat {
+            switch self {
+            case .dot: 4
+            case .arrow: 7
+            }
+        }
+
+        /// The badge centre relative to the image centre, in top-left points: (20, 2) for the dot
+        /// and (18.5, 3.5) for the Arrow badge on the 22 × 18 canvas.
+        var offsetFromImageCentre: CGVector {
+            switch self {
+            case .dot: CGVector(dx: 9, dy: -7)
+            case .arrow: CGVector(dx: 7.5, dy: -5.5)
+            }
+        }
+    }
+
+    var kind: Kind {
+        didSet { if kind != oldValue { needsDisplay = true } }
+    }
+
+    /// The exact badge centre in this view's coordinates, set by `place(on:)` for the Arrow badge.
+    /// Its frame is snapped outward to whole backing pixels, so the centre need not be the middle.
+    private(set) var badgeCentre: CGPoint?
+
+    init(kind: Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
         setAccessibilityElement(false)
         autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
     }
@@ -181,23 +372,110 @@ final class MenuBarUpdateDotView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.systemBlue.setFill()
-        NSBezierPath(ovalIn: bounds).fill()
+        switch kind {
+        case .dot:
+            NSBezierPath(ovalIn: bounds).fill()
+        case .arrow:
+            let centre = badgeCentre ?? CGPoint(x: bounds.midX, y: bounds.midY)
+            let radius = kind.diameter / 2
+            NSBezierPath(ovalIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)).fill()
+            let arrow = NSBezierPath(cgPath: Self.arrowPath(centre: centre, yDown: isFlipped))
+            arrow.lineWidth = Self.arrowLineWidth
+            arrow.lineCapStyle = .round
+            arrow.lineJoinStyle = .round
+            NSColor.white.setStroke()
+            arrow.stroke()
+        }
     }
 
-    /// The dot's frame in the button's coordinates, before backing alignment.
-    static func frame(imageRect: CGRect, isFlipped: Bool) -> CGRect {
-        let dy = isFlipped ? offsetFromImageCentre.dy : -offsetFromImageCentre.dy
-        let centre = CGPoint(x: imageRect.midX + offsetFromImageCentre.dx, y: imageRect.midY + dy)
+    static let arrowLineWidth: CGFloat = 1
+
+    /// The white down arrow in the 7 pt badge: a stem from y −1.6 to +1.6 around the centre, and two
+    /// arms from the tip at (0, +1.6) to (±1.0, +0.6), in y-down points. Stroke it 1 pt wide with
+    /// round caps.
+    static func arrowPath(centre: CGPoint, yDown: Bool) -> CGPath {
+        let sign: CGFloat = yDown ? 1 : -1
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: centre.x + x, y: centre.y + y * sign) }
+        let path = CGMutablePath()
+        path.move(to: point(0, -1.6))
+        path.addLine(to: point(0, 1.6))
+        path.move(to: point(0, 1.6))
+        path.addLine(to: point(-1.0, 0.6))
+        path.move(to: point(0, 1.6))
+        path.addLine(to: point(1.0, 0.6))
+        return path
+    }
+
+    /// The badge centre in the button's coordinates, before backing alignment.
+    static func centre(kind: Kind, imageRect: CGRect, isFlipped: Bool) -> CGPoint {
+        let offset = kind.offsetFromImageCentre
+        let dy = isFlipped ? offset.dy : -offset.dy
+        return CGPoint(x: imageRect.midX + offset.dx, y: imageRect.midY + dy)
+    }
+
+    /// The badge's frame in the button's coordinates, before backing alignment.
+    static func frame(kind: Kind, imageRect: CGRect, isFlipped: Bool) -> CGRect {
+        let centre = centre(kind: kind, imageRect: imageRect, isFlipped: isFlipped)
+        let diameter = kind.diameter
         return CGRect(x: centre.x - diameter / 2, y: centre.y - diameter / 2, width: diameter, height: diameter)
     }
 
-    /// Places the dot on `button`'s image, on whole backing pixels as AppKit places the image.
-    func place(on button: NSButton) {
+    /// The smallest rect on whole backing pixels that contains `rect`.
+    static func snappedOutward(_ rect: CGRect, backingScale scale: CGFloat) -> CGRect {
+        let tolerance = 1e-6
+        let minX = (rect.minX * scale + tolerance).rounded(.down) / scale
+        let minY = (rect.minY * scale + tolerance).rounded(.down) / scale
+        let maxX = (rect.maxX * scale - tolerance).rounded(.up) / scale
+        let maxY = (rect.maxY * scale - tolerance).rounded(.up) / scale
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    /// Places the badge on `button`'s image. The dot keeps its frame on the nearest backing pixels.
+    /// The Arrow badge's frame grows outward to whole backing pixels, and the badge draws at the exact
+    /// centre inside it, so it stays centred on the cut. `backingScale` defaults to the window's.
+    func place(on button: NSButton, backingScale: CGFloat? = nil) {
         let imageRect = button.cell?.imageRect(forBounds: button.bounds) ?? button.bounds
-        frame = button.backingAlignedRect(
-            Self.frame(imageRect: imageRect, isFlipped: button.isFlipped), options: .alignAllEdgesNearest
-        )
+        let exact = Self.frame(kind: kind, imageRect: imageRect, isFlipped: button.isFlipped)
+        switch kind {
+        case .dot:
+            frame = button.backingAlignedRect(exact, options: .alignAllEdgesNearest)
+            badgeCentre = nil
+        case .arrow:
+            let scale = backingScale ?? button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            let snapped = Self.snappedOutward(exact, backingScale: scale)
+            frame = snapped
+            // The centre in this view's own coordinates. The button may be flipped; this view is not.
+            let localY = button.isFlipped == isFlipped ? exact.midY - snapped.minY : snapped.maxY - exact.midY
+            badgeCentre = CGPoint(x: exact.midX - snapped.minX, y: localY)
+        }
         needsDisplay = true
+    }
+}
+
+/// The update badge on a Settings tile, drawn like `MenuBarUpdateBadgeView`.
+struct MenuBarUpdateBadge: View {
+    let kind: MenuBarUpdateBadgeView.Kind
+
+    var body: some View {
+        let diameter = kind.diameter
+        ZStack {
+            Circle().fill(Color(nsColor: .systemBlue))
+            if kind == .arrow {
+                Path(MenuBarUpdateBadgeView.arrowPath(centre: CGPoint(x: diameter / 2, y: diameter / 2), yDown: true))
+                    .stroke(.white, style: StrokeStyle(
+                        lineWidth: MenuBarUpdateBadgeView.arrowLineWidth, lineCap: .round, lineJoin: .round
+                    ))
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .accessibilityHidden(true)
+    }
+
+    /// The badge's top-left origin on a tile picture, in the image's top-left points. SwiftUI lays
+    /// out the image at its full size, so this uses the same badge centre as the cut.
+    static func origin(_ kind: MenuBarUpdateBadgeView.Kind, in image: NSImage) -> CGPoint {
+        let centre = MenuBarIconImage.badgeCentre(kind, in: image)
+        return CGPoint(x: centre.x - kind.diameter / 2, y: centre.y - kind.diameter / 2)
     }
 }
 
