@@ -329,7 +329,8 @@ struct MenuBarIconsGroup: View {
 
     /// The width the Update mark row needs to keep its tiles beside the label: the row insets, the
     /// narrowest label column, the gap and the tiles, as `SettingsRow` lays them out. It does not
-    /// depend on the caption, so choosing a mark never moves the tiles.
+    /// depend on the caption, so choosing a mark never switches the row between beside and under the
+    /// label. Below this width a caption that wraps to another line can still move the stacked tiles.
     static var markRowSideBySideWidth: CGFloat {
         SettingsMetrics.rowInset * 2 + markLabelMinWidth + SettingsSpacing.s4 + MenuBarUpdateMarkPicker.width
     }

@@ -102,7 +102,7 @@ struct SettingsLazyListTests {
         defer { model.shutdown() }
         // Tall enough to show the whole 600 pt catalogue below the Menu bar icons group, so the scroll view is not
         // clipped by the window.
-        let host = try SettingsSnapshotHost(MenuBarSettings(model: model), dark: false, width: 1000, height: 1000, fitHeight: false)
+        let host = try SettingsSnapshotHost(MenuBarSettings(model: model), dark: false, width: 1000, height: 1100, fitHeight: false)
         defer { host.close() }
         let all = WindowActionGroup.flattenedActions
         let lowest = try #require(WindowActionGroup.allCases.last?.actions)

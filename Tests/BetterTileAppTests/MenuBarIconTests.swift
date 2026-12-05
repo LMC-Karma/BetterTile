@@ -927,9 +927,9 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     }
 
     /// The Update mark tiles keep their frames whichever mark is chosen, so the caption never moves
-    /// them. 722 pt is the group at the minimum Settings width; 734 pt is just above the widest
-    /// one-line caption's earlier switch point. At both widths the tiles sit beside the label, like the
-    /// Icon style tiles, and the row below does not move either.
+    /// them. 722 pt is the group at the minimum Settings width. Before the fix, 734 pt kept the tiles
+    /// beside the label for None (733.6 pt) but not for Arrow icon (740 pt). At both widths the tiles
+    /// sit beside the label, like the Icon style tiles, and the row below does not move either.
     @Test(arguments: [722.0, 734.0])
     func updateMarkTilesKeepTheirFramesForEveryMark(width: Double) async throws {
         let model = makeOffscreenModel(system: FakeAppWindowSystem())
