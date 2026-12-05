@@ -2677,8 +2677,10 @@ image redraws the symbol at its own size and keeps the symbol's alignment
 rect, so the button places it like the symbol. `arrowIcon` replaces the image
 with `arrow.down.circle` on the 22 × 18 pt canvas and adds no badge. The
 Arrow badge's frame grows to whole backing pixels and the badge draws at the
-exact centre. `MenuBarStatusPresentation` is the pure decision from style, mark
-and update version. Debug builds show the selected mark only with the
+exact centre. The badge places itself again when its backing scale changes,
+for example when the menu bar moves to a display with another scale, and when
+the button changes size. `MenuBarStatusPresentation` is the pure decision from
+style, mark and update version. Debug builds show the selected mark only with the
 `--diagnostic-menu-bar-update-dot` launch argument.
 
 Schema 12 configurations gain a nested `layoutWheel.appearance` value with

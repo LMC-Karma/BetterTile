@@ -323,7 +323,20 @@ struct MenuBarIconsGroup: View {
         }
     }
 
-    /// The update mark tiles, laid out like the Icon style row. The caption follows the choice.
+    /// The narrowest label column the Update mark row accepts beside its tiles. The caption wraps
+    /// inside it.
+    static let markLabelMinWidth: CGFloat = 240
+
+    /// The width the Update mark row needs to keep its tiles beside the label: the row insets, the
+    /// narrowest label column, the gap and the tiles, as `SettingsRow` lays them out. It does not
+    /// depend on the caption, so choosing a mark never moves the tiles.
+    static var markRowSideBySideWidth: CGFloat {
+        SettingsMetrics.rowInset * 2 + markLabelMinWidth + SettingsSpacing.s4 + MenuBarUpdateMarkPicker.width
+    }
+
+    /// The update mark tiles, laid out like the Icon style row. The caption follows the choice. The
+    /// row's ideal width is fixed, because `ViewThatFits` would otherwise measure the caption on one
+    /// line, and a longer caption would move the tiles under the label.
     private var markRow: some View {
         let caption = MenuBarUpdateMark.caption(for: MenuBarUpdateMarkPicker.mark(rawValue: markRawValue))
         let style = MenuBarIconPicker.style(rawValue: styleRawValue)
@@ -331,6 +344,7 @@ struct MenuBarIconsGroup: View {
             SettingsRow("Update mark", caption: caption) {
                 MenuBarUpdateMarkPicker(selectedRawValue: $markRawValue, style: style)
             }
+            .frame(idealWidth: Self.markRowSideBySideWidth)
             VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
                 SettingsRow("Update mark", caption: caption) { EmptyView() }
                 MenuBarUpdateMarkPicker(selectedRawValue: $markRawValue, style: style)
@@ -384,13 +398,21 @@ struct MenuBarUpdateMarkPicker: View {
     @Binding var selectedRawValue: String
     let style: MenuBarIconStyle
 
+    static let tileWidth: CGFloat = 84
+
+    /// The width of the four tiles and the gaps between them.
+    static var width: CGFloat {
+        let count = CGFloat(MenuBarUpdateMark.allCases.count)
+        return tileWidth * count + SettingsSpacing.s2 * (count - 1)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: SettingsSpacing.s2) {
             ForEach(MenuBarUpdateMark.allCases) { mark in
                 PictureChoice(mark.title, isSelected: selected == mark, action: { select(mark) }) {
                     MenuBarUpdateMarkTilePicture(style: style, mark: mark)
                 }
-                .frame(width: 84)
+                .frame(width: Self.tileWidth)
                 .help(Self.help(for: mark))
             }
         }

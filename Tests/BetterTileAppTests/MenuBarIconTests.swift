@@ -40,6 +40,23 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     return values
 }
 
+/// What the status button shows of an image: its size, alignment rect, template flag and pixels.
+@MainActor private struct ImageSignature: Equatable {
+    let size: CGSize
+    let alignmentRect: CGRect
+    let isTemplate: Bool
+    let pixels1x: [Int]
+    let pixels2x: [Int]
+
+    init(_ image: NSImage) throws {
+        size = image.size
+        alignmentRect = image.alignmentRect
+        isTemplate = image.isTemplate
+        pixels1x = alphaValues(try render(image, scale: 1))
+        pixels2x = alphaValues(try render(image, scale: 2))
+    }
+}
+
 @MainActor @Suite(.appTestApplication) struct MenuBarIconStyleTests {
     @Test func stylesKeepTheirStoredValuesTitlesAndOrder() {
         #expect(MenuBarIconStyle.defaultsKey == "BetterTileMenuBarIcon")
@@ -242,14 +259,15 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     }
 
     @Test(arguments: MenuBarUpdateBadgeView.Kind.allCases)
-    func updateBadgeIsBlueNeverTakesClicksAndFollowsTheButton(kind: MenuBarUpdateBadgeView.Kind) throws {
+    func updateBadgeIsBlueNeverTakesClicksAndFollowsAResize(kind: MenuBarUpdateBadgeView.Kind) throws {
         let button = NSButton(frame: NSRect(x: 0, y: 0, width: 24, height: 22))
         button.image = MenuBarIconImage.image(style: .filled, mark: kind == .dot ? .dot : .arrow, updateAvailable: true)
         button.imagePosition = .imageOnly
         button.isBordered = false
         let badge = MenuBarUpdateBadgeView(kind: kind)
         button.addSubview(badge)
-        badge.place(on: button, backingScale: 2)
+        badge.backingScale = 2
+        badge.place(on: button)
         #expect(badge.frame.size == CGSize(width: kind.diameter, height: kind.diameter))
         #expect(badge.hitTest(NSPoint(x: badge.frame.midX, y: badge.frame.midY)) == nil)
         #expect(!badge.isAccessibilityElement())
@@ -265,6 +283,40 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         // The dot is blue in the middle; the Arrow badge is blue beside its white stem.
         let blue = try #require(rep.colorAt(x: kind == .dot ? side / 2 : 3, y: side / 2)?.usingColorSpace(.sRGB))
         #expect(blue.blueComponent > 0.9 && blue.redComponent < 0.2 && blue.alphaComponent > 0.99)
+
+        // A wider button moves its image 3 pt to the right. The badge follows without another render.
+        let before = badge.frame
+        button.setFrameSize(NSSize(width: 30, height: 22))
+        let reference = MenuBarUpdateBadgeView(kind: kind)
+        reference.backingScale = 2
+        reference.place(on: button)
+        #expect(badge.frame == reference.frame)
+        #expect(badge.badgeCentre == reference.badgeCentre)
+        #expect(badge.frame.minX == before.minX + 3)
+    }
+
+    /// The status item's window moves from a 2x display to a 1x display. The same Arrow badge snaps
+    /// to the 1x pixels and keeps the exact centre, without a new render of the status item.
+    @Test(arguments: [false, true])
+    func arrowBadgeSnapsAgainWhenTheBackingScaleChanges(flipped: Bool) throws {
+        let button = TestStatusButton(frame: NSRect(x: 0, y: 0, width: 22.5, height: 22), flipped: flipped)
+        button.image = MenuBarIconImage.image(style: .classic, mark: .arrow, updateAvailable: true)
+        let badge = MenuBarUpdateBadgeView(kind: .arrow)
+        button.addSubview(badge)
+        badge.backingScale = 2
+        badge.place(on: button)
+        let imageRect = try #require(button.cell?.imageRect(forBounds: button.bounds))
+        let exact = MenuBarUpdateBadgeView.frame(kind: .arrow, imageRect: imageRect, isFlipped: flipped)
+        let at2x = MenuBarUpdateBadgeView.snappedOutward(exact, backingScale: 2)
+        let at1x = MenuBarUpdateBadgeView.snappedOutward(exact, backingScale: 1)
+        try #require(at1x != at2x, "the test needs a badge that snaps differently at 1x and 2x")
+        #expect(badge.frame == at2x)
+
+        badge.backingScale = 1
+        badge.viewDidChangeBackingProperties()
+        #expect(badge.frame == at1x)
+        let centre = badge.convert(try #require(badge.badgeCentre), to: button)
+        #expect(abs(centre.x - exact.midX) < 0.001 && abs(centre.y - exact.midY) < 0.001)
     }
 
     /// The smallest rect on whole backing pixels that holds the badge.
@@ -285,7 +337,8 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         button.image = MenuBarIconImage.image(style: .classic, mark: .arrow, updateAvailable: true)
         let badge = MenuBarUpdateBadgeView(kind: .arrow)
         button.addSubview(badge)
-        badge.place(on: button, backingScale: scale)
+        badge.backingScale = scale
+        badge.place(on: button)
         let imageRect = try #require(button.cell?.imageRect(forBounds: button.bounds))
         let exact = MenuBarUpdateBadgeView.frame(kind: .arrow, imageRect: imageRect, isFlipped: flipped)
         #expect(badge.frame.contains(exact))
@@ -298,7 +351,8 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
 
         let dot = MenuBarUpdateBadgeView(kind: .dot)
         button.addSubview(dot)
-        dot.place(on: button, backingScale: scale)
+        dot.backingScale = scale
+        dot.place(on: button)
         let dotExact = MenuBarUpdateBadgeView.frame(kind: .dot, imageRect: imageRect, isFlipped: flipped)
         #expect(dot.frame == button.backingAlignedRect(dotExact, options: .alignAllEdgesNearest))
         #expect(dot.badgeCentre == nil)
@@ -516,30 +570,49 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         }
     }
 
-    /// An update arriving, clearing, and a mark change while it is ready.
-    @Test func presentationFollowsArrivalClearingAndMarkChanges() {
+    /// An update arriving, clearing, and a mark change while it is ready. The image the presentation
+    /// gives is compared with the image expected for that state: its size, alignment rect, template flag
+    /// and pixels at 1x and 2x. Classic covers a size change (Arrow icon) and the redrawn Arrow image;
+    /// Filled covers the Blue dot cut.
+    @Test(arguments: [MenuBarIconStyle.classic, .filled])
+    func presentationFollowsArrivalClearingAndMarkChanges(style: MenuBarIconStyle) throws {
         func presentation(_ mark: MenuBarUpdateMark, _ version: String?) -> MenuBarStatusPresentation {
-            MenuBarStatusPresentation(style: .filled, mark: mark, updateVersion: version)
+            MenuBarStatusPresentation(style: style, mark: mark, updateVersion: version)
+        }
+        let plain = try ImageSignature(MenuBarIconImage.image(style: style, updateAvailable: false))
+        func expected(_ mark: MenuBarUpdateMark) throws -> ImageSignature {
+            try ImageSignature(MenuBarIconImage.image(style: style, mark: mark, updateAvailable: true))
         }
         for mark in MenuBarUpdateMark.allCases {
             let before = presentation(mark, nil)
             #expect(before.imageMark == nil && before.badge == nil && !before.updateAvailable)
+            #expect(try ImageSignature(before.image()) == plain, "\(style) \(mark) before the update")
             let arrived = presentation(mark, "1.0")
             #expect(arrived.updateAvailable)
             #expect(arrived.imageMark == (mark == .off ? nil : mark))
             #expect(arrived.badge == mark.badge)
+            #expect(try ImageSignature(arrived.image()) == (mark == .off ? plain : expected(mark)), "\(style) \(mark) arrived")
             let cleared = presentation(mark, nil)
             #expect(cleared == before)
+            #expect(try ImageSignature(cleared.image()) == plain, "\(style) \(mark) cleared")
         }
         // Changing the mark while an update is ready.
         let marks: [MenuBarUpdateMark] = [.arrow, .arrowIcon, .off, .dot]
         #expect(marks.map { presentation($0, "1.0").badge } == [.arrow, nil, nil, .dot])
         #expect(marks.map { presentation($0, "1.0").imageMark } == [.arrow, .arrowIcon, nil, .dot])
-        // The image follows the presentation.
-        let icon = presentation(.arrowIcon, "1.0").image()
-        #expect(icon.size == MenuBarIconImage.canvas)
-        let classic = MenuBarStatusPresentation(style: .classic, mark: .arrowIcon, updateVersion: nil).image()
-        #expect(classic.size == CGSize(width: 22, height: 15))
+        for mark in marks {
+            #expect(try ImageSignature(presentation(mark, "1.0").image()) == (mark == .off ? plain : expected(mark)),
+                    "\(style) changed to \(mark)")
+        }
+        // The expected images really differ, so the comparisons above can fail.
+        let arrowIcon = try expected(.arrowIcon)
+        #expect(arrowIcon != plain && arrowIcon.size == MenuBarIconImage.canvas)
+        #expect(try expected(.arrow) != plain)
+        if style == .classic {
+            #expect(plain.size == CGSize(width: 22, height: 15))
+        } else {
+            #expect(try expected(.dot) != plain)
+        }
     }
 
     /// The badge the status button draws sits exactly on the cut, in flipped and unflipped buttons at
@@ -552,7 +625,8 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
             button.image = image
             let badge = MenuBarUpdateBadgeView(kind: .arrow)
             button.addSubview(badge)
-            badge.place(on: button, backingScale: CGFloat(scale))
+            badge.backingScale = CGFloat(scale)
+            badge.place(on: button)
             let drawn = topLeft(badge.convert(try #require(badge.badgeCentre), to: container), in: container)
             let origin = try drawnImageOrigin(
                 on: button, in: container, size: image.size, alignmentRect: image.alignmentRect, scale: scale
@@ -573,14 +647,16 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         let badge = MenuBarUpdateBadgeView(kind: .arrow)
         button.addSubview(badge)
         button.image = MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: true)
-        badge.place(on: button, backingScale: CGFloat(scale))
+        badge.backingScale = CGFloat(scale)
+        badge.place(on: button)
         let centre = topLeft(badge.convert(try #require(badge.badgeCentre), to: container), in: container)
         badge.isHidden = true
         let cut = try renderView(container, scale: scale)
         button.image = MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: false)
         let original = try renderView(container, scale: scale)
         let half = 0.5 / CGFloat(scale)
-        let radius = MenuBarIconImage.arrowCutRadius
+        // The specified cut: the 7 pt badge plus a 1 pt gap.
+        let radius: CGFloat = 4.5
         // The button draws a template image in the label colour, which is not fully opaque.
         let full = try #require(alphaValues(original).max())
         var pixel = [Int](repeating: 0, count: 4)
@@ -617,7 +693,8 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
             button.image = MenuBarIconImage.image(style: .filled, mark: .arrow, updateAvailable: true)
             let badge = MenuBarUpdateBadgeView(kind: .arrow)
             button.addSubview(badge)
-            badge.place(on: button, backingScale: 2)
+            badge.backingScale = 2
+            badge.place(on: button)
             let rep = try renderView(badge, scale: 2, appearance: appearance)
             let centre = topLeft(try #require(badge.badgeCentre), in: badge)
             func color(_ dx: CGFloat, _ dy: CGFloat) throws -> NSColor {
@@ -847,6 +924,51 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         }
         // Under the label: the first tile starts at the row inset, not beside the label.
         #expect(tiles[0].minX - content.minX < width / 4)
+    }
+
+    /// The Update mark tiles keep their frames whichever mark is chosen, so the caption never moves
+    /// them. 722 pt is the group at the minimum Settings width; 734 pt is just above the widest
+    /// one-line caption's earlier switch point. At both widths the tiles sit beside the label, like the
+    /// Icon style tiles, and the row below does not move either.
+    @Test(arguments: [722.0, 734.0])
+    func updateMarkTilesKeepTheirFramesForEveryMark(width: Double) async throws {
+        let model = makeOffscreenModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        var layouts: [MenuBarUpdateMark: [CGRect]] = [:]
+        for mark in MenuBarUpdateMark.allCases {
+            let defaults = MemoryDefaults()
+            defaults.set(mark.rawValue, forKey: MenuBarUpdateMark.defaultsKey)
+            let host = try SettingsSnapshotHost(
+                MenuBarIconsGroup(model: model).environment(\.accessibilityEnabled, true).defaultAppStorage(defaults),
+                dark: false, width: width, height: 900
+            )
+            defer { host.close() }
+            try await waitForSettingsUI("the mark tiles", in: host.view) {
+                MenuBarUpdateMark.allCases.allSatisfy { tileFrame(host, $0.title) != nil }
+                    && tileSelected(host, mark.title) == true && switches(host.view).count == 2
+            }
+            let window = try #require(host.view.window)
+            let content = window.convertToScreen(host.view.convert(host.view.bounds, to: nil))
+            // Top-left offsets inside the hosted group, so a different window height does not matter.
+            func local(_ frame: CGRect) -> CGRect {
+                CGRect(x: frame.minX - content.minX, y: content.maxY - frame.maxY, width: frame.width, height: frame.height)
+            }
+            var frames = try MenuBarUpdateMark.allCases.map { local(try #require(tileFrame(host, $0.title))) }
+            let repair = try #require(cardSwitches(host).last)
+            frames.append(local(window.convertToScreen(repair.convert(repair.bounds, to: nil))))
+            layouts[mark] = frames
+        }
+        let reference = try #require(layouts[.dot])
+        for mark in MenuBarUpdateMark.allCases {
+            let frames = try #require(layouts[mark])
+            for (frame, expected) in zip(frames, reference) {
+                #expect(abs(frame.minX - expected.minX) <= 0.5 && abs(frame.minY - expected.minY) <= 0.5
+                    && abs(frame.width - expected.width) <= 0.5 && abs(frame.height - expected.height) <= 0.5,
+                    "\(mark) at \(width) pt: \(frame), Blue dot \(expected)")
+            }
+        }
+        // Beside the label: the first tile starts right of the label column, not at the row inset.
+        #expect(reference[0].minX > width / 4, "tiles under the label at \(width) pt")
     }
 
     /// Show menu bar icon moved from General to Menu Bar.

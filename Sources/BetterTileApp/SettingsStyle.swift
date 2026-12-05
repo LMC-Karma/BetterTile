@@ -666,7 +666,7 @@ struct SettingsSeparator: View {
 /// level with the title while the text under it changes.
 struct SettingsRow<Control: View>: View {
     private let title: String
-    private let caption: Text?
+    private let caption: String?
     private let valueCaption: String?
     private let hint: String?
     private let controlAlignment: VerticalAlignment
@@ -684,27 +684,10 @@ struct SettingsRow<Control: View>: View {
         @ViewBuilder control: () -> Control
     ) {
         self.title = title
-        self.caption = caption.map { Text($0) }
+        self.caption = caption
         self.valueCaption = valueCaption
         let hint = [caption, valueCaption].compactMap { $0 }.joined(separator: " ")
         self.hint = hint.isEmpty ? nil : hint
-        self.controlAlignment = controlAlignment
-        self.control = control()
-    }
-
-    /// A caption with styled parts, such as an inline symbol. `hint` is the plain text that
-    /// assistive technology reads instead, so a decorative symbol never reaches the hint.
-    init(
-        _ title: String,
-        caption: Text,
-        hint: String,
-        controlAlignment: VerticalAlignment = .center,
-        @ViewBuilder control: () -> Control
-    ) {
-        self.title = title
-        self.caption = caption
-        valueCaption = nil
-        self.hint = hint
         self.controlAlignment = controlAlignment
         self.control = control()
     }
@@ -717,7 +700,7 @@ struct SettingsRow<Control: View>: View {
                     .foregroundStyle(SettingsColor.text1)
                     .accessibilityLabeledPair(role: .label, id: "title", in: accessibilityNamespace)
                 if let caption {
-                    caption
+                    Text(caption)
                         .font(SettingsFont.caption)
                         .foregroundStyle(SettingsColor.text2)
                         .multilineTextAlignment(.leading)

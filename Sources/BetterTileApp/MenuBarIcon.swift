@@ -305,7 +305,9 @@ struct MenuBarStatusPresentation: Equatable {
     var badge: MenuBarUpdateBadgeView.Kind? { updateAvailable ? mark.badge : nil }
 
     func image() -> NSImage {
-        MenuBarIconImage.image(style: style, mark: mark, updateAvailable: updateAvailable, description: description)
+        MenuBarIconImage.image(
+            style: style, mark: imageMark ?? .defaultMark, updateAvailable: imageMark != nil, description: description
+        )
     }
 }
 
@@ -357,6 +359,10 @@ final class MenuBarUpdateBadgeView: NSView {
     /// Its frame is snapped outward to whole backing pixels, so the centre need not be the middle.
     private(set) var badgeCentre: CGPoint?
 
+    /// The backing scale that `place(on:)` snaps to. Nil follows the window, which is what the status
+    /// item uses. Tests set it to stand in for a display with another scale.
+    var backingScale: CGFloat?
+
     init(kind: Kind) {
         self.kind = kind
         super.init(frame: .zero)
@@ -369,6 +375,23 @@ final class MenuBarUpdateBadgeView: NSView {
 
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// The window moved to a display with another backing scale. Snap the frame to its pixels again.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        placeOnSuperview()
+    }
+
+    /// The button changed size, which moves its image. Place the badge on the image again.
+    override func resize(withOldSuperviewSize oldSize: NSSize) {
+        super.resize(withOldSuperviewSize: oldSize)
+        placeOnSuperview()
+    }
+
+    private func placeOnSuperview() {
+        guard let button = superview as? NSButton else { return }
+        place(on: button)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.systemBlue.setFill()
@@ -432,8 +455,9 @@ final class MenuBarUpdateBadgeView: NSView {
 
     /// Places the badge on `button`'s image. The dot keeps its frame on the nearest backing pixels.
     /// The Arrow badge's frame grows outward to whole backing pixels, and the badge draws at the exact
-    /// centre inside it, so it stays centred on the cut. `backingScale` defaults to the window's.
-    func place(on button: NSButton, backingScale: CGFloat? = nil) {
+    /// centre inside it, so it stays centred on the cut. The view calls it again when its backing
+    /// scale changes or the button changes size.
+    func place(on button: NSButton) {
         let imageRect = button.cell?.imageRect(forBounds: button.bounds) ?? button.bounds
         let exact = Self.frame(kind: kind, imageRect: imageRect, isFlipped: button.isFlipped)
         switch kind {
