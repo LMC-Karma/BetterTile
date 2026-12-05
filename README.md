@@ -269,14 +269,15 @@ The Dock uses a public macOS extension point to load BetterTile's Dock tile
 plug-in. Once the Dock attaches the plug-in to BetterTile's pinned Dock tile,
 the plug-in can show Classic or Ice Blue while BetterTile is closed or runs with
 Show Dock icon off. For Dark, the default, it leaves the tile to the Dock, so
-the pinned icon follows the macOS icon style, including Clear and Tinted. If a
-custom Finder icon remains on the app when BetterTile applies Dark, the plug-in
-shows a flat Dark image instead. It reads your saved icon choice and loads the
-matching bundled image when needed. It sets no preferences, opens no network connection,
-and needs no permission. To turn it off, open System Settings → General → Login
-Items & Extensions. Under Extensions, select By App. Click the info button next
-to BetterTile, then turn off Dock Tile. See the [Dock tile plug-in
-disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
+the pinned icon follows the macOS icon style, including Clear and Tinted. The
+plug-in shows a flat Dark image only while `dark` is saved. BetterTile keeps it
+saved when it applies Dark and a custom Finder icon remains on the app, or the
+icon cannot be cleared. It reads your saved icon choice and loads the matching
+bundled image when needed. It sets no preferences, opens no network
+connection, and needs no permission. To turn it off, open System Settings →
+General → Login Items & Extensions. Under Extensions, select By App. Click the
+info button next to BetterTile, then turn off Dock Tile. See the [Dock tile
+plug-in disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
 
 BetterTile observes limited pointer and keyboard input for snapping, resizing,
 and the Layout Wheel. **Update checks and downloads contact GitHub**, which

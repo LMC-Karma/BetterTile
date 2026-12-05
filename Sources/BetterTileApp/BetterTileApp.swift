@@ -247,7 +247,8 @@ extension AppIconStyle {
     }
 
     /// Decides the Finder icon write. `explicit` is a pick in Settings or Reset; otherwise this is a
-    /// launch with a saved choice.
+    /// launch with a saved choice or with a Finder icon record. A launch with only a record applies
+    /// Dark, the default.
     ///
     /// BetterTile changes an existing custom icon only when it can prove that it wrote that icon.
     /// Dark and Reset remove an icon whose digest matches the record, at any path: the data is
@@ -260,7 +261,8 @@ extension AppIconStyle {
         for selected: Self, explicit: Bool, record: FinderIconRecord?, finderIcon: FinderIconState
     ) -> FinderIconAction {
         if selected == defaultStyle {
-            // Dark, Reset, or a launch with Dark saved: remove only BetterTile's own icon.
+            // Dark, Reset, or a launch with Dark saved or with only a record: remove only
+            // BetterTile's own icon.
             guard let record else { return .keep }
             // A record of another path may belong to another copy of the app, which may still need
             // it. Only this path's record is forgotten.
