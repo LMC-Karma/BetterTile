@@ -961,12 +961,12 @@ checks.
 
 The App icon picker saves a local `BetterTileAppIcon` preference and changes
 BetterTile's Dock and Finder icons through public AppKit APIs. Dark, the
-default, is normally not saved. When BetterTile applies Dark, it removes the
-preference if the Finder step succeeds and no custom Finder icon remains. This
-also removes a `dark` value that an earlier version saved. A missing preference
-means Dark. A Finder override writes generated icon data and Finder metadata at
-the running app bundle's root.
-It requires a writable app and never requests elevation. A failed write is
+default, is normally not saved. When BetterTile applies Dark, it removes a
+saved `dark` if the Finder step succeeds and no custom Finder icon remains.
+This also removes a `dark` value that an earlier version saved. A value that a
+newer version saved stays. A missing preference means Dark. A Finder override
+writes generated icon data and Finder metadata at the running app bundle's
+root. It requires a writable app and never requests elevation. A failed write is
 reported in Settings when the user selects an icon, or resets Startup to its
 default while an icon choice is saved; the saved choice remains available for
 the Dock and for the next launch. After writing a custom Finder icon, BetterTile

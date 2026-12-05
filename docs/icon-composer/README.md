@@ -101,15 +101,16 @@ choice the plug-in leaves the Dock's own icon. With a saved choice the tile
 shows a static image of that icon. For Classic and Ice Blue this matches the
 running app's Dock icon. Dark is normally not saved, so the Dock draws the
 pinned Dark tile from the app bundle, and it follows the macOS icon style,
-including Clear and Tinted. The plug-in draws a static Dark image only while
-`dark` is saved. BetterTile keeps `dark` saved when it applies Dark and a
-custom Finder icon remains, or the clear fails. The pinned tile then shows the
-static image while BetterTile is not running, and while it runs with Show Dock
-icon off. That image does not follow the Clear or Tinted styles. If `dark` is
-already gone, for example because another copy of the app removed it, the Dock
-draws the tile, which can then show the remaining custom icon. Remove the
-custom icon and open BetterTile again to let the Dock draw Dark. The Dark
-picture in the Settings picker stays a static image.
+including Clear and Tinted. The plug-in draws a static Dark image while `dark`
+is saved, or a value that a newer version saved. BetterTile keeps `dark` saved
+when it applies Dark and a custom Finder icon remains, or the clear fails. The
+pinned tile then shows the static image while BetterTile is not running, and
+while it runs with Show Dock icon off. That image does not follow the Clear or
+Tinted styles. Remove the custom icon and open BetterTile again to let the Dock
+draw Dark. If `dark` is already gone, for example because another copy of the
+app removed it, the Dock draws the tile, which can then show the remaining
+custom icon. That case is not measured. The Dark picture in the Settings
+picker stays a static image.
 
 The Settings caption says that Dark follows the macOS icon style. In two rare
 cases it does not: a custom Finder icon remains on the app, or the preference

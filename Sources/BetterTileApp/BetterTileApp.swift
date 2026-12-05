@@ -156,7 +156,7 @@ extension AppIconStyle {
     /// icon style (Clear, Tinted). While a custom Finder icon remains, `"dark"` stays, so the
     /// plug-in keeps drawing flat Dark over the Dock's picture of that icon. An unknown value from
     /// a newer version also stays. `hasCustomIcon` runs last, so a launch without a saved choice
-    /// does no file check.
+    /// and without a Finder icon record does no file check.
     @MainActor
     static func keepsSavedChoice(
         selected: Self, storedValue: String?, finderUpdated: Bool, hasCustomIcon: @MainActor () -> Bool
