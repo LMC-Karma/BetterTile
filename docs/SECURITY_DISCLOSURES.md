@@ -1072,10 +1072,11 @@ saved.
   that still has a custom icon, or whose icon BetterTile cannot look up.
   `pending` never releases the flat Dark tile.
 - An identity is set when BetterTile clears its own Finder icon, forgets the
-  record of this copy with no icon left, applies Dark with `pending` saved and no
-  custom icon, or launches with a `dark` from an earlier version and no marker.
-  A clear or forget writes `dark` when no value is saved; BetterTile never
-  overwrites another saved value.
+  record of this copy with no icon left, applies Dark with `pending` saved and
+  no custom icon, or launches with a `dark` from an earlier version and no
+  marker. In the first, second and last cases, the marker is `pending` when the
+  Dock identity is unknown. A clear or forget writes `dark` when no value is
+  saved; BetterTile never overwrites another saved value.
 - BetterTile removes `dark` and the marker at the first launch or Dark pick in a
   different Dock session, when no custom Finder icon remains and no record
   names another copy with a custom icon. An explicit Dark pick or Reset with no
@@ -1085,13 +1086,19 @@ saved.
 The check of another copy reads only whether that copy's `Icon\r` file exists
 at the recorded path, with `lstat`. It reads no icon data from it. Only "no
 such file" or "not a folder" counts as absent. Any other error, such as denied
-access or an unavailable volume, counts like an icon that is present, so the
-flat Dark tile stays. The check runs on the main thread when BetterTile applies
-the icon, for example at launch, so a recorded path on a network volume that
-does not respond can delay the launch. This is rare.
+access, counts like an icon that is present, so the flat Dark tile stays. The
+check of BetterTile's own `Icon\r` uses the same rule. The check runs on the
+main thread when BetterTile applies the icon, for example at launch.
 
-TODO(live): A live check that this file check raises no Files and Folders
-prompt for a copy under `~/Downloads` is still pending.
+The check of another copy skips the user's Desktop, Documents and Downloads
+folders, iCloud Drive (`~/Library/Mobile Documents`), cloud storage folders
+(`~/Library/CloudStorage`), and other volumes (`/Volumes`), so it never raises
+a Files and Folders prompt. BetterTile decides this from the path text alone. A
+copy kept there is not checked and counts as having no icon, so it never holds
+the flat Dark tile. Its own pinned tile can then show its own icon until it
+opens. In a live check on macOS 27.0.1, writing BetterTile's own icon into a
+copy inside `~/Downloads` raised the Downloads prompt. That is existing
+behavior of the Finder icon write, not of this check.
 
 When BetterTile launches before any Dock runs, the identity is unknown.
 BetterTile then observes `NSWorkspace.runningApplications` with
@@ -1099,12 +1106,13 @@ key-value observing until a Dock runs, applies the icon once more, and stops
 observing. It logs that event once. A Dock restart while BetterTile runs is
 seen at the next launch or icon pick.
 
-Two cases never release the flat Dark tile: another copy of the app that keeps
-Classic or Ice Blue at the recorded path and never opens again (open or delete
-that copy), and a custom Finder icon left on the app (remove the custom icon).
-The Settings caption then says that the pinned icon follows after the Dock
-restarts, which is not true until that copy or icon is gone. Both preferences
-stay on the Mac.
+Three cases never release the flat Dark tile: another copy of the app that
+keeps Classic or Ice Blue at the recorded path and never opens again (open or
+delete that copy), a recorded path that stays unreadable (open or delete that
+copy, or restore access), and a custom Finder icon left on the app (remove the
+custom icon). The Settings caption then says that the pinned icon follows after
+the Dock restarts, which is not true until that copy, access, or icon is fixed.
+Both preferences stay on the Mac.
 
 ## Distribution
 

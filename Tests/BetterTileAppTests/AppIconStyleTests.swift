@@ -287,9 +287,12 @@ func dockTileDrawsTheSavedChoice(rawValue: String) {
     var digest: String?
     /// False when the icon exists but its data cannot be read.
     var readable = true
+    /// True when the lookup of this bundle's own icon fails for another reason than absence, such
+    /// as denied access. The icon data then cannot be read either.
+    var ownIconUnknown = false
     var writes: [AppIconStyle] = []
     var succeeds = true
-    /// The number of `hasCustomIcon` file checks, at this path and at other paths.
+    /// The number of custom icon file checks, at this path and at other paths.
     var fileChecks = 0
     /// The number of icon data reads.
     var digestReads = 0
@@ -306,13 +309,20 @@ func dockTileDrawsTheSavedChoice(rawValue: String) {
 
     var state: AppIconStyle.FinderIconState {
         AppIconStyle.FinderIconState(path: path, build: build,
-                                     hasCustomIcon: { self.fileChecks += 1; return self.digest != nil },
+                                     customIcon: {
+                                         self.fileChecks += 1
+                                         if self.ownIconUnknown { return .unknown }
+                                         return self.digest != nil ? .present : .absent
+                                     },
                                      customIconAtPath: { path in
                                          self.fileChecks += 1
                                          if self.deniedPaths.contains(path) { return .unknown }
                                          return self.others.first { $0.path == path }?.digest != nil ? .present : .absent
                                      },
-                                     digest: { self.digestReads += 1; return self.readable ? self.digest : nil })
+                                     digest: {
+                                         self.digestReads += 1
+                                         return self.readable && !self.ownIconUnknown ? self.digest : nil
+                                     })
     }
 
     func readDockSession() -> String? {
@@ -773,7 +783,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
 }
 
 /// A custom icon that BetterTile did not write keeps `"dark"` with a pending marker. Once the user
-/// removes it, the current session is pinned, and a later session releases.
+/// removes it, the current session is pinned, and a different session releases.
 @Test(.appTestApplication) @MainActor func aForeignIconKeepsDarkUntilItGoesAndTheDockRestarts() {
     let defaults = MemoryDefaults()
     let finder = FakeFinderIcon(digest: "user")
@@ -843,7 +853,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
 
 /// Astra E1: a lookup error on the recorded path is not absence. While copy B cannot inspect copy
 /// A's path, the marker stays pending in S and in T, also after A's icon is gone. Only a confirmed
-/// absence pins the session (T), and only a launch in a later session (U) releases.
+/// absence pins the session (T), and only a launch in a different session (U) releases.
 @Test(.appTestApplication) @MainActor func anUnreadableRecordedPathKeepsTheMarkerPending() {
     let defaults = MemoryDefaults()
     let copyA = FakeFinderIcon()
@@ -873,6 +883,127 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
     #expect(copyB.apply(defaults: defaults))
     #expect(saved(defaults) == nil)
     #expect(marker(defaults) == nil)
+}
+
+/// Astra E2: a lookup error on this bundle's own icon is not absence either. With a record of this
+/// path and no saved choice, a passive launch keeps the record and writes neither preference. With
+/// `"dark"` saved, the marker goes to pending and nothing is released, also in a different session.
+@Test(.appTestApplication) @MainActor func anUnreadableOwnIconCountsAsARemainingIcon() {
+    let defaults = MemoryDefaults()
+    let finder = FakeFinderIcon()
+    finder.pick(.ice, defaults: defaults)
+    defaults.removeObject(forKey: AppIconStyle.defaultsKey)
+    defaults.removeObject(forKey: AppIconStyle.darkWaitsForDockKey)
+    let record = defaults.object(forKey: AppIconStyle.finderIconRecordKey) as? [String: String]
+    #expect(record?["path"] == finder.path)
+    finder.ownIconUnknown = true
+    for _ in 0..<2 {
+        #expect(finder.apply(defaults: defaults))
+        #expect(defaults.object(forKey: AppIconStyle.finderIconRecordKey) as? [String: String] == record)
+        #expect(saved(defaults) == nil)
+        #expect(marker(defaults) == nil)
+    }
+    #expect(finder.writes == [.ice])
+    #expect(finder.dockSessionReads == 0)
+
+    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
+    defaults.set("S", forKey: AppIconStyle.darkWaitsForDockKey)
+    finder.dockSession = "T"
+    #expect(finder.apply(defaults: defaults))
+    #expect(saved(defaults) == "dark")
+    #expect(marker(defaults) == pending)
+    #expect(defaults.object(forKey: AppIconStyle.finderIconRecordKey) as? [String: String] == record)
+    #expect(finder.writes == [.ice])
+}
+
+/// R5 live re-probe: the check of another copy's recorded path never looks inside a location where
+/// macOS can raise a Files and Folders prompt, or on another volume.
+@Test(.appTestApplication) func protectedLocationsCoverPromptingFoldersAndOtherVolumes() {
+    let home = "/Users/me"
+    let locations = AppIconStyle.ProtectedLocations(
+        home: home, userFolders: ["\(home)/Desktop", "\(home)/Documents", "\(home)/Downloads"])
+    for path in [
+        "\(home)/Desktop", "\(home)/Documents", "\(home)/Downloads",
+        "\(home)/Desktop/BetterTile.app", "\(home)/Documents/BetterTile.app",
+        "\(home)/Downloads/BetterTile.app", "\(home)/Downloads/Old/Nested/BetterTile.app",
+        "\(home)/Library/Mobile Documents/com~apple~CloudDocs/BetterTile.app",
+        "\(home)/Library/CloudStorage/Dropbox/BetterTile.app",
+        "/Volumes/USB/BetterTile.app", "/Volumes/Server/Apps/BetterTile.app",
+        // Case and dot components resolve to the same folder.
+        "\(home)/downloads/BetterTile.app", "/volumes/USB/BetterTile.app",
+        "\(home)/Applications/../Downloads/BetterTile.app", "\(home)/./Desktop/BetterTile.app",
+        // A relative path cannot be placed.
+        "Downloads/BetterTile.app",
+    ] {
+        #expect(locations.contains(path), "\(path)")
+    }
+    for path in [
+        "/Applications/BetterTile.app", "\(home)/Applications/BetterTile.app",
+        "\(home)/DownloadsX/BetterTile.app", "\(home)/Downloads Old/BetterTile.app",
+        "\(home)/DesktopApps/BetterTile.app", "\(home)/Library/Mobile/BetterTile.app",
+        "/VolumesX/BetterTile.app", "\(home)/Downloads/../Applications/BetterTile.app",
+        "/Users/other/Applications/BetterTile.app",
+    ] {
+        #expect(!locations.contains(path), "\(path)")
+    }
+}
+
+/// The current locations come from `FileManager`: the user's Desktop, Documents and Downloads.
+@Test(.appTestApplication) func currentProtectedLocationsNameTheUsersFolders() {
+    let current = AppIconStyle.ProtectedLocations.current()
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    #expect(current.home == home)
+    #expect(current.userFolders.count == 3)
+    for name in ["Desktop", "Documents", "Downloads"] {
+        #expect(current.contains("\(home)/\(name)/BetterTile.app"), "\(name)")
+    }
+    #expect(current.contains("/Volumes/USB/BetterTile.app"))
+    #expect(!current.contains("/Applications/BetterTile.app"))
+    #expect(!current.contains("\(home)/Applications/BetterTile.app"))
+}
+
+/// The live check skips a recorded path in a protected location and reports it absent, even when
+/// that copy has an icon. It still finds the icon of a copy outside them.
+@Test(.appTestApplication) @MainActor func theLiveCheckSkipsAProtectedRecordedPath() throws {
+    let fileManager = FileManager.default
+    let root = fileManager.temporaryDirectory.appendingPathComponent("BetterTile-Protected-\(UUID().uuidString)")
+    defer { try? fileManager.removeItem(at: root) }
+    func copy(_ relativePath: String) throws -> String {
+        let app = root.appendingPathComponent(relativePath)
+        try fileManager.createDirectory(at: app, withIntermediateDirectories: true)
+        #expect(fileManager.createFile(atPath: AppIconStyle.FinderIconState.customIconPath(bundlePath: app.path),
+                                       contents: Data()))
+        return app.path
+    }
+    let protected = try copy("Downloads/BetterTile.app")
+    let volume = try copy("Volumes/USB/BetterTile.app")
+    let outside = try copy("DownloadsX/BetterTile.app")
+    let locations = AppIconStyle.ProtectedLocations(
+        home: root.path, userFolders: [root.appendingPathComponent("Downloads").path],
+        volumesRoot: root.appendingPathComponent("Volumes").path)
+    let state = AppIconStyle.FinderIconState.live(bundle: .main, protectedLocations: locations)
+    #expect(state.customIconAtPath(protected) == .absent)
+    #expect(state.customIconAtPath(volume) == .absent)
+    #expect(state.customIconAtPath(outside) == .present)
+}
+
+/// The live check of this bundle's own icon uses `lstat` too: a folder that BetterTile may not read
+/// gives unknown, which counts as a remaining icon.
+@Test(.appTestApplication) @MainActor func theLiveOwnIconLookupReportsAnUnreadableIconAsUnknown() throws {
+    let fileManager = FileManager.default
+    let root = fileManager.temporaryDirectory.appendingPathComponent("BetterTile-OwnIcon-\(UUID().uuidString)")
+    defer { try? fileManager.removeItem(at: root) }
+    let locked = root.appendingPathComponent("Locked")
+    let app = locked.appendingPathComponent("BetterTile.app")
+    try fileManager.createDirectory(at: app, withIntermediateDirectories: true)
+    let bundle = try #require(Bundle(url: app))
+    let state = AppIconStyle.FinderIconState.live(bundle: bundle)
+    #expect(state.customIcon() == .absent)
+    #expect(!state.hasCustomIcon())
+    try fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    #expect(state.customIcon() == .unknown)
+    #expect(state.hasCustomIcon())
 }
 
 /// A value from a newer version shows Dark. Rules 2 and 3 never replace it, and it is never
@@ -1004,7 +1135,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
 }
 
 /// A `"dark"` from an older version may follow an alternate that the Dock still holds. A passive
-/// launch pins the session and keeps the key; a launch in a later session releases.
+/// launch pins the session and keeps the key; a launch in a different session releases.
 @Test(.appTestApplication) @MainActor func aLegacyDarkWaitsOneDockSession() {
     let defaults = MemoryDefaults()
     defaults.set("dark", forKey: AppIconStyle.defaultsKey)

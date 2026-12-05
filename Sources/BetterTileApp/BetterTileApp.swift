@@ -178,9 +178,9 @@ extension AppIconStyle {
     ///
     /// The Dock caches the picture of a pinned tile for its whole session. After an alternate icon
     /// (Classic, Ice Blue, or a Finder icon) was shown, the Dock session may still hold that
-    /// picture when the plug-in hands the tile back, and no public call refreshes it. So the saved
-    /// `"dark"` stays, and the plug-in keeps drawing flat Dark, until the first apply in a different
-    /// Dock session.
+    /// picture when the plug-in hands the tile back, and none of the five public calls tested
+    /// refreshed it. So the saved `"dark"` stays, and the plug-in keeps drawing flat Dark, until the
+    /// first apply in a different Dock session.
     static let darkWaitsForDockKey = "BetterTileDarkWaitsForDock"
     /// A picture of an icon other than Dark may be cached in a Dock session that BetterTile has not
     /// identified. This value never releases the saved Dark choice.
@@ -207,7 +207,7 @@ extension AppIconStyle {
     ///
     /// Without a saved value and without rule 3, Dark does no file check and no Dock lookup: a
     /// user's own icon then stays the Dock's picture. The release removes `"dark"` and the marker
-    /// only in a later Dock session than the one in the marker, or at once for an explicit Dark
+    /// only in a different Dock session than the one in the marker, or at once for an explicit Dark
     /// with no marker. The Dock identity is read only for rule 2 and the release, at most once.
     @MainActor
     private static func settleDockTile(
@@ -279,7 +279,8 @@ extension AppIconStyle {
 
     /// True when the Finder icon record names another path that still has a custom icon, or whose
     /// icon BetterTile cannot look up: another copy of the app may still show its alternate. Only a
-    /// confirmed absence returns false. A file check only.
+    /// confirmed absence, or a path in a privacy-protected location that the check skips (see
+    /// `ProtectedLocations`), returns false. A file check only.
     @MainActor
     private static func anotherPathMayHaveACustomIcon(defaults: UserDefaults, finderIcon: FinderIconState) -> Bool {
         guard let record = FinderIconRecord(stored: defaults.object(forKey: finderIconRecordKey)),
@@ -335,21 +336,34 @@ extension AppIconStyle {
     struct FinderIconState {
         var path: String
         var build: String
-        /// True when the bundle has a custom Finder icon (`Icon\r`). A file check only.
-        var hasCustomIcon: @MainActor () -> Bool
+        /// Whether the bundle has a custom Finder icon (`Icon\r`). A file check only.
+        var customIcon: @MainActor () -> CustomIconPresence
         /// Whether the bundle at another path has a custom Finder icon. A file check only.
         var customIconAtPath: @MainActor (String) -> CustomIconPresence
         /// A digest of the custom icon data, or nil without one. Reads about 0.5 MB.
         var digest: @MainActor () -> String?
 
-        static func live(bundle: Bundle = .main) -> Self {
+        /// True unless the bundle has no custom Finder icon. An icon that BetterTile cannot look up
+        /// counts as present: BetterTile then forgets no record, writes no `"dark"`, and releases
+        /// nothing.
+        @MainActor
+        func hasCustomIcon() -> Bool { customIcon() != .absent }
+
+        /// `protectedLocations` are skipped by the check at another path: a skipped path counts
+        /// as absent.
+        static func live(bundle: Bundle = .main, protectedLocations: ProtectedLocations = .current()) -> Self {
             let path = bundle.bundleURL.path
             let iconPath = customIconPath(bundlePath: path)
             return Self(
                 path: path,
                 build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
-                hasCustomIcon: { FileManager.default.fileExists(atPath: iconPath) },
-                customIconAtPath: { customIconPresence(atPath: customIconPath(bundlePath: $0)) },
+                customIcon: { customIconPresence(atPath: iconPath) },
+                customIconAtPath: { otherPath in
+                    // A file check in such a location can raise a macOS Files and Folders prompt,
+                    // which blocks the main thread until the user answers it.
+                    guard !protectedLocations.contains(otherPath) else { return .absent }
+                    return customIconPresence(atPath: customIconPath(bundlePath: otherPath))
+                },
                 digest: {
                     // Finder keeps the icon in the resource fork of `Icon\r`.
                     guard let data = try? Data(contentsOf: URL(fileURLWithPath: iconPath + "/..namedfork/rsrc")),
@@ -377,12 +391,68 @@ extension AppIconStyle {
         }
     }
 
-    /// The result of a file check for a custom Finder icon at another path.
+    /// The result of a file check for a custom Finder icon.
     enum CustomIconPresence: Equatable {
         case present
         case absent
         /// The lookup failed for another reason than absence. BetterTile treats it like `present`.
         case unknown
+    }
+
+    /// Locations where a file check can raise a macOS privacy prompt, and other volumes. The check
+    /// of another copy's recorded path skips them, so it never raises a Files and Folders prompt.
+    struct ProtectedLocations: Equatable {
+        /// The user's home folder.
+        var home: String
+        /// The user's Desktop, Documents and Downloads folders.
+        var userFolders: [String]
+        /// The folder where macOS mounts volumes other than the boot volume: removable, network,
+        /// and disk images.
+        var volumesRoot = "/Volumes"
+
+        /// The current user's folders, from `FileManager`. Computes paths only; touches no file.
+        static func current(fileManager: FileManager = .default) -> Self {
+            let folders: [FileManager.SearchPathDirectory] = [.desktopDirectory, .documentDirectory, .downloadsDirectory]
+            return Self(home: fileManager.homeDirectoryForCurrentUser.path,
+                        userFolders: folders.compactMap { fileManager.urls(for: $0, in: .userDomainMask).first?.path })
+        }
+
+        /// Every protected root: the user folders, iCloud Drive, File Provider storage (such as
+        /// third-party cloud drives), and other volumes.
+        var roots: [String] {
+            userFolders + [
+                (home as NSString).appendingPathComponent("Library/Mobile Documents"),
+                (home as NSString).appendingPathComponent("Library/CloudStorage"),
+                volumesRoot,
+            ]
+        }
+
+        /// True when `path` is a root or lies inside one. Compares whole path components, ignoring
+        /// case (the default macOS volume ignores case), so `~/DownloadsX` is not inside
+        /// `~/Downloads`. A pure text comparison: it touches no file. A relative path counts as
+        /// protected.
+        func contains(_ path: String) -> Bool {
+            guard let target = Self.components(path) else { return true }
+            return roots.contains { root in
+                guard let prefix = Self.components(root), prefix.count <= target.count else { return false }
+                return zip(prefix, target).allSatisfy { $0 == $1 }
+            }
+        }
+
+        /// The lowercased components of an absolute path, with `.` and `..` resolved as text.
+        /// Nil for a relative path.
+        private static func components(_ path: String) -> [String]? {
+            guard path.hasPrefix("/") else { return nil }
+            var result: [String] = []
+            for component in path.split(separator: "/") {
+                switch component {
+                case ".": continue
+                case "..": _ = result.popLast()
+                default: result.append(component.lowercased())
+                }
+            }
+            return result
+        }
     }
 
     enum FinderIconAction: Equatable {

@@ -65,10 +65,10 @@ chosen Classic or Ice Blue icon while BetterTile is not running, and also while
 it runs with Show Dock icon off. Without a saved choice, the plug-in leaves the
 tile to the Dock, which draws Dark in the current macOS icon style. The app
 saves `dark` after another icon was shown, so the plug-in draws flat Dark over a
-picture cached in the Dock session, until the first launch or pick in a later
-Dock session. `DockSession` in `BetterTileMacOS` reads the Dock's identity
-(process identifier and start time); `AppIconStyle.apply` in the app owns the
-rules. The plug-in compiles `Sources/BetterTileApp/AppIconStyle.swift`,
+picture cached in the Dock session, until the first launch or pick in a
+different Dock session. `DockSession` in `BetterTileMacOS` reads the Dock's
+identity (process identifier and start time); `AppIconStyle.apply` in the app
+owns the rules. The plug-in compiles `Sources/BetterTileApp/AppIconStyle.swift`,
 `Sources/BetterTileApp/DockTileRefresh.swift`, and its own file, and links no
 package library. Its entry point is nonisolated and moves each call to the main
 queue without an actor isolation check, because the Dock can host several apps'
