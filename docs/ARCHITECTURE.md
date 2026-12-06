@@ -2669,9 +2669,28 @@ Repair Layout stays in the menu panel either way. The icon style is a user
 default, `BetterTileMenuBarIcon` (`classic`, `filled`, `outline`, `small`,
 `framed`); a missing or unknown value means `classic`, so no migration runs.
 `MenuBarIconImage` draws the template image for the status item and the
-Settings tiles. An available update adds a separate `systemBlue` dot view on
-the status button, because a template image cannot keep a color. The drawn
-styles clear a circle under the dot. Debug builds show the dot only with the
+Settings tiles. The update mark is a second user default,
+`BetterTileMenuBarUpdateMark` (`dot`, `arrow`, `arrowIcon`, `none`); a missing
+or unknown value means `dot`, so no migration runs. The mark shows only while
+an update is ready, and the accessibility description stays the same for every
+mark. `dot` and `arrow` add a separate `MenuBarUpdateBadgeView` on the status
+button, because a template image cannot keep a color: a 4 pt `systemBlue` dot,
+or a 9 pt `systemBlue` circle with a white down arrow. Both badges sit at the
+centre of the image's alignment rect plus a fixed offset: the dot top right, the
+Arrow badge bottom right. The image clears a
+circle under the badge: radius 3 under the dot, only for the drawn styles that
+reach it, and radius 5.5 under the Arrow badge for every style (6.5 for Classic at
+1x, where its off-grid edge fills a one-pixel gap). Classic's Arrow
+image redraws the symbol at its own size and keeps the symbol's alignment
+rect, so the button places it like the symbol. `arrowIcon` replaces the image
+with `arrow.down.circle` on the 22 × 18 pt canvas and adds no badge. The
+Arrow badge's frame grows to whole backing pixels and the badge draws at the
+exact centre. At 1x the white arrow inside moves to the nearest pixel centre, at
+most half a pixel, so its 1 pt stem fills one pixel column and stays sharp; the
+circle stays on the cut. The badge places itself again when its backing scale changes,
+for example when the menu bar moves to a display with another scale, and when
+the button changes size. `MenuBarStatusPresentation` is the pure decision from
+style, mark and update version. Debug builds show the selected mark only with the
 `--diagnostic-menu-bar-update-dot` launch argument.
 
 Schema 12 configurations gain a nested `layoutWheel.appearance` value with

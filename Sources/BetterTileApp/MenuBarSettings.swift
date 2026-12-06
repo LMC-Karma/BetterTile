@@ -265,15 +265,15 @@ struct MenuBarSettings: View {
     }
 }
 
-/// The "Menu bar icons" group at the top of the Menu Bar page: the BetterTile icon, its style,
-/// and the Repair Layout icon. While the BetterTile icon is off, the other two rows are disabled
-/// and keep their values for when it comes back.
+/// The "Menu bar icons" group at the top of the Menu Bar page: the BetterTile icon, its style, its
+/// update mark, and the Repair Layout icon. While the BetterTile icon is off, the other three rows
+/// are disabled and keep their values for when it comes back.
 struct MenuBarIconsGroup: View {
     @Bindable var model: BetterTileModel
     @AppStorage(MenuBarIconStyle.defaultsKey) private var styleRawValue = MenuBarIconStyle.defaultStyle.rawValue
+    @AppStorage(MenuBarUpdateMark.defaultsKey) private var markRawValue = MenuBarUpdateMark.defaultMark.rawValue
 
     static let hiddenIconCaption = "To open Settings, open BetterTile again from Finder or Spotlight."
-    static let styleHint = "A blue dot means an update is ready."
     static let repairCaption = "One click repairs the current layout. Repair Layout stays in the menu either way."
 
     private var showsIcon: Bool { model.configuration.showMenuBarIcon }
@@ -286,6 +286,9 @@ struct MenuBarIconsGroup: View {
                     .toggleStyle(.switch)
             }
             styleRow
+                .disabled(!showsIcon)
+                .opacity(showsIcon ? 1 : Self.disabledOpacity)
+            markRow
                 .disabled(!showsIcon)
                 .opacity(showsIcon ? 1 : Self.disabledOpacity)
             SettingsRow("Show Repair Layout icon", caption: Self.repairCaption) {
@@ -308,11 +311,11 @@ struct MenuBarIconsGroup: View {
     /// Tiles beside the label; under it when the row is too narrow, for example with longer text.
     private var styleRow: some View {
         ViewThatFits(in: .horizontal) {
-            SettingsRow("Icon style", caption: Self.styleCaption, hint: Self.styleHint) {
+            SettingsRow("Icon style") {
                 MenuBarIconPicker(selectedRawValue: $styleRawValue)
             }
             VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-                SettingsRow("Icon style", caption: Self.styleCaption, hint: Self.styleHint) { EmptyView() }
+                SettingsRow("Icon style") { EmptyView() }
                 MenuBarIconPicker(selectedRawValue: $styleRawValue)
                     .padding(.horizontal, SettingsMetrics.rowInset)
                     .padding(.bottom, SettingsMetrics.rowVerticalPadding)
@@ -320,13 +323,36 @@ struct MenuBarIconsGroup: View {
         }
     }
 
-    /// "A blue dot ● means an update is ready." The dot is the status item's colour.
-    static var styleCaption: Text {
-        let dot = Text(Image(systemName: "circle.fill"))
-            .font(.system(size: 7))
-            .foregroundColor(Color(nsColor: .systemBlue))
-            .baselineOffset(1.5)
-        return Text("A blue dot \(dot) means an update is ready.")
+    /// The narrowest label column the Update mark row accepts beside its tiles. The caption wraps
+    /// inside it.
+    static let markLabelMinWidth: CGFloat = 240
+
+    /// The width the Update mark row needs to keep its tiles beside the label: the row insets, the
+    /// narrowest label column, the gap and the tiles, as `SettingsRow` lays them out. It does not
+    /// depend on the caption, so choosing a mark never switches the row between beside and under the
+    /// label. Below this width a caption that wraps to another line can still move the stacked tiles.
+    static var markRowSideBySideWidth: CGFloat {
+        SettingsMetrics.rowInset * 2 + markLabelMinWidth + SettingsSpacing.s4 + MenuBarUpdateMarkPicker.width
+    }
+
+    /// The update mark tiles, laid out like the Icon style row. The caption follows the choice. The
+    /// row's ideal width is fixed, because `ViewThatFits` would otherwise measure the caption on one
+    /// line, and a longer caption would move the tiles under the label.
+    private var markRow: some View {
+        let caption = MenuBarUpdateMark.caption(for: MenuBarUpdateMarkPicker.mark(rawValue: markRawValue))
+        let style = MenuBarIconPicker.style(rawValue: styleRawValue)
+        return ViewThatFits(in: .horizontal) {
+            SettingsRow("Update mark", caption: caption) {
+                MenuBarUpdateMarkPicker(selectedRawValue: $markRawValue, style: style)
+            }
+            .frame(idealWidth: Self.markRowSideBySideWidth)
+            VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+                SettingsRow("Update mark", caption: caption) { EmptyView() }
+                MenuBarUpdateMarkPicker(selectedRawValue: $markRawValue, style: style)
+                    .padding(.horizontal, SettingsMetrics.rowInset)
+                    .padding(.bottom, SettingsMetrics.rowVerticalPadding)
+            }
+        }
     }
 
     private func configurationBinding(_ keyPath: WritableKeyPath<BetterTileConfiguration, Bool>) -> Binding<Bool> {
@@ -355,12 +381,76 @@ struct MenuBarIconPicker: View {
         }
     }
 
-    var selected: MenuBarIconStyle {
-        MenuBarIconStyle(rawValue: selectedRawValue) ?? .defaultStyle
+    var selected: MenuBarIconStyle { Self.style(rawValue: selectedRawValue) }
+
+    static func style(rawValue: String) -> MenuBarIconStyle {
+        MenuBarIconStyle(rawValue: rawValue) ?? .defaultStyle
     }
 
     func select(_ style: MenuBarIconStyle) {
         selectedRawValue = style.rawValue
+    }
+}
+
+/// The four update marks as picture choices. Each tile shows the selected icon style with an update
+/// ready, drawn by the same code as the menu bar, with the badge at the same point as on the status
+/// button.
+struct MenuBarUpdateMarkPicker: View {
+    @Binding var selectedRawValue: String
+    let style: MenuBarIconStyle
+
+    static let tileWidth: CGFloat = 84
+
+    /// The width of the four tiles and the gaps between them.
+    static var width: CGFloat {
+        let count = CGFloat(MenuBarUpdateMark.allCases.count)
+        return tileWidth * count + SettingsSpacing.s2 * (count - 1)
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SettingsSpacing.s2) {
+            ForEach(MenuBarUpdateMark.allCases) { mark in
+                PictureChoice(mark.title, isSelected: selected == mark, action: { select(mark) }) {
+                    MenuBarUpdateMarkTilePicture(style: style, mark: mark)
+                }
+                .frame(width: Self.tileWidth)
+                .help(Self.help(for: mark))
+            }
+        }
+    }
+
+    var selected: MenuBarUpdateMark { Self.mark(rawValue: selectedRawValue) }
+
+    static func mark(rawValue: String) -> MenuBarUpdateMark {
+        MenuBarUpdateMark(rawValue: rawValue) ?? .defaultMark
+    }
+
+    static func help(for mark: MenuBarUpdateMark) -> String {
+        mark == .off ? "Show no update mark on the menu bar icon" : "Use the \(mark.title) update mark in the menu bar"
+    }
+
+    func select(_ mark: MenuBarUpdateMark) {
+        selectedRawValue = mark.rawValue
+    }
+}
+
+/// One Update mark tile picture: the template image in the primary colour and the blue badge on top.
+private struct MenuBarUpdateMarkTilePicture: View {
+    let style: MenuBarIconStyle
+    let mark: MenuBarUpdateMark
+
+    var body: some View {
+        let image = MenuBarIconImage.image(style: style, mark: mark, updateAvailable: true)
+        Image(nsImage: image)
+            .renderingMode(.template)
+            .foregroundStyle(.primary)
+            .overlay(alignment: .topLeading) {
+                if let kind = mark.badge {
+                    let origin = MenuBarUpdateBadge.origin(kind, in: image)
+                    MenuBarUpdateBadge(kind: kind)
+                        .offset(x: origin.x, y: origin.y)
+                }
+            }
     }
 }
 
