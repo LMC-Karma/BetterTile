@@ -2669,10 +2669,12 @@ or unknown value means `dot`, so no migration runs. The mark shows only while
 an update is ready, and the accessibility description stays the same for every
 mark. `dot` and `arrow` add a separate `MenuBarUpdateBadgeView` on the status
 button, because a template image cannot keep a color: a 4 pt `systemBlue` dot,
-or a 7 pt `systemBlue` circle with a white down arrow. Both badges sit at the
-centre of the image's alignment rect plus a fixed offset. The image clears a
+or a 9 pt `systemBlue` circle with a white down arrow. Both badges sit at the
+centre of the image's alignment rect plus a fixed offset: the dot top right, the
+Arrow badge bottom right. The image clears a
 circle under the badge: radius 3 under the dot, only for the drawn styles that
-reach it, and radius 4.5 under the Arrow badge for every style. Classic's Arrow
+reach it, and radius 5.5 under the Arrow badge for every style (6.5 for Classic at
+1x, where its off-grid edge fills a one-pixel gap). Classic's Arrow
 image redraws the symbol at its own size and keeps the symbol's alignment
 rect, so the button places it like the symbol. `arrowIcon` replaces the image
 with `arrow.down.circle` on the 22 × 18 pt canvas and adds no badge. The

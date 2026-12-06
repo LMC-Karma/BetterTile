@@ -147,8 +147,12 @@ enum MenuBarIconImage {
     static let updateCentre = CGPoint(x: 20, y: 2)
     /// The radius cleared around the blue dot, so the mark keeps a gap from it.
     static let cutRadius: CGFloat = 3
-    /// The radius cleared around the 7 pt Arrow badge: a 1 pt gap.
-    static let arrowCutRadius: CGFloat = 4.5
+    /// The radius cleared around the 9 pt Arrow badge: a 1 pt gap.
+    static let arrowCutRadius: CGFloat = 5.5
+    /// How much Classic's Arrow cut grows at 1x. Classic is an SF Symbol drawn off the pixel grid, so
+    /// at 1x its soft edge fills the one-pixel gap next to the badge. The drawn styles sit on the grid
+    /// and keep the 1 pt gap; a wider cut there would remove too much of their right pane.
+    static let classicArrowCutGrowthAt1x: CGFloat = 1
     static let classicSymbolName = "rectangle.3.group"
     static let arrowIconSymbolName = "arrow.down.circle"
     static var symbolConfiguration: NSImage.SymbolConfiguration { NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold) }
@@ -215,9 +219,13 @@ enum MenuBarIconImage {
     private struct Cut {
         let centre: CGPoint
         let radius: CGFloat
+        /// Added to `radius` when the context draws at 1x.
+        var growthAt1x: CGFloat = 0
 
         /// Clips the current context to everything outside the circle. The context is top-left.
         func addClip(in bounds: CGRect) {
+            let transform = NSGraphicsContext.current?.cgContext.userSpaceToDeviceSpaceTransform ?? .identity
+            let radius = hypot(transform.a, transform.b) < 1.5 ? self.radius + growthAt1x : self.radius
             let clip = NSBezierPath(rect: bounds)
             clip.append(NSBezierPath(ovalIn: CGRect(
                 x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2
@@ -258,7 +266,7 @@ enum MenuBarIconImage {
     private static func classicArrowImage(description: String) -> NSImage {
         guard let symbol = classicSymbol(description: description) else { return classicImage(description: description) }
         let size = symbol.size
-        let cut = Cut(centre: badgeCentre(.arrow, in: symbol), radius: arrowCutRadius)
+        let cut = Cut(centre: badgeCentre(.arrow, in: symbol), radius: arrowCutRadius, growthAt1x: classicArrowCutGrowthAt1x)
         let image = NSImage(size: size, flipped: true) { rect in
             NSGraphicsContext.saveGraphicsState()
             cut.addClip(in: rect)
@@ -337,16 +345,16 @@ final class MenuBarUpdateBadgeView: NSView {
         var diameter: CGFloat {
             switch self {
             case .dot: 4
-            case .arrow: 7
+            case .arrow: 9
             }
         }
 
-        /// The badge centre relative to the image centre, in top-left points: (20, 2) for the dot
-        /// and (18.5, 3.5) for the Arrow badge on the 22 × 18 canvas.
+        /// The badge centre relative to the image centre, in top-left points: (20, 2) for the dot,
+        /// top right, and (18.5, 14) for the Arrow badge, bottom right, on the 22 × 18 canvas.
         var offsetFromImageCentre: CGVector {
             switch self {
             case .dot: CGVector(dx: 9, dy: -7)
-            case .arrow: CGVector(dx: 7.5, dy: -5.5)
+            case .arrow: CGVector(dx: 7.5, dy: 5)
             }
         }
     }
@@ -418,7 +426,7 @@ final class MenuBarUpdateBadgeView: NSView {
     /// Where the white arrow is drawn in this view, whose frame lies on whole backing pixels. At 1x
     /// the 1 pt stem is one pixel wide: on the line between two pixel columns it lights both at half
     /// strength and the arrow blurs. So at 1x the arrow moves to the nearest pixel centre, at most half
-    /// a pixel inside the 7 pt circle, which stays centred on the cut. At 2x and above the stem spans
+    /// a pixel inside the 9 pt circle, which stays centred on the cut. At 2x and above the stem spans
     /// two pixels and the arrow stays at the badge centre.
     static func arrowCentre(badgeCentre centre: CGPoint, backingScale scale: CGFloat) -> CGPoint {
         guard scale < 1.5 else { return centre }
@@ -426,19 +434,19 @@ final class MenuBarUpdateBadgeView: NSView {
         return CGPoint(x: align(centre.x), y: align(centre.y))
     }
 
-    /// The white down arrow in the 7 pt badge: a stem from y −1.6 to +1.6 around the centre, and two
-    /// arms from the tip at (0, +1.6) to (±1.0, +0.6), in y-down points. Stroke it 1 pt wide with
+    /// The white down arrow in the 9 pt badge: a stem from y −2.0 to +2.0 around the centre, and two
+    /// arms from the tip at (0, +2.0) to (±1.3, +0.8), in y-down points. Stroke it 1 pt wide with
     /// round caps.
     static func arrowPath(centre: CGPoint, yDown: Bool) -> CGPath {
         let sign: CGFloat = yDown ? 1 : -1
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: centre.x + x, y: centre.y + y * sign) }
         let path = CGMutablePath()
-        path.move(to: point(0, -1.6))
-        path.addLine(to: point(0, 1.6))
-        path.move(to: point(0, 1.6))
-        path.addLine(to: point(-1.0, 0.6))
-        path.move(to: point(0, 1.6))
-        path.addLine(to: point(1.0, 0.6))
+        path.move(to: point(0, -2.0))
+        path.addLine(to: point(0, 2.0))
+        path.move(to: point(0, 2.0))
+        path.addLine(to: point(-1.3, 0.8))
+        path.move(to: point(0, 2.0))
+        path.addLine(to: point(1.3, 0.8))
         return path
     }
 

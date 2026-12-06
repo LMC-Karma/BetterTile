@@ -163,7 +163,8 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
 
     /// Blue dot: the update image clears a radius-3 circle at (20, 2). It removes ink from Filled,
     /// Outline and Framed; Small and Classic do not reach the circle, so their images stay the same.
-    /// Arrow: every style, Classic included, clears a radius-4.5 circle at the Arrow badge centre.
+    /// Arrow: every style, Classic included, clears a radius-5.5 circle at the Arrow badge centre.
+    /// Classic clears a radius-6.5 circle at 1x.
     @Test(arguments: MenuBarIconStyle.allCases, [(MenuBarUpdateMark.dot, 1), (.dot, 2), (.arrow, 1), (.arrow, 2)])
     func updateImagesCutTheMarkAtTheBadge(style: MenuBarIconStyle, markAndScale: (MenuBarUpdateMark, Int)) throws {
         let (mark, scale) = markAndScale
@@ -180,8 +181,10 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         }
         // Inside the cut circle nothing is drawn, with a margin for edge antialiasing.
         let centre = mark == .dot ? MenuBarIconImage.updateCentre : MenuBarIconImage.badgeCentre(.arrow, in: image)
-        let radius = mark == .dot ? MenuBarIconImage.cutRadius : MenuBarIconImage.arrowCutRadius
-        if style != .classic, mark == .arrow { #expect(centre == CGPoint(x: 18.5, y: 3.5)) }
+        let growth = scale == 1 && style == .classic ? MenuBarIconImage.classicArrowCutGrowthAt1x : 0
+        let radius = mark == .dot ? MenuBarIconImage.cutRadius : MenuBarIconImage.arrowCutRadius + growth
+        if mark == .arrow { #expect(radius == (scale == 1 && style == .classic ? 6.5 : 5.5)) }
+        if style != .classic, mark == .arrow { #expect(centre == CGPoint(x: 18.5, y: 14)) }
         let step = 1 / CGFloat(scale)
         for y in stride(from: step / 2, to: image.size.height, by: step) {
             for x in stride(from: step / 2, to: image.size.width, by: step) {
@@ -220,42 +223,42 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     }
 
     /// The dot centre is the image centre plus (9, -7) top-left points: (20, 2) on the 22 × 18 canvas.
-    /// The Arrow badge centre is the image centre plus (7.5, -5.5): (18.5, 3.5).
+    /// The Arrow badge centre is the image centre plus (7.5, 5): (18.5, 14), bottom right.
     @Test func badgeFramesSitOnTheCutInBothCoordinateSystems() {
         let image = CGRect(x: 1, y: 3, width: 22, height: 18)
         #expect(MenuBarUpdateBadgeView.frame(kind: .dot, imageRect: image, isFlipped: true) == CGRect(x: 19, y: 3, width: 4, height: 4))
         #expect(MenuBarUpdateBadgeView.frame(kind: .dot, imageRect: image, isFlipped: false) == CGRect(x: 19, y: 17, width: 4, height: 4))
         #expect(MenuBarUpdateBadgeView.frame(kind: .arrow, imageRect: image, isFlipped: true)
-            == CGRect(x: 16, y: 3, width: 7, height: 7))
+            == CGRect(x: 15, y: 12.5, width: 9, height: 9))
         #expect(MenuBarUpdateBadgeView.frame(kind: .arrow, imageRect: image, isFlipped: false)
-            == CGRect(x: 16, y: 14, width: 7, height: 7))
+            == CGRect(x: 15, y: 2.5, width: 9, height: 9))
         let canvas = CGRect(origin: .zero, size: MenuBarIconImage.canvas)
         #expect(MenuBarIconImage.badgeCentre(.dot, imageSize: canvas.size, alignmentRect: canvas) == MenuBarIconImage.updateCentre)
-        #expect(MenuBarIconImage.badgeCentre(.arrow, imageSize: canvas.size, alignmentRect: canvas) == CGPoint(x: 18.5, y: 3.5))
+        #expect(MenuBarIconImage.badgeCentre(.arrow, imageSize: canvas.size, alignmentRect: canvas) == CGPoint(x: 18.5, y: 14))
         #expect(MenuBarUpdateBadgeView.Kind.dot.diameter == 4)
-        #expect(MenuBarUpdateBadgeView.Kind.arrow.diameter == 7)
+        #expect(MenuBarUpdateBadgeView.Kind.arrow.diameter == 9)
     }
 
     /// Classic's alignment rect at 13 pt semibold is (0, 2.5, 21.5, 9) in bottom-left points, which is
-    /// (0, 3.5, 21.5, 9) top-left. Its Arrow badge centre is (18.25, 2.5).
+    /// (0, 3.5, 21.5, 9) top-left. Its Arrow badge centre is (18.25, 13).
     @Test func classicBadgeCentreFollowsTheAlignmentRect() throws {
         let symbol = try #require(MenuBarIconImage.classicSymbol(description: nil))
         #expect(symbol.size == CGSize(width: 22, height: 15))
         #expect(symbol.alignmentRect == CGRect(x: 0, y: 2.5, width: 21.5, height: 9))
-        #expect(MenuBarIconImage.badgeCentre(.arrow, in: symbol) == CGPoint(x: 18.25, y: 2.5))
+        #expect(MenuBarIconImage.badgeCentre(.arrow, in: symbol) == CGPoint(x: 18.25, y: 13))
         let arrow = MenuBarIconImage.image(style: .classic, mark: .arrow, updateAvailable: true)
-        #expect(MenuBarIconImage.badgeCentre(.arrow, in: arrow) == CGPoint(x: 18.25, y: 2.5))
+        #expect(MenuBarIconImage.badgeCentre(.arrow, in: arrow) == CGPoint(x: 18.25, y: 13))
     }
 
     /// The tile badge uses the same centre as the cut. For Classic, SwiftUI lays out the full 22 × 15
     /// image, so the badge sits at the alignment-rect centre plus the offset, not at the image centre.
     @Test func tileBadgeOverlayUsesTheCutCentre() throws {
         let classicArrow = MenuBarIconImage.image(style: .classic, mark: .arrow, updateAvailable: true)
-        #expect(MenuBarUpdateBadge.origin(.arrow, in: classicArrow) == CGPoint(x: 14.75, y: -1))
+        #expect(MenuBarUpdateBadge.origin(.arrow, in: classicArrow) == CGPoint(x: 13.75, y: 8.5))
         let classicDot = MenuBarIconImage.image(style: .classic, mark: .dot, updateAvailable: true)
         #expect(MenuBarUpdateBadge.origin(.dot, in: classicDot) == CGPoint(x: 17.75, y: -1))
         let filledArrow = MenuBarIconImage.image(style: .filled, mark: .arrow, updateAvailable: true)
-        #expect(MenuBarUpdateBadge.origin(.arrow, in: filledArrow) == CGPoint(x: 15, y: 0))
+        #expect(MenuBarUpdateBadge.origin(.arrow, in: filledArrow) == CGPoint(x: 14, y: 9.5))
     }
 
     @Test(arguments: MenuBarUpdateBadgeView.Kind.allCases)
@@ -545,10 +548,11 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         let redrawn = try render(arrow, scale: scale)
         let centre = MenuBarIconImage.badgeCentre(.arrow, in: arrow)
         let step = 1 / CGFloat(scale)
+        let radius = MenuBarIconImage.arrowCutRadius + (scale == 1 ? MenuBarIconImage.classicArrowCutGrowthAt1x : 0)
         var compared = 0
         for y in stride(from: step / 2, to: arrow.size.height, by: step) {
             for x in stride(from: step / 2, to: arrow.size.width, by: step) {
-                guard hypot(x - centre.x, y - centre.y) > MenuBarIconImage.arrowCutRadius + step else { continue }
+                guard hypot(x - centre.x, y - centre.y) > radius + step else { continue }
                 let point = CGPoint(x: x, y: y)
                 #expect(alpha(redrawn, at: point) == alpha(reference, at: point), "Classic Arrow differs at (\(x), \(y))")
                 compared += 1
@@ -700,8 +704,8 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         button.image = MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: false)
         let original = try renderView(container, scale: scale)
         let half = 0.5 / CGFloat(scale)
-        // The specified cut: the 7 pt badge plus a 1 pt gap.
-        let radius: CGFloat = 4.5
+        // The specified cut: the 9 pt badge plus a 1 pt gap, or a 2 pt gap for Classic at 1x.
+        let radius: CGFloat = scale == 1 && style == .classic ? 6.5 : 5.5
         // The button draws a template image in the label colour, which is not fully opaque.
         let full = try #require(alphaValues(original).max())
         var pixel = [Int](repeating: 0, count: 4)
@@ -713,7 +717,7 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
                 let farthest = distance + half * 2.squareRoot()
                 cut.getPixel(&pixel, atX: x, y: y)
                 let ink = pixel[3]
-                if farthest < 4.0 {
+                if farthest < radius - 0.5 {
                     #expect(ink == 0, "\(style) @\(scale)x has ink \(ink) at \(point), \(distance) pt from the badge")
                 } else if farthest < radius {
                     #expect(ink * 2 < full, "\(style) @\(scale)x has ink \(ink) inside the cut at \(point)")
@@ -746,16 +750,16 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
                 let x = Int(((centre.x + dx) * 2).rounded(.down)), y = Int(((centre.y + dy) * 2).rounded(.down))
                 return try #require(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
             }
-            // y down: the stem runs from -1.6 to +1.6; the arms go from the tip (0, +1.6) to (±1.0, +0.6).
-            for (dx, dy) in [(0.0, 0.0), (0.0, 1.0), (-0.5, 1.1), (0.5, 1.1)] as [(CGFloat, CGFloat)] {
+            // y down: the stem runs from -2.0 to +2.0; the arms go from the tip (0, +2.0) to (±1.3, +0.8).
+            for (dx, dy) in [(0.0, 0.0), (0.0, 1.0), (-0.65, 1.4), (0.65, 1.4)] as [(CGFloat, CGFloat)] {
                 let white = try color(dx, dy)
                 #expect(white.redComponent > 0.7 && white.greenComponent > 0.7 && white.alphaComponent > 0.99,
                         "flipped \(flipped): not white at (\(dx), \(dy)): \(white)")
             }
-            let blue = try color(-2.5, 0)
+            let blue = try color(-3, 0)
             #expect(blue.blueComponent > 0.9 && blue.redComponent < 0.3, "flipped \(flipped): not blue beside the stem")
             // Below the tip the badge is blue again, so the arrow points down.
-            let belowTip = try color(0, 2.6)
+            let belowTip = try color(0, 3.1)
             #expect(belowTip.redComponent < 0.3, "flipped \(flipped): ink below the arrow tip")
         }
     }
