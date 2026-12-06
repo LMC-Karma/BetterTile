@@ -319,6 +319,51 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         #expect(abs(centre.x - exact.midX) < 0.001 && abs(centre.y - exact.midY) < 0.001)
     }
 
+    /// At 1x the Arrow badge's stem is one pure white pixel column, for every style and both button
+    /// orientations, while the circle stays centred on the cut. Before the arrow moved to a pixel
+    /// centre, the stem could fall on the line between two columns and draw two grey columns.
+    @Test(arguments: [MenuBarIconStyle.classic, .filled, .outline, .framed], [false, true])
+    func arrowStemIsOneWhiteColumnAt1x(style: MenuBarIconStyle, flipped: Bool) throws {
+        let button = TestStatusButton(frame: NSRect(x: 0, y: 0, width: 22.5, height: 22), flipped: flipped)
+        button.image = MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: true)
+        let badge = MenuBarUpdateBadgeView(kind: .arrow)
+        button.addSubview(badge)
+        badge.backingScale = 1
+        badge.place(on: button)
+        let centre = try #require(badge.badgeCentre)
+        let imageRect = try #require(button.cell?.imageRect(forBounds: button.bounds))
+        let exact = MenuBarUpdateBadgeView.frame(kind: .arrow, imageRect: imageRect, isFlipped: flipped)
+        let inButton = badge.convert(centre, to: button)
+        #expect(abs(inButton.x - exact.midX) < 0.001 && abs(inButton.y - exact.midY) < 0.001, "the circle stays on the cut")
+        let arrow = MenuBarUpdateBadgeView.arrowCentre(badgeCentre: centre, backingScale: 1)
+        #expect(abs(arrow.x - centre.x) <= 0.5 && abs(arrow.y - centre.y) <= 0.5)
+
+        let width = Int(badge.bounds.width), height = Int(badge.bounds.height)
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        rep.size = badge.bounds.size
+        badge.cacheDisplay(in: badge.bounds, to: rep)
+        // The row through the arrow centre crosses the stem. Count the pixels that are almost white.
+        let row = Int(arrow.y)
+        func isWhite(_ x: Int) -> Bool {
+            guard let colour = rep.colorAt(x: x, y: height - 1 - row)?.usingColorSpace(.sRGB) else { return false }
+            return min(colour.redComponent, colour.greenComponent, colour.blueComponent) > 0.9
+        }
+        let whiteColumns = (0..<width).filter(isWhite)
+        #expect(whiteColumns == [Int(arrow.x)], "\(style) flipped \(flipped): white columns \(whiteColumns), arrow \(arrow)")
+    }
+
+    /// The arrow keeps the badge centre at 2x and moves at most half a pixel to a pixel centre at 1x.
+    @Test func arrowCentreMovesToAPixelCentreOnlyAt1x() {
+        let centre = CGPoint(x: 4.0, y: 3.75)
+        #expect(MenuBarUpdateBadgeView.arrowCentre(badgeCentre: centre, backingScale: 2) == centre)
+        #expect(MenuBarUpdateBadgeView.arrowCentre(badgeCentre: centre, backingScale: 1) == CGPoint(x: 4.5, y: 3.5))
+        let aligned = CGPoint(x: 4.5, y: 3.5)
+        #expect(MenuBarUpdateBadgeView.arrowCentre(badgeCentre: aligned, backingScale: 1) == aligned)
+    }
+
     /// The smallest rect on whole backing pixels that holds the badge.
     @Test func badgeFramesSnapOutwardToBackingPixels() {
         let rect = CGRect(x: 14.75, y: 3.25, width: 7, height: 7)

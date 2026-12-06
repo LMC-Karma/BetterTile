@@ -402,7 +402,9 @@ final class MenuBarUpdateBadgeView: NSView {
             let centre = badgeCentre ?? CGPoint(x: bounds.midX, y: bounds.midY)
             let radius = kind.diameter / 2
             NSBezierPath(ovalIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)).fill()
-            let arrow = NSBezierPath(cgPath: Self.arrowPath(centre: centre, yDown: isFlipped))
+            let scale = backingScale ?? window?.backingScaleFactor ?? 2
+            let arrowCentre = Self.arrowCentre(badgeCentre: centre, backingScale: scale)
+            let arrow = NSBezierPath(cgPath: Self.arrowPath(centre: arrowCentre, yDown: isFlipped))
             arrow.lineWidth = Self.arrowLineWidth
             arrow.lineCapStyle = .round
             arrow.lineJoinStyle = .round
@@ -412,6 +414,17 @@ final class MenuBarUpdateBadgeView: NSView {
     }
 
     static let arrowLineWidth: CGFloat = 1
+
+    /// Where the white arrow is drawn in this view, whose frame lies on whole backing pixels. At 1x
+    /// the 1 pt stem is one pixel wide: on the line between two pixel columns it lights both at half
+    /// strength and the arrow blurs. So at 1x the arrow moves to the nearest pixel centre, at most half
+    /// a pixel inside the 7 pt circle, which stays centred on the cut. At 2x and above the stem spans
+    /// two pixels and the arrow stays at the badge centre.
+    static func arrowCentre(badgeCentre centre: CGPoint, backingScale scale: CGFloat) -> CGPoint {
+        guard scale < 1.5 else { return centre }
+        func align(_ value: CGFloat) -> CGFloat { ((value * scale - 0.5).rounded() + 0.5) / scale }
+        return CGPoint(x: align(centre.x), y: align(centre.y))
+    }
 
     /// The white down arrow in the 7 pt badge: a stem from y −1.6 to +1.6 around the centre, and two
     /// arms from the tip at (0, +1.6) to (±1.0, +0.6), in y-down points. Stroke it 1 pt wide with
