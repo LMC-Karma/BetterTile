@@ -714,21 +714,20 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         )
     }
 
-    /// The same check for stand-in images with Classic's macOS 27 and macOS 26 metrics, so both
-    /// geometries run on every system.
-    @Test(arguments: [
-        (CGSize(width: 22, height: 15), CGRect(x: 0, y: 2.5, width: 21.5, height: 9)),
-        (CGSize(width: 23, height: 15), CGRect(x: 0, y: 3, width: 23, height: 9)),
-    ], [1, 2])
-    func arrowBadgeSitsOnTheCutForBothClassicMetrics(metrics: (size: CGSize, alignmentRect: CGRect), scale: Int) throws {
-        let image = NSImage(size: metrics.size, flipped: true) { rect in
+    /// The same check for a stand-in image with Classic's macOS 26 metrics, so that geometry also runs
+    /// on macOS 27. A stand-in with macOS 27's off-centre alignment rect cannot run on macOS 26: there
+    /// the button centres the whole image, which matches the alignment rect only when it is centred,
+    /// as macOS 26's own Classic symbol is.
+    @Test(arguments: [1, 2])
+    func arrowBadgeSitsOnTheCutForMacOS26ClassicMetrics(scale: Int) throws {
+        let image = NSImage(size: CGSize(width: 23, height: 15), flipped: true) { rect in
             NSColor.black.setFill()
             rect.insetBy(dx: 1, dy: 4).fill()
             return true
         }
-        image.alignmentRect = metrics.alignmentRect
+        image.alignmentRect = CGRect(x: 0, y: 3, width: 23, height: 9)
         image.isTemplate = true
-        try expectArrowBadgeOnTheCut(image, narrow: true, scale: scale, label: "\(metrics.size)")
+        try expectArrowBadgeOnTheCut(image, narrow: true, scale: scale, label: "macOS 26 Classic")
     }
 
     private func expectArrowBadgeOnTheCut(_ image: NSImage, narrow: Bool, scale: Int, label: String) throws {
