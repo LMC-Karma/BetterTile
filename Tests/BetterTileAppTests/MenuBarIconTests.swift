@@ -239,24 +239,40 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         #expect(MenuBarUpdateBadgeView.Kind.arrow.diameter == 9)
     }
 
-    /// Classic's alignment rect at 13 pt semibold is (0, 2.5, 21.5, 9) in bottom-left points, which is
-    /// (0, 3.5, 21.5, 9) top-left. Its Arrow badge centre is (18.25, 13).
+    /// The Classic symbol's size and alignment rect differ between macOS versions, so the badge centre
+    /// comes from the running system's symbol: the alignment-rect centre plus (7.5, 5) top-left points.
+    /// The redrawn Arrow image keeps the symbol's size and alignment rect.
     @Test func classicBadgeCentreFollowsTheAlignmentRect() throws {
         let symbol = try #require(MenuBarIconImage.classicSymbol(description: nil))
-        #expect(symbol.size == CGSize(width: 22, height: 15))
-        #expect(symbol.alignmentRect == CGRect(x: 0, y: 2.5, width: 21.5, height: 9))
-        #expect(MenuBarIconImage.badgeCentre(.arrow, in: symbol) == CGPoint(x: 18.25, y: 13))
+        let alignment = symbol.alignmentRect
+        let expected = CGPoint(x: alignment.midX + 7.5, y: symbol.size.height - alignment.midY + 5)
+        #expect(MenuBarIconImage.badgeCentre(.arrow, in: symbol) == expected)
         let arrow = MenuBarIconImage.image(style: .classic, mark: .arrow, updateAvailable: true)
-        #expect(MenuBarIconImage.badgeCentre(.arrow, in: arrow) == CGPoint(x: 18.25, y: 13))
+        #expect(arrow.size == symbol.size)
+        #expect(arrow.alignmentRect == alignment)
+        #expect(MenuBarIconImage.badgeCentre(.arrow, in: arrow) == expected)
     }
 
-    /// The tile badge uses the same centre as the cut. For Classic, SwiftUI lays out the full 22 × 15
+    /// Classic at 13 pt semibold measures 22 × 15 with alignment rect (0, 2.5, 21.5, 9) on macOS 27 and
+    /// 23 × 15 with (0, 3, 23, 9) on macOS 26 (bottom-left points). Both sets run on every system.
+    @Test(arguments: [
+        (CGSize(width: 22, height: 15), CGRect(x: 0, y: 2.5, width: 21.5, height: 9), CGPoint(x: 18.25, y: 13)),
+        (CGSize(width: 23, height: 15), CGRect(x: 0, y: 3, width: 23, height: 9), CGPoint(x: 19, y: 12.5)),
+    ])
+    func arrowBadgeCentreForBothClassicMetrics(metrics: (size: CGSize, alignmentRect: CGRect, centre: CGPoint)) {
+        #expect(MenuBarIconImage.badgeCentre(.arrow, imageSize: metrics.size, alignmentRect: metrics.alignmentRect)
+            == metrics.centre)
+    }
+
+    /// The tile badge uses the same centre as the cut. For Classic, SwiftUI lays out the full symbol
     /// image, so the badge sits at the alignment-rect centre plus the offset, not at the image centre.
     @Test func tileBadgeOverlayUsesTheCutCentre() throws {
+        let symbol = try #require(MenuBarIconImage.classicSymbol(description: nil))
+        let midX = symbol.alignmentRect.midX, midY = symbol.size.height - symbol.alignmentRect.midY
         let classicArrow = MenuBarIconImage.image(style: .classic, mark: .arrow, updateAvailable: true)
-        #expect(MenuBarUpdateBadge.origin(.arrow, in: classicArrow) == CGPoint(x: 13.75, y: 8.5))
+        #expect(MenuBarUpdateBadge.origin(.arrow, in: classicArrow) == CGPoint(x: midX + 7.5 - 4.5, y: midY + 5 - 4.5))
         let classicDot = MenuBarIconImage.image(style: .classic, mark: .dot, updateAvailable: true)
-        #expect(MenuBarUpdateBadge.origin(.dot, in: classicDot) == CGPoint(x: 17.75, y: -1))
+        #expect(MenuBarUpdateBadge.origin(.dot, in: classicDot) == CGPoint(x: midX + 9 - 2, y: midY - 7 - 2))
         let filledArrow = MenuBarIconImage.image(style: .filled, mark: .arrow, updateAvailable: true)
         #expect(MenuBarUpdateBadge.origin(.arrow, in: filledArrow) == CGPoint(x: 14, y: 9.5))
     }
@@ -475,13 +491,37 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     return CGPoint(x: x - size.width / 2, y: y - size.height / 2)
 }
 
-/// A status button whose image rect lies on whole points, as a live status button puts it on whole
-/// backing pixels, inside a 24 × 22 pt container that tests render with whole pixels at 1x and 2x.
-/// Classic's alignment rect is 21.5 pt wide, so its button is 23.5 pt wide.
-@MainActor private func statusButton(style: MenuBarIconStyle, flipped: Bool) -> (button: TestStatusButton, container: NSView) {
-    let width: CGFloat = style == .classic ? 23.5 : 24
-    let button = TestStatusButton(frame: NSRect(x: 0, y: 0, width: width, height: 22), flipped: flipped)
-    let container = NSView(frame: NSRect(x: 0, y: 0, width: 24, height: 22))
+/// A status button sized so the style's image lands on whole points: the button centres the image's
+/// alignment rect, and a fractional image origin makes an offscreen render round the drawing while
+/// `imageRect(forBounds:)` keeps the fraction. The size comes from the running system's image, whose
+/// Classic symbol differs between macOS versions. The container holds the button without clipping.
+@MainActor private func statusButton(style: MenuBarIconStyle, flipped: Bool) throws -> (button: TestStatusButton, container: NSView) {
+    try statusButton(for: MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: true),
+                     narrow: style == .classic, flipped: flipped)
+}
+
+/// `narrow` starts the width search at the alignment width plus 2 pt, as for Classic, instead of 24 pt.
+@MainActor private func statusButton(
+    for image: NSImage, narrow: Bool, flipped: Bool
+) throws -> (button: TestStatusButton, container: NSView) {
+    let alignment = image.alignmentRect
+    func isWhole(_ value: CGFloat) -> Bool { value == value.rounded() }
+    // The image origin, left and top, for a button of `width` × `height`.
+    func left(_ width: CGFloat) -> CGFloat { (width - alignment.width) / 2 - alignment.minX }
+    func top(_ height: CGFloat) -> CGFloat { (height - alignment.height) / 2 - (image.size.height - alignment.maxY) }
+    func bottom(_ height: CGFloat) -> CGFloat { (height - alignment.height) / 2 - alignment.minY }
+    let widths = stride(from: narrow ? alignment.width + 2 : 24, through: 30, by: 0.25)
+    let heights = stride(from: CGFloat(21), through: 26, by: 0.25)
+    let width = try #require(widths.first { isWhole(left($0)) })
+    let height = try #require(heights.first { isWhole(top($0)) && isWhole(bottom($0)) })
+    let button = TestStatusButton(frame: NSRect(x: 0, y: 0, width: width, height: height), flipped: flipped)
+    button.image = image
+    // `imageRect(forBounds:)` is the alignment rect's frame; the image origin is offset from it.
+    let imageRect = try #require(button.cell?.imageRect(forBounds: button.bounds))
+    let originY = flipped ? imageRect.minY - (image.size.height - alignment.maxY) : imageRect.minY - alignment.minY
+    try #require(isWhole(imageRect.minX - alignment.minX) && isWhole(originY), "image at \(imageRect) is off whole points")
+    button.image = nil
+    let container = NSView(frame: NSRect(x: 0, y: 0, width: max(24, width.rounded(.up)), height: max(22, height.rounded(.up))))
     container.addSubview(button)
     return (button, container)
 }
@@ -658,7 +698,7 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         #expect(arrowIcon != plain && arrowIcon.size == MenuBarIconImage.canvas)
         #expect(try expected(.arrow) != plain)
         if style == .classic {
-            #expect(plain.size == CGSize(width: 22, height: 15))
+            #expect(plain.size == MenuBarIconImage.classicSymbol(description: nil)?.size)
         } else {
             #expect(try expected(.dot) != plain)
         }
@@ -668,9 +708,32 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     /// 1x and 2x, for the redrawn Classic image and for one canvas style.
     @Test(arguments: [MenuBarIconStyle.classic, .filled], [1, 2])
     func arrowBadgeCentreMatchesTheCutOnTheStatusButton(style: MenuBarIconStyle, scale: Int) throws {
-        let image = MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: true)
+        try expectArrowBadgeOnTheCut(
+            MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: true),
+            narrow: style == .classic, scale: scale, label: "\(style)"
+        )
+    }
+
+    /// The same check for stand-in images with Classic's macOS 27 and macOS 26 metrics, so both
+    /// geometries run on every system.
+    @Test(arguments: [
+        (CGSize(width: 22, height: 15), CGRect(x: 0, y: 2.5, width: 21.5, height: 9)),
+        (CGSize(width: 23, height: 15), CGRect(x: 0, y: 3, width: 23, height: 9)),
+    ], [1, 2])
+    func arrowBadgeSitsOnTheCutForBothClassicMetrics(metrics: (size: CGSize, alignmentRect: CGRect), scale: Int) throws {
+        let image = NSImage(size: metrics.size, flipped: true) { rect in
+            NSColor.black.setFill()
+            rect.insetBy(dx: 1, dy: 4).fill()
+            return true
+        }
+        image.alignmentRect = metrics.alignmentRect
+        image.isTemplate = true
+        try expectArrowBadgeOnTheCut(image, narrow: true, scale: scale, label: "\(metrics.size)")
+    }
+
+    private func expectArrowBadgeOnTheCut(_ image: NSImage, narrow: Bool, scale: Int, label: String) throws {
         for flipped in [true, false] {
-            let (button, container) = statusButton(style: style, flipped: flipped)
+            let (button, container) = try statusButton(for: image, narrow: narrow, flipped: flipped)
             button.image = image
             let badge = MenuBarUpdateBadgeView(kind: .arrow)
             button.addSubview(badge)
@@ -683,16 +746,16 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
             let cut = MenuBarIconImage.badgeCentre(.arrow, in: image)
             let expected = CGPoint(x: origin.x + cut.x, y: origin.y + cut.y)
             #expect(abs(drawn.x - expected.x) <= 0.01 && abs(drawn.y - expected.y) <= 0.01,
-                    "\(style) flipped \(flipped) @\(scale)x: badge \(drawn), cut \(expected)")
+                    "\(label) flipped \(flipped) @\(scale)x: badge \(drawn), cut \(expected)")
         }
     }
 
-    /// No icon ink lies within 4.0 pt of the badge centre, and where the icon has ink around the badge,
+    /// No icon ink lies under the badge, and where the icon has ink around the badge,
     /// the gap ring is even: its edge lies at the cut radius within half a backing pixel. A pixel counts
     /// as within a distance when all of it is; antialiasing may tint a pixel that reaches the edge.
     @Test(arguments: [MenuBarIconStyle.classic, .filled, .outline, .framed], [1, 2])
     func arrowGapRingIsEvenOnTheStatusButton(style: MenuBarIconStyle, scale: Int) throws {
-        let (button, container) = statusButton(style: style, flipped: true)
+        let (button, container) = try statusButton(style: style, flipped: true)
         let badge = MenuBarUpdateBadgeView(kind: .arrow)
         button.addSubview(badge)
         button.image = MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: true)
