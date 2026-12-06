@@ -253,8 +253,9 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         #expect(MenuBarIconImage.badgeCentre(.arrow, in: arrow) == expected)
     }
 
-    /// Classic at 13 pt semibold measures 22 × 15 with alignment rect (0, 2.5, 21.5, 9) on macOS 27 and
-    /// 23 × 15 with (0, 3, 23, 9) on macOS 26 (bottom-left points). Both sets run on every system.
+    /// Classic at 13 pt semibold measures 22 × 15 with alignment rect (0, 2.5, 21.5, 9) on macOS 26.6
+    /// and macOS 27, and 23 × 15 with (0, 3, 23, 9) on macOS 26.7 (bottom-left points). Both sets run
+    /// on every system.
     @Test(arguments: [
         (CGSize(width: 22, height: 15), CGRect(x: 0, y: 2.5, width: 21.5, height: 9), CGPoint(x: 18.25, y: 13)),
         (CGSize(width: 23, height: 15), CGRect(x: 0, y: 3, width: 23, height: 9), CGPoint(x: 19, y: 12.5)),
@@ -714,10 +715,10 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
         )
     }
 
-    /// The same check for a stand-in image with Classic's macOS 26 metrics, so that geometry also runs
-    /// on macOS 27. A stand-in with macOS 27's off-centre alignment rect cannot run on macOS 26: there
-    /// the button centres the whole image, which matches the alignment rect only when it is centred,
-    /// as macOS 26's own Classic symbol is.
+    /// The same check for a stand-in image with Classic's 23 × 15 metrics, so that geometry also runs
+    /// where the real symbol is 22 × 15. A stand-in with the off-centre 22 × 15 alignment rect cannot
+    /// run on the macOS 26.7 CI runner: there this test button centres the whole image, which matches
+    /// the alignment rect only when it is centred, as the 23 × 15 symbol's is.
     @Test(arguments: [1, 2])
     func arrowBadgeSitsOnTheCutForMacOS26ClassicMetrics(scale: Int) throws {
         let image = NSImage(size: CGSize(width: 23, height: 15), flipped: true) { rect in
