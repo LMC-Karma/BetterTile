@@ -1,7 +1,8 @@
 # App icon variants
 
 Dark is the default app icon in Debug and Release, including Finder and the
-installed app. Debug uses the matching Dark icon with its D badge.
+installed app. Debug uses the matching Dark icon with a black DEBUG badge at the
+bottom edge. All three Debug icons share one badge layer, above the panes.
 Classic uses the existing [AppIcon.icon](../../Resources/AppIcon.icon) document.
 [Ice Blue](../../Resources/AppIconIce.icon) derives from that document. It keeps
 the pane outlines, corner radii, canvas, layer order, positions, and scale.
@@ -29,7 +30,7 @@ Classic and Ice Blue across launches. Missing and unknown values use Dark. An
 unknown value from a newer version stays saved. BetterTile saves `dark` only
 while the pinned Dock tile must stay flat Dark; [Dark after the Dock
 restarts](#dark-after-the-dock-restarts) has the rules. Debug and Release keep
-their existing separate preferences and Debug retains its D badge.
+their existing separate preferences and Debug retains its DEBUG badge.
 
 Show Dock icon sits directly above the picker. The picker updates Finder even
 when the Dock icon is hidden. Showing the Dock icon reapplies the saved choice.
