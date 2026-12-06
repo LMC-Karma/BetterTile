@@ -23,7 +23,7 @@ import Testing
 func theRunningDockHasAStableIdentity() throws {
     let pid = try #require(DockSession.runningDockProcessIdentifier())
     let start = try #require(DockSession.startTime(pid: pid))
-    #expect(Double(start.tv_sec) < Date().timeIntervalSince1970)
+    #expect(Double(start.tv_sec) < Date().timeIntervalSince1970) // real-time: compares the kernel process start time with the wall clock
     let first = try #require(DockSession.current())
     #expect(first.hasPrefix("\(pid):"))
     #expect(DockSession.current() == first)
@@ -33,5 +33,5 @@ func theRunningDockHasAStableIdentity() throws {
 @Test func thisProcessHasAStartTimeInThePast() throws {
     let start = try #require(DockSession.startTime(pid: getpid()))
     #expect(start.tv_sec > 0)
-    #expect(Double(start.tv_sec) <= Date().timeIntervalSince1970)
+    #expect(Double(start.tv_sec) <= Date().timeIntervalSince1970) // real-time: compares the kernel process start time with the wall clock
 }
