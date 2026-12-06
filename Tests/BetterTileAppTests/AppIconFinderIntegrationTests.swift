@@ -85,12 +85,12 @@ import Testing
 }
 
 /// Ghostty issue 13557 on a real, disposable bundle: a Finder icon set outside BetterTile after a
-/// reset survives the next launch with Dark saved. Uses real `NSWorkspace.setIcon` and the real
-/// icon digest.
+/// reset survives the next launches with `"dark"` saved, and `"dark"` stays saved while that icon
+/// remains. Uses real `NSWorkspace.setIcon` and the real icon digest.
 @Test(.appTestApplication, .enabled(if: ProcessInfo.processInfo.environment["BETTERTILE_TEST_FINDER_ICON"] == "1"))
 @MainActor func finderIconSetOutsideBetterTileSurvivesResetAndRelaunch() throws {
     let fileManager = FileManager.default
-    let root = fileManager.temporaryDirectory.appendingPathComponent("BetterTile-Icon-\(UUID().uuidString)")
+    let root = try resolvedTemporaryDirectory().appendingPathComponent("BetterTile-Icon-\(UUID().uuidString)")
     defer { try? fileManager.removeItem(at: root) }
     let app = root.appendingPathComponent("Probe.app")
     let contents = app.appendingPathComponent("Contents")
@@ -110,8 +110,10 @@ import Testing
             return true
         }
     }
+    var dockSession = "S"
     func apply(_ style: AppIconStyle?) -> Bool {
         AppIconStyle.apply(style, defaults: defaults, finderIcon: .live(bundle: bundle),
+                           currentDockSession: { dockSession },
                            updateFinder: { $0.updateFinderIcon(at: app, loadImage: { _ in square(.systemBlue) }) },
                            updateDock: { _ in }, notifyDockTile: {})
     }
@@ -124,22 +126,34 @@ import Testing
     #expect(record.digest != nil)
     #expect(record.build == "20")
 
-    // Reset to Default: Dark is saved and removes BetterTile's own icon.
+    // Reset to Default: the picker saves `"dark"`, and Dark removes BetterTile's own icon. The Dock
+    // session may still hold Ice Blue, so `"dark"` stays until a launch in another Dock session.
     defaults.set("dark", forKey: AppIconStyle.defaultsKey)
     #expect(apply(.dark))
     #expect(!fileManager.fileExists(atPath: iconFile))
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == "S")
+    dockSession = "T"
+    #expect(apply(nil))
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == nil)
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == nil)
 
-    // The user sets an icon in Finder, then BetterTile launches twice with Dark saved.
+    // The user sets an icon in Finder. An earlier version saved `"dark"`, then BetterTile launches
+    // twice. The custom icon remains, so `"dark"` stays saved.
     #expect(NSWorkspace.shared.setIcon(square(.systemRed), forFile: app.path, options: []))
     let userDigest = AppIconStyle.FinderIconState.live(bundle: bundle).digest()
     #expect(userDigest != nil)
+    defaults.set("dark", forKey: AppIconStyle.defaultsKey)
     #expect(apply(nil))
     #expect(apply(nil))
     #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == userDigest)
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
+    #expect(defaults.string(forKey: AppIconStyle.darkWaitsForDockKey) == AppIconStyle.pendingDockSession)
 
-    // An explicit Dark pick also leaves the user's icon.
+    // An explicit Dark pick also leaves the user's icon and the saved `"dark"`.
     #expect(apply(.dark))
     #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == userDigest)
+    #expect(defaults.string(forKey: AppIconStyle.defaultsKey) == "dark")
 
     // Ice over the user's icon, then the user's icon again: a launch keeps it, and Dark too.
     #expect(apply(.ice))
@@ -150,4 +164,15 @@ import Testing
     #expect(apply(nil))
     #expect(apply(.dark))
     #expect(AppIconStyle.FinderIconState.live(bundle: bundle).digest() == secondUserDigest)
+
+    // The file check at another copy's path reads only whether `Icon\r` exists there. A path that
+    // cannot be inspected is unknown, not absent.
+    let state = AppIconStyle.FinderIconState.live(bundle: bundle)
+    #expect(state.customIconAtPath(app.path) == .present)
+    #expect(state.customIconAtPath(root.appendingPathComponent("Missing.app").path) == .absent)
+    let locked = root.appendingPathComponent("Locked")
+    try fileManager.createDirectory(at: locked.appendingPathComponent("Other.app"), withIntermediateDirectories: true)
+    try fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    #expect(state.customIconAtPath(locked.appendingPathComponent("Other.app").path) == .unknown)
 }
