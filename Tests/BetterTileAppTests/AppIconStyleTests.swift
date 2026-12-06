@@ -186,9 +186,12 @@ import Testing
         if name.hasSuffix("Debug") {
             var groups = try #require(actual["groups"] as? [[String: Any]])
             let badgeIndex = try #require(groups.firstIndex { $0["name"] as? String == "Debug" })
-            if name != "AppIconDebug" {
-                #expect(badgeIndex == 0, "The Debug badge must be above the opaque panes")
-            }
+            #expect(badgeIndex == 0, "\(name): the Debug badge must be above the panes")
+            #expect(
+                try Data(contentsOf: bundle.appendingPathComponent("Assets/03-DebugBadge.svg"))
+                    == Data(contentsOf: resources.appendingPathComponent("AppIconDarkDebug.icon/Assets/03-DebugBadge.svg")),
+                "\(name) must use the same Debug badge as the Dark Debug icon"
+            )
             groups.remove(at: badgeIndex)
             actual["groups"] = groups
         }
