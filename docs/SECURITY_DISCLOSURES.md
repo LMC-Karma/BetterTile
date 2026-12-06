@@ -960,9 +960,14 @@ checks.
 ## App icon customization
 
 The App icon picker saves a local `BetterTileAppIcon` preference and changes
-BetterTile's Dock and Finder icons through public AppKit APIs. A Finder override
-writes generated icon data and Finder metadata at the running app bundle's root.
-It requires a writable app and never requests elevation. A failed write is
+BetterTile's Dock and Finder icons through public AppKit APIs. Dark, the
+default, is saved as `dark` only while the pinned Dock tile must stay flat Dark:
+after another icon was shown in the current Dock session, or while a custom
+Finder icon remains. [Dark and Dock sessions](#dark-and-dock-sessions) describes
+when BetterTile removes it. A value that a newer version saved stays. A missing
+preference means Dark. A Finder override
+writes generated icon data and Finder metadata at the running app bundle's
+root. It requires a writable app and never requests elevation. A failed write is
 reported in Settings when the user selects an icon, or resets Startup to its
 default while an icon choice is saved; the saved choice remains available for
 the Dock and for the next launch. After writing a custom Finder icon, BetterTile
@@ -973,9 +978,11 @@ alternate icon when the record matches the style, build, and path and a custom
 icon is still present. When BetterTile launches with Classic or Ice Blue saved,
 it replaces an existing custom Finder icon only if the record names the current
 bundle path and the icon's digest matches. Selecting Dark, launching with Dark
-saved, or Reset clears a custom icon only if its digest matches the record.
-Selecting Classic or Ice Blue in Settings can replace an icon the user set in
-Finder. The record stays on the Mac.
+saved, or Reset clears a custom icon only if its digest matches the record. A
+launch without a saved choice also runs this Finder step when a record exists,
+so a copy of the app whose icon was recorded clears that icon after Dark was
+picked in another copy. Selecting Classic or Ice Blue in Settings can replace
+an icon the user set in Finder. The record stays on the Mac.
 
 This operation does not change the executable, Info.plist, signed resources, or
 signing identity, and does not re-sign the app. Ordinary signature verification
@@ -992,17 +999,22 @@ A pinned Dock tile can keep showing a cached icon after the app's Finder icon
 changes. BetterTile therefore bundles
 `Contents/PlugIns/BetterTileDockTile.docktileplugin`. The Dock loads it through
 AppKit's public `NSDockTilePlugIn` extension point. Once loaded and attached to
-a pinned tile, it can draw the chosen App icon while BetterTile is closed or
-while it runs with Show Dock icon off. Under the [code injection rule in
+a pinned tile, it can draw the chosen Classic or Ice Blue icon while
+BetterTile is closed or while it runs with Show Dock icon off. Under the [code
+injection rule in
 SECURITY.md](../SECURITY.md#private-apis), a macOS process that loads a
 BetterTile plug-in into itself through a public, documented macOS extension
 point is not code injection. The maintainer approved this one.
 
 The plug-in reads the app's bundle identifier, the `BetterTileAppIcon`
 preference, and the matching bundled image when needed. If there is no saved
-choice or the image cannot load, the Dock supplies the icon. BetterTile posts a
-local distributed notification named `<bundle identifier>.appIconChanged` when
-it applies an icon, including at launch. The notification carries no payload.
+choice or the image cannot load, the Dock supplies the icon. Without a saved
+choice, the Dock supplies Dark in the current macOS icon style, including Clear
+and Tinted. When a saved `dark` value is present, the plug-in draws a flat Dark
+image. See [Dark and Dock sessions](#dark-and-dock-sessions) for when `dark` is
+saved. BetterTile posts a local distributed notification named
+`<bundle identifier>.appIconChanged` when it applies an icon, including at
+launch. The notification carries no payload.
 The plug-in then rereads the preference and redraws if the choice changed or
 the last draw failed. It sets no preferences, opens no network connection, and
 needs no permission.
@@ -1030,6 +1042,81 @@ plug-in. It stops the release if the plug-in binary refers to a Swift isolation
 check, assertion, `fatalError` or `try!` failure symbol, or contains a trap
 instruction (`brk` or `udf` on arm64, `ud2` on x86_64). These checks cover
 BetterTile's code, not the system frameworks that the helper also runs.
+
+### Dark and Dock sessions
+
+A picture cached in the Dock session stays on a pinned tile after the plug-in
+hands the tile back to the Dock. In Debug checks, a tile that had shown Ice Blue
+or Classic kept that picture after a switch to Dark. None of the five refresh
+calls tested removed it. A Dock restart cleared it. So when Dark follows
+another icon, BetterTile keeps `dark` saved, and the plug-in keeps drawing flat
+Dark, until the Dock has restarted.
+
+BetterTile saves a second local preference, `BetterTileDarkWaitsForDock`, next
+to `dark`. It holds either `pending` or the identity of a Dock session:
+`<process identifier>:<start seconds>.<microseconds>`. BetterTile finds the
+Dock with `NSRunningApplication` and reads its start time with the public BSD
+`sysctl` call (`CTL_KERN`, `KERN_PROC`, `KERN_PROC_PID`). This reads only the
+Dock's process table entry, needs no permission, and sends nothing anywhere.
+BetterTile compares identities for equality only, so a clock change cannot
+release the flat Dark tile early. It reads the Dock identity only when applying
+Dark needs to pin or compare a Dock session while a value is saved: `dark`
+(also one that the same apply just wrote) or a value that a newer version
+saved.
+
+- `pending` means that another icon may be cached in a Dock session that
+  BetterTile has not identified. BetterTile sets it when it applies Classic or
+  Ice Blue. While `dark` or a newer version's value is saved, it also sets it
+  when Dark is applied and a custom Finder icon remains on the app (also after
+  a failed clear), or when the Finder icon record names another copy of the app
+  that still has a custom icon, or whose icon BetterTile cannot look up.
+  `pending` never releases the flat Dark tile.
+- An identity is set when BetterTile clears its own Finder icon, forgets the
+  record of this copy with no icon left, applies Dark with `pending` saved and
+  no custom icon, or launches with a `dark` from an earlier version and no
+  marker. In the first, second and last cases, the marker is `pending` when the
+  Dock identity is unknown. A clear or forget writes `dark` when no value is
+  saved; BetterTile never overwrites another saved value.
+- BetterTile removes `dark` and the marker at the first launch or Dark pick in a
+  different Dock session, when no custom Finder icon remains and no record
+  names another copy with a custom icon. An explicit Dark pick or Reset with no
+  marker and no custom icon removes `dark` at once. Reset never removes the
+  marker by itself.
+
+The check of another copy reads only whether that copy's `Icon\r` file exists
+at the recorded path, with `lstat`. It reads no icon data from it. Only "no
+such file" or "not a folder" counts as absent. Any other error, such as denied
+access, counts like an icon that is present, so the flat Dark tile stays. The
+check of BetterTile's own `Icon\r` uses the same rule. The check runs on the
+main thread when BetterTile applies the icon, for example at launch.
+
+The check of another copy skips the user's Desktop, Documents and Downloads
+folders, iCloud Drive (`~/Library/Mobile Documents`), cloud storage folders
+(`~/Library/CloudStorage`), and other volumes (`/Volumes`), so it does not look
+inside those locations. BetterTile decides this from the path text, after it
+removes a leading `/System/Volumes/Data`. It then looks up each folder of the
+recorded path with `lstat`, which never follows a symbolic link. If the app or a
+folder above it is a symbolic link, the check stops there, because the link can
+lead into one of those locations. A copy that is skipped is not checked and
+counts as having no icon, so it never holds the flat Dark tile. Its own pinned
+tile can then show its own icon until it opens. In a live check on macOS
+27.0.1, writing BetterTile's own icon into a copy inside `~/Downloads` raised
+the Downloads prompt. That is existing behavior of the Finder icon write, not of
+this check.
+
+When BetterTile launches before any Dock runs, the identity is unknown.
+BetterTile then observes `NSWorkspace.runningApplications` with
+key-value observing until a Dock runs, applies the icon once more, and stops
+observing. It logs that event once. A Dock restart while BetterTile runs is
+seen at the next launch or icon pick.
+
+Three cases never release the flat Dark tile: another copy of the app that
+keeps Classic or Ice Blue at the recorded path and never opens again (open or
+delete that copy), a recorded path that stays unreadable (open or delete that
+copy, or restore access), and a custom Finder icon left on the app (remove the
+custom icon). The Settings caption then says that the pinned icon follows after
+the Dock restarts, which is not true until that copy, access, or icon is fixed.
+Both preferences stay on the Mac.
 
 ## Distribution
 

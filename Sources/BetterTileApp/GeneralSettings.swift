@@ -26,6 +26,8 @@ struct GeneralSettings: View {
     @State private var finderIconUpdateFailed = false
     @AppStorage(ColorModePreference.defaultsKey) private var appearanceRawValue = ColorModePreference.system.rawValue
     @AppStorage(AppIconStyle.defaultsKey) private var appIconRawValue = AppIconStyle.defaultStyle.rawValue
+    /// Follows the Dock-wait marker, so the caption changes when a launch retry releases it.
+    @AppStorage(AppIconStyle.darkWaitsForDockKey) private var darkWaitsForDock: String?
     @State private var shownLegalDocument: LegalDocument?
 
     var body: some View {
@@ -168,6 +170,17 @@ struct GeneralSettings: View {
 
     // MARK: - Groups
 
+    /// The App icon row's caption from the stored choice and the Dock-wait marker.
+    private var appIconRowCaption: String {
+        Self.appIconCaption(
+            showDockIcon: model.configuration.showDockIcon,
+            selection: AppIconStyle(rawValue: appIconRawValue) ?? .defaultStyle,
+            darkWaitsForDock: darkWaitsForDock != nil
+        )
+    }
+
+    static let appIconCaptionProbePrefix = "app icon caption: "
+
     private var startup: some View {
         SettingsGroup("Startup") {
             SettingsRow("Launch at login", caption: launchAtLoginCaption) {
@@ -186,16 +199,15 @@ struct GeneralSettings: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
             }
-            SettingsRow(
-                "App icon",
-                caption: Self.appIconCaption(showDockIcon: model.configuration.showDockIcon)
-            ) {
+            SettingsRow("App icon", caption: appIconRowCaption) {
                 AppIconPicker(
                     selectedRawValue: $appIconRawValue,
                     finderIconUpdateFailed: $finderIconUpdateFailed,
                     applyAppIcon: applyAppIcon
                 )
             }
+            // A test reads the caption that the row shows, with the stored choice and marker.
+            .settingsFrameProbe(Self.appIconCaptionProbePrefix + appIconRowCaption)
             SettingsRow(
                 "Show overlays in screen recordings",
                 caption: "Lets screenshots and screen recordings show the Layout Wheel, snap and layout previews, and drop cues. "
@@ -467,13 +479,27 @@ extension GeneralSettings {
     /// The App icon row's caption. An older pin can keep a stale image after an upgrade. Removing
     /// and re-pinning BetterTile lets the Dock use the plug-in. After a Dock restart, the tile can
     /// keep its last image until BetterTile launches again. Keep in Dock appears only on the
-    /// running Dock icon, so a re-pin needs Show Dock icon on.
-    static func appIconCaption(showDockIcon: Bool) -> String {
-        showDockIcon
-            ? "Changes BetterTile’s icon in Finder and in the Dock. If a pinned Dock icon keeps an old image, "
-                + "quit BetterTile and remove it from the Dock, then open BetterTile and choose Options › Keep in Dock."
-            : "Changes BetterTile’s icon in Finder and on a pinned Dock icon. If a pinned Dock icon keeps an old "
-                + "image, turn on Show Dock icon above to pin BetterTile again."
+    /// running Dock icon, so a re-pin needs Show Dock icon on. With Dark selected, the caption also
+    /// says that Dark follows the macOS icon style. While the saved Dark choice waits for a
+    /// different Dock session (`darkWaitsForDock`), it also says when the pinned icon follows. The
+    /// rare custom Finder icon case, where the pinned icon stays flat Dark, is in the
+    /// documentation, not here.
+    static func appIconCaption(showDockIcon: Bool, selection: AppIconStyle, darkWaitsForDock: Bool = false) -> String {
+        let changes = showDockIcon
+            ? "Changes BetterTile’s icon in Finder and in the Dock. "
+            : "Changes BetterTile’s icon in Finder and on a pinned Dock icon. "
+        var follows = selection == .dark
+            ? "Dark follows the macOS Icon & widget style, including Clear and Tinted. "
+            : ""
+        if selection == .dark, darkWaitsForDock {
+            follows += "A pinned Dock icon follows after the Dock restarts, for example at the next login, "
+                + "once BetterTile opens. "
+        }
+        let repin = showDockIcon
+            ? "If a pinned Dock icon keeps an old image, quit BetterTile and remove it from the Dock, "
+                + "then open BetterTile and choose Options › Keep in Dock."
+            : "If a pinned Dock icon keeps an old image, turn on Show Dock icon above to pin BetterTile again."
+        return changes + follows + repin
     }
 }
 

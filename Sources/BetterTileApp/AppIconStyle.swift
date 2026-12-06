@@ -3,15 +3,20 @@
 
 import Foundation
 
-/// The App icon choices in Settings → General. The app and its Dock tile plug-in both compile this
-/// file, so they read the same stored value and pick the same picture.
+/// The App icon choices in Settings → General, in picker order. The app and its Dock tile plug-in
+/// both compile this file, so they read the same stored value and pick the same picture.
+///
+/// A missing stored value means Dark, the default. macOS draws Dark in the current icon style
+/// (Default, Dark, Clear or Tinted). The app saves `"dark"` only while the pinned tile must stay flat
+/// Dark: after another icon was shown in the current Dock session, or while a custom Finder icon
+/// remains. See `AppIconStyle.darkWaitsForDockKey` in the app.
 enum AppIconStyle: String, CaseIterable, Identifiable {
     static let defaultsKey = "BetterTileAppIcon"
     static let defaultStyle: Self = .dark
 
+    case dark
     case classic
     case ice
-    case dark
 
     var id: Self { self }
     var title: String {
@@ -45,7 +50,9 @@ enum AppIconStyle: String, CaseIterable, Identifiable {
     }
 
     /// The picture a pinned Dock tile shows while BetterTile is not running, or runs with Show Dock
-    /// icon off. Nil means no choice is saved: the Dock then keeps the icon it reads from the app bundle, like before.
+    /// icon off. Nil means no choice is saved: the Dock then draws the icon from the app bundle, so
+    /// Dark follows the macOS icon style. A saved `"dark"` (kept until a different Dock session, or
+    /// while a custom Finder icon remains) still draws the flat Dark picture.
     static func dockTileResourceName(storedValue: String?) -> String? {
         storedValue.map { selected(storedValue: $0).resourceName }
     }

@@ -126,3 +126,10 @@ func everyVisibleRowLabelFindsItsPage(destination: SettingsDestination, labels: 
         #expect(SettingsDestination.windowLayout.matchesSearch(term), "Window Layout must match \(term)")
     }
 }
+
+/// The App icon caption names the macOS Icon & widget style that Dark follows.
+@Test(.appTestApplication) func appIconStyleTermsAreSearchableInGeneral() {
+    for term in ["Icon & widget style", "Clear", "Tinted"] {
+        #expect(SettingsDestination.general.matchesSearch(term), "General must match \(term)")
+    }
+}

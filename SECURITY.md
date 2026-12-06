@@ -106,13 +106,23 @@ plug-in needs maintainer approval and a security disclosure entry.
 
 One plug-in is approved. The Dock loads BetterTile's Dock tile plug-in through
 AppKit's `NSDockTilePlugIn` extension point. Once the Dock attaches the plug-in
-to BetterTile's pinned Dock tile, the plug-in can show the saved App icon while
-BetterTile is closed or runs with Show Dock icon off. It reads the app's bundle
-identifier, the `BetterTileAppIcon` preference, and the matching bundled icon
-image. It sets no preferences, opens no network connection, and needs no
-permission. To turn it off, open System Settings → General → Login Items &
-Extensions. Under Extensions, select By App. Click the info button next to
-BetterTile, then turn off Dock Tile. See the [Dock tile plug-in
+to BetterTile's pinned Dock tile, the plug-in can show a saved Classic or Ice
+Blue icon while BetterTile is closed or runs with Show Dock icon off. For Dark,
+it leaves the tile to the Dock unless `dark`, or a value that a newer version
+saved, is saved. BetterTile keeps `dark` saved after another icon was shown,
+until the Dock restarts, and while a custom Finder icon remains on the app or
+on another copy that the Finder icon record names. It does not check a copy in
+Desktop, Documents, Downloads, iCloud Drive, `~/Library/CloudStorage` or another
+volume, or one reached through a symbolic link. It tells Dock sessions apart
+with the `BetterTileDarkWaitsForDock` preference and the Dock's process start
+time from the public `sysctl` call. See [Dark and Dock
+sessions](docs/SECURITY_DISCLOSURES.md#dark-and-dock-sessions). The plug-in
+reads the app's bundle identifier, the `BetterTileAppIcon` preference,
+and the matching bundled icon image. The plug-in sets no preferences, opens no
+network connection, and needs no permission. To turn it
+off, open System Settings → General → Login Items & Extensions. Under
+Extensions, select By App. Click the info button next to BetterTile, then turn
+off Dock Tile. See the [Dock tile plug-in
 disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
 
 A small set of read-only private observations is approved for macOS 26. They
