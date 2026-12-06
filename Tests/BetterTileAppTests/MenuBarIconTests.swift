@@ -341,7 +341,7 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     /// At 1x the Arrow badge's stem is one pure white pixel column, for every style and both button
     /// orientations, while the circle stays centred on the cut. Before the arrow moved to a pixel
     /// centre, the stem could fall on the line between two columns and draw two grey columns.
-    @Test(arguments: [MenuBarIconStyle.classic, .filled, .outline, .framed], [false, true])
+    @Test(arguments: MenuBarIconStyle.allCases, [false, true])
     func arrowStemIsOneWhiteColumnAt1x(style: MenuBarIconStyle, flipped: Bool) throws {
         let button = TestStatusButton(frame: NSRect(x: 0, y: 0, width: 22.5, height: 22), flipped: flipped)
         button.image = MenuBarIconImage.image(style: style, mark: .arrow, updateAvailable: true)
@@ -752,7 +752,7 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
     /// No icon ink lies under the badge, and where the icon has ink around the badge,
     /// the gap ring is even: its edge lies at the cut radius within half a backing pixel. A pixel counts
     /// as within a distance when all of it is; antialiasing may tint a pixel that reaches the edge.
-    @Test(arguments: [MenuBarIconStyle.classic, .filled, .outline, .framed], [1, 2])
+    @Test(arguments: MenuBarIconStyle.allCases, [1, 2])
     func arrowGapRingIsEvenOnTheStatusButton(style: MenuBarIconStyle, scale: Int) throws {
         let (button, container) = try statusButton(style: style, flipped: true)
         let badge = MenuBarUpdateBadgeView(kind: .arrow)
