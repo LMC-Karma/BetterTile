@@ -431,10 +431,10 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         // pending. Its timer advances the current pane state when it fires.
         if let timer = visibilityTimer, timer.deadline == deadline, !timer.task.isCancelled { return }
         visibilityTask?.cancel()
-        let delay = max(0, deadline - now)
         let clock = timerClock
+        let wake = clock.now.advanced(by: .seconds(max(0, deadline - now)))
         let task = Task { @MainActor [weak self] in
-            try? await clock.sleep(for: .seconds(delay))
+            try? await clock.sleep(until: wake)
             guard let self, !Task.isCancelled else { return }
             self.visibilityTimer = nil
             self.advanceBarVisibility()
