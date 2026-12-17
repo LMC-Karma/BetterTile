@@ -242,7 +242,9 @@ func displayHoldResumesPendingApplicationRecoveryAfterUnlock(duringApply: Bool) 
         }
         _ = await applier.apply(h.document(mode: .bento))
         try #require(checked)
+        let atRelease = system.completeSweepCount
         await system.advance(by: .milliseconds(400))
+        #expect(system.completeSweepCount > atRelease)
     } else {
         await system.advance(by: .seconds(3))
     }
