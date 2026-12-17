@@ -4483,7 +4483,9 @@ final class BetterTileModel {
               window.isEligible, !window.isFloating, rule(for: window).allowsBentoParticipation else { return nil }
         return settledDisplayFrames.first { id, bounds in
             guard bounds.contains(window.frame.center), let session = sessionStore.session(for: id) else { return false }
-            return acceptsFirstArrival(session)
+            // A fixed-size window can join Tabbed, but Adaptive floats it.
+            return acceptsFirstArrival(session) && (session.mode == .tabbed
+                || (window.constraints.isResizable && window.constraints.isMovable))
         }?.key
     }
 
@@ -5142,7 +5144,10 @@ final class BetterTileModel {
         } else if !refreshTopology, !changedIDs.isEmpty,
                   let targeted = try? system.cachedVisibleWindows(refreshing: changedIDs),
                   !targeted.contains(where: {
-                      changedIDs.contains($0.id) && (needsDesktopArrival($0) || pendingDisplayTransfers[$0.id] != nil)
+                      // A new frame event can signal an ownership change
+                      // even when the coordinates match a known overhang.
+                      changedIDs.contains($0.id) && (needsDesktopArrival($0)
+                          || pendingDisplayTransfers[$0.id] != nil || confirmedOverhangs[$0.id] != nil)
                   }) {
             windows = targeted
         } else {
@@ -5161,7 +5166,7 @@ final class BetterTileModel {
             // moving window's frame notification, or without one at all.
             if conflictingDestination(window) != nil,
                changedIDs.contains(window.id) || (refreshTopology &&
-                   sessionStore.session(for: window.displayID)?.windowIDs.contains(window.id) == true) {
+                   observedProcessIdentifiers[window.id] == window.processIdentifier) {
                 deferDisplayTransfer(window)
             }
         }

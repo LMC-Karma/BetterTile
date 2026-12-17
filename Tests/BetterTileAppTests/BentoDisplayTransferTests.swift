@@ -666,7 +666,8 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
 }
 
 enum MonitorTransferTiming: CaseIterable {
-    case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner, focusOnly, activationOnly, manualOverhang, secondDrag
+    case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
+    case focusOnly, activationOnly, manualOverhang, secondDrag, fixedOverhang
 }
 
 @Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
@@ -687,7 +688,11 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         system.physicalDesktopObservation = system.desktopObservation
         if timing == .staleCache { system.physicalDesktopObservation?.windowMembership[moved.id] = [b] }
     }
-    if timing == .manualOverhang {
+    if timing == .fixedOverhang {
+        system.windows[0].constraints.isResizable = false
+        moved.constraints.isResizable = false
+    }
+    if timing == .manualOverhang || timing == .fixedOverhang {
         // Select Manual after establishing the native source identity.
         model.setActiveMode(.manual)
         try #require(model.activeMode(for: source.id) == .manual)
@@ -701,6 +706,16 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     if timing == .peerCloses || timing == .closureOnly {
         let peer = system.windows.removeLast()
         system.eventHandler?(.init(kind: .destroyed, windowID: peer.id, processIdentifier: peer.processIdentifier))
+    }
+    if timing == .fixedOverhang {
+        system.windows[0].displayID = source.id
+        for _ in 0..<4 {
+            system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier))
+            await system.advance(by: .milliseconds(200))
+        }
+        #expect(system.completeSweepCount == initialSweeps)
+        #expect(system.windows[0].frame == moved.frame)
+        return
     }
     switch timing {
     case .focusOnly, .activationOnly:
@@ -721,6 +736,13 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         await system.advance(by: .milliseconds(1500))
         #expect(system.completeSweepCount - before <= 2)
         #expect(system.windows[0].frame == moved.frame)
+        // Ownership finally changes after the hold. AX reports the same
+        // frame, and only the complete inventory can see the new Space.
+        system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
+        system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+        await system.advance(by: .milliseconds(200))
+        #expect(system.desktopObservation?.windowMembership[moved.id] == [NativeSpaceID(rawValue: 22)])
+        #expect(system.windows[0].frame == target)
         return
     }
     if timing == .heldDrag || timing == .secondDrag {
