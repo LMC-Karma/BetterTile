@@ -368,7 +368,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 }
             }
             let windows: [AXUIElement] = value(kAXWindowsAttribute, from: appElement) ?? []
-            if let snapshot = Self.firstFocusFallback(in: windows, read: {
+            if let snapshot = Self.firstFocusFallback(in: windows, needsConfirmation: {
+                self.minimumSizeLearner.needsSizeConfirmation(for: $0)
+            }, read: {
                 self.snapshot(
                     $0,
                     application: applicationInstance,
@@ -395,10 +397,13 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// A lazy compactMap followed by first can read the matching window
     /// twice. Each read queries Accessibility and updates window metadata.
     nonisolated static func firstFocusFallback<Element>(
-        in windows: [Element], read: (Element) -> WindowSnapshot?
+        in windows: [Element], needsConfirmation: (WindowID) -> Bool,
+        read: (Element) -> WindowSnapshot?
     ) -> WindowSnapshot? {
         for window in windows {
-            if let snapshot = read(window) { return snapshot }
+            guard let snapshot = read(window) else { continue }
+            // Keep the second independent sample when it can change a size bound.
+            return needsConfirmation(snapshot.id) ? read(window) : snapshot
         }
         return nil
     }
