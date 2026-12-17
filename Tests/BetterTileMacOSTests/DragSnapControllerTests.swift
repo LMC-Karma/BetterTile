@@ -1614,9 +1614,13 @@ struct ReservedAreaSnapTests {
     }
 }
 
+@MainActor private var previewOffscreenX: CGFloat {
+    (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 2048
+}
+
 @Test(.macOSTestApplication, .macOSUI) @MainActor
 func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
-    let frame = NSRect(x: 18000, y: 0, width: 1800, height: 1120)
+    let frame = NSRect(x: previewOffscreenX, y: 0, width: 1800, height: 1120)
     let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
     defer { panel.orderOut(nil) }
@@ -1654,7 +1658,7 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor
 func unchangedPaneCueKeepsItsDrawingUntilFeedbackChanges() throws {
-    let panel = NSPanel(contentRect: NSRect(x: 18000, y: 0, width: 800, height: 582),
+    let panel = NSPanel(contentRect: NSRect(x: previewOffscreenX, y: 0, width: 800, height: 582),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     defer { panel.orderOut(nil) }
     let cue = BentoDropCueView()
@@ -1702,7 +1706,7 @@ func aSettledPaneCueRepaintsChangedFeedbackAtTheSameFrame() throws {
     let cue = BentoDropPreviewController(capturePolicy: OverlayCapturePolicy(), panelFactory: { panel })
     defer { cue.hide() }
     let screen = try #require(NSScreen.screens.first?.frame)
-    let target = BTRect(x: 18000, y: 0, width: 620, height: 430)
+    let target = BTRect(x: previewOffscreenX, y: 0, width: 620, height: 430)
     func pixels(_ phase: BentoDropCueView.Phase, _ label: String? = nil) throws -> Data {
         cue.showCue(targetFrame: target, position: .center, phase: phase, seam: nil, label: label,
                     mainScreenFrame: screen)
@@ -1743,7 +1747,7 @@ func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
         let target = BTRect(x: 0, y: 0, width: width, height: height)
         view.update(position: position, phase: .armed, targetFrame: target,
                     sourceFrame: BTRect(x: 0, y: 0, width: width / 2, height: height))
-        panel.setFrame(NSRect(x: 18000, y: 0, width: width, height: height), display: true)
+        panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: width, height: height), display: true)
         panel.orderFrontRegardless()
         view.layoutSubtreeIfNeeded()
         #expect(view.subviews.count == count)
@@ -1761,7 +1765,7 @@ func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor
 func dragPreviewRegionsMatchWholePathDrawing() throws {
-    let frame = NSRect(x: 18000, y: 0, width: 633, height: 447)
+    let frame = NSRect(x: previewOffscreenX, y: 0, width: 633, height: 447)
     let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
     defer { panel.orderOut(nil) }
@@ -1811,7 +1815,7 @@ func aSettledSnapPreviewUpdatesItsInteriorWithoutMoving() throws {
     let snap = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy(), panelFactory: { panel })
     defer { snap.hide() }
     let screen = try #require(NSScreen.screens.first?.frame)
-    let target = BTRect(x: 18000, y: 0, width: 620, height: 430)
+    let target = BTRect(x: previewOffscreenX, y: 0, width: 620, height: 430)
     snap.show(frame: target, invalid: false, mainScreenFrame: screen)
     panel.displayIfNeeded()
     CATransaction.flush()
