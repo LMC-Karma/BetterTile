@@ -437,12 +437,23 @@ func hiddenApplicationLaunchRequiresPositiveCurrentEvidence(evidence: String) {
     let currentToken: UInt64? = ["unknown-current-launch", "both-launches-unknown"].contains(evidence) ? nil : 200
     let recordedToken: UInt64? = ["unknown-recorded-launch", "both-launches-unknown"].contains(evidence)
         ? nil : (evidence == "reused-pid" ? 100 : 200)
+    var visibilityReads = 0
+    var launchReads = 0
     let result = AccessibilityWindowSystem.hiddenApplicationLaunch(
-        isHidden: evidence != "visible",
-        launchToken: currentToken,
+        isHidden: {
+            visibilityReads += 1
+            return evidence != "visible"
+        },
+        launchToken: {
+            launchReads += 1
+            return currentToken
+        },
         recordedLaunch: evidence == "unrecorded" ? nil : (recordedToken, instance)
     )
     #expect(result == (evidence == "matching" ? instance : nil))
+    let hasRecord = evidence != "unrecorded" && recordedToken != nil
+    #expect(visibilityReads == (hasRecord ? 1 : 0))
+    #expect(launchReads == (hasRecord && evidence != "visible" ? 1 : 0))
 }
 
 @Test func hiddenApplicationWindowIdentitySelectionRequiresTheCurrentApplicationLaunch() {

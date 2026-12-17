@@ -407,24 +407,27 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// Hidden applications are skipped by AX inventory, but their known
     /// windows still exist. This uses public application state without AX reads.
     public var hiddenApplicationWindowIDs: Set<WindowID> {
+        guard !identities.records.isEmpty, !launchRecords.isEmpty else { return [] }
         let applications = Set(NSWorkspace.shared.runningApplications.compactMap { application -> ApplicationLaunchInstance? in
             Self.hiddenApplicationLaunch(
-                isHidden: application.isHidden,
-                launchToken: application.launchDate?.timeIntervalSinceReferenceDate.bitPattern,
+                isHidden: { application.isHidden },
+                launchToken: { application.launchDate?.timeIntervalSinceReferenceDate.bitPattern },
                 recordedLaunch: launchRecords[application.processIdentifier].map { ($0.launchToken, $0.instance) }
             )
         })
+        guard !applications.isEmpty else { return [] }
         return identities.windowIDs(belongingTo: applications)
     }
 
-    /// Unknown launch dates and records cannot establish hidden-application evidence.
+    /// Ask AppKit for a launch date only when a hidden application has a
+    /// recorded date to compare. A PID alone cannot identify a launch.
     nonisolated static func hiddenApplicationLaunch(
-        isHidden: Bool,
-        launchToken: UInt64?,
+        isHidden: () -> Bool,
+        launchToken: () -> UInt64?,
         recordedLaunch: (launchToken: UInt64?, instance: ApplicationLaunchInstance)?
     ) -> ApplicationLaunchInstance? {
-        guard isHidden, let launchToken, let recordedLaunch,
-              recordedLaunch.launchToken == launchToken else { return nil }
+        guard let recordedLaunch, let expected = recordedLaunch.launchToken,
+              isHidden(), launchToken() == expected else { return nil }
         return recordedLaunch.instance
     }
 
