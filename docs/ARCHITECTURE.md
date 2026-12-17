@@ -377,10 +377,11 @@ After a Space change, empty Adaptive and Tabbed desktops share inventory
 checks at about 100, 350 and 850 ms after stabilization. A known window
 can still be unreadable when macOS reports focus or a frame change. Those
 signals can start the same checks if the earlier ones have ended. A signal
-in the last 100 ms can add one check 100 ms after that signal. Confirmed
-closures, minimizes and transfers with their own retry task do not start
-these extra checks. Placement still needs a complete inventory. The next
-Space change cancels the checks.
+in the last 100 ms can add a check 100 ms after that signal. New evidence
+during that extra wait starts a fresh schedule for the waiting displays.
+Confirmed closures, minimizes and transfers with their own retry task do
+not start these extra checks. Placement still needs a complete inventory.
+The next Space change cancels the checks.
 
 When a display disappears, or Mission Control removes a native Space, its
 sessions move to an in-memory retirement list. Normal refresh retires them after

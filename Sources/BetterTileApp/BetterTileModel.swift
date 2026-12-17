@@ -413,6 +413,7 @@ final class BetterTileModel {
     private var desktopArrivalTask: Task<Void, Never>?
     private var awaitingFirstArrival: Set<DisplayID> = []
     private var missingArrivalCheck: BetterTileClock.Instant?
+    private var finishingArrivalCheck = false
     private struct PendingDisplayTransfer {
         let source: DisplayID
         let deadline: BetterTileClock.Instant
@@ -4248,6 +4249,7 @@ final class BetterTileModel {
         desktopArrivalTask = nil
         awaitingFirstArrival.removeAll()
         missingArrivalCheck = nil
+        finishingArrivalCheck = false
         checkedSuppressedArrival = false
         invalidateMenuPanelFocusReplay()
         savedLayoutApplier?.cancel()
@@ -4423,6 +4425,13 @@ final class BetterTileModel {
     private func watchForFirstArrival(on displayID: DisplayID) {
         guard !isShutDown, !isStabilizingSpace else { return }
         awaitingFirstArrival.insert(displayID)
+        // A new notification during the optional final sleep deserves
+        // its own retry window. Keep all displays already awaiting a scan.
+        if finishingArrivalCheck {
+            desktopArrivalTask?.cancel()
+            desktopArrivalTask = nil
+            finishingArrivalCheck = false
+        }
         guard desktopArrivalTask == nil else { return }
         desktopArrivalTask = Task { @MainActor [weak self, clock] in
             defer {
@@ -4430,6 +4439,7 @@ final class BetterTileModel {
                     self?.desktopArrivalTask = nil
                     self?.awaitingFirstArrival.removeAll()
                     self?.missingArrivalCheck = nil
+                    self?.finishingArrivalCheck = false
                 }
             }
             for delay in [100, 250, 500, nil] {
@@ -4439,6 +4449,7 @@ final class BetterTileModel {
                     // A late signal can land just before the final scan.
                     // Allow one more check only if it has not had 100 ms.
                     guard let deadline = self?.missingArrivalCheck, deadline > clock.now else { return }
+                    self?.finishingArrivalCheck = true
                     try? await clock.sleep(until: deadline)
                 }
                 guard let self, !Task.isCancelled, !self.isShutDown else { return }

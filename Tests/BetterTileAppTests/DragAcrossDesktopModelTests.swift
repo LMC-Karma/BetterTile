@@ -1334,7 +1334,7 @@ func aWorkAreaRefreshStartsAfterCarriedDropCleanup(afterWrite: Bool) async throw
 enum DesktopArrivalSignal: CaseIterable {
     case focus, activation, move, resize, afterSuppression, membershipOnly, leavesBeforeRefresh
     case unreadableFocus, earlyNotification, tabbedSource, duringSwitch, earlierDeparture, staleBurst, alreadyThere
-    case lateUnreadableFocus, lateUnreadableMove, beforeLastCheck
+    case lateUnreadableFocus, lateUnreadableMove, beforeLastCheck, duringFinalSleep, lateTabbedFocus
     case silentArrival, noNativeMembership, identityReturns, identityFollowsWindow, loneSource, newFocus, newActivation
 }
 
@@ -1355,7 +1355,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     model.configuration.defaultLayoutMode = .bento
     model.configuration.bentoInnerGap = 0
     if signal == .loneSource { model.configuration.singleWindowPlacement = nil }
-    model.setActiveMode(signal == .tabbedSource ? .tabbed : .bento)
+    model.setActiveMode(signal == .tabbedSource || signal == .lateTabbedFocus ? .tabbed : .bento)
     await system.advance(by: .milliseconds(350))
     let tiled = try #require(system.windows.first { $0.id == first.id })
     try #require(tiled.frame != bounds)
@@ -1387,12 +1387,13 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     system.desktopObservation?.windowMembership[first.id] = [spaceB]
     system.focusedWindowIsAbsent = false
     switch signal {
-    case .lateUnreadableFocus, .lateUnreadableMove, .beforeLastCheck:
-        // The only signal arrives near or after the last Space check. The
+    case .lateUnreadableFocus, .lateUnreadableMove, .beforeLastCheck, .duringFinalSleep, .lateTabbedFocus:
+        // A signal arrives near or after the last Space check. The
         // window is still missing from the first scan after the signal.
         system.windows = []
         system.focusedWindowIsAbsent = true
-        await system.advance(by: .milliseconds(signal == .beforeLastCheck ? 820 : 1100))
+        let nearEnd = signal == .beforeLastCheck || signal == .duringFinalSleep
+        await system.advance(by: .milliseconds(nearEnd ? 820 : 1100))
         let before = system.completeSweepCount
         let focus = signal != .lateUnreadableMove
         system.eventHandler?(.init(kind: focus ? .focused : .moved,
@@ -1402,6 +1403,15 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
         #expect(system.frameWriteCounts.isEmpty)
         system.windows = [tiled]
         system.focusedWindowIsAbsent = false
+        if signal == .duringFinalSleep {
+            // Focus returns at 900 ms, but the next two inventories omit
+            // the window. It becomes visible at 950 ms with no new event.
+            system.offscreenWindowIDs.insert(first.id)
+            system.eventHandler?(.init(kind: .focused, windowID: first.id, processIdentifier: first.processIdentifier))
+            await system.advance(by: .milliseconds(50))
+            #expect(system.frameWriteCounts.isEmpty)
+            system.offscreenWindowIDs.remove(first.id)
+        }
     case .newFocus, .newActivation:
         let new = window("new", pid: 66, x: 0, display: display)
         system.windows = [new]
@@ -1478,7 +1488,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     }
     let delay = switch signal {
     case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch, .silentArrival, .noNativeMembership, .identityReturns, .identityFollowsWindow, .loneSource: 600
-    case .afterSuppression, .lateUnreadableFocus, .lateUnreadableMove, .beforeLastCheck: 150
+    case .afterSuppression, .lateUnreadableFocus, .lateUnreadableMove, .beforeLastCheck, .duringFinalSleep, .lateTabbedFocus: 150
     default: 16
     }
     await system.advance(by: .milliseconds(delay))
