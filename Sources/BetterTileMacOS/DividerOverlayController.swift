@@ -1053,7 +1053,9 @@ public final class DividerOverlayController {
         guard hasPendingDisplayUpdate || (configuration.resizeFeedbackMode == .live && transaction?.hasTrailingWrites == true),
               let latestDragPoint else { return }
         hasPendingDisplayUpdate = false
-        displayTicks.consumeSample(lagging: transaction?.hasLaggingReadback == true) {
+        let previousWrites = transaction?.liveWriteCount ?? 0
+        displayTicks.consumeSample(lagging: transaction?.liveWriteCount != previousWrites
+                                   && transaction?.hasLaggingReadback == true) {
             applyDrag(to: latestDragPoint, validateParticipants: false)
         }
     }

@@ -104,7 +104,8 @@ import Testing
     #expect(system.windows[1].frame.minX > 500)
 }
 
-@Test(.macOSTestApplication) @MainActor func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease() async {
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(duplicateSample: Bool) async {
     let system = FakeWindowSystem()
     let focused = WindowID(rawValue: "focused")
     let second = WindowID(rawValue: "second")
@@ -127,7 +128,7 @@ import Testing
     configuration.linkedResizeEnabled = true
     var elapsed = 0.0
     let displayTicks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 }, now: {
-        defer { elapsed += 0.025 }
+        defer { elapsed += duplicateSample ? 0.001 : 0.025 }
         return elapsed
     })
     let controller = LinkedResizeController(
@@ -168,18 +169,29 @@ import Testing
 
     displayTicks.fire()
     #expect(displayTicks.cadence?.preferred == 120)
+    if duplicateSample {
+        system.roundsSizesAndReportsReadback = true
+        system.ignoredFrameWriteCounts[second] = 1
+    }
     system.windows[0].frame.size.width = 630
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 680))
     displayTicks.fire()
-    #expect(displayTicks.cadence?.preferred == 60)
+    if duplicateSample {
+        #expect(displayTicks.cadence?.preferred == 120)
+        controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 681))
+        displayTicks.fire()
+        #expect(displayTicks.cadence?.preferred == 120)
+    } else {
+        #expect(displayTicks.cadence?.preferred == 60)
+    }
     system.windows[0].frame.size.width = 650
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 700))
     #expect(system.frameWriteCounts[second] == 2)
     controller.handleSharedGestureEvent(event(.leftMouseUp, timestamp: 701))
 
     #expect(system.frameWriteCounts[second] == 3)
-    // Without a cached readback, the second tick checks for a refused size.
-    #expect(system.targetedSnapshotRequests == 4)
+    // The second tick checks for a refused size from the first write.
+    #expect(system.targetedSnapshotRequests == (duplicateSample ? 3 : 4))
     #expect(displayTicks.cadence == nil)
     #expect(system.windows[1].frame == BTRect(x: 650, y: 0, width: 350, height: 800))
 }

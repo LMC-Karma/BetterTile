@@ -303,7 +303,9 @@ public final class LinkedResizeController {
     func displayTick() {
         guard hasPendingDisplayUpdate else { return }
         hasPendingDisplayUpdate = false
-        displayTicks.consumeSample(lagging: transaction?.hasLaggingReadback == true) {
+        let previousWrites = transaction?.liveWriteCount ?? 0
+        displayTicks.consumeSample(lagging: transaction?.liveWriteCount != previousWrites
+                                   && transaction?.hasLaggingReadback == true) {
             _ = continueGesture(validateParticipants: false)
         }
     }
@@ -373,7 +375,9 @@ public final class LinkedResizeController {
             if transaction.hasDegradedApply { endGesture() }
             return false
         }
-        if self.transaction?.hasLiveChanges != true, !validateParticipants { displayTicks.confirmLinkedResize() }
+        if (self.transaction?.liveWriteCount ?? 0) == 0, transaction.liveWriteCount > 0 {
+            displayTicks.confirmLinkedResize()
+        }
         self.transaction = transaction
         let frames = Dictionary(uniqueKeysWithValues: result.placements.map { ($0.windowID, $0.frame) })
         for index in baselineWindows.indices {

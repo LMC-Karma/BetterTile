@@ -111,6 +111,7 @@ public struct WindowFrameTransaction: Sendable {
 
     /// Only the latest writes count, including any intentional growth delay.
     fileprivate(set) var hasLaggingReadback = false
+    fileprivate(set) var liveWriteCount = 0
 
     fileprivate init(baselineFrames: [WindowID: BTRect]) {
         id = UUID()
@@ -779,6 +780,7 @@ public final class WindowCoordinator {
                     currentFrames: previous.merging(transaction.measuredLiveFrames) { _, measured in measured },
                     intermediate: true
                 )
+                transaction.liveWriteCount += writes.count
                 for placement in writes {
                     let actual = system.measuredFrameAfterWrite(for: placement.windowID)
                     transaction.measuredLiveFrames[placement.windowID] = actual

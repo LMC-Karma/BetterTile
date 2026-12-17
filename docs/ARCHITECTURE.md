@@ -879,12 +879,12 @@ hover handles until release, when one inventory refreshes them.
 Two consecutive samples that average at least 70% of the frame interval
 reduce the request to at most 60 Hz for that gesture. Two consecutive
 readbacks more than two points from the frames sent do the same. This can
-also happen when an application clamps or rounds the requested size. One sample taking at least 1/60 second also does this.
-macOS chooses the actual rate. Each gesture starts fresh. Idle ticks and the
-exact release bypass this budget. Ghost
-feedback follows the display's native rate. Intermediate ticks reuse one
-frame transaction, skip unchanged targets,
-and avoid repeated participant sweeps. They also skip the trailing
+also happen when an application clamps or rounds the requested size.
+One sample taking at least 1/60 second also lowers the request. macOS
+chooses the actual rate. Each gesture starts fresh. Idle ticks and the
+exact release bypass this budget. Ghost feedback follows the display's
+native rate. Intermediate ticks reuse one frame transaction, skip unchanged
+targets, and avoid repeated participant sweeps. They also skip the trailing
 clamp-correcting size write; the next tick or the release corrects a clamp.
 Live ticks read each written window back but never send a position nudge;
 only a final write does, for a kept size the learned minimum does not already
