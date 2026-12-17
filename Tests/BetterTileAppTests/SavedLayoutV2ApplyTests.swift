@@ -604,9 +604,10 @@ extension SavedLayoutV2ApplyTests {
         #expect(!preview.rows[0].appName.contains(missing))
     }
 
-    @Test func sixSlotTwelveWindowPlannerMedianOfTwentyRuns() async throws {
+    @Test func sixSlotTwelveWindowApplyRepeatAndUndo() async throws {
+        let benchmark = ProcessInfo.processInfo.environment["BETTERTILE_PLAN_BENCH"] == "1"
         var samples: [Double] = []
-        for _ in 0..<20 {
+        for _ in 0..<(benchmark ? 20 : 1) {
             let h = ApplyHarness(); defer { h.close() }
             for index in 0..<12 { h.addWindow("com.example.App\(index % 6)", id: "window\(index)", pid: Int32(40 + index)) }
             ordered(h)
@@ -621,9 +622,13 @@ extension SavedLayoutV2ApplyTests {
             #expect(h.applier.lastPlan?.assignments.count == 6 && h.applier.lastPlan?.extras.count == 6)
             try await repeatAndUndo(h, document, before: before)
         }
-        #expect(samples.count == 20)
+        guard benchmark else {
+            #expect(samples.count == 1)
+            return
+        }
+        try #require(samples.count == 20)
         let sorted = samples.sorted()
-        print("SavedLayoutPlanner_6x12 median_ms=\((sorted[9] + sorted[10]) / 2) runs=20 mode=Debug fakeWindowSystem")
+        print("SavedLayoutPlanner_6x12 median_ms=\((sorted[9] + sorted[10]) / 2) runs=20 fakeWindowSystem")
     }
 }
 
