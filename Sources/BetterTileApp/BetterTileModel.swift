@@ -857,6 +857,7 @@ final class BetterTileModel {
         linkedResize.resizeEndedHandler = { [weak self] in
             guard let self, !self.isShutDown, !self.isHoldingDisplayChange else { return }
             self.refreshDividerBoundaries()
+            self.schedulePendingWindowEvents()
         }
         layoutWheel.captureHandler = { [weak self] pointer in self?.captureLayoutWheelTarget(pointer: pointer) }
         layoutWheel.previewHandler = { [weak self] command, target in
@@ -3700,7 +3701,7 @@ final class BetterTileModel {
     /// A gesture, a display hold or a Space change defers window-event passes
     /// and launch discovery reads alike.
     private var isWindowGestureActive: Bool {
-        activeBentoDrag != nil || dragSnap.isGestureActive || dividerResize.isDragging
+        activeBentoDrag != nil || dragSnap.isGestureActive || dividerResize.isDragging || linkedResize.isResizing
     }
 
     private var defersWindowEventWork: Bool {

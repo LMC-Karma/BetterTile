@@ -126,7 +126,7 @@ import Testing
     var configuration = BetterTileConfiguration()
     configuration.linkedResizeEnabled = true
     var elapsed = 0.0
-    let displayTicks = ResizeDisplayLink(automatic: false, now: {
+    let displayTicks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 }, now: {
         defer { elapsed += 0.025 }
         return elapsed
     })

@@ -373,7 +373,7 @@ public final class LinkedResizeController {
             if transaction.hasDegradedApply { endGesture() }
             return false
         }
-        if self.transaction == nil, !validateParticipants { displayTicks.confirmLinkedResize() }
+        if self.transaction?.hasLiveChanges != true, !validateParticipants { displayTicks.confirmLinkedResize() }
         self.transaction = transaction
         let frames = Dictionary(uniqueKeysWithValues: result.placements.map { ($0.windowID, $0.frame) })
         for index in baselineWindows.indices {

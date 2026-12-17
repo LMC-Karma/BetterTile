@@ -876,9 +876,10 @@ sample and consume it on an AppKit display-link tick. Live Accessibility batches
 request the display rate up to 120 Hz. Linked resize keeps the previous
 60 Hz limit through its first successful shared-edge write. It hides the
 hover handles until release, when one inventory refreshes them.
-Two consecutive samples that miss the display interval or report a frame
-more than two points from the last write reduce the request to at most 60 Hz
-for that gesture. One sample taking at least 1/60 second also does this.
+Two consecutive samples that average at least 70% of the frame interval
+reduce the request to at most 60 Hz for that gesture. Two consecutive
+readbacks more than two points from the frames sent do the same. This can
+also happen when an application clamps or rounds the requested size. One sample taking at least 1/60 second also does this.
 macOS chooses the actual rate. Each gesture starts fresh. Idle ticks and the
 exact release bypass this budget. Ghost
 feedback follows the display's native rate. Intermediate ticks reuse one

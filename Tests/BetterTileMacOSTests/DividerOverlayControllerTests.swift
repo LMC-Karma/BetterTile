@@ -494,7 +494,7 @@ enum DividerTestEnding: CaseIterable {
     config.resizeFeedbackMode = feedback
     config.bentoInnerGap = 12
     let coordinator = WindowCoordinator(system: system)
-    let displayTicks = ResizeDisplayLink(automatic: false)
+    let displayTicks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 })
     let controller = DividerOverlayController(
         coordinator: coordinator,
         configuration: config,
@@ -586,7 +586,7 @@ enum DividerTestEnding: CaseIterable {
     var configuration = BetterTileConfiguration()
     configuration.resizeFeedbackMode = .live
     var elapsed = 0.0
-    let displayTicks = ResizeDisplayLink(automatic: false, now: {
+    let displayTicks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 }, now: {
         defer { elapsed += 0.012 }
         return elapsed
     })
@@ -1326,7 +1326,10 @@ func ghostReleaseCheckLeavesAWindowTheUserMoved(resized: Bool) async throws {
     system.ignoredFrameWriteCounts[right] = 100
     var config = BetterTileConfiguration()
     config.resizeFeedbackMode = .live
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
+    system.roundsSizesAndReportsReadback = true
+    let ticks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 }, now: { 0 })
+    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system),
+                                              configuration: config, displayTicks: ticks)
     var willBegin = 0
     controller.gestureWillBeginHandler = { willBegin += 1 }
     let boundary = BoundaryDescriptor(
@@ -1345,8 +1348,10 @@ func ghostReleaseCheckLeavesAWindowTheUserMoved(resized: Bool) async throws {
     defer { controller.hideAndCancel() }
     #expect(willBegin == 1)
     drag(20)
+    #expect(ticks.cadence?.preferred == 120)
     #expect(!controller.dragLimit.isLimited)
     drag(90)
+    #expect(ticks.cadence?.preferred == 60)
     drag(100)
     #expect(!controller.dragLimit.isLimited)
     // Once writes work again the pane can shrink below its unchanged baseline.
@@ -1982,16 +1987,18 @@ final class ManualDividerReleaseTests {
         for _ in 0..<120 { cadence.observe(seconds: 0.003) }
         #expect(cadence.preferred == expected)
         cadence.observe(seconds: 0.012)
-        cadence.observe(seconds: 0.003)
-        cadence.observe(seconds: 0.012)
-        #expect(cadence.preferred == expected)
         cadence.observe(seconds: 0.012)
         #expect(cadence.preferred == min(expected, 60))
         for _ in 0..<120 { cadence.observe(seconds: 0.003) }
         #expect(cadence.preferred == min(expected, 60))
     }
+    for work in [[0.008, 0.008], [0.012, 0.003]] {
+        var cadence = LiveResizeCadence(displayMaximum: 120)
+        for seconds in work { cadence.observe(seconds: seconds) }
+        #expect(cadence.preferred == 60)
+    }
     var variable = LiveResizeCadence(displayMaximum: 144)
-    for _ in 0..<12 { variable.observe(seconds: 0.010, interval: 1.0 / 72) }
+    for _ in 0..<12 { variable.observe(seconds: 0.009, interval: 1.0 / 72) }
     #expect(variable.preferred == 120)
     for _ in 0..<2 { variable.observe(seconds: 0.002, readbackLag: true) }
     #expect(variable.preferred == 60)

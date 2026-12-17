@@ -225,7 +225,8 @@ enum DividerInteractionResolver {
 /// 60 Hz limit to avoid repeatedly probing a busy application.
 struct LiveResizeCadence {
     private(set) var preferred: Int
-    private var missedDeadline = false
+    private var previousLoad: Double?
+    private var previousLag = false
 
     init(displayMaximum: Int) {
         preferred = displayMaximum > 0 ? min(displayMaximum, 120) : 60
@@ -235,9 +236,12 @@ struct LiveResizeCadence {
         guard preferred > 60 else { return }
         // The system can deliver a lower rate than requested.
         let budget = max(1 / Double(preferred), interval)
-        let late = readbackLag || seconds >= budget
-        if (late && missedDeadline) || seconds >= 1.0 / 60 { preferred = 60 }
-        missedDeadline = late
+        // Leave time for input and drawing even if every other tick is cheap.
+        let load = seconds / budget
+        let busy = previousLoad.map { ($0 + load) / 2 >= 0.70 } ?? false
+        if busy || (previousLag && readbackLag) || seconds >= 1.0 / 60 { preferred = 60 }
+        previousLoad = load
+        previousLag = readbackLag
     }
 }
 
@@ -250,9 +254,12 @@ final class ResizeDisplayLink: NSObject {
     private(set) var cadence: LiveResizeCadence?
     private var displayMaximum = 60
     private let now: () -> TimeInterval
+    private let maximumRate: (NSScreen?) -> Int
     enum Resize { case divider, linked }
 
-    init(automatic: Bool = true, now: @escaping () -> TimeInterval = CACurrentMediaTime) {
+    init(automatic: Bool = true, maximumRate: @escaping (NSScreen?) -> Int = { $0?.maximumFramesPerSecond ?? 60 },
+         now: @escaping () -> TimeInterval = CACurrentMediaTime) {
+        self.maximumRate = maximumRate
         self.now = now
         self.automatic = automatic
     }
@@ -267,7 +274,7 @@ final class ResizeDisplayLink: NSObject {
         stop()
         tickHandler = tick
         if let resize {
-            displayMaximum = automatic ? (view?.window?.screen ?? screen)?.maximumFramesPerSecond ?? 60 : 120
+            displayMaximum = maximumRate(view?.window?.screen ?? screen)
             // A linked gesture starts on any mouse drag. Only an actual
             // shared-edge resize earns the higher rate.
             cadence = LiveResizeCadence(displayMaximum: resize == .linked ? min(60, displayMaximum) : displayMaximum)

@@ -519,9 +519,13 @@ func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease() throws {
         f.resizeSource(to: Double(500 + i), timestamp: UInt64(2 + i))
         f.controller.displayTick()
     }
+    f.system.eventHandler?(.init(kind: .resized, windowID: f.source, processIdentifier: f.system.windows[0].processIdentifier))
+    f.model.processPendingWindowEvents()
+    #expect(f.model.windowEventTask == nil)
     #expect(f.system.completeSweepCount - baseline == 0)
     #expect(try frame(f.peer, in: f.system).minX == 620)
     f.send(.leftMouseUp, 123)
+    #expect(f.model.windowEventTask != nil)
     #expect(f.system.completeSweepCount - baseline == 1)
     #expect(try frame(f.peer, in: f.system).minX == 620)
 }

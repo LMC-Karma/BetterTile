@@ -109,13 +109,8 @@ public struct WindowFrameTransaction: Sendable {
     /// with what the window reported, not with the last request.
     fileprivate var measuredLiveFrames: [WindowID: BTRect] = [:]
 
-    // Compare with what we actually sent. A growing window deliberately
-    // trails its proposal, which is not evidence of a slow application.
-    var hasLaggingReadback: Bool {
-        measuredLiveFrames.contains { id, frame in
-            lastAppliedFrames[id]?.approximatelyEquals(frame, tolerance: 2) == false
-        }
-    }
+    /// Only the latest writes count, including any intentional growth delay.
+    fileprivate(set) var hasLaggingReadback = false
 
     fileprivate init(baselineFrames: [WindowID: BTRect]) {
         id = UUID()
@@ -716,6 +711,7 @@ public final class WindowCoordinator {
         placements: [Placement],
         validateParticipants: Bool = true
     ) -> WindowMutationOutcome {
+        transaction.hasLaggingReadback = false
         let previousProposal = transaction.previousLiveProposal
         if case let .failed(reason) = preview(transaction: &transaction, placements: placements) {
             return .failed(reason: reason)
@@ -784,7 +780,11 @@ public final class WindowCoordinator {
                     intermediate: true
                 )
                 for placement in writes {
-                    transaction.measuredLiveFrames[placement.windowID] = system.measuredFrameAfterWrite(for: placement.windowID)
+                    let actual = system.measuredFrameAfterWrite(for: placement.windowID)
+                    transaction.measuredLiveFrames[placement.windowID] = actual
+                    if let actual, !actual.approximatelyEquals(placement.frame, tolerance: 2) {
+                        transaction.hasLaggingReadback = true
+                    }
                 }
             } else {
                 try applyAtomically(
