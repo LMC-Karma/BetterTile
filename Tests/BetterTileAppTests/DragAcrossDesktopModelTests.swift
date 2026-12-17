@@ -1334,6 +1334,7 @@ func aWorkAreaRefreshStartsAfterCarriedDropCleanup(afterWrite: Bool) async throw
 enum DesktopArrivalSignal: CaseIterable {
     case focus, activation, move, resize, afterSuppression, membershipOnly, leavesBeforeRefresh
     case unreadableFocus, earlyNotification, tabbedSource, duringSwitch, earlierDeparture, staleBurst, alreadyThere
+    case lateUnreadableFocus, lateUnreadableMove, beforeLastCheck
     case silentArrival, noNativeMembership, identityReturns, identityFollowsWindow, loneSource, newFocus, newActivation
 }
 
@@ -1386,6 +1387,21 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     system.desktopObservation?.windowMembership[first.id] = [spaceB]
     system.focusedWindowIsAbsent = false
     switch signal {
+    case .lateUnreadableFocus, .lateUnreadableMove, .beforeLastCheck:
+        // The only signal arrives near or after the last Space check. The
+        // window is still missing from the first scan after the signal.
+        system.windows = []
+        system.focusedWindowIsAbsent = true
+        await system.advance(by: .milliseconds(signal == .beforeLastCheck ? 820 : 1100))
+        let before = system.completeSweepCount
+        let focus = signal != .lateUnreadableMove
+        system.eventHandler?(.init(kind: focus ? .focused : .moved,
+                                   windowID: first.id, processIdentifier: first.processIdentifier))
+        await system.advance(by: .milliseconds(focus ? 80 : 180))
+        if destination != .manual { try #require(system.completeSweepCount > before) }
+        #expect(system.frameWriteCounts.isEmpty)
+        system.windows = [tiled]
+        system.focusedWindowIsAbsent = false
     case .newFocus, .newActivation:
         let new = window("new", pid: 66, x: 0, display: display)
         system.windows = [new]
@@ -1462,7 +1478,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     }
     let delay = switch signal {
     case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch, .silentArrival, .noNativeMembership, .identityReturns, .identityFollowsWindow, .loneSource: 600
-    case .afterSuppression: 150
+    case .afterSuppression, .lateUnreadableFocus, .lateUnreadableMove, .beforeLastCheck: 150
     default: 16
     }
     await system.advance(by: .milliseconds(delay))

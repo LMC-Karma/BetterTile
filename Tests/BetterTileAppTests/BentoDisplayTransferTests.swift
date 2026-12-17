@@ -668,7 +668,7 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
 enum MonitorTransferTiming: CaseIterable {
     case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
     case focusOnly, activationOnly, manualOverhang, secondDrag, fixedOverhang, omittedOnce, lateFocus, omittedFirst
-    case omittedFocus, omittedActivation, refreshedOverhang
+    case omittedFocus, omittedActivation, refreshedOverhang, omittedWithClosure
 }
 
 @Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
@@ -694,8 +694,9 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         moved.constraints.isResizable = false
     }
     let omittedFocus = timing == .omittedFocus || timing == .omittedActivation
+    let omitFirst = timing == .omittedFirst || timing == .omittedWithClosure || omittedFocus
     let startsOverhanging = timing == .manualOverhang || timing == .lateFocus || timing == .refreshedOverhang
-    if startsOverhanging || timing == .fixedOverhang || omittedFocus {
+    if startsOverhanging || timing == .fixedOverhang || omittedFocus || timing == .omittedWithClosure {
         // Select Manual after establishing the native source identity.
         model.setActiveMode(.manual)
         try #require(model.activeMode(for: source.id) == .manual)
@@ -706,7 +707,7 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         StandardActionEngine().targetFrame(for: $0, window: moved, display: destination)
     } ?? moved.frame
     let initialSweeps = system.completeSweepCount
-    if timing == .peerCloses || timing == .closureOnly {
+    if timing == .peerCloses || timing == .closureOnly || timing == .omittedWithClosure {
         let peer = system.windows.removeLast()
         system.eventHandler?(.init(kind: .destroyed, windowID: peer.id, processIdentifier: peer.processIdentifier))
     }
@@ -720,7 +721,7 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         #expect(system.windows[0].frame == moved.frame)
         return
     }
-    if timing == .omittedFirst || omittedFocus {
+    if omitFirst {
         let id = moved.id
         system.onVisibleWindowSweep = { [weak system] _ in
             system?.offscreenWindowIDs.insert(id)
@@ -738,7 +739,7 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
     }
     await system.advance(by: .milliseconds(omittedFocus ? 80 : 200))
-    if timing == .omittedFirst || omittedFocus {
+    if omitFirst {
         try #require(system.offscreenWindowIDs.remove(moved.id) != nil)
         #expect(system.frameWriteCounts[moved.id] == nil)
     }
@@ -835,6 +836,10 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         system.windows[0].displayID = destination.id
         system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
         await system.advance(by: .milliseconds(450))
+    }
+    if timing == .omittedWithClosure {
+        #expect(system.desktopObservation?.windowMembership[moved.id] == [NativeSpaceID(rawValue: 22)])
+        #expect(system.completeSweepCount - initialSweeps <= 4)
     }
     #expect(system.windows[0].frame == target)
 }

@@ -412,6 +412,7 @@ final class BetterTileModel {
     private var arrivalSweepTask: Task<Void, Never>?
     private var desktopArrivalTask: Task<Void, Never>?
     private var awaitingFirstArrival: Set<DisplayID> = []
+    private var missingArrivalCheck: BetterTileClock.Instant?
     private struct PendingDisplayTransfer {
         let source: DisplayID
         let deadline: BetterTileClock.Instant
@@ -4246,6 +4247,7 @@ final class BetterTileModel {
         confirmedOverhangs.removeAll()
         desktopArrivalTask = nil
         awaitingFirstArrival.removeAll()
+        missingArrivalCheck = nil
         checkedSuppressedArrival = false
         invalidateMenuPanelFocusReplay()
         savedLayoutApplier?.cancel()
@@ -4416,9 +4418,8 @@ final class BetterTileModel {
     }
 
     // Mission Control can finish the move after both stable samples, with
-    // neither a new window event nor updated Space membership. Share at most
-    // three follow-up inventories across empty managed displays. Check the
-    // session after stabilization has committed it, before each inventory.
+    // neither a new window event nor updated Space membership. Share the
+    // checks across empty managed displays and stop when they fill up.
     private func watchForFirstArrival(on displayID: DisplayID) {
         guard !isShutDown, !isStabilizingSpace else { return }
         awaitingFirstArrival.insert(displayID)
@@ -4428,10 +4429,18 @@ final class BetterTileModel {
                 if !Task.isCancelled {
                     self?.desktopArrivalTask = nil
                     self?.awaitingFirstArrival.removeAll()
+                    self?.missingArrivalCheck = nil
                 }
             }
-            for delay in [100, 250, 500] {
-                try? await clock.sleep(for: .milliseconds(delay))
+            for delay in [100, 250, 500, nil] {
+                if let delay {
+                    try? await clock.sleep(for: .milliseconds(delay))
+                } else {
+                    // A late signal can land just before the final scan.
+                    // Allow one more check only if it has not had 100 ms.
+                    guard let deadline = self?.missingArrivalCheck, deadline > clock.now else { return }
+                    try? await clock.sleep(until: deadline)
+                }
                 guard let self, !Task.isCancelled, !self.isShutDown else { return }
                 let observation = self.system.nativeDesktopObservation()
                 self.awaitingFirstArrival = self.awaitingFirstArrival.filter { displayID in
@@ -4446,6 +4455,19 @@ final class BetterTileModel {
                 self.pendingWindowEvents.recordTopologyChange()
                 self.schedulePendingWindowEvents(expeditesArrival: true)
             }
+        }
+    }
+
+    // The only indication of a move can be a late AX notification.
+    // A complete inventory can still miss the window, especially if a
+    // peer closure bypassed the targeted read. Reuse the shared checks
+    // without assuming a destination or placing from stale coordinates.
+    private func watchForMissingArrival(_ id: WindowID) {
+        guard observedProcessIdentifiers[id] != nil, pendingDisplayTransfers[id] == nil,
+              !confirmedGoneWindowIDs.contains(id), !confirmedMinimizedWindowIDs.contains(id) else { return }
+        for session in sessionStore.sessions.values where acceptsFirstArrival(session) {
+            missingArrivalCheck = clock.now.advanced(by: .milliseconds(100))
+            watchForFirstArrival(on: session.displayID)
         }
     }
 
@@ -5013,6 +5035,7 @@ final class BetterTileModel {
             } else if current == nil, let id = event.windowID, savedLayoutWindowLocations?[id] == nil,
                       observedProcessIdentifiers[id] == event.processIdentifier {
                 // The cached Space can hide the focused window until a full sweep.
+                watchForMissingArrival(id)
                 discoverDesktopArrival()
             }
             if let focused = current, focused.isEligible,
@@ -5212,6 +5235,9 @@ final class BetterTileModel {
             }
         }
         let visibleIDs = Set(windows.map(\.id))
+        for id in changedIDs where !visibleIDs.contains(id) {
+            watchForMissingArrival(id)
+        }
         // The moving window can return before a peer's pending snap is
         // readable. Keep the original retry deadline for both events.
         let missingFrames: Set<WindowID> = pendingDisplayTransfers.isEmpty ? [] :
