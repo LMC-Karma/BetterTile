@@ -114,6 +114,29 @@ extension SavedLayoutActionsTests {
         print("SAVED_LAYOUT_ACTION_READS hover=0 release=\(snapshots) normal=\(normalReads)")
         #expect(applier.lastRun?.result.placed == 1)
     }
+    @Test func managedFocusSharesDisplaysButRechecksTheMenuTarget() throws {
+        let f = try SavedLayoutActionFixture(); defer { f.close() }
+        let system = f.system
+        let next = WindowSnapshot(id: .init(rawValue: "main-editor"), processIdentifier: 44,
+            bundleIdentifier: "com.example.Test", frame: .init(x: 80, y: 80, width: 300, height: 200),
+            displayID: system.mainDisplay.id)
+        system.windows.append(next)
+        var reads = 0
+        system.onDisplays = { [weak system] in
+            reads += 1
+            system?.focusedID = next.id
+        }
+        system.eventHandler?(.init(kind: .focused, windowID: system.windows[0].id, processIdentifier: 42))
+        system.onDisplays = nil
+        #expect(reads == 1)
+        #expect(f.model.savedLayoutActionTargetName == "Built-in")
+
+        // Only the window validated against the event grants a fallback display.
+        system.focusedWindowIsAbsent = true
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Studio")
+    }
+
     @Test func realFocusPathRemembersScreenAndDisconnectInvalidatesIt() async throws {
         let f = try SavedLayoutActionFixture(); defer { f.close() }
         f.system.focusedWindowIsAbsent = true

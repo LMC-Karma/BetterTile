@@ -478,8 +478,8 @@ final class BetterTileModel {
         }
     }
     /// The display a keyboard or menu action acts on.
-    private func actionDisplayID(requiringUserAction: Bool = false) -> DisplayID? {
-        let connected = Set(system.displays().map(\.id))
+    private func actionDisplayID(requiringUserAction: Bool = false, displays: [DisplaySnapshot]? = nil) -> DisplayID? {
+        let connected = Set((displays ?? system.displays()).map(\.id))
         if let remembered = userActionDisplayID, !connected.contains(remembered) { userActionDisplayID = nil }
         if let focused = try? system.focusedWindow(), connected.contains(focused.displayID),
            !requiringUserAction || (focused.isEligible && rule(for: focused).allowsDirectPlacement) {
@@ -491,8 +491,8 @@ final class BetterTileModel {
 
     /// Only managed focus observations and explicit BetterTile actions grant session provenance.
     /// Initialization, topology refresh and reconciliation must never call this method.
-    private func rememberUserActionDisplay(_ id: DisplayID) {
-        guard system.displays().contains(where: { $0.id == id }) else { return }
+    private func rememberUserActionDisplay(_ id: DisplayID, displays: [DisplaySnapshot]? = nil) {
+        guard (displays ?? system.displays()).contains(where: { $0.id == id }) else { return }
         userActionDisplayID = id
         activeDisplayID = id
     }
@@ -4385,9 +4385,11 @@ final class BetterTileModel {
         dividerResize.hideAndCancel()
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
-            rememberUserActionDisplay(focused.displayID)
-        } else { activeDisplayID = focused.displayID }
-        refreshSavedLayoutActionTarget()
+            refreshSavedLayoutActionTarget(remembering: focused.displayID)
+        } else {
+            activeDisplayID = focused.displayID
+            refreshSavedLayoutActionTarget()
+        }
         refreshDividerBoundaries()
     }
 
@@ -4834,8 +4836,7 @@ final class BetterTileModel {
                focused.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == focused.id,
                rule(for: focused).allowsDirectPlacement {
-                rememberUserActionDisplay(focused.displayID)
-                refreshSavedLayoutActionTarget()
+                refreshSavedLayoutActionTarget(remembering: focused.displayID)
             }
             handleTabbedFocus()
             layoutWheel.handleFocusedWindowChanged()
@@ -10701,8 +10702,17 @@ extension BetterTileModel {
 
     /// A menu/shortcut target is refreshed on events and on the click, never while rendering.
     func refreshSavedLayoutActionTarget() {
-        savedLayoutApplier?.updateUndoDesktops(system.nativeDesktopObservation(), displays: system.displays())
-        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true)
+        refreshSavedLayoutActionTarget(remembering: nil)
+    }
+
+    private func refreshSavedLayoutActionTarget(remembering displayID: DisplayID?) {
+        // Share the display list for this refresh only. Focus can move between
+        // the original event and the menu update, so read the window again.
+        let observation = system.nativeDesktopObservation()
+        let displays = system.displays()
+        if let displayID { rememberUserActionDisplay(displayID, displays: displays) }
+        savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
+        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, displays: displays)
         savedLayoutActionTargetName = savedLayoutFollowingDisplayID.flatMap { id in
             savedLayoutScreenNames()[id] ?? "Selected screen"
         }
