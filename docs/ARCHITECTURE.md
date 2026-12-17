@@ -390,7 +390,10 @@ The next Space change cancels the checks.
 
 Only an empty managed destination starts a display transfer hold. If another
 window arrives first, keep the hold until the crossing window returns, its
-Space ownership changes or the original 850 ms limit expires.
+Space ownership changes or the original 850 ms limit expires. A gesture can
+delay processing of a peer's native snap beyond that limit. A background
+refresh leaves the source layout unchanged until the next event pass can
+classify the buffered frames. This adds no transfer retries.
 
 When a display disappears, or Mission Control removes a native Space, its
 sessions move to an in-memory retirement list. Normal refresh retires them after

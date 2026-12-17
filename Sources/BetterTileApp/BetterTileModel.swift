@@ -7207,8 +7207,15 @@ final class BetterTileModel {
         )
 
         for display in displays {
-            if !displayChangeAllowsLayout(on: display.id)
-                || pendingDisplayTransfers.values.contains(where: { $0.source == display.id && clock.now < $0.deadline }) {
+            // A gesture can delay classification past the last transfer
+            // check. A launch must not adopt an unprocessed snap as the
+            // source baseline. The event pass releases the expired transfer.
+            let awaitsTransfer = pendingDisplayTransfers.values.contains { transfer in
+                guard transfer.source == display.id else { return false }
+                return clock.now < transfer.deadline
+                    || !pendingWindowEvents.frameEventWindowIDs.isDisjoint(with: transferMembers(on: display.id))
+            }
+            if !displayChangeAllowsLayout(on: display.id) || awaitsTransfer {
                 deferredWindowIDs.formUnion(transferMembers(on: display.id))
                 continue
             }

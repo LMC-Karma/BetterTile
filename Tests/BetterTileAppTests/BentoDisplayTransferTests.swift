@@ -1,5 +1,6 @@
 import AppKit
 import BetterTileCore
+@testable import BetterTileMacOS
 import Testing
 @testable import BetterTileApp
 
@@ -891,9 +892,48 @@ func anotherArrivalDoesNotEndPendingDisplayTransfer(ownerChanges: Bool) async th
     #expect(system.windows[0].frame != system.windows.last?.frame)
 }
 
-@Test(.appTestApplication, arguments: ["visible", "duringTransfer", "onReturn", "unrelatedDrag"]) @MainActor
+/// Hold a shared edge on a separate Manual display while the transfer
+/// expires. A background app launch can refresh all displays in that gap.
+@MainActor private func resizeDuringTransfer(
+    _ model: BetterTileModel, _ system: FakeAppWindowSystem, returning original: WindowSnapshot, launch: Bool
+) async throws {
+    let controller = try #require(Mirror(reflecting: model).children.first {
+        $0.label?.hasSuffix("linkedResize") == true
+    }?.value as? LinkedResizeController)
+    var configuration = model.configuration
+    configuration.linkedResizeEnabled = true
+    controller.configuration = configuration
+    controller.setUsesSharedGestureEvents(true)
+    model.primaryButtonIsPressed = { true }
+    let edge = BTPoint(x: system.windows[2].frame.maxX, y: 400)
+    func send(_ kind: GlobalGestureEventKind, _ time: UInt64) {
+        controller.handleSharedGestureEvent(.init(kind: kind, position: edge, button: 0, modifiers: [], timestamp: time))
+    }
+    send(.leftMouseDown, 1)
+    send(.leftMouseDragged, 2)
+    controller.displayTick()
+    system.windows[2].frame.size.width += 40
+    send(.leftMouseDragged, 3)
+    controller.displayTick()
+    try #require(controller.isResizing)
+    system.windows[0] = original
+    await system.advance(by: .seconds(1))
+    if launch {
+        model.handleApplicationLaunch(.init(processIdentifier: 92, isManaged: false))
+    }
+    try #require(controller.isResizing)
+    model.primaryButtonIsPressed = { false }
+    send(.leftMouseUp, 4)
+    #expect(!controller.isResizing)
+}
+
+@Test(.appTestApplication, arguments: [
+    "visible", "duringTransfer", "onReturn", "unrelatedDrag", "heldDragLaunch", "linkedLaunch", "linkedControl"
+]) @MainActor
 func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
-    let (system, model) = try await displayTransferFixture(count: omission == "unrelatedDrag" ? 3 : 2, destinationCount: 0)
+    let linked = omission == "linkedLaunch" || omission == "linkedControl"
+    let thirdDisplay = linked || omission == "unrelatedDrag" || omission == "heldDragLaunch"
+    let (system, model) = try await displayTransferFixture(count: thirdDisplay ? 3 : 2, destinationCount: 0)
     defer { model.shutdown() }
     let source = system.availableDisplays[0], destination = system.availableDisplays[1]
     let original = system.windows[0], peer = system.windows[1]
@@ -902,7 +942,7 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
         knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
         windowMembership: [original.id: [a], peer.id: [a]])
-    if omission == "unrelatedDrag" {
+    if thirdDisplay {
         let third = system.availableDisplays[2]
         let c = NativeSpaceID(rawValue: 33)
         system.desktopObservation?.currentSpaceByDisplay[third.id] = c
@@ -914,6 +954,12 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     system.physicalDesktopObservation = system.desktopObservation
     model.setActiveMode(.bento)
     await system.advance(by: .milliseconds(350))
+    if linked {
+        system.focusedID = system.windows[2].id
+        model.setActiveMode(.manual)
+        try #require(model.activeMode(for: system.availableDisplays[2].id) == .manual)
+        await system.advance(by: .milliseconds(350))
+    }
     system.requestedFrames = [:]
     // macOS reports a native snap in the same pass as a monitor crossing.
     system.windows[0].frame = StandardActionEngine().transferFrame(original.frame, from: source, to: destination)
@@ -923,15 +969,22 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
         system.eventHandler?(.init(kind: .moved, windowID: window.id, processIdentifier: window.processIdentifier))
     }
     await system.advance(by: .milliseconds(200))
-    if omission == "unrelatedDrag" {
+    let beforeRetry = system.completeSweepCount
+    if omission == "unrelatedDrag" || omission == "heldDragLaunch" {
         let other = system.windows[2]
         try #require(model.beginBentoDrag(displayID: other.displayID, sourceID: other.id))
         system.windows[0] = original
+        if omission == "heldDragLaunch" {
+            await system.advance(by: .seconds(1))
+            model.handleApplicationLaunch(.init(processIdentifier: 92, isManaged: false))
+        }
         model.finishBentoDrag(displayID: other.displayID, sourceID: other.id, end: .restore)
+    }
+    if linked {
+        try await resizeDuringTransfer(model, system, returning: original, launch: omission == "linkedLaunch")
     }
     if omission == "onReturn" { system.windows[0] = original }
     if omission == "duringTransfer" || omission == "onReturn" { system.offscreenWindowIDs.insert(peer.id) }
-    let beforeRetry = system.completeSweepCount
     await system.advance(by: .milliseconds(120))
     try #require(system.completeSweepCount > beforeRetry)
     // The transfer already checks its missing peers. Replaying their
