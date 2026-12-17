@@ -4460,11 +4460,7 @@ final class BetterTileModel {
               let targeted = try? system.cachedVisibleWindows(refreshing: changed) else { return nil }
         var needsSweep = false
         for window in targeted where changed.contains(window.id) {
-            // The first complete inventory can omit the crossing window.
-            // Keep its retry before discarding the targeted snapshot.
-            if needsDesktopArrival(window) {
-                if conflictingDestination(window) != nil { deferDisplayTransfer(window) }
-                else { watchForFirstArrival(on: window.displayID) }
+            if prepareDesktopArrival(window, onFocus: false) {
                 needsSweep = true
             } else if pendingDisplayTransfers[window.id] != nil || confirmedOverhangs[window.id] != nil {
                 // Ownership can change even when the frame stays the same.
@@ -4519,6 +4515,19 @@ final class BetterTileModel {
         }?.key
     }
 
+    // AX can omit a window from the first sweep after a focused or
+    // targeted read. Preserve the same evidence for both signal types.
+    private func prepareDesktopArrival(_ window: WindowSnapshot, onFocus: Bool) -> Bool {
+        guard needsDesktopArrival(window, onFocus: onFocus) else { return false }
+        if conflictingDestination(window) != nil {
+            deferDisplayTransfer(window)
+            if onFocus { pendingWindowEvents.recordFrameChanges([window.id]) }
+        } else if confirmedOverhangs[window.id] == nil {
+            watchForFirstArrival(on: window.displayID)
+        }
+        return true
+    }
+
     private func needsDesktopArrival(_ window: WindowSnapshot, onFocus: Bool = false) -> Bool {
         // A brand-new window belongs to the creation readiness path.
         guard observedProcessIdentifiers[window.id] == window.processIdentifier else { return false }
@@ -4539,7 +4548,7 @@ final class BetterTileModel {
     private func refreshFocusedDisplayWithoutLayout(recordsUserAction: Bool) {
         dividerResize.hideAndCancel()
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
-        if recordsUserAction, needsDesktopArrival(focused, onFocus: true) { discoverDesktopArrival() }
+        if recordsUserAction, prepareDesktopArrival(focused, onFocus: true) { discoverDesktopArrival() }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
             rememberUserActionDisplay(focused.displayID)
         } else { activeDisplayID = focused.displayID }
@@ -4996,7 +5005,7 @@ final class BetterTileModel {
             // Record the target without the activation path's divider inventory.
             let current = try? system.focusedWindow()
             if let current, current.processIdentifier == event.processIdentifier,
-               event.windowID == nil || event.windowID == current.id, needsDesktopArrival(current, onFocus: true) {
+               event.windowID == nil || event.windowID == current.id, prepareDesktopArrival(current, onFocus: true) {
                 discoverDesktopArrival()
             } else if current == nil, let id = event.windowID, savedLayoutWindowLocations?[id] == nil,
                       observedProcessIdentifiers[id] == event.processIdentifier {

@@ -668,6 +668,7 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
 enum MonitorTransferTiming: CaseIterable {
     case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
     case focusOnly, activationOnly, manualOverhang, secondDrag, fixedOverhang, omittedOnce, lateFocus, omittedFirst
+    case omittedFocus, omittedActivation
 }
 
 @Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
@@ -692,7 +693,8 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         system.windows[0].constraints.isResizable = false
         moved.constraints.isResizable = false
     }
-    if timing == .manualOverhang || timing == .lateFocus || timing == .fixedOverhang {
+    let omittedFocus = timing == .omittedFocus || timing == .omittedActivation
+    if timing == .manualOverhang || timing == .lateFocus || timing == .fixedOverhang || omittedFocus {
         // Select Manual after establishing the native source identity.
         model.setActiveMode(.manual)
         try #require(model.activeMode(for: source.id) == .manual)
@@ -717,7 +719,7 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         #expect(system.windows[0].frame == moved.frame)
         return
     }
-    if timing == .omittedFirst {
+    if timing == .omittedFirst || omittedFocus {
         let id = moved.id
         system.onVisibleWindowSweep = { [weak system] _ in
             system?.offscreenWindowIDs.insert(id)
@@ -725,17 +727,17 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         }
     }
     switch timing {
-    case .focusOnly, .activationOnly:
+    case .focusOnly, .activationOnly, .omittedFocus, .omittedActivation:
         // focusedWindow returns a fresh frame with the cached owner.
         system.windows[0].displayID = source.id
-        if timing == .activationOnly { model.handleApplicationActivation() }
+        if timing == .activationOnly || timing == .omittedActivation { model.handleApplicationActivation() }
         else { system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier)) }
     case .closureOnly: break
     default:
         system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
     }
-    await system.advance(by: .milliseconds(200))
-    if timing == .omittedFirst {
+    await system.advance(by: .milliseconds(omittedFocus ? 80 : 200))
+    if timing == .omittedFirst || omittedFocus {
         try #require(system.offscreenWindowIDs.remove(moved.id) != nil)
         #expect(system.frameWriteCounts[moved.id] == nil)
     }
