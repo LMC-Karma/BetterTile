@@ -1653,6 +1653,82 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
 }
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor
+func unchangedPaneCueKeepsItsDrawingUntilFeedbackChanges() throws {
+    let panel = NSPanel(contentRect: NSRect(x: 18000, y: 0, width: 800, height: 582),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    defer { panel.orderOut(nil) }
+    let cue = BentoDropCueView()
+    panel.contentView = cue
+    let target = BTRect(x: 0, y: 0, width: 800, height: 582)
+    func update(_ position: BentoPaneDropPosition, _ phase: BentoDropCueView.Phase, width: Double = 300,
+                label: String? = nil) {
+        cue.update(position: position, phase: phase, targetFrame: target,
+                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 582), label: label)
+    }
+    func settle() {
+        cue.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+    }
+    update(.left, .armed)
+    panel.orderFrontRegardless()
+    settle()
+    try #require(!cue.needsLayout)
+    let seam = try #require(cue.subviews.last?.frame)
+    for _ in 0..<20 { update(.left, .armed) }
+    #expect(!cue.needsLayout)
+    update(.left, .armed, width: 380)
+    settle()
+    #expect(cue.subviews.last?.frame != seam)
+    update(.center, .armed)
+    #expect(cue.needsLayout)
+    settle()
+    update(.center, .invalid)
+    #expect(cue.needsLayout)
+    settle()
+    update(.center, .invalid, label: "Unavailable")
+    #expect(cue.needsLayout)
+    settle()
+    update(.center, .invalid, label: "Unavailable")
+    #expect(!cue.needsLayout)
+    panel.orderOut(nil)
+    update(.center, .invalid, label: "Unavailable")
+    #expect(cue.needsLayout)
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func aSettledPaneCueRepaintsChangedFeedbackAtTheSameFrame() throws {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    let cue = BentoDropPreviewController(capturePolicy: OverlayCapturePolicy(), panelFactory: { panel })
+    defer { cue.hide() }
+    let screen = try #require(NSScreen.screens.first?.frame)
+    let target = BTRect(x: 18000, y: 0, width: 620, height: 430)
+    func pixels(_ phase: BentoDropCueView.Phase, _ label: String? = nil) throws -> Data {
+        cue.showCue(targetFrame: target, position: .center, phase: phase, seam: nil, label: label,
+                    mainScreenFrame: screen)
+        CATransaction.flush()
+        let layer = try #require(panel.contentView?.layer)
+        let canvas = try #require(CGContext(data: nil, width: Int(layer.bounds.width),
+            height: Int(layer.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        layer.render(in: canvas)
+        return Data(bytes: try #require(canvas.data), count: canvas.bytesPerRow * canvas.height)
+    }
+    let first = try pixels(.tracking)
+    let frame = panel.frame
+    try #require(first.contains { $0 != 0 })
+    let repeated = try pixels(.tracking)
+    #expect(first.elementsEqual(repeated))
+    let invalid = try pixels(.invalid)
+    #expect(!invalid.elementsEqual(first))
+    let labeled = try pixels(.invalid, "Unavailable")
+    #expect(!labeled.elementsEqual(invalid))
+    let validAgain = try pixels(.tracking)
+    #expect(validAgain.elementsEqual(first))
+    #expect(panel.frame == frame)
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
 func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
@@ -1661,7 +1737,7 @@ func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
     panel.contentView = view
     let samples: [(CGFloat, CGFloat, BentoPaneDropPosition, Int)] = [
         (400, 300, .left, 1), (400, 300, .center, 1), (400, 300, .right, 1),
-        (512, 512, .left, 1), (513, 512, .center, 4), (513, 512, .left, 2), (512, 512, .center, 1),
+        (384, 384, .left, 1), (385, 384, .center, 4), (385, 384, .left, 2), (384, 384, .center, 1),
     ]
     for (width, height, position, count) in samples {
         let target = BTRect(x: 0, y: 0, width: width, height: height)

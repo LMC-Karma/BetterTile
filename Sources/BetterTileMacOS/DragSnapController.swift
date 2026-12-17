@@ -1324,13 +1324,12 @@ final class BentoDropPreviewController {
         defer { Self.signposter.endInterval("showBentoCue", interval) }
         if phase != .armed || showsSnapWireframes { hideMotionPreviews() }
         cueView.update(position: position, phase: phase, targetFrame: targetFrame, sourceFrame: seam, label: label)
-        cuePanel.setFrame(
-            CoordinateConverter.toAppKit(targetFrame, mainScreenFrame: mainScreenFrame).insetBy(
-                dx: BentoPreviewMetrics.cuePanelInset,
-                dy: BentoPreviewMetrics.cuePanelInset
-            ),
-            display: true
+        let frame = CoordinateConverter.toAppKit(targetFrame, mainScreenFrame: mainScreenFrame).insetBy(
+            dx: BentoPreviewMetrics.cuePanelInset,
+            dy: BentoPreviewMetrics.cuePanelInset
         )
+        if cuePanel.frame == frame { cuePanel.displayIfNeeded() }
+        else { cuePanel.setFrame(frame, display: true) }
         cuePanel.orderFrontRegardless()
         if let insertion {
             let panel = insertionPanel ?? makePanel()
@@ -1547,6 +1546,7 @@ final class BentoDropCueView: DragPreviewSurface {
     /// Replaces the swap badge, for example with "Add as tab" or the reason
     /// a tab drop is invalid.
     private var label: String?
+    private var lastTint: CGColor?
 
     override var isOpaque: Bool { false }
 
@@ -1557,9 +1557,6 @@ final class BentoDropCueView: DragPreviewSurface {
         sourceFrame: BTRect?,
         label: String? = nil
     ) {
-        self.position = position
-        self.phase = phase
-        self.label = label
         let rawSeamFraction: Double? = sourceFrame.flatMap { sourceFrame in
             switch position {
             case .left:
@@ -1574,15 +1571,28 @@ final class BentoDropCueView: DragPreviewSurface {
                 nil
             }
         }
-        seamFraction = rawSeamFraction.map { CGFloat(min(1, max(0, $0))) }
+        let fraction = rawSeamFraction.map { CGFloat(min(1, max(0, $0))) }
+        // Resolve the dynamic color again so a change of appearance or
+        // accent is reflected even if the pointer stays in the same pane.
+        var tint: CGColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            tint = (phase == .invalid ? NSColor.systemRed : NSColor.controlAccentColor).cgColor
+        }
+        guard self.position != position || self.phase != phase || self.label != label
+                || seamFraction != fraction || lastTint != tint || window?.isVisible != true else { return }
+        self.position = position
+        self.phase = phase
+        self.label = label
+        seamFraction = fraction
+        lastTint = tint
         refreshDrawing()
     }
 
     override func detailFrames() -> [NSRect] {
         let w = bounds.width, h = bounds.height
-        // Below the area cutoff, switching between rail and badge layers
-        // costs more than drawing once. 512 × 512 points is 4 MiB at 2x BGRA8.
-        guard w * h > 512 * 512, w > 128, h > 160, bounds.integral == bounds else { return [bounds] }
+        // For a small pane, switching between rail and badge layers costs
+        // more than redrawing once. Keep larger panes on the narrow paths.
+        guard w * h > 384 * 384, w > 128, h > 160, bounds.integral == bounds else { return [bounds] }
         if position == .center {
             // The swap badge sits at the top. A label sits at the center.
             // Include the shadow and keep the bands disjoint.
