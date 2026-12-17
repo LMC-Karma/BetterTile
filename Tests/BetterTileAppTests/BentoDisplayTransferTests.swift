@@ -899,8 +899,8 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     #expect(model.desktopArrivalTask == nil)
 }
 
-@Test(.appTestApplication) @MainActor
-func aNewPeerMoveAtTransferExpiryKeepsItsOwnArrivalCheck() async throws {
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func aNewPeerMoveAtTransferExpiryKeepsItsOwnArrivalCheck(previouslyDeferred: Bool) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }
     let source = system.availableDisplays[0], destination = system.availableDisplays[1]
@@ -917,15 +917,22 @@ func aNewPeerMoveAtTransferExpiryKeepsItsOwnArrivalCheck() async throws {
     try #require(model.activeMode(for: destination.id) == .bento)
     system.windows[0].frame = StandardActionEngine().transferFrame(first.frame, from: source, to: destination)
     system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
-    await system.advance(by: .milliseconds(920))
+    let move = WindowSystemEvent(kind: .moved, windowID: peer.id, processIdentifier: peer.processIdentifier)
+    if previouslyDeferred { system.eventHandler?(move) }
+    model.processPendingWindowEvents()
+    try #require(model.desktopArrivalTask == nil)
 
-    // The last ownership check at 970 ms misses a different window
-    // whose first move notification has just arrived.
+    // Deliver a fresh move just before expiry. Run the expiry pass
+    // synchronously so no earlier retry can consume this notification.
+    let clock = try #require(system.manualClock)
+    clock.advance(by: .milliseconds(800))
     let sweeps = system.completeSweepCount
     system.offscreenWindowIDs.insert(peer.id)
-    system.eventHandler?(.init(kind: .moved, windowID: peer.id, processIdentifier: peer.processIdentifier))
-    await system.advance(by: .milliseconds(80))
+    system.eventHandler?(move)
+    clock.advance(by: .milliseconds(50))
+    model.processPendingWindowEvents()
     try #require(system.completeSweepCount > sweeps)
+    try #require(model.desktopArrivalTask != nil)
     system.offscreenWindowIDs.remove(peer.id)
     system.windows[1].displayID = destination.id
     system.windows[1].frame = StandardActionEngine().transferFrame(peer.frame, from: source, to: destination)
