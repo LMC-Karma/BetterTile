@@ -573,7 +573,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         removeCachedState(for: closedWhileUnread.sorted().compactMap { identities.remove($0) }, notifyClosure: true)
         metadata.knownSnapshots = metadata.knownSnapshots.filter { identities.records[$0.key] != nil }
         let sorted = snapshots.sorted { $0.id < $1.id }
-        snapshotCache.recordFullSweep(sorted)
         snapshotGeneration &+= 1
         nativeObservationGeneration = nil
         let classified = nativeDesktopObservation()?.windowsOnCurrentSpaces(sorted) ?? sorted
@@ -758,7 +757,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     public func cachedVisibleWindows(adding windows: [WindowSnapshot]) -> [WindowSnapshot]? {
         // A peer that closed, hid, or left the Space without an event must not join the layout.
-        let peers = snapshotCache.snapshots?.values.filter { $0.isEligible && !$0.isFloating } ?? []
+        let peers = snapshotCache.snapshots?.filter { $0.isEligible && !$0.isFloating } ?? []
         let exactIDs = Dictionary(uniqueKeysWithValues: peers.compactMap { peer in
             identities.exactWindowID(for: peer.id).map { (peer.id, $0) }
         })
