@@ -396,9 +396,15 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     return try #require(panels.first { $0.level == .floating && $0.isVisible })
 }
 
-@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.created, .focused, .restored], [false, true]) @MainActor
-func excludedWindowEventBeforeMinimizedWindowLeavesInventory(signal: WindowSystemEvent.Kind,
-                                                             sameWindow: Bool) async throws {
+private enum ExcludedWindowIdentity: CaseIterable, Sendable {
+    case listed, arriving, unknown
+}
+
+@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.created, .focused, .restored], ExcludedWindowIdentity.allCases)
+@MainActor private func excludedWindowEventBeforeMinimizedWindowLeavesInventory(
+    signal: WindowSystemEvent.Kind,
+    identity: ExcludedWindowIdentity
+) async throws {
     let system = FakeAppWindowSystem()
     let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
     defer { model.shutdown() }
@@ -421,6 +427,8 @@ func excludedWindowEventBeforeMinimizedWindowLeavesInventory(signal: WindowSyste
     // Both notifications arrive before the next inventory. A minimize can
     // account for a known window, but not for a different, unreadable one.
     let reads = system.hiddenOwnerReads.count
+    let sameWindow = identity == .listed
+    let arrivalID = WindowID(rawValue: "arriving")
     if sameWindow {
         system.eventHandler?(.init(kind: signal, windowID: window.id, processIdentifier: pid))
     }
@@ -428,7 +436,8 @@ func excludedWindowEventBeforeMinimizedWindowLeavesInventory(signal: WindowSyste
     system.windows[index].isMinimized = true
     system.eventHandler?(.init(kind: .minimized, windowID: window.id, processIdentifier: pid))
     if !sameWindow {
-        system.eventHandler?(.init(kind: signal, windowID: nil, processIdentifier: pid))
+        let id = identity == .arriving ? arrivalID : nil
+        system.eventHandler?(.init(kind: signal, windowID: id, processIdentifier: pid))
     }
     system.windows[index].isHidden = true
     model.processPendingWindowEvents()
@@ -441,7 +450,7 @@ func excludedWindowEventBeforeMinimizedWindowLeavesInventory(signal: WindowSyste
         return
     }
     var arriving = window
-    arriving.id = .init(rawValue: "arriving")
+    arriving.id = arrivalID
     system.windows.append(arriving)
     model.watchdog()
     #expect(strip.isVisible)
