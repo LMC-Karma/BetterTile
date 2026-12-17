@@ -185,7 +185,6 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private var bounds = BTRect(x: 0, y: 0, width: 1, height: 1) { didSet { layoutGeneration &+= 1 } }
     private var windows: [WindowID: WindowSnapshot] = [:]
     private var obscuringFrames: [BTRect] = []
-    private let loadApplicationIcon: (String) -> NSImage?
     /// Includes failed lookups as nil so they are not repeated on refresh.
     private var applicationIcons: [String: NSImage?] = [:]
     private var panes: [UUID: NSPanel] = [:]
@@ -208,6 +207,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private let addLocalKeyMonitor: (@escaping @MainActor (UInt16) -> Bool) -> Any?
     private let removeMonitor: (Any) -> Void
     private let orderPanel: (NSPanel, NSWindow.OrderingMode, Int) -> Void
+    private let loadApplicationIcon: (String) -> NSImage?
     private let panelFactory: () -> NSPanel
     private let mainScreenFrame: () -> NSRect
     var chooserPresenterFactory: ((NSView, NSSize) -> TabbedChooserPresenter)?
