@@ -11,10 +11,14 @@ npm run build     # render the pages, check them, and export to dist/
 npm run dev       # preview at http://127.0.0.1:4188/
 ```
 
-- Home page: `index.html`, `styles.css` and `script.js`. They are written by
-  hand. `acknowledgements.html` and `404.html` are hand-written too and use
-  `styles.css`. `404.html` uses absolute URLs, because Pages serves it for any
-  missing path.
+- Edit the home page in `index.html` and `home.css`. The other pages also
+  use the base styles in `styles.css`. The hand-written `404.html` uses
+  absolute URLs because Pages serves it for any missing path.
+- `script.js` handles the menu, demo selection and video playback.
+  `carousel.js` moves between the seven feature demos and tracks progress
+  from each video. `motion.js` handles the headline, scroll effects and FAQ.
+  Check that only the visible demo plays, pausing stops progress, and
+  reduced motion keeps demos paused until the visitor starts playback.
 - Product facts for the build: `content.mjs`. Brand page markup: `render.mjs`.
 - Generated files (`brand.html`, `sitemap.xml`, `robots.txt`, identity SVGs)
   are committed, because Pages serves the branch root. Do not edit them by
@@ -24,9 +28,7 @@ npm run dev       # preview at http://127.0.0.1:4188/
   hand-written pages, mark each Download link with `data-download`. The build
   writes `DOWNLOAD_URL` into its `href` and rebuilds the home page's JSON-LD,
   so commit the pages after `npm run build`. The check fails if a Download
-  link has another URL or no `data-download`. When a release uploads the
-  fixed-name asset `BetterTile.dmg`, change that one constant to
-  `.../releases/latest/download/BetterTile.dmg` and build.
+  link has another URL or no `data-download`.
 - The check also fails if a local reference is missing or if a page,
   stylesheet or script loads anything from another origin.
 - Pages publishes with **Deploy from a branch**, `gh-pages`, `/ (root)`. Keep

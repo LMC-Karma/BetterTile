@@ -21,3 +21,8 @@ official Google Fonts stylesheet, fetched on 2026-10-03:
 Both keep their OFL 1.1 licenses in this folder. The original TTF files are not
 published here; download them from the google/fonts commit above. No Google
 Fonts request occurs when a visitor loads the website.
+
+The home page also uses the Latin variable WOFF2 of Funnel Sans (weights 300–800).
+The Funnel Project Authors distribute it under the SIL Open Font License 1.1.
+See [the source project](https://github.com/Dicotype/Funnel) and
+[the bundled licence](FunnelSans-OFL.txt).

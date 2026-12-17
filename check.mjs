@@ -5,8 +5,8 @@ import { brand, gifs, DOWNLOAD_URL } from './content.mjs';
 
 const SITE = brand.site; // https://lmc-karma.github.io/BetterTile/
 const pages = ['index.html','brand.html','export.html','social-preview.html','404.html','acknowledgements.html','privacy.html'];
-const stylesheets = ['styles.css','brand-base.css','brand.css'];
-const scripts = ['script.js','export-assets.js'];
+const stylesheets = ['styles.css','home.css','brand-base.css','brand.css'];
+const scripts = ['script.js','motion.js','carousel.js','export-assets.js'];
 const read = file => readFile(file,'utf8');
 const visibleText = html => html.replace(/<(script|style|svg)[\s\S]*?<\/\1>/g,'').replace(/<[^>]+>/g,' ').replace(/&nbsp;|&#8209;/g,' ').replace(/\s+/g,' ');
 
@@ -89,7 +89,17 @@ for (const tag of videos) {
   assert(/\bmuted\b/.test(tag) && /\bplaysinline\b/.test(tag) && /preload="none"/.test(tag) && !/\bautoplay\b/.test(tag),`Silent, inline, lazy video without autoplay: ${tag.slice(0, 80)}`);
   assert(/poster="assets\/media\/[\w-]+\.jpg"/.test(tag),'Each video has a local poster');
 }
-assert(/<figure[^>]*id="tour"/.test(html) && !/data-play="manual"/.test(html),'The tour plays in view; the feature demos play on press');
+assert(/<article id="tour">\s*<figure/.test(html),'Overview leads the demo player');
+const choices = [...html.matchAll(/data-pick="([^"]+)"/g)].map(match => match[1]);
+assert.deepEqual(choices, ['tour','linked','adaptive','tabbed','wheel'], 'Overview and four demo choices');
+const panels = [...html.matchAll(/<article id="([^"]+)"><figure/g)].map(match => match[1]);
+assert.deepEqual(panels, choices, 'Each choice has a demo in the player');
+const slides = [...html.matchAll(/<article id="([^"]+)" class="feature slide"/g)].map(match => match[1]);
+const dots = [...html.matchAll(/class="rail-dot"[^>]*aria-controls="([^"]+)"/g)].map(match => match[1]);
+assert.equal(slides.length, 7, 'Seven feature demos');
+assert.deepEqual(dots, slides, 'Each progress dot targets its slide in order');
+assert.equal(new Set([...choices, ...slides]).size, videos.length, 'All demos have distinct targets');
+assert(html.includes('aria-label="Play carousel"'), 'Playback control for the carousel');
 assert(html.includes('<source src="assets/media/overview.mp4"'),'The tour is the overview video');
 // Phones (600 px and narrower) get the small -phone encode; the desktop file stays the fallback after it.
 for (const [, inner] of html.matchAll(/<video\b[^>]*>([\s\S]*?)<\/video>/g)) {
