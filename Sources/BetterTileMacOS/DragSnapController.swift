@@ -1464,7 +1464,7 @@ class DragPreviewSurface: NSView {
         // Bitmap capture and printing can also request a direct draw.
         override func draw(_ dirtyRect: NSRect) {
             color?.setFill()
-            bounds.fill()
+            bounds.fill(using: .sourceOver)
         }
     }
 

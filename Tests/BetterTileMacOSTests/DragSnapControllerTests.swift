@@ -1651,3 +1651,79 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
     cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
     try check(cue)
 }
+
+/// Draw the same paths in a single backing store to catch gaps, overlapping
+/// translucent edges and parts that fail to redraw after a size change.
+@MainActor private final class FullDragPreview: NSView {
+    var preview: DragPreviewSurface?
+    override func draw(_ dirtyRect: NSRect) { preview?.drawPreview() }
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func dragPreviewRegionsMatchWholePathDrawing() throws {
+    let frame = NSRect(x: 18000, y: 0, width: 499, height: 341)
+    let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    defer { panel.orderOut(nil) }
+    panel.backgroundColor = .clear
+    panel.isOpaque = false
+    panel.hasShadow = false
+    let whole = FullDragPreview()
+    func pixels(_ view: NSView) throws -> Data {
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        let bytes = try #require(image.bitmapData)
+        return Data(bytes: bytes, count: image.pixelsHigh * image.bytesPerRow)
+    }
+    func compare(_ preview: DragPreviewSurface) throws {
+        whole.preview = preview
+        let actual = try pixels(preview)
+        let expected = try pixels(whole)
+        #expect(expected.contains { $0 != 0 })
+        #expect(actual.elementsEqual(expected))
+    }
+
+    let wireframe = PlacementWireframeView()
+    try compare(wireframe)
+    wireframe.isInvalid = true
+    try compare(wireframe)
+    let cue = BentoDropCueView()
+    let target = BTRect(x: 0, y: 0, width: 499, height: 341)
+    for width in [20.0, 40.0, 224.5] {
+        cue.update(position: .left, phase: .armed, targetFrame: target,
+                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 341))
+        try compare(cue)
+    }
+    cue.update(position: .center, phase: .tracking, targetFrame: target, sourceFrame: nil)
+    try compare(cue)
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
+    try compare(cue)
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func aSettledSnapPreviewUpdatesItsInteriorWithoutMoving() throws {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    let snap = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy(), panelFactory: { panel })
+    defer { snap.hide() }
+    let screen = try #require(NSScreen.screens.first?.frame)
+    let target = BTRect(x: 18000, y: 0, width: 620, height: 430)
+    snap.show(frame: target, invalid: false, mainScreenFrame: screen)
+    panel.displayIfNeeded()
+    CATransaction.flush()
+    let view = try #require(panel.contentView as? PlacementWireframeView)
+    let center = try #require(view.subviews.first { $0.wantsUpdateLayer })
+    let frame = panel.frame
+    for invalid in [true, false] {
+        snap.show(frame: target, invalid: invalid, mainScreenFrame: screen)
+        panel.displayIfNeeded()
+        CATransaction.flush()
+        let actual = try #require(center.layer?.backgroundColor)
+        let expected = try #require(view.interiorColor?.cgColor)
+        #expect(actual == expected)
+        #expect(panel.frame == frame)
+    }
+}
