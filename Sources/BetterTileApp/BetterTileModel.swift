@@ -5212,10 +5212,21 @@ final class BetterTileModel {
         changedIDs.formUnion(recoveredFrameIDs)
         // A peer's resize can also write every window in the source tree.
         // Retain the peer event until the transfer check releases the tree.
+        let visibleIDs = Set(windows.map(\.id))
         var deferredFrames: Set<WindowID> = []
         if !pendingDisplayTransfers.isEmpty {
             let sources = Set(pendingDisplayTransfers.values.map(\.source))
             deferredFrames = Set(windows.filter { sources.contains($0.displayID) && changedIDs.contains($0.id) }.map(\.id))
+            // A retry can also omit a peer whose native snap is pending.
+            // Retain only missing source members until the hold ends.
+            let missing = changedIDs.subtracting(visibleIDs)
+                .subtracting(confirmedGoneWindowIDs).subtracting(confirmedMinimizedWindowIDs)
+            if !missing.isEmpty {
+                for source in sources {
+                    guard let session = sessionStore.session(for: source) else { continue }
+                    deferredFrames.formUnion(session.windowIDs.intersection(missing))
+                }
+            }
             changedIDs.subtract(deferredFrames)
         }
         // Any sweep can read a held app before its recovery timer fires.
@@ -5254,7 +5265,6 @@ final class BetterTileModel {
         }
         pendingBentoFocusCheck = false
         windowEventRetryBackoff.reset()
-        let visibleIDs = Set(windows.map(\.id))
         let now = Date()
         pendingRestoredWindowDeadlines = pendingRestoredWindowDeadlines.filter { windowID, deadline in
             !visibleIDs.contains(windowID) && deadline > now

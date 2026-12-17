@@ -742,6 +742,16 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         await system.advance(by: .milliseconds(1500))
         #expect(system.completeSweepCount - before <= 2)
         #expect(system.windows[0].frame == moved.frame)
+        if timing == .lateFocus {
+            system.windows[0].displayID = source.id
+            let previous = system.completeSweepCount
+            for _ in 0..<3 {
+                system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier))
+                await system.advance(by: .milliseconds(100))
+            }
+            await system.advance(by: .milliseconds(1000))
+            #expect(system.completeSweepCount - previous <= 3)
+        }
         // Ownership finally changes after the hold. AX reports the same
         // frame, and only the complete inventory can see the new Space.
         system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
@@ -798,4 +808,37 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         await system.advance(by: .milliseconds(450))
     }
     #expect(system.windows[0].frame == target)
+}
+
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func aPeerSnapSurvivesAnOmittedTransferSample(omitPeer: Bool) async throws {
+    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    defer { model.shutdown() }
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    let original = system.windows[0], peer = system.windows[1]
+    let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+    system.simulatesNativeClassification = true
+    system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+        knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+        windowMembership: [original.id: [a], peer.id: [a]])
+    system.physicalDesktopObservation = system.desktopObservation
+    model.setActiveMode(.bento)
+    await system.advance(by: .milliseconds(350))
+    system.requestedFrames = [:]
+    // macOS reports a native snap in the same pass as a monitor crossing.
+    system.windows[0].frame = StandardActionEngine().transferFrame(original.frame, from: source, to: destination)
+    let left = try #require(StandardActionEngine().targetFrame(for: .leftHalf, window: peer, display: source))
+    system.windows[1].frame = left
+    for window in [original, peer] {
+        system.eventHandler?(.init(kind: .moved, windowID: window.id, processIdentifier: window.processIdentifier))
+    }
+    await system.advance(by: .milliseconds(200))
+    if omitPeer { system.offscreenWindowIDs.insert(peer.id) }
+    await system.advance(by: .milliseconds(120))
+    system.offscreenWindowIDs.remove(peer.id)
+    // The crossing is cancelled. The peer has no second notification.
+    system.windows[0] = original
+    await system.advance(by: .milliseconds(600))
+    #expect(system.windows[1].frame == left)
+    #expect(system.windows[0].frame.minX == left.maxX)
 }
