@@ -248,6 +248,11 @@ starting, even when the user skips the tour. The guide adds no permission,
 private API, stored data, or network request. Users can dismiss it and use
 the system list or the existing permission prompt instead.
 
+The Debug-only `--preview-setup` launch option simulates permission states
+without starting window management or requesting access. Its local drop
+target compares the supplied URL with the running app URL. It does not
+open dropped files, record their paths or change system permissions.
+
 The application picker reads names and bundle identifiers from running apps and
 from application bundles in `/Applications`, `/System/Applications`, and
 `~/Applications`, including Utilities. The installed list leaves out

@@ -24,7 +24,34 @@ enum SetupPage: String {
 struct SetupAssistantView: View {
     static let currentVersion = 1
 
-    @Bindable var model: BetterTileModel
+    private let model: BetterTileModel?
+    private var granted: Bool {
+#if DEBUG
+        if model == nil { return preview == .granted }
+#endif
+        return model?.hasAccessibilityPermission == true
+    }
+
+    private var waiting: Bool {
+#if DEBUG
+        if model == nil { return preview == .waiting }
+#endif
+        return model?.isWaitingForAccessibilityPermission == true
+    }
+#if DEBUG
+    @State private var preview: SetupPermissionPreview = .missing
+    @State private var replay = 0
+    @State private var reduceMotion = false
+    @State private var dropTargeted = false
+    @State private var dropRejected = false
+
+    init(previewClose: @escaping () -> Void) {
+        model = nil
+        _page = State(initialValue: .accessibility)
+        _startingMode = State(initialValue: .manual)
+        close = previewClose
+    }
+#endif
     @State private var page: SetupPage
     @State private var startingMode: LayoutMode
     @State private var feature: SetupFeature = .snap
@@ -42,13 +69,16 @@ struct SetupAssistantView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+#if DEBUG
+            if model == nil { previewControls }
+#endif
             HStack {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
                 Text("BetterTile Setup").font(.headline)
                 Spacer()
-                if model.hasAccessibilityPermission {
+                if granted {
                     Label("Accessibility on", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                } else if model.isWaitingForAccessibilityPermission {
+                } else if waiting {
                     ProgressView().controlSize(.small)
                     Text("Checking for access…")
                 }
@@ -60,7 +90,12 @@ struct SetupAssistantView: View {
                 Group {
                     switch page {
                     case .welcome: welcome
-                    case .accessibility: accessibilityPage
+                    case .accessibility:
+#if DEBUG
+                        if model == nil { previewPage } else { accessibilityPage }
+#else
+                        accessibilityPage
+#endif
                     case .mode: modes
                     case .features: tour
                     }
@@ -75,12 +110,12 @@ struct SetupAssistantView: View {
         }
         .frame(minWidth: 680, minHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: model.hasAccessibilityPermission, initial: true) {
-            if model.hasAccessibilityPermission { dismissGuide() }
-            page = page.afterPermissionChange(granted: model.hasAccessibilityPermission)
+        .onChange(of: granted, initial: true) {
+            if granted { dismissGuide() }
+            page = page.afterPermissionChange(granted: granted)
         }
-        .onChange(of: model.isWaitingForAccessibilityPermission) {
-            if !model.isWaitingForAccessibilityPermission { dismissGuide() }
+        .onChange(of: waiting) {
+            if !waiting { dismissGuide() }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
             updateGuide()
@@ -88,12 +123,72 @@ struct SetupAssistantView: View {
         .onDisappear { dismissGuide() }
     }
 
+#if DEBUG
+    private var previewControls: some View {
+        HStack {
+            Text("Preview").bold()
+            Picker("Access", selection: $preview) {
+                ForEach(SetupPermissionPreview.allCases, id: \.self) { state in
+                    Text(state.rawValue).tag(state)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 126)
+            .onChange(of: preview) {
+                page = granted ? .mode : .accessibility
+                dropRejected = false
+                replay += 1
+            }
+            Toggle("Reduce Motion", isOn: $reduceMotion)
+            Button("Replay") { replay += 1 }.disabled(page != .accessibility || reduceMotion)
+            Spacer()
+            Button("Welcome") { page = .welcome }
+        }
+        .padding(12)
+        .background(.quaternary)
+    }
+
+    private var previewPage: some View {
+        VStack(spacing: 16) {
+            Text("Simulation only. Your Mac’s permissions won’t change.")
+                .foregroundStyle(.secondary)
+            HStack {
+                if preview == .missing {
+                    Text(dropTargeted ? "Release to add the app" : "Drop the Debug app here")
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Text(BetterTileVariant.displayName)
+                    Spacer()
+                    Toggle("Allow", isOn: Binding(get: { granted }, set: { _ in preview = .granted }))
+                        .toggleStyle(.switch)
+                }
+            }
+            .padding(16)
+            .frame(width: 410, height: 68)
+            .background(Color.accentColor.opacity(dropTargeted ? 0.25 : 0.08), in: .rect(cornerRadius: 14))
+            .contentShape(Rectangle())
+            .dropDestination(for: URL.self) { urls, _ in
+                guard preview == .missing else { return false }
+                dropRejected = !SetupPermissionPreview.accepts(urls)
+                guard !dropRejected else { return false }
+                preview = .listed
+                return true
+            } isTargeted: { dropTargeted = $0 && preview == .missing }
+            if dropRejected { Text("Use the BetterTile Debug row below.").foregroundStyle(.secondary) }
+            if preview == .denied { Text("Access is still off. Turn on the switch to continue.") }
+            AccessibilityGuide(suppressBounce: reduceMotion) { page = .welcome }
+                .id(replay)
+                .id(reduceMotion)
+        }
+    }
+#endif
+
     private var welcome: some View {
         HStack(spacing: 22) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Welcome to BetterTile").font(.largeTitle.bold())
                 Text("Snap windows side by side, then drag the edge between them to resize both.")
-                if !model.hasAccessibilityPermission {
+                if !granted {
                     permissionExplanation
                 }
             }
@@ -110,13 +205,18 @@ struct SetupAssistantView: View {
 
     private var accessibilityPage: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Turn on BetterTile in Accessibility").font(.largeTitle.bold())
+            Text("Turn on \(BetterTileVariant.displayName)").font(.largeTitle.bold())
             permissionExplanation
-            Text("In System Settings, open Privacy & Security → Accessibility. Turn on BetterTile and confirm if macOS asks.")
+            if #available(macOS 27, *) {
+                Text("In System Settings, open Privacy & Security → Device Control and Data Access.")
+            } else {
+                Text("In System Settings, open Privacy & Security → Accessibility.")
+            }
+            Text("Turn on \(BetterTileVariant.displayName) and confirm if macOS asks.")
             Text("If BetterTile is missing, drag the app from the guide into the list, or click + and choose BetterTile in Applications.")
             HStack {
-                Button("Request Access…") { model.requestAccessibilityPermission() }
-                Button("Check Again") { model.recheckAccessibilityPermission() }
+                Button("Request Access…") { model?.requestAccessibilityPermission() }
+                Button("Check Again") { model?.recheckAccessibilityPermission() }
             }
             Text("When access is on, return to BetterTile to choose a starting mode.").foregroundStyle(.secondary)
         }
@@ -140,7 +240,7 @@ struct SetupAssistantView: View {
                 SetupClipView(clip: startingMode.setupClip).id(startingMode)
                 Text(startingMode.setupHeading).font(.title2.bold())
                 Text(startingMode.setupDescription)
-                Text(startingMode == model.configuration.defaultLayoutMode.availableMode
+                Text(startingMode == (model?.configuration.defaultLayoutMode.availableMode ?? .manual)
                      ? "Your current layout stays as it is."
                      : "This changes desktops that use your current default mode.")
                     .fontWeight(.medium)
@@ -148,7 +248,9 @@ struct SetupAssistantView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Window → Move & Resize still works. If you prefer macOS for edge drags, turn off Drag Snapping in BetterTile Settings → General.")
                         Text("With Stage Manager on, dragging a group moves only one window. Turn Stage Manager off to use Tabbed.")
-                        Button("Open Desktop & Dock Settings") { openDesktopAndDockSettings() }
+                        if model != nil {
+                            Button("Open Desktop & Dock Settings") { openDesktopAndDockSettings() }
+                        }
                     }
                     .padding(.top, 8)
                 }
@@ -203,8 +305,8 @@ struct SetupAssistantView: View {
     private var navigation: some View {
         HStack(spacing: 10) {
             if page == .features {
-                Button(model.hasAccessibilityPermission ? "Back to Modes" : "Back") {
-                    page = model.hasAccessibilityPermission ? .mode : .welcome
+                Button(granted ? "Back to Modes" : "Back") {
+                    page = granted ? .mode : .welcome
                 }
                 if let next = feature.next {
                     Button("Next") { feature = next }
@@ -219,18 +321,29 @@ struct SetupAssistantView: View {
             }
             Spacer()
             Group {
-                if !model.hasAccessibilityPermission {
-                    Button("Open Accessibility Settings") {
-                        page = .accessibility
-                        guideRequested = true
-                        model.openAccessibilitySettings()
-                        updateGuide()
+                if !granted {
+                    if let model {
+                        Button("Open Accessibility Settings") {
+                            page = .accessibility
+                            guideRequested = true
+                            model.openAccessibilitySettings()
+                            updateGuide()
+                        }
                     }
+#if DEBUG
+                    if model == nil {
+                        Button(page == .accessibility ? "Simulate Grant" : "Preview Permission") {
+                            if page == .accessibility { preview = .granted }
+                            else { page = .accessibility }
+                        }
+                    }
+#endif
                 } else if page == .welcome {
                     Button("Choose Starting Mode") { page = .mode }
                 } else {
                     Button(page == .features && feature.next != nil
                            ? "Skip Tour and Start in \(startingMode.title)" : "Start in \(startingMode.title)") {
+                        guard let model else { close(); return }
                         Self.finish(model: model, mode: startingMode, close: close)
                     }
                 }
@@ -295,40 +408,93 @@ struct SetupAssistantView: View {
     }
 }
 
-private struct AccessibilityGuide: View {
+#if DEBUG
+enum SetupPermissionPreview: String, CaseIterable {
+    case missing = "Missing", listed = "Listed", waiting = "Checking", denied = "Denied", granted = "Granted"
+
+    static func accepts(_ urls: [URL]) -> Bool {
+        urls.count == 1 && urls[0].isFileURL
+            && urls[0].standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+    }
+}
+
+/// Runs without constructing the app model, installing event monitors or starting the updater.
+@MainActor final class SetupPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let host = NSHostingController(rootView: SetupAssistantView(previewClose: { NSApp.terminate(nil) }))
+        let window = NSWindow(contentViewController: host)
+        window.title = "BetterTile Debug — Setup Preview"
+        window.styleMask = [.titled, .closable, .resizable]
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.setContentSize(NSSize(width: 760, height: 680))
+        window.center()
+        self.window = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+}
+#endif
+
+struct AccessibilityGuide: View {
+    static func dragItem() -> NSItemProvider {
+        NSItemProvider(object: Bundle.main.bundleURL as NSURL)
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounce = false
+    @State private var hovering = false
+    var suppressBounce = false
     let dismiss: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title).foregroundStyle(.blue)
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 36, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.blue)
+                    .shadow(color: .white.opacity(0.8), radius: 1)
                     .symbolEffect(.bounce, options: .repeat(3), value: bounce)
+                    .frame(width: 44, height: 46)
                     .accessibilityHidden(true)
-                Text("Turn on BetterTile in Accessibility").font(.headline)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Turn on \(BetterTileVariant.displayName)").font(.headline)
+                    Text("Missing? Drag the app into the list.").foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Dismiss Guide", systemImage: "xmark.circle.fill", action: dismiss)
                     .labelStyle(.iconOnly).buttonStyle(.plain)
             }
-            HStack {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 38, height: 38)
-                Text("Missing from the list? Drag BetterTile there.")
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44)
+                Text(BetterTileVariant.displayName).font(.headline)
                 Spacer()
-                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                Label("Drag me", systemImage: "hand.draw.fill")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.tint)
             }
-            .padding(8)
-            .background(.quaternary, in: .rect(cornerRadius: 12))
+            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .background(Color.accentColor.opacity(hovering ? 0.20 : 0.08), in: .rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.accentColor.opacity(hovering ? 1 : 0.6),
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .allowsHitTesting(false)
+            }
             .contentShape(Rectangle())
-            .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
+            .onHover { hovering = $0 }
+            .onDrag { Self.dragItem() }
         }
         .padding(16)
         .frame(width: 410)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .onAppear { if !reduceMotion { bounce = true } }
+        .onAppear { if !reduceMotion && !suppressBounce { bounce = true } }
     }
-
-    @State private var bounce = false
 }
 
 /// A feature on the Setup Assistant's last page, with the clip that shows it.

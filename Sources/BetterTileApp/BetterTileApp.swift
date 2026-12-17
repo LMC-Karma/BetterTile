@@ -715,6 +715,14 @@ enum BetterTileApplication {
     @MainActor
     static func main() {
         let application = NSApplication.shared
+#if DEBUG
+        if CommandLine.arguments.contains("--preview-setup") {
+            let preview = SetupPreviewDelegate()
+            application.delegate = preview
+            withExtendedLifetime(preview) { application.run() }
+            return
+        }
+#endif
         let delegate = BetterTileAppDelegate()
         application.delegate = delegate
         application.run()

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 import Testing
 @testable import BetterTileApp
@@ -109,3 +110,31 @@ func setupRechecksPermissionBeforeStartingWithoutTheTour() {
     #expect(model.configuration.setupCompletionVersion == SetupAssistantView.currentVersion)
     #expect(system.windows.map(\.frame) == before)
 }
+
+#if DEBUG
+@Test @MainActor func setupPreviewReadsTheGuideDragItem() async throws {
+    let provider = AccessibilityGuide.dragItem()
+    #expect(provider.hasItemConformingToTypeIdentifier("public.file-url"))
+    let url: URL = try await withCheckedThrowingContinuation { continuation in
+        _ = provider.loadTransferable(type: URL.self) { continuation.resume(with: $0) }
+    }
+    #expect(SetupPermissionPreview.accepts([url]))
+}
+
+@Test func setupPreviewAcceptsOnlyItsOwnApp() {
+    let app = Bundle.main.bundleURL
+    #expect(SetupPermissionPreview.accepts([app]))
+    #expect(!SetupPermissionPreview.accepts([]))
+    #expect(!SetupPermissionPreview.accepts([app, app]))
+    #expect(!SetupPermissionPreview.accepts([app.appendingPathComponent("Other.app")]))
+    #expect(!SetupPermissionPreview.accepts([URL(string: "https://example.com/BetterTile.app")!]))
+}
+
+@Test(.appTestApplication) @MainActor
+func setupPreviewFitsTheDefaultWindow() {
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: SetupAssistantView(previewClose: {}))
+    #expect(host.fittingSize.width <= 760)
+    #expect(host.fittingSize.height <= 680)
+}
+#endif
