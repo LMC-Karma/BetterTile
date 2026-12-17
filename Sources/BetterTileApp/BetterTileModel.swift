@@ -7685,6 +7685,18 @@ private enum PendingTabbedIntent {
 
 // MARK: - Experimental Tabbed sessions
 extension BetterTileModel {
+    /// AX can report the last managed window while Settings or an excluded
+    /// application is in front. Check the actual owner when ordering windows.
+    private var protectedTabbedForeground: Int32? {
+        guard let front = (system as? any TabbedWindowSystem)?.frontmostApplication else { return nil }
+        // The menu defers focus until dismissal and keeps its own ordering rules.
+        if front.processIdentifier == getpid() { return menuPanelIsShown() ? nil : front.processIdentifier }
+        let rule = configuration.applicationRules.rule(for: front.bundleIdentifier)
+        return rule.allowsBentoParticipation ? nil : front.processIdentifier
+    }
+
+    private func allowsAutomaticTabbedRaise() -> Bool { protectedTabbedForeground == nil }
+
     private func refreshTabbedSession(
         _ original: LayoutSession, display: DisplaySnapshot, windows: [WindowSnapshot],
         closed: Set<WindowID>, away: Set<WindowID>, focused: WindowID?, force: Bool
@@ -7712,6 +7724,8 @@ extension BetterTileModel {
         let windows = ignoringOversizedSeeds(windows, in: display.visibleFrame)
         var session = original
         let wasUninitialized = session.tabbedState == nil
+        // An explicit mode change saves its baseline before the first sweep.
+        let requestedEntry = !session.tabbedHasEntryBaseline && tabbedEntryBaselines[session.id] != nil
         let entersFromAdaptive = tabbedEntryBaselines[session.id]?.mode == .bento
         var state = session.tabbedState ?? TabbedLayoutState(
             preset: configuration.defaultTabbedPreset, presentation: configuration.tabbedStripPresentation,
@@ -7839,7 +7853,8 @@ extension BetterTileModel {
                              focus: focus,
                              restorationFrames: restorationFrames,
                              arrivals: wasUninitialized ? [] : state.windowIDs.subtracting(before.windowIDs),
-                             appliedFeedback: floatedFeedback, focusedBeforePlacement: focused)
+                             appliedFeedback: floatedFeedback, focusedBeforePlacement: focused,
+                             allowingRaise: { requestedEntry || self.allowsAutomaticTabbedRaise() })
         } else {
             if let committed = sessionStore.commit(session, replacing: session.revision), !force {
                 completeApplicationRecoveryReconciliation(windows: windows, session: committed)
@@ -7951,6 +7966,15 @@ extension BetterTileModel {
             window.displayID == display.id && !state.windowIDs.contains(window.id) ? window.frame : nil
         }
         let anchors = repairTabbedOrder(state: state, windows: windows, bounds: display.visibleFrame, displayID: display.id)
+        var obscuringFrames = obscuring.map { [$0] } ?? []
+        if tabbedRepairDeferred.contains(display.id), let front = protectedTabbedForeground {
+            // Strips without a validated anchor float above normal windows.
+            // When the foreground has no readable frame, keep those strips
+            // hidden on this display until the deferred repair runs.
+            obscuringFrames = windows.filter { $0.processIdentifier == front }.map(\.frame)
+            if let focused, focused.processIdentifier == front { obscuringFrames.append(focused.frame) }
+            if obscuringFrames.isEmpty { obscuringFrames = [display.visibleFrame] }
+        }
         let numbered = Set(state.selectedWindowIDs).union(anchors ?? [])
         let windowNumbers = (system as? any TabbedWindowSystem)?.windowNumbers(
             for: windows.filter { numbered.contains($0.id) }
@@ -7963,7 +7987,7 @@ extension BetterTileModel {
             return
         }
         overlay.refresh(state: state, bounds: display.visibleFrame, windows: windows,
-                        obscuringFrames: obscuring.map { [$0] } ?? [],
+                        obscuringFrames: obscuringFrames,
                         canUndo: !(tabbedUndo[session.id]?.isEmpty ?? true),
                         selectedWindowNumbers: windowNumbers,
                         // A window without a validated number falls back to the backmost selected tab.
@@ -8206,7 +8230,7 @@ extension BetterTileModel {
         arrivals: Set<WindowID> = [], appliedFeedback: ResultPillFeedback? = nil, rejection: String? = nil,
         reportsFailure: Bool = true, focusedBeforePlacement: WindowID? = nil,
         startsImmediately: Bool = false,
-        allowingRequestRaise: @escaping @MainActor () -> Bool = { true },
+        allowingRaise: @escaping @MainActor () -> Bool = { true },
         validating additionalValidation: @escaping @MainActor () -> Bool = { true }
     ) {
         let windows = ignoringOversizedSeeds(windows, in: display.visibleFrame)
@@ -8583,7 +8607,7 @@ extension BetterTileModel {
                     defersFocus = true
                     deferredFocusEpoch = self.menuPanelFocusEpoch
                 }
-                deferredFocus = defersFocus && allowingRequestRaise() ? requestedFocus : nil
+                deferredFocus = defersFocus && allowingRaise() ? requestedFocus : nil
                 outcome = await self.coordinator.applyTabbed(
                     placements: proposal.placements,
                     rollbackFrames: rollbackFrames,
@@ -8596,7 +8620,7 @@ extension BetterTileModel {
                     previousSelected: previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [],
                     // Keep the menu key; replay successful focus requests after it closes.
                     focus: defersFocus ? nil : requestedFocus,
-                    allowingRaise: allowingRequestRaise,
+                    allowingRaise: allowingRaise,
                     focusAlreadyRequested: earlyRaise != nil && attempt == 0,
                     focusCheckpoint: earlyRaise?.previousFocus ?? focusBeforeHint,
                     // A drag drops on this display, whatever display the
@@ -8673,7 +8697,7 @@ extension BetterTileModel {
                         selected: [],
                         previousSelected: previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [],
                         focus: nil,
-                        allowingRaise: allowingRequestRaise,
+                        allowingRaise: allowingRaise,
                         focusCheckpoint: focusBefore,
                         destination: dropDestination,
                         onSizeMismatch: onSizeMismatch,
@@ -8703,9 +8727,8 @@ extension BetterTileModel {
                         checkpoint, required: Set(proposal.state.selectedWindowIDs).intersection(checkpoint.keys),
                         on: display.id, exempting: gestureSourceID, steppedWindowIDs: rollbackSteppedWindowIDs(),
                         onRollbackFailure: { rollbackFailed = true }, isCurrent: isCurrent)
-                    if allowingRequestRaise() {
-                        _ = self.coordinator.raiseTabbedWindows(previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [])
-                    }
+                    _ = self.coordinator.raiseTabbedWindows(previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [],
+                                                            allowingRaise: allowingRaise)
                     outcome = restored.isApplied
                         ? .failed(reason: "A window did not accept its Tabbed size. Choose a larger pane or try Repair Layout.")
                         : restored
@@ -9185,7 +9208,8 @@ extension BetterTileModel {
         applyTabbedState(state, session: session, display: display, windows: windows, focus: focus,
                          rememberUndo: undo, consumeUndo: consumeUndo, selectionOnly: selectionOnly,
                          earlyRaise: earlyRaise,
-                         restorationFrames: restorationFrames, appliedFeedback: appliedFeedback)
+                         restorationFrames: restorationFrames, appliedFeedback: appliedFeedback,
+                         allowingRaise: { raisesEarly || self.allowsAutomaticTabbedRaise() })
     }
 
     /// Prepares automatic floats for Repair Tabbed. A proven minimum stays.
@@ -9295,7 +9319,8 @@ extension BetterTileModel {
         guard state != current else { return }
         // The user did not ask for this check: a failure leaves the window an
         // automatic float for Repair Tabbed and only logs.
-        applyTabbedState(state, session: session, display: display, windows: windows, focus: nil, reportsFailure: false)
+        applyTabbedState(state, session: session, display: display, windows: windows, focus: nil,
+                         reportsFailure: false, allowingRaise: allowsAutomaticTabbedRaise)
     }
 
     /// Records how each window joined, or why it floats, with the inputs of
@@ -9413,14 +9438,16 @@ extension BetterTileModel {
             tolerance: configuration.adjacencyTolerance
         ) else {
             applyTabbedState(state, session: session, display: display, windows: windows,
-                             focus: nil, rollbackFrames: session.lastObservedFrames)
+                             focus: nil, rollbackFrames: session.lastObservedFrames,
+                             allowingRaise: allowsAutomaticTabbedRaise)
             return
         }
         // Native resizing changed one real window already. Publish the new
         // tree only after all selected tabs settle, and restore the verified
         // layout rather than that externally changed frame on failure.
         applyTabbedState(adopted, session: session, display: display, windows: windows,
-                         focus: nil, rememberUndo: true, rollbackFrames: session.lastObservedFrames)
+                         focus: nil, rememberUndo: true, rollbackFrames: session.lastObservedFrames,
+                         allowingRaise: allowsAutomaticTabbedRaise)
     }
 
     /// The layout the tab strips currently show, for tests.
@@ -9478,7 +9505,8 @@ extension BetterTileModel {
         // the Undo step.
         if let undoBaseline, undoBaseline != state { rememberTabbedUndo(undoBaseline, sessionID: session.id) }
         let displayWindows = bentoEligible(windows.filter { $0.displayID == displayID && $0.isEligible && !$0.isFloating })
-        applyTabbedState(state, session: session, display: display, windows: displayWindows, focus: nil)
+        applyTabbedState(state, session: session, display: display, windows: displayWindows, focus: nil,
+                         allowingRaise: allowsAutomaticTabbedRaise)
     }
 
     private func drainTabbedQueuedIntent(on displayID: DisplayID, sessionID: DesktopSessionID,
@@ -9626,7 +9654,7 @@ extension BetterTileModel {
         tabbedIntendedFocus = nil
         Self.tabbedLog.debug("focus correction: \(focused.id.rawValue, privacy: .public) took focus from selected tab \(intended.windowID.rawValue, privacy: .public)")
         tabbedFocusSuppressedUntil = tabbedClock.now.advanced(by: .milliseconds(300))
-        guard coordinator.focusTabbedWindow(intended.windowID).isApplied else {
+        guard allowsAutomaticTabbedRaise(), coordinator.focusTabbedWindow(intended.windowID).isApplied else {
             tabbedFocusSuppressedUntil = nil
             return false
         }
@@ -9670,8 +9698,7 @@ extension BetterTileModel {
         }
     }
 
-    /// The watchdog retries a repair that waited for a popup, in case the
-    /// popup closed without a focus notification.
+    /// Retry a deferred repair even if the foreground changed without a focus notification.
     func retryDeferredTabbedRepair() {
         // A display that left Tabbed has nothing left to repair.
         tabbedRepairDeferred = tabbedRepairDeferred.filter { activeMode(for: $0) == .tabbed }
@@ -9776,7 +9803,15 @@ extension BetterTileModel {
             Self.tabbedLog.debug("stacking repair: raising \(plan.map(\.rawValue).joined(separator: ","), privacy: .public); floats kept in place: \(keptInPlace.map(\.rawValue).sorted().joined(separator: ","), privacy: .public)")
             // Focus changes caused by these raises are not user selections.
             tabbedFocusSuppressedUntil = max(tabbedFocusSuppressedUntil ?? tabbedClock.now, tabbedClock.now.advanced(by: .milliseconds(300)))
-            let outcome = coordinator.raiseTabbedWindows(plan)
+            var deferred = false
+            let outcome = coordinator.raiseTabbedWindows(plan, allowingRaise: {
+                deferred = !self.allowsAutomaticTabbedRaise()
+                return !deferred
+            })
+            if deferred {
+                if let displayID { tabbedRepairDeferred.insert(displayID) }
+                return nil
+            }
             guard outcome.isApplied else { statusMessage = outcome.failureReason; return nil }
             guard let readback = system.stackingOrder(for: windows, excluding: chrome) else { return nil }
             order = readback
@@ -10644,7 +10679,7 @@ extension BetterTileModel {
         applyTabbedState(state, session: session, display: display, windows: windows, focus: window.id,
             rememberUndo: true, gestureBaseline: undoSource, floatingUndoSourceID: id, expectedSpaceID: request.spaceID,
             startsImmediately: request.automaticPlacement,
-            allowingRequestRaise: {
+            allowingRaise: {
                 request.automaticPlacement
                     ? request.focusIntent?.allowsRaising == true
                     : request.focusIntent?.frontmost() == applicationID
@@ -11127,6 +11162,7 @@ extension BetterTileModel {
             outcome = placements.isEmpty ? .applied : await coordinator.applyTabbed(placements: placements,
                 required: required, selected: state.selectedWindowIDs,
                 previousSelected: session.tabbedState?.selectedWindowIDs ?? [], focus: nil,
+                allowingRaise: { !snapshot.isAutomatic || self.allowsAutomaticTabbedRaise() },
                 displayDestinations: displayDestinations, rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
                 onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) }, isCurrent: valid)
         case .bento, .manual:

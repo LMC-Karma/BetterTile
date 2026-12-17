@@ -2662,8 +2662,8 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
         }
     }
 
-    public var frontmostProcessIdentifier: Int32? {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier
+    public var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? {
+        NSWorkspace.shared.frontmostApplication.map { ($0.processIdentifier, $0.bundleIdentifier) }
     }
 
     public func applicationFocus(of window: WindowSnapshot) -> ApplicationFocusMatch {

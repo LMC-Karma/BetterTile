@@ -47,7 +47,7 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
     func stackingOrder(for windows: [WindowSnapshot], excluding windowNumbers: Set<Int>) -> [TabbedStackEntry]? {
         suppliesStackingOrder ? (stack ?? windows.map { .init(windowID: $0.id, frame: $0.frame) }) : nil
     }
-    var frontmostProcessIdentifier: Int32? { nil }
+    var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? { nil }
     func applicationFocus(of window: WindowSnapshot) -> ApplicationFocusMatch { .confirmed }
     func isTransientPopup(_ window: WindowSnapshot) -> Bool { false }
     func raiseWindow(_ id: WindowID, activate: Bool) throws {

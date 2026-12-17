@@ -28,7 +28,8 @@ public protocol TabbedWindowSystem: TargetedWindowSystem {
     /// The application that really has focus. `focusedWindow()` can report
     /// another application's window when BetterTile or an unreadable
     /// application is in front.
-    var frontmostProcessIdentifier: Int32? { get }
+    /// Read the PID and bundle ID together, including apps with no visible window.
+    var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? { get }
     /// Whether the window's application reports this window as its focused
     /// window. `focusedWindow()` reports the application's main window when
     /// it cannot read the focused window, such as a small popup.
@@ -39,4 +40,8 @@ public protocol TabbedWindowSystem: TargetedWindowSystem {
     func isTransientPopup(_ window: WindowSnapshot) -> Bool
     func raiseWindow(_ id: WindowID, activate: Bool) throws
     func requestCloseWindow(_ id: WindowID) throws
+}
+
+public extension TabbedWindowSystem {
+    var frontmostProcessIdentifier: Int32? { frontmostApplication?.processIdentifier }
 }
