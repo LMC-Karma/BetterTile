@@ -134,10 +134,13 @@ func everyVisibleRowLabelFindsItsPage(destination: SettingsDestination, labels: 
     }
 }
 
-@Test(.appTestApplication, arguments: ["", " \n", "  SAVED\n", "left  half", "2×2 Grid", "réorder", "unmatched-setting-query"])
-func settingsSearchReturnsAllMatchingPagesInCatalogueOrder(phrase: String) {
-    let expected = SettingsDestination.allCases.filter { $0.matchesSearch(phrase) }
-    #expect(SettingsDestination.matchingPages(for: phrase) == expected)
+@Test(.appTestApplication) func settingsSearchReturnsAllMatchingPagesInCatalogueOrder() {
+    #expect(SettingsDestination.matchingPages(for: "") == SettingsDestination.allCases)
+    #expect(SettingsDestination.matchingPages(for: " \n") == SettingsDestination.allCases)
+    #expect(SettingsDestination.matchingPages(for: "  SAVED\n") == [.snapZones, .savedLayouts])
+    #expect(SettingsDestination.matchingPages(for: "left  half").isEmpty)
+    #expect(SettingsDestination.matchingPages(for: "réorder").isEmpty)
+    #expect(SettingsDestination.matchingPages(for: "unmatched-setting-query").isEmpty)
 }
 
 @Test(.appTestApplication) func menuActionSearchIncludesMatchingGroupsAndIndividualActions() {

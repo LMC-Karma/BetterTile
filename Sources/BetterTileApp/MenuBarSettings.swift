@@ -45,10 +45,8 @@ enum MenuActionCatalogue {
     static func groups(search: String) -> [(group: WindowActionGroup, actions: [WindowAction])] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return WindowActionGroup.allCases.compactMap { group in
-            if query.isEmpty || group.title.localizedStandardContains(query) {
-                return (group, group.actions)
-            }
-            let actions = group.actions.filter { $0.title.localizedStandardContains(query) }
+            let actions = query.isEmpty || group.title.localizedStandardContains(query)
+                ? group.actions : group.actions.filter { $0.title.localizedStandardContains(query) }
             return actions.isEmpty ? nil : (group, actions)
         }
     }
