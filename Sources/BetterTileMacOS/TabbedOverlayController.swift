@@ -185,6 +185,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private var bounds = BTRect(x: 0, y: 0, width: 1, height: 1) { didSet { layoutGeneration &+= 1 } }
     private var windows: [WindowID: WindowSnapshot] = [:]
     private var obscuringFrames: [BTRect] = []
+    private let loadApplicationIcon: (String) -> NSImage?
     /// Includes failed lookups as nil so they are not repeated on refresh.
     private var applicationIcons: [String: NSImage?] = [:]
     private var panes: [UUID: NSPanel] = [:]
@@ -620,6 +621,10 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     }
 
     init(
+        loadApplicationIcon: @escaping (String) -> NSImage? = { bundleID in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        },
         dragTicks: ResizeDisplayLink = ResizeDisplayLink(),
         pointerTicks: ResizeDisplayLink = ResizeDisplayLink(),
         panelFactory: @escaping () -> NSPanel = {
@@ -648,6 +653,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         pointerLocation: @escaping () -> BTPoint? = { nil },
         mainScreenFrame: @escaping () -> NSRect = { NSScreen.screens.first?.frame ?? .zero }
     ) {
+        self.loadApplicationIcon = loadApplicationIcon
         self.panelFactory = panelFactory
         self.mainScreenFrame = mainScreenFrame
         self.observesAutoHidePointer = observesAutoHidePointer
@@ -739,8 +745,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             view.icons = pane.tabs.map { id in
                 guard let bundleID = self.windows[id]?.bundleIdentifier else { return nil }
                 if let cached = applicationIcons[bundleID] { return cached }
-                let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-                    .map { NSWorkspace.shared.icon(forFile: $0.path) }
+                let icon = loadApplicationIcon(bundleID)
                 applicationIcons[bundleID] = .some(icon)
                 return icon
             }
@@ -766,6 +771,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             if panel.frame != chromeFrame { panel.setFrame(chromeFrame, display: false) }
             panes[pane.id] = panel
         }
+        discardUnusedApplicationIcons()
         let hasSelectedIdentities = !state.selectedWindowIDs.isEmpty
             && state.selectedWindowIDs.allSatisfy { numbers[$0] != nil }
         let anchor = curtainAnchorWindowNumber.flatMap { number in
@@ -777,6 +783,21 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         refreshDividerControls()
         syncAutoHidePointer()
         scheduleVisibility()
+    }
+
+    // An overlay can outlive many applications. Only the tabs on this
+    // desktop and their menu entries need the cached icons.
+    private func discardUnusedApplicationIcons() {
+        guard !applicationIcons.isEmpty else { return }
+        var used = Set<String>()
+        for pane in state.panes {
+            for id in pane.tabs {
+                if let bundle = windows[id]?.bundleIdentifier { used.insert(bundle) }
+            }
+        }
+        for bundle in applicationIcons.keys where !used.contains(bundle) {
+            applicationIcons.removeValue(forKey: bundle)
+        }
     }
 
     /// Confirmed lifecycle evidence can update a retained desktop without ordering
@@ -809,6 +830,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             }
             updateBar(pane.id, ordering: false)
         }
+        discardUnusedApplicationIcons()
         // The replacement selected tab has not had its stacking order verified.
         if selectedWasRemoved {
             curtain?.orderOut(nil)
