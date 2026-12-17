@@ -665,8 +665,8 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
     await operation.value
 }
 
-@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil]) @MainActor
-func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?) async throws {
+@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], [false, true]) @MainActor
+func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, staleMembership: Bool) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }
     model.configuration.singleWindowPlacement = singlePlacement
@@ -674,6 +674,15 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     var moved = system.windows[0]
     moved.frame = StandardActionEngine().transferFrame(moved.frame, from: source, to: destination)
     moved.displayID = destination.id
+    if staleMembership {
+        let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+        system.simulatesNativeClassification = true
+        system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+            knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+            windowMembership: [moved.id: [a], system.windows[1].id: [a]])
+        system.physicalDesktopObservation = system.desktopObservation
+        system.physicalDesktopObservation?.windowMembership[moved.id] = [b]
+    }
     system.windows[0] = moved
     let target = singlePlacement.flatMap {
         StandardActionEngine().targetFrame(for: $0, window: moved, display: destination)

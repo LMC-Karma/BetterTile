@@ -1333,6 +1333,7 @@ func aWorkAreaRefreshStartsAfterCarriedDropCleanup(afterWrite: Bool) async throw
 /// happened before the window became visible, so no creation event follows.
 enum DesktopArrivalSignal: CaseIterable {
     case focus, activation, move, resize, afterSuppression, membershipOnly, leavesBeforeRefresh
+    case unreadableFocus, earlyNotification, tabbedSource, duringSwitch, earlierDeparture, staleBurst, alreadyThere
 }
 
 @Test(.appTestApplication, arguments: LayoutMode.availableModes, DesktopArrivalSignal.allCases) @MainActor
@@ -1351,7 +1352,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     defer { model.shutdown() }
     model.configuration.defaultLayoutMode = .bento
     model.configuration.bentoInnerGap = 0
-    model.setActiveMode(.bento)
+    model.setActiveMode(signal == .tabbedSource ? .tabbed : .bento)
     await system.advance(by: .milliseconds(350))
     let tiled = try #require(system.windows.first { $0.id == first.id })
     try #require(tiled.frame != bounds)
@@ -1360,20 +1361,41 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     model.configuration.defaultTabbedPreset = .single
     system.windows = []
     system.focusedWindowIsAbsent = true
+    if signal == .earlierDeparture { model.watchdog() }
     system.desktopObservation?.currentSpaceByDisplay[display] = spaceB
-    if signal == .membershipOnly { system.desktopObservation?.windowMembership[first.id] = [spaceB] }
+    system.frameWriteCounts = [:]
+    if signal == .alreadyThere {
+        system.windows = [tiled]
+        system.focusedWindowIsAbsent = false
+    }
+    if signal == .membershipOnly || signal == .earlierDeparture || signal == .alreadyThere {
+        system.desktopObservation?.windowMembership[first.id] = [spaceB]
+    }
     model.beginActiveSpaceStabilization()
+    if signal == .duringSwitch {
+        system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
+    }
     try #require(await system.waitFor { !model.isStabilizingSpace })
     try #require(model.activeMode(for: display) == destination)
-    system.frameWriteCounts = [:]
-    system.windows = [tiled]
+    if signal != .alreadyThere { system.windows = [tiled] }
     system.desktopObservation?.windowMembership[first.id] = [spaceB]
     system.focusedWindowIsAbsent = false
     switch signal {
     case .activation:
         model.handleApplicationActivation()
-    case .focus, .leavesBeforeRefresh:
+    case .focus, .leavesBeforeRefresh, .unreadableFocus, .earlyNotification:
+        if signal == .unreadableFocus || signal == .earlyNotification { system.focusedWindowIsAbsent = true }
+        if signal == .unreadableFocus {
+            // A full inventory refreshes the stale Space membership.
+            system.onVisibleWindowSweep = { [weak system] _ in system?.focusedWindowIsAbsent = false }
+        }
+        if signal == .earlyNotification { system.windows = [] }
         system.eventHandler?(.init(kind: .focused, windowID: first.id, processIdentifier: first.processIdentifier))
+        if signal == .earlyNotification {
+            await system.advance(by: .milliseconds(80))
+            system.windows = [tiled]
+            system.focusedWindowIsAbsent = false
+        }
         if signal == .leavesBeforeRefresh {
             system.windows = []
             system.focusedWindowIsAbsent = true
@@ -1382,14 +1404,32 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
             #expect(system.frameWriteCounts.isEmpty)
             return
         }
-    case .move, .resize, .afterSuppression:
+    case .move, .resize, .afterSuppression, .tabbedSource:
         if signal == .afterSuppression { await system.advance(by: .milliseconds(350)) }
         system.eventHandler?(.init(kind: signal == .resize ? .resized : .moved,
                                    windowID: first.id, processIdentifier: first.processIdentifier))
-    case .membershipOnly:
+    case .staleBurst:
+        system.windows = []
+        system.focusedWindowIsAbsent = true
+        system.desktopObservation?.windowMembership[first.id] = [spaceA]
+        let initial = system.completeSweepCount
+        for _ in 0..<12 {
+            system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
+            await system.advance(by: .milliseconds(5))
+        }
+        #expect(system.completeSweepCount - initial <= 1)
+        await system.advance(by: .seconds(2))
+        #expect(system.completeSweepCount - initial <= 4)
+        #expect(system.frameWriteCounts.isEmpty)
+        return
+    case .membershipOnly, .earlierDeparture, .duringSwitch, .alreadyThere:
         break
     }
-    let delay = signal == .membershipOnly ? 600 : signal == .afterSuppression ? 150 : 16
+    let delay = switch signal {
+    case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch: 600
+    case .afterSuppression: 150
+    default: 16
+    }
     await system.advance(by: .milliseconds(delay))
     switch destination {
     case .manual, .linked:
@@ -1398,18 +1438,10 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     case .bento:
         #expect(system.windows.first?.frame == bounds)
     case .tabbed:
-        #expect(model.activeTabbedState?.windowIDs == [first.id])
-        #expect(system.frameWriteCounts[first.id] != nil)
+        let state = try #require(model.activeTabbedState)
+        #expect(state.windowIDs == [first.id])
+        let target = try #require(state.placements(in: bounds, windows: system.windows).first)
+        #expect(system.windows.first?.frame == target.frame)
     }
     #expect(system.frameWriteCounts[second.id] == nil)
-}
-
-@Test(.appTestApplication) @MainActor
-func releasingOnAnEmptyAdaptiveDesktopNeedsNoDebounce() async throws {
-    let fixture = try await carry(to: .emptyAdaptive)
-    defer { fixture.model.shutdown() }
-    fixture.send(.leftMouseUp, x: 300, y: 420)
-    fixture.button.pressed = false
-    await fixture.system.advance(by: .milliseconds(16))
-    #expect(fixture.carriedFrame == bounds)
 }
