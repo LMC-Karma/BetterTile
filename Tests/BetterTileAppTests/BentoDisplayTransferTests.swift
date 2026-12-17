@@ -665,8 +665,12 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
     await operation.value
 }
 
-@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], [0, 1, 2, 3, 4]) @MainActor
-func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, staleReads: Int) async throws {
+enum MonitorTransferTiming: CaseIterable {
+    case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
+}
+
+@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
+func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, timing: MonitorTransferTiming) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }
     model.configuration.singleWindowPlacement = singlePlacement
@@ -674,27 +678,42 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     var moved = system.windows[0]
     moved.frame = StandardActionEngine().transferFrame(moved.frame, from: source, to: destination)
     moved.displayID = destination.id
-    if staleReads > 0 {
+    if timing != .immediate {
         let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
         system.simulatesNativeClassification = true
         system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
             knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
             windowMembership: [moved.id: [a], system.windows[1].id: [a]])
         system.physicalDesktopObservation = system.desktopObservation
-        if staleReads == 1 { system.physicalDesktopObservation?.windowMembership[moved.id] = [b] }
+        if timing == .staleCache { system.physicalDesktopObservation?.windowMembership[moved.id] = [b] }
     }
     system.windows[0] = moved
     let target = singlePlacement.flatMap {
         StandardActionEngine().targetFrame(for: $0, window: moved, display: destination)
     } ?? moved.frame
     let initialSweeps = system.completeSweepCount
-    if staleReads == 3 {
+    if timing == .peerCloses || timing == .closureOnly {
         let peer = system.windows.removeLast()
         system.eventHandler?(.init(kind: .destroyed, windowID: peer.id, processIdentifier: peer.processIdentifier))
     }
-    system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+    if timing != .closureOnly {
+        system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+    }
     await system.advance(by: .milliseconds(200))
-    if staleReads == 4 {
+    if timing == .heldDrag {
+        let peer = system.windows[1].id
+        try #require(model.beginBentoDrag(displayID: source.id, sourceID: peer))
+        let sweeps = system.completeSweepCount
+        await system.advance(by: .milliseconds(1100))
+        #expect(system.completeSweepCount == sweeps)
+        #expect(system.frameWriteCounts[moved.id] == nil)
+        system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
+        model.finishBentoDrag(displayID: source.id, sourceID: peer, end: .restore)
+        await system.advance(by: .milliseconds(500))
+        #expect(system.windows[0].frame == target)
+        return
+    }
+    if timing == .unchangedOwner {
         // An overhanging window never changes ownership. Resume the
         // ordinary frame policy after the last fresh ownership check.
         await system.advance(by: .milliseconds(1200))
@@ -707,7 +726,7 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         #expect(system.completeSweepCount - initialSweeps == sweeps)
         return
     }
-    if staleReads >= 2 {
+    if timing != .immediate && timing != .staleCache {
         #expect(system.windows[0].frame == moved.frame)
         #expect(system.frameWriteCounts[moved.id] == nil)
         system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]

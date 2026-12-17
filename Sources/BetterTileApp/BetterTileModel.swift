@@ -3015,6 +3015,12 @@ final class BetterTileModel {
     private func replayBufferedBentoDragEvents() {
         let buffered = bentoDragEventBuffer.drain()
         pendingWindowEvents.formUnion(buffered)
+        // A transfer retry may have fired before the drag cleared pending
+        // callbacks. Recheck ownership from a complete inventory on release.
+        if !pendingDisplayTransfers.isEmpty {
+            pendingWindowEvents.recordFrameChanges(Set(pendingDisplayTransfers.keys))
+            pendingWindowEvents.recordTopologyChange()
+        }
         // Drag startup discards callbacks, but an existing arrival still needs discovery.
         if !pendingWindowArrivals.isEmpty { pendingWindowEvents.recordTopologyChange() }
         schedulePendingWindowEvents()
@@ -4423,7 +4429,8 @@ final class BetterTileModel {
                           !current.automaticWritesSuspended else { return false }
                     // A visible window can temporarily match its old session
                     // before macOS reports which Space is now on screen.
-                    return self.acceptsFirstArrival(current) || observation?.currentSpace(on: displayID) == nil
+                    guard let space = observation?.currentSpace(on: displayID) else { return true }
+                    return self.acceptsFirstArrival(current) || current.nativeSpaceID != space
                 }
                 guard !self.awaitingFirstArrival.isEmpty else { return }
                 self.pendingWindowEvents.recordTopologyChange()
@@ -5135,17 +5142,23 @@ final class BetterTileModel {
             }
             windows = completeSweep
         }
-        for window in windows where changedIDs.contains(window.id) {
-            if conflictingDestination(window) != nil {
+        for window in windows {
+            // A peer closure can trigger source reconciliation before the
+            // moving window's frame notification, or without one at all.
+            if conflictingDestination(window) != nil,
+               changedIDs.contains(window.id) || (refreshTopology &&
+                   sessionStore.session(for: window.displayID)?.windowIDs.contains(window.id) == true) {
                 deferDisplayTransfer(window)
-            } else if needsDesktopArrival(window) {
+            } else if changedIDs.contains(window.id), needsDesktopArrival(window) {
                 refreshTopology = true
             }
         }
-        for (id, transfer) in pendingDisplayTransfers where changedIDs.contains(id) {
-            if clock.now >= transfer.deadline || !windows.contains(where: {
+        for (id, transfer) in pendingDisplayTransfers {
+            // A drag can discard a buffered frame. Always expire the hold,
+            // even if this pass belongs to a different window.
+            if clock.now >= transfer.deadline || (changedIDs.contains(id) && !windows.contains(where: {
                 $0.id == id && $0.displayID == transfer.source && conflictingDestination($0) != nil
-            }) {
+            })) {
                 transfer.retry.cancel()
                 pendingDisplayTransfers.removeValue(forKey: id)
                 refreshTopology = true
@@ -7032,7 +7045,7 @@ final class BetterTileModel {
 
         for display in displays {
             if !displayChangeAllowsLayout(on: display.id)
-                || pendingDisplayTransfers.values.contains(where: { $0.source == display.id }) {
+                || pendingDisplayTransfers.values.contains(where: { $0.source == display.id && clock.now < $0.deadline }) {
                 if let held = sessionStore.session(for: display.id) { deferredWindowIDs.formUnion(held.windowIDs.union(held.bentoState.root?.windowIDs ?? []).union(held.tabbedState?.windowIDs ?? [])) }
                 continue
             }
