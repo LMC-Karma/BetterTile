@@ -7768,11 +7768,14 @@ extension BetterTileModel {
                 changed = menuRestoresAwaitingFrames.remove(id) != nil
             }
         }
-        // This can be a different window even if the last inventory still
-        // lists the window being minimized. Its absence proves nothing
-        // about the new window.
         if event.kind == .created || event.kind == .focused || (event.kind == .restored && event.windowID == nil) {
-            changed = changed || menuWindowVisibility.knownAbsent
+            // A minimize can account for an already listed window. It cannot
+            // account for another window that has not appeared in a scan.
+            if menuWindowVisibility == .listed, let id = event.windowID,
+               observedRuleWindows.contains(where: { $0.id == id && $0.processIdentifier == event.processIdentifier }) {
+                return
+            }
+            changed = menuWindowVisibility.knownAbsent
             menuWindowVisibility = .unknown
         }
         if changed, !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground {

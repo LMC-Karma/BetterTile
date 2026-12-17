@@ -396,8 +396,9 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     return try #require(panels.first { $0.level == .floating && $0.isVisible })
 }
 
-@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.created, .focused, .restored]) @MainActor
-func unreadableWindowBeforeMinimizedWindowLeavesInventory(signal: WindowSystemEvent.Kind) async throws {
+@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.created, .focused, .restored], [false, true]) @MainActor
+func excludedWindowEventBeforeMinimizedWindowLeavesInventory(signal: WindowSystemEvent.Kind,
+                                                             sameWindow: Bool) async throws {
     let system = FakeAppWindowSystem()
     let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
     defer { model.shutdown() }
@@ -417,18 +418,28 @@ func unreadableWindowBeforeMinimizedWindowLeavesInventory(signal: WindowSystemEv
     model.watchdog()
     try #require(strip.isVisible)
 
-    // Both notifications arrive before the first inventory that omits the
-    // minimized window. The second window has no readable identity yet.
+    // Both notifications arrive before the next inventory. A minimize can
+    // account for a known window, but not for a different, unreadable one.
+    let reads = system.hiddenOwnerReads.count
+    if sameWindow {
+        system.eventHandler?(.init(kind: signal, windowID: window.id, processIdentifier: pid))
+    }
     system.offscreenWindowIDs.insert(window.id)
     system.windows[index].isMinimized = true
     system.eventHandler?(.init(kind: .minimized, windowID: window.id, processIdentifier: pid))
-    system.eventHandler?(.init(kind: signal, windowID: nil, processIdentifier: pid))
+    if !sameWindow {
+        system.eventHandler?(.init(kind: signal, windowID: nil, processIdentifier: pid))
+    }
     system.windows[index].isHidden = true
     model.processPendingWindowEvents()
     #expect(strip.isVisible)
     system.windows[index].isHidden = false
     model.watchdog()
-    #expect(!strip.isVisible)
+    #expect(strip.isVisible == sameWindow)
+    if sameWindow {
+        #expect(system.hiddenOwnerReads.count == reads)
+        return
+    }
     var arriving = window
     arriving.id = .init(rawValue: "arriving")
     system.windows.append(arriving)
