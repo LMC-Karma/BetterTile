@@ -875,7 +875,9 @@ Continuous resize gestures keep only the newest pointer or observed-window
 sample and consume it on an AppKit display-link tick. Live Accessibility batches
 request the display rate up to 120 Hz. Linked resize keeps the previous
 60 Hz limit through its first successful shared-edge write. It hides the
-hover handles until release, when one inventory refreshes them.
+hover handles until release, when one inventory refreshes them. If the
+mouse-up event is lost, an idle tick detects the released button and
+runs the same final validation.
 Two consecutive samples that average at least 70% of the frame interval
 reduce the request to at most 60 Hz for that gesture. Two consecutive
 readbacks more than two points from the frames sent do the same. This can

@@ -149,6 +149,8 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
         )
     }
 
+    var pressed = true
+    controller.primaryButtonIsPressed = { pressed }
     controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 2))
     displayTicks.fire()
@@ -181,15 +183,27 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
         controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 681))
         displayTicks.fire()
         #expect(displayTicks.cadence?.preferred == 120)
+        system.ignoredFrameWriteCounts[second] = 1
+        system.windows[0].frame.size.width = 640
+        controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 682))
+        displayTicks.fire()
+        #expect(displayTicks.cadence?.preferred == 60)
     } else {
         #expect(displayTicks.cadence?.preferred == 60)
     }
     system.windows[0].frame.size.width = 650
-    controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 700))
-    #expect(system.frameWriteCounts[second] == 2)
+    if duplicateSample {
+        // Neither the last drag nor the release arrived through the tap.
+        pressed = false
+        displayTicks.fire()
+        #expect(!controller.isResizing)
+    } else {
+        controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 700))
+        #expect(system.frameWriteCounts[second] == 2)
+    }
     controller.handleSharedGestureEvent(event(.leftMouseUp, timestamp: 701))
 
-    #expect(system.frameWriteCounts[second] == 3)
+    #expect(system.frameWriteCounts[second] == (duplicateSample ? 4 : 3))
     // The second tick checks for a refused size from the first write.
     #expect(system.targetedSnapshotRequests == (duplicateSample ? 3 : 4))
     #expect(displayTicks.cadence == nil)

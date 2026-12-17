@@ -47,6 +47,7 @@ public final class LinkedResizeController {
     }
     var removeEventMonitor: (Any) -> Void = { NSEvent.removeMonitor($0) }
     private var hasPendingDisplayUpdate = false
+    var primaryButtonIsPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
 
     public init(coordinator: WindowCoordinator, configuration: BetterTileConfiguration) {
         self.coordinator = coordinator
@@ -236,15 +237,19 @@ public final class LinkedResizeController {
             if sourceID == nil, isLeftButtonDown { beginGesture() }
             hasPendingDisplayUpdate = sourceID != nil
         case .leftMouseUp:
-            isLeftButtonDown = false
-            // A display tick has usually consumed the last sample already.
-            // Release still validates and applies the final source frame.
-            if sourceID != nil {
-                hasPendingDisplayUpdate = false
-                if !continueGesture(validateParticipants: true) { resendFinalPlacements() }
-            }
-            endGesture()
+            finishRelease()
         }
+    }
+
+    private func finishRelease() {
+        isLeftButtonDown = false
+        // A display tick has usually consumed the last sample already.
+        // Release still validates and applies the final source frame.
+        if sourceID != nil {
+            hasPendingDisplayUpdate = false
+            if !continueGesture(validateParticipants: true) { resendFinalPlacements() }
+        }
+        endGesture()
     }
 
     private func captureMouseDownWindows(at point: BTPoint) -> [WindowSnapshot]? {
@@ -301,11 +306,15 @@ public final class LinkedResizeController {
     }
 
     func displayTick() {
-        guard hasPendingDisplayUpdate else { return }
+        guard hasPendingDisplayUpdate else {
+            // A missed mouse-up must not keep window events deferred.
+            if hasStartedResizing, !primaryButtonIsPressed() { finishRelease() }
+            return
+        }
         hasPendingDisplayUpdate = false
         let previousWrites = transaction?.liveWriteCount ?? 0
-        displayTicks.consumeSample(lagging: transaction?.liveWriteCount != previousWrites
-                                   && transaction?.hasLaggingReadback == true) {
+        displayTicks.consumeSample(lagging: transaction?.liveWriteCount == previousWrites
+                                   ? nil : transaction?.hasLaggingReadback) {
             _ = continueGesture(validateParticipants: false)
         }
     }

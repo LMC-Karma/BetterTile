@@ -232,16 +232,17 @@ struct LiveResizeCadence {
         preferred = displayMaximum > 0 ? min(displayMaximum, 120) : 60
     }
 
-    mutating func observe(seconds: TimeInterval, interval: TimeInterval = 0, readbackLag: Bool = false) {
+    mutating func observe(seconds: TimeInterval, interval: TimeInterval = 0, readbackLag: Bool? = nil) {
         guard preferred > 60 else { return }
         // The system can deliver a lower rate than requested.
         let budget = max(1 / Double(preferred), interval)
         // Leave time for input and drawing even if every other tick is cheap.
         let load = seconds / budget
         let busy = previousLoad.map { ($0 + load) / 2 >= 0.70 } ?? false
-        if busy || (previousLag && readbackLag) || seconds >= 1.0 / 60 { preferred = 60 }
+        if busy || (previousLag && readbackLag == true) || seconds >= 1.0 / 60 { preferred = 60 }
         previousLoad = load
-        previousLag = readbackLag
+        // No write means no new evidence about the application's lag.
+        if let readbackLag { previousLag = readbackLag }
     }
 }
 
@@ -303,7 +304,7 @@ final class ResizeDisplayLink: NSObject {
     }
 
     /// Measure only consumed samples. Idle callbacks and release do not affect pacing.
-    func consumeSample(lagging: @autoclosure () -> Bool, _ work: () -> Void) {
+    func consumeSample(lagging: @autoclosure () -> Bool?, _ work: () -> Void) {
         guard let rate = cadence?.preferred, rate > 60 else { return work() }
         let current = link
         let interval = current.map { $0.targetTimestamp - $0.timestamp } ?? 0
@@ -1054,8 +1055,8 @@ public final class DividerOverlayController {
               let latestDragPoint else { return }
         hasPendingDisplayUpdate = false
         let previousWrites = transaction?.liveWriteCount ?? 0
-        displayTicks.consumeSample(lagging: transaction?.liveWriteCount != previousWrites
-                                   && transaction?.hasLaggingReadback == true) {
+        displayTicks.consumeSample(lagging: transaction?.liveWriteCount == previousWrites
+                                   ? nil : transaction?.hasLaggingReadback) {
             applyDrag(to: latestDragPoint, validateParticipants: false)
         }
     }
