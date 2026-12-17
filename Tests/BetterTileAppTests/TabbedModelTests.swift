@@ -428,18 +428,33 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
     #expect(!strip.isVisible)
     model.processPendingWindowEvents()
     #expect(!strip.isVisible)
+    if anotherWindow {
+        // Hiding the whole app settles even the unreadable window.
+        for i in system.windows.indices where system.windows[i].processIdentifier == pid {
+            system.windows[i].isHidden = true
+            system.offscreenWindowIDs.insert(system.windows[i].id)
+        }
+        model.watchdog()
+        #expect(strip.isVisible)
+        for i in system.windows.indices where system.windows[i].processIdentifier == pid {
+            system.windows[i].isHidden = false
+            system.offscreenWindowIDs.remove(system.windows[i].id)
+        }
+    }
     system.offscreenWindowIDs.remove(excluded.id)
     model.watchdog()
     #expect(strip.isVisible)
-    if anotherWindow {
-        // A second minimize or a close settles the restore without
-        // waiting for another frame. The other window stays readable.
-        for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
-            system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
-            #expect(!strip.isVisible)
-            system.eventHandler?(.init(kind: end, windowID: excluded.id, processIdentifier: pid))
-            #expect(strip.isVisible)
-        }
+    // A second minimize or a close settles the restore without
+    // waiting for another frame, including when no window remains.
+    system.offscreenWindowIDs.insert(excluded.id)
+    system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: pid))
+    model.processPendingWindowEvents()
+    try #require(strip.isVisible)
+    for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
+        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
+        #expect(!strip.isVisible)
+        system.eventHandler?(.init(kind: end, windowID: excluded.id, processIdentifier: pid))
+        #expect(strip.isVisible)
     }
 }
 

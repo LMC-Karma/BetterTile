@@ -4236,8 +4236,8 @@ final class BetterTileModel {
     }
 
     func beginActiveSpaceStabilization() {
-        menuRestoresAwaitingFrames.removeAll()
         invalidateMenuPanelFocusReplay()
+        menuRestoresAwaitingFrames.removeAll()
         savedLayoutApplier?.cancel()
         cancelPaneApplicationRequest()
         #if DEBUG
@@ -6313,34 +6313,12 @@ final class BetterTileModel {
         }, uniquingKeysWith: { _, new in new })
         if let previous = savedLayoutWindowLocations, previous != next { savedLayoutInventoryRevision &+= 1 }
         savedLayoutWindowLocations = next
-        var restored = false
-        if !menuRestoresAwaitingFrames.isEmpty, let owner = menuForeground?.processIdentifier {
-            for window in windows where window.processIdentifier == owner && !window.isHidden && !window.isMinimized {
-                if menuRestoresAwaitingFrames.remove(window.id) != nil { restored = true }
-            }
-        }
         let inventoryChanged = observedRuleWindows != windows
-        if inventoryChanged {
-            // Full inventories omit hidden apps and offscreen minimized windows.
-            // Only treat absence as hidden with evidence for every lost window.
-            if let pid = menuForeground?.processIdentifier {
-                if windows.contains(where: { $0.processIdentifier == pid }) {
-                    menuWindowsHidden = false
-                } else {
-                    let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
-                    if !previous.isEmpty {
-                        let hidden = system.hiddenApplicationWindowIDs
-                        menuWindowsHidden = previous.allSatisfy {
-                            $0.isHidden || $0.isMinimized || hidden.contains($0.id) || confirmedMinimizedWindowIDs.contains($0.id)
-                        }
-                    }
-                }
-            }
-            observedRuleWindows = windows
-        }
+        let restoreChanged = updateMenuWindowVisibility(windows, inventoryChanged: inventoryChanged)
+        if inventoryChanged { observedRuleWindows = windows }
         // Moving an excluded window changes no pane. A restore can also
         // return to exactly the frame in the last inventory.
-        if inventoryChanged || restored, !tabbedOverlays.isEmpty, !isStabilizingSpace,
+        if inventoryChanged || restoreChanged, !tabbedOverlays.isEmpty, !isStabilizingSpace,
            let front = protectedTabbedForeground, front != getpid() || menuProtectedProcess != nil {
             updateProtectedOcclusion(front: front)
         }
@@ -7775,13 +7753,50 @@ extension BetterTileModel {
                 changed = menuRestoresAwaitingFrames.remove(id) != nil
             }
         }
-        if menuWindowsHidden, event.kind == .restored || event.kind == .created || event.kind == .focused {
+        // A named restore temporarily overrides earlier hidden evidence.
+        // Keep the evidence in case it closes or minimizes before a frame.
+        if menuWindowsHidden, menuRestoresAwaitingFrames.isEmpty,
+           event.kind == .restored || event.kind == .created || event.kind == .focused {
             menuWindowsHidden = false
             changed = true
         }
         if changed, !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground {
             updateProtectedOcclusion(front: front)
         }
+    }
+
+    private func updateMenuWindowVisibility(_ windows: [WindowSnapshot], inventoryChanged: Bool) -> Bool {
+        guard let pid = menuForeground?.processIdentifier,
+              inventoryChanged || !menuRestoresAwaitingFrames.isEmpty else { return false }
+        let pending = menuRestoresAwaitingFrames.count
+        var listed = false
+        for window in windows where window.processIdentifier == pid {
+            listed = true
+            if window.isHidden {
+                menuRestoresAwaitingFrames.removeAll()
+            } else if !window.isMinimized {
+                menuRestoresAwaitingFrames.remove(window.id)
+            }
+        }
+        if listed {
+            menuWindowsHidden = false
+        } else {
+            // A full inventory omits hidden apps and offscreen minimized windows.
+            // Hiding the app settles all restores, including unreadable ones.
+            let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
+            guard !previous.isEmpty || pending > 0 else { return false }
+            let hidden = system.hiddenApplicationWindowIDs
+            if !menuRestoresAwaitingFrames.isDisjoint(with: hidden)
+                || previous.contains(where: { hidden.contains($0.id) }) {
+                menuRestoresAwaitingFrames.removeAll()
+                menuWindowsHidden = true
+            } else if !previous.isEmpty {
+                menuWindowsHidden = previous.allSatisfy {
+                    $0.isHidden || $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
+                }
+            }
+        }
+        return pending != menuRestoresAwaitingFrames.count
     }
 
     func ownWindowGeometryChanged() {

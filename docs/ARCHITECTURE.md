@@ -982,8 +982,9 @@ on that display. Known hidden and minimized windows do not obscure strips.
 If the previous app restores a window while BetterTile still has focus,
 its frame stays unknown until that window returns to the inventory with a
 visible frame. A different window of the same app cannot supply it.
-Minimizing or closing the window ends the wait. A Space change or a change
-of foreground owner discards pending restores for the old context.
+Minimizing or closing the window ends the wait. Hiding the app ends it for
+all its windows. A Space change or a change of foreground owner discards
+pending restores for the old context.
 
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer
