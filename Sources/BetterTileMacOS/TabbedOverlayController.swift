@@ -749,7 +749,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             let chromeFrame = appKit(chrome)
             view.setChromeSize(chromeFrame.size)
             if panel.frame != chromeFrame { panel.setFrame(chromeFrame, display: true) }
-            view.needsDisplay = true
+            // The content invalidates its own drawing when a visual input changes.
+            // Ordering, tooltips and accessibility can still change independently.
             view.updateAccessibility()
             view.updateToolTips()
             view.setAccessibilityLabel("Pane \(index + 1)\(pane.tabs.isEmpty ? ", empty" : "")")
@@ -2024,10 +2025,12 @@ struct TabbedAutoHideAnimation {
     private var barHeight: Double { presentation.barHeight }
     var pane = TabbedPane() {
         didSet {
+            if let pressed = pressedSelection, pane.selected == pressed || !pane.tabs.contains(pressed) { pressedSelection = nil }
+            guard pane != oldValue else { return }
             galleryButton.isHidden = requestStatus != nil || !pane.tabs.isEmpty || bounds.height < 90
             needsLayout = true
-            if let pressed = pressedSelection, pane.selected == pressed || !pane.tabs.contains(pressed) { pressedSelection = nil }
-            if pane != oldValue { layoutTabs(animated: false); needsDisplay = true }
+            layoutTabs(animated: false)
+            needsDisplay = true
         }
     }
     /// A pressed tab draws as selected at once, until the layout confirms
@@ -2050,13 +2053,25 @@ struct TabbedAutoHideAnimation {
     }
     var displayedSelection: WindowID? { pressedSelection ?? pane.selected }
     func dropPressedSelection() { pressedSelection = nil }
-    var number = 1 { didSet { if number != oldValue { needsDisplay = true } } }
+    var number = 1 { didSet { if number != oldValue { needsLayout = true; needsDisplay = true } } }
     /// The icon of the display's current layout, shown in an empty pane. The Layouts icon
     /// stands for a layout that is not one of the five presets.
     var layoutGlyph = LayoutGlyph.layouts { didSet { if layoutGlyph != oldValue, pane.tabs.isEmpty { needsDisplay = true } } }
     var active = false { didSet { if active != oldValue { needsDisplay = true } } }
-    var titles: [String] = [] { didSet { if titles != oldValue { layoutTabs(animated: false) }; redrawTabs() } }
-    var icons: [NSImage?] = [] { didSet { redrawTabs() } }
+    var titles: [String] = [] {
+        didSet {
+            guard titles != oldValue else { return }
+            // A wider title can change the hidden count and menu position.
+            layoutTabs(animated: false)
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    var icons: [NSImage?] = [] {
+        didSet {
+            if !icons.elementsEqual(oldValue, by: { $0 === $1 }) { redrawTabs() }
+        }
+    }
     private static let titleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     private var titleWidths: [String: Double] = [:]
     private let tabArea = TabbedTabView()

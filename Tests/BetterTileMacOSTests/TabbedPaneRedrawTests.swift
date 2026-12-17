@@ -33,7 +33,9 @@ import Testing
         flush()
     }
 
-    func flush() {
+    func flush() { Self.flush(view) }
+
+    static func flush(_ view: TabbedPaneView) {
         view.layoutSubtreeIfNeeded()
         func display(_ node: NSView) {
             node.layer?.displayIfNeeded()
@@ -311,4 +313,63 @@ func tabbedPaneRedrawVisualReference() throws {
             }
         }
     }
+}
+
+@Test(.macOSTestApplication, arguments: [TabbedStripPresentation.alwaysVisible, .compact])
+@MainActor func unchangedTabbedRefreshKeepsRenderedTabs(presentation: TabbedStripPresentation) throws {
+    _ = NSApplication.shared
+    var panels: [UnconstrainedTabbedTestPanel] = []
+    let overlay = TabbedOverlayController(panelFactory: {
+        let panel = UnconstrainedTabbedTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                                 backing: .buffered, defer: false)
+        panels.append(panel)
+        return panel
+    })
+    defer { overlay.hide() }
+    let bounds = BTRect(x: 40000, y: 0, width: 800, height: 600)
+    var windows = (0..<3).map { index in
+        WindowSnapshot(id: WindowID(rawValue: "refresh-\(index)"), processIdentifier: 1,
+                       title: "Document \(index)", frame: bounds, displayID: DisplayID(rawValue: "test"))
+    }
+    var state = TabbedLayoutState()
+    state.setPresentation(presentation)
+    state.reconcile(windowIDs: windows.map(\.id), removed: [], focused: windows[0].id)
+    func refresh() {
+        overlay.refresh(state: state, bounds: bounds, windows: windows)
+        for panel in panels {
+            if let view = panel.contentView as? TabbedPaneView { PaneRedrawFixture.flush(view) }
+        }
+    }
+    refresh()
+    refresh()
+    let view = try #require(panels.compactMap { $0.contentView as? TabbedPaneView }.first)
+    let content = view.content
+    let before = content.drawCount
+    let tabs = content.tabDrawCounts
+    try #require(before > 0 && tabs.count == 3)
+    for _ in 0..<3 { refresh() }
+    #expect(content.drawCount == before)
+    #expect(content.tabDrawCounts == tabs)
+
+    windows[0].title = "Renamed document"
+    refresh()
+    #expect(content.titles.first == "Renamed document")
+    #expect(content.tabDrawCounts[windows[0].id, default: 0] > tabs[windows[0].id, default: 0])
+}
+
+@Test(.macOSTestApplication) @MainActor func tabbedPaneRedrawRecognizesAReplacedIcon() throws {
+    let fixture = PaneRedrawFixture(empty: false)
+    defer { fixture.window.close() }
+    let first = NSImage(size: NSSize(width: 16, height: 16))
+    fixture.view.icons = [first, nil, nil]
+    fixture.flush()
+    let draws = fixture.content.tabDrawCounts
+    fixture.view.icons = [first, nil, nil]
+    fixture.flush()
+    #expect(fixture.content.tabDrawCounts == draws)
+    fixture.view.icons = [NSImage(size: first.size), nil, nil]
+    fixture.flush()
+    let id = fixture.ids[0]
+    #expect(fixture.content.tabDrawCounts[id, default: 0] > draws[id, default: 0])
+    try fixture.expectFreshCache()
 }
