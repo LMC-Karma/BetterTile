@@ -335,6 +335,15 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
             model.processPendingWindowEvents()
             #expect(strip.isVisible == !overlaps)
         }
+        model.menuPanelWillOpen()
+        system.frontmostOverride = getpid()
+        model.menuPanelDidDismiss()
+        model.ownWindowFrames = { [BTRect(x: 1400, y: 0, width: 400, height: 400)] }
+        model.ownWindowGeometryChanged()
+        #expect(!strip.isVisible)
+        model.ownWindowFrames = { [] }
+        model.ownWindowGeometryChanged()
+        #expect(!strip.isVisible)
         system.windows.removeLast()
     }
 
@@ -350,8 +359,8 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     #expect(strip.isVisible)
 }
 
-@Test(.appTestApplication) @MainActor
-func protectedForegroundSurvivesMenuActivationAndDismissal() async throws {
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func protectedForegroundSurvivesMenuActivationAndDismissal(terminates: Bool) async throws {
     let system = FakeAppWindowSystem()
     let model = makeModel(system: system)
     defer { model.shutdown() }
@@ -378,10 +387,14 @@ func protectedForegroundSurvivesMenuActivationAndDismissal() async throws {
         #expect(system.raiseRequests.isEmpty)
         #expect(system.focusRequests.isEmpty)
     }
-    system.frontmostOverride = nil
-    model.handleApplicationActivation()
-    await model.tabbedFocusTask?.value
-    system.frontmostOverride = getpid()
+    if terminates {
+        model.handleApplicationTermination(processIdentifier: 900_001)
+    } else {
+        system.frontmostOverride = nil
+        model.handleApplicationActivation()
+        await model.tabbedFocusTask?.value
+        system.frontmostOverride = getpid()
+    }
     system.availableDisplays[0].visibleFrame.size.height -= 50
     model.watchdog()
     #expect(await waitFor { !system.raiseRequests.isEmpty })
@@ -400,9 +413,13 @@ func protectedForegroundIncludesUnfocusedExcludedWindows() throws {
     defer { model.shutdown() }
     model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
     model.watchdog()
-    let frames = model.foregroundFrames(for: 900_001, windows: [system.windows[0]], focused: system.windows[1])
+    let frames = try #require(model.foregroundFrames(for: 900_001, windows: [system.windows[0]], focused: system.windows[1]))
     #expect(frames.count == 2)
     #expect(frames.contains(system.windows[2].frame))
+    system.windows[1].isHidden = true
+    system.windows[2].isMinimized = true
+    #expect(model.foregroundFrames(for: 900_001, windows: system.windows, focused: nil) == [])
+    #expect(model.foregroundFrames(for: 900_002, windows: system.windows, focused: nil) == nil)
 }
 
 @Test(.appTestApplication) @MainActor

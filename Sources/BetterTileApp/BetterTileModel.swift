@@ -6301,15 +6301,9 @@ final class BetterTileModel {
             observedRuleWindows = windows
             // Moving an excluded window changes no pane. Use the frames
             // already read for the event instead of waiting for a new layout.
-            if !tabbedOverlays.isEmpty, !isStabilizingSpace,
-               let front = protectedTabbedForeground, front != getpid() {
-                let frames = windows.filter {
-                    $0.processIdentifier == front && !$0.isHidden && !$0.isMinimized
-                }.map(\.frame)
-                for (display, overlay) in tabbedOverlays {
-                    let fallback = settledDisplayFrames[display].map { [$0] } ?? []
-                    overlay.updateFloatingOcclusion(frames.isEmpty ? fallback : frames)
-                }
+            if !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground,
+               front != getpid() || menuProtectedProcess != nil {
+                updateProtectedOcclusion(front: front)
             }
         }
         endLaunchDiscoveries(satisfiedBy: windows)
@@ -7734,23 +7728,47 @@ extension BetterTileModel {
 
     func ownWindowGeometryChanged() {
         guard !tabbedOverlays.isEmpty, !isStabilizingSpace,
-              (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier == getpid(),
-              let frames = ownWindowFrames(), !frames.isEmpty || menuProtectedProcess == nil else { return }
-        for overlay in tabbedOverlays.values { overlay.updateFloatingOcclusion(frames) }
+              (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier == getpid() else { return }
+        updateProtectedOcclusion(front: getpid())
+    }
+
+    // Settings can open over an excluded app from the menu. Retain both
+    // sets of frames, including when the last BetterTile window closes.
+    private func protectedFrames(front: Int32, windows: [WindowSnapshot] = [],
+                                 focused: WindowSnapshot? = nil) -> [BTRect]? {
+        let own = front == getpid()
+        let frames = own ? ownWindowFrames() : []
+        guard var frames else { return nil }
+        if let pid = own ? menuProtectedProcess : front {
+            guard let foreign = foregroundFrames(for: pid, windows: windows, focused: focused) else { return nil }
+            frames.append(contentsOf: foreign)
+        }
+        return frames
+    }
+
+    private func updateProtectedOcclusion(front: Int32) {
+        let frames = protectedFrames(front: front)
+        for (display, overlay) in tabbedOverlays {
+            let fallback = settledDisplayFrames[display].map { [$0] } ?? []
+            overlay.updateFloatingOcclusion(frames ?? fallback)
+        }
     }
 
     /// Placement can supply just the participating windows. Include other
     /// windows of the foreground app from the last unfiltered inventory.
-    func foregroundFrames(for pid: Int32, windows: [WindowSnapshot], focused: WindowSnapshot?) -> [BTRect] {
+    /// Nil means no evidence. An empty array means all known windows are hidden.
+    func foregroundFrames(for pid: Int32, windows: [WindowSnapshot], focused: WindowSnapshot?) -> [BTRect]? {
+        var known = false
         var byID: [WindowID: BTRect] = [:]
         func include(_ window: WindowSnapshot) {
             guard window.processIdentifier == pid else { return }
+            known = true
             byID[window.id] = window.isMinimized || window.isHidden ? nil : window.frame
         }
         observedRuleWindows.forEach { include($0) }
         windows.forEach { include($0) }
         if let focused { include(focused) }
-        return Array(byID.values)
+        return known ? Array(byID.values) : nil
     }
 
     private func refreshTabbedSession(
@@ -8030,12 +8048,7 @@ extension BetterTileModel {
         // Only unanchored strips use these frames. They can float even
         // when the stack is unreadable and no repair can be scheduled.
         if let front = protectedTabbedForeground {
-            if front == getpid() {
-                obscuringFrames = ownWindowFrames() ?? [display.visibleFrame]
-            } else {
-                obscuringFrames = foregroundFrames(for: front, windows: windows, focused: focused)
-                if obscuringFrames.isEmpty { obscuringFrames = [display.visibleFrame] }
-            }
+            obscuringFrames = protectedFrames(front: front, windows: windows, focused: focused) ?? [display.visibleFrame]
         }
         let numbered = Set(state.selectedWindowIDs).union(anchors ?? [])
         let windowNumbers = (system as? any TabbedWindowSystem)?.windowNumbers(
