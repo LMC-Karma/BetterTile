@@ -321,6 +321,21 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
         delegate.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         #expect(!strip.isVisible)
         #expect(system.completeSweepCount == sweeps)
+        var excluded = system.windows[0]
+        excluded.id = WindowID(rawValue: "excluded")
+        excluded.processIdentifier = 900_001
+        excluded.bundleIdentifier = "test.excluded"
+        model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+        system.frontmostOverride = excluded.processIdentifier
+        system.windows.append(excluded)
+        for overlaps in [false, true] {
+            var frame = system.mainDisplay.visibleFrame
+            if !overlaps { frame.origin.y += 250 }
+            try sendResize(excluded.id, to: frame, in: system)
+            model.processPendingWindowEvents()
+            #expect(strip.isVisible == !overlaps)
+        }
+        system.windows.removeLast()
     }
 
     system.frontmostOverride = nil
@@ -353,8 +368,23 @@ func protectedForegroundSurvivesMenuActivationAndDismissal() async throws {
     try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
     model.menuPanelIsShown = { false }
     model.menuPanelDidDismiss()
-    #expect(system.raiseRequests.isEmpty)
-    #expect(system.focusRequests.isEmpty)
+    // Dismissal and even reopening can leave BetterTile active.
+    for reopen in [false, true] {
+        if reopen { model.menuPanelWillOpen() }
+        system.availableDisplays[0].visibleFrame.size.height -= 50
+        model.watchdog()
+        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        if reopen { model.menuPanelDidDismiss() }
+        #expect(system.raiseRequests.isEmpty)
+        #expect(system.focusRequests.isEmpty)
+    }
+    system.frontmostOverride = nil
+    model.handleApplicationActivation()
+    await model.tabbedFocusTask?.value
+    system.frontmostOverride = getpid()
+    system.availableDisplays[0].visibleFrame.size.height -= 50
+    model.watchdog()
+    #expect(await waitFor { !system.raiseRequests.isEmpty })
 }
 
 @Test(.appTestApplication) @MainActor

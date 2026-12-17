@@ -975,7 +975,8 @@ Floating tab strips hide where they overlap the protected app, even when
 the order is unreadable. The app supplies its own visible Settings and
 Setup frames. Moving or resizing either updates floating strips without
 an Accessibility sweep. When the menu takes focus, automatic updates still
-protect the excluded app that was in front when it opened. If no frame is
+protect the excluded app until another app takes focus. Frame events for
+excluded windows also update floating strips without a new layout. If no frame is
 available for a protected app, unanchored strips on that display hide.
 
 After a focus change, application activation, or tab selection,

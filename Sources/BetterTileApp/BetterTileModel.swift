@@ -223,9 +223,10 @@ final class BetterTileModel {
     func menuPanelWillOpen() {
         // The menu activates BetterTile. Preserve the app that was in
         // front so opening it cannot release a deferred automatic raise.
-        menuProtectedProcess = nil
-        if let protected = protectedTabbedForeground, protected != getpid() {
-            menuProtectedProcess = protected
+        if let front = (system as? any TabbedWindowSystem)?.frontmostApplication,
+           front.processIdentifier != getpid() {
+            menuProtectedProcess = configuration.applicationRules.rule(for: front.bundleIdentifier)
+                .allowsBentoParticipation ? nil : front.processIdentifier
         }
         invalidateMenuPanelFocusReplay()
         menuPanelDismissalAuthorization = { true }
@@ -235,7 +236,6 @@ final class BetterTileModel {
     /// during the fade is not reported until it ends, so a replay at the fade's end could focus a window
     /// on the desktop the user is leaving.
     func menuPanelDidDismiss(authorization: @escaping () -> Bool = { true }) {
-        defer { menuProtectedProcess = nil }
         menuPanelDismissalAuthorization = authorization
         // One dismissal focuses once. A placement that commits after this focus must not focus again.
         if replayMenuPanelFocus(authorized: authorization()) { menuPanelDismissalAuthorization = { false } }
@@ -3530,6 +3530,7 @@ final class BetterTileModel {
     /// Retires only the quitting process's arrivals and discovery. Arrivals and
     /// discoveries of other applications keep their own deadlines.
     func handleApplicationTermination(processIdentifier: Int32?) {
+        if let processIdentifier, processIdentifier == menuProtectedProcess { menuProtectedProcess = nil }
         if let processIdentifier { forgetUnreturnedFocusPeers(ofProcess: processIdentifier) }
         refreshApplicationTopology(retiring: processIdentifier)
     }
@@ -4386,6 +4387,12 @@ final class BetterTileModel {
     }
 
     func handleApplicationActivation(fromManagedApplication: Bool = true) {
+        // Dismissal starts the fade. BetterTile can remain active after it
+        // ends, so only a different foreground owner replaces this choice.
+        if menuProtectedProcess != nil,
+           let front = (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier, front != getpid() {
+            menuProtectedProcess = nil
+        }
         layoutWheel.cancel(reason: .applicationActivated)
         refreshFocusedDisplayWithoutLayout(recordsUserAction: fromManagedApplication)
         handleTabbedFocus()
@@ -6290,7 +6297,21 @@ final class BetterTileModel {
         }, uniquingKeysWith: { _, new in new })
         if let previous = savedLayoutWindowLocations, previous != next { savedLayoutInventoryRevision &+= 1 }
         savedLayoutWindowLocations = next
-        if observedRuleWindows != windows { observedRuleWindows = windows }
+        if observedRuleWindows != windows {
+            observedRuleWindows = windows
+            // Moving an excluded window changes no pane. Use the frames
+            // already read for the event instead of waiting for a new layout.
+            if !tabbedOverlays.isEmpty, !isStabilizingSpace,
+               let front = protectedTabbedForeground, front != getpid() {
+                let frames = windows.filter {
+                    $0.processIdentifier == front && !$0.isHidden && !$0.isMinimized
+                }.map(\.frame)
+                for (display, overlay) in tabbedOverlays {
+                    let fallback = settledDisplayFrames[display].map { [$0] } ?? []
+                    overlay.updateFloatingOcclusion(frames.isEmpty ? fallback : frames)
+                }
+            }
+        }
         endLaunchDiscoveries(satisfiedBy: windows)
     }
     /// Snapshots already read by normal reconciliation. Settings never polls AX.
@@ -7722,9 +7743,13 @@ extension BetterTileModel {
     /// windows of the foreground app from the last unfiltered inventory.
     func foregroundFrames(for pid: Int32, windows: [WindowSnapshot], focused: WindowSnapshot?) -> [BTRect] {
         var byID: [WindowID: BTRect] = [:]
-        for window in observedRuleWindows where window.processIdentifier == pid { byID[window.id] = window.frame }
-        for window in windows where window.processIdentifier == pid { byID[window.id] = window.frame }
-        if let focused, focused.processIdentifier == pid { byID[focused.id] = focused.frame }
+        func include(_ window: WindowSnapshot) {
+            guard window.processIdentifier == pid else { return }
+            byID[window.id] = window.isMinimized || window.isHidden ? nil : window.frame
+        }
+        observedRuleWindows.forEach { include($0) }
+        windows.forEach { include($0) }
+        if let focused { include(focused) }
         return Array(byID.values)
     }
 
