@@ -410,7 +410,7 @@ final class BetterTileModel {
     private var tabbedCurtainRecheckTask: Task<Void, Never>?
     private var absenceConfirmationTask: Task<Void, Never>?
     private var arrivalSweepTask: Task<Void, Never>?
-    private var desktopArrivalTask: Task<Void, Never>?
+    private(set) var desktopArrivalTask: Task<Void, Never>?
     private var awaitingFirstArrival: Set<DisplayID> = []
     private var missingArrivalCheck: BetterTileClock.Instant?
     private var finishingArrivalCheck = false
@@ -5246,9 +5246,6 @@ final class BetterTileModel {
             }
         }
         let visibleIDs = Set(windows.map(\.id))
-        for id in changedIDs where !visibleIDs.contains(id) {
-            watchForMissingArrival(id)
-        }
         // The moving window can return before a peer's pending snap is
         // readable. Keep the original retry deadline for both events.
         let missingFrames: Set<WindowID> = pendingDisplayTransfers.isEmpty ? [] :
@@ -5258,6 +5255,13 @@ final class BetterTileModel {
         if !missingFrames.isEmpty {
             for source in Set(pendingDisplayTransfers.values.map(\.source)) {
                 missingBySource[source] = transferMembers(on: source).intersection(missingFrames)
+            }
+        }
+        // Transfer retries replay a missing peer's last frame. Its source
+        // already owns those checks, so do not start a second retry cycle.
+        for id in changedIDs where !visibleIDs.contains(id) {
+            if !missingBySource.values.contains(where: { $0.contains(id) }) {
+                watchForMissingArrival(id)
             }
         }
         for (id, transfer) in pendingDisplayTransfers {

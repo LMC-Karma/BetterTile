@@ -887,10 +887,14 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     let beforeRetry = system.completeSweepCount
     await system.advance(by: .milliseconds(120))
     try #require(system.completeSweepCount > beforeRetry)
+    // The transfer already checks its missing peers. Replaying their
+    // frames must not start an independent arrival timer.
+    #expect(model.desktopArrivalTask == nil)
     system.offscreenWindowIDs.remove(peer.id)
     // The crossing is cancelled. The peer has no second notification.
     if omission == "visible" || omission == "duringTransfer" { system.windows[0] = original }
     await system.advance(by: .milliseconds(600))
     #expect(system.windows[1].frame == left)
     #expect(system.windows[0].frame.minX == left.maxX)
+    #expect(model.desktopArrivalTask == nil)
 }
