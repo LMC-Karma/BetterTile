@@ -1784,6 +1784,46 @@ func aLiveDragContinuesAfterAnApplicationStopsAnsweringForAWhile(midWrite: Bool)
 }
 
 
+@Test(.macOSTestApplication) @MainActor func distantPointerMovementDoesNotWakeDividerHover() throws {
+    _ = NSApplication.shared
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = DividerOverlayController(
+        coordinator: WindowCoordinator(system: FakeWindowSystem()), configuration: .init(),
+        displayTicks: ResizeDisplayLink(automatic: false), hoverTicks: ticks)
+    defer { controller.hideAndCancel() }
+    let main = try #require(NSScreen.screens.first?.frame)
+    let far = CGPoint(x: -9800, y: main.maxY + 9800)
+    let near = CGPoint(x: -9600, y: main.maxY + 9800)
+    controller.refresh(boundaries: [
+        boundary("a", axis: .vertical, coordinate: -9600, start: -10000, end: -9400),
+        boundary("b", axis: .horizontal, coordinate: -9600, start: -10000, end: -9400)
+    ])
+    for _ in 0..<1000 { controller.queueHover(at: far) }
+    #expect(!controller.isHoverPending)
+    ticks.fire()
+    controller.queueHover(at: near)
+    #expect(controller.isHoverPending)
+    controller.queueHover(at: far)
+    controller.flushHover()
+    #expect(controller.visibleHandleView == nil)
+    #expect(!controller.isHoverPending)
+    // Both axes of the junction accept its corner, outside either straight hit strip.
+    controller.queueHover(at: CGPoint(x: -9584, y: main.maxY + 9584))
+    #expect(controller.isHoverPending)
+    controller.hideAndCancel()
+    #expect(!controller.isHoverPending)
+
+    // Rebuild for a horizontal divider alone. The old vertical strip must
+    // neither wake the display link nor suppress the new horizontal one.
+    controller.refresh(boundaries: [
+        boundary("c", axis: .horizontal, coordinate: -9700, start: -10000, end: -9400)
+    ])
+    controller.queueHover(at: near)
+    #expect(!controller.isHoverPending)
+    controller.queueHover(at: CGPoint(x: -9800, y: main.maxY + 9700))
+    #expect(controller.isHoverPending)
+}
+
 @Test(.macOSTestApplication) @MainActor func dividerTrackingExitWaitsForTheLatestHoverTick() throws {
     _ = NSApplication.shared
     let system = FakeWindowSystem()
