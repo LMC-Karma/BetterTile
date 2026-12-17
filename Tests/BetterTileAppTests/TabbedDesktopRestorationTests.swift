@@ -283,6 +283,47 @@ import Testing
     #expect(f.state?.frames(in: f.bounds) == before.frames(in: f.bounds))
 }
 
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func pendingTabbedEntryRetainsAdaptiveRollbackAcrossDisplayOmission(omitDisplay: Bool) async throws {
+    let f = TabbedDesktopFixture(count: 2, secondDisplay: true)
+    defer { f.model.shutdown() }
+    let system = f.system
+    f.model.configuration.tabbedEntryPlacement = .keepAdaptivePanes
+    f.model.setActiveMode(.bento)
+    try await f.settle()
+    let baseline = try #require(f.session(f.display))
+    try #require(baseline.mode == .bento && baseline.nativeSpaceID == f.home)
+    let frames = system.windows.map(\.frame)
+    let writes = system.frameWriteCounts
+
+    // Keep entry pending so a later sweep will have to roll it back.
+    system.failedVisibleWindowSweeps = [system.completeSweepCount + 2]
+    f.model.setActiveMode(.tabbed)
+    try #require(!f.model.hasPendingTabbedPlacement)
+    try #require(f.session(f.display)?.mode == .tabbed)
+    try #require(system.frameWriteCounts == writes)
+    for id in f.ids { system.failedFrameWriteNumbers[id] = [writes[id, default: 0] + 1] }
+
+    // The native observation still knows the same Space. Only the first
+    // display read misses its monitor. The settled inventory includes it.
+    let displays = system.availableDisplays
+    var reads = 0
+    system.onDisplays = { [unowned system] in
+        reads += 1
+        system.availableDisplays = omitDisplay && reads == 1 ? [displays[1]] : displays
+    }
+    f.model.beginActiveSpaceStabilization()
+    #expect(reads == 2)
+    system.onDisplays = nil
+    try await f.settle()
+    try #require(system.frameWriteCounts != writes)
+    let restored = try #require(f.session(f.display))
+    #expect(restored.mode == .bento)
+    #expect(restored.id == baseline.id)
+    #expect(restored.bentoState.root == baseline.bentoState.root)
+    #expect(system.windows.map(\.frame) == frames)
+}
+
 @Test(.appTestApplication) @MainActor
 func spaceReturnUsesFreshDisplaysAfterSessionSelection() async throws {
     let f = TabbedDesktopFixture(count: 3, secondDisplay: true)
