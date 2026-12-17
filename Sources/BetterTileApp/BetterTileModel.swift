@@ -4501,9 +4501,13 @@ final class BetterTileModel {
             && session.windowIDs.isEmpty && !session.automaticWritesSuspended
     }
 
+    private func isConfirmedOverhang(_ window: WindowSnapshot) -> Bool {
+        guard let held = confirmedOverhangs[window.id] else { return false }
+        return held.pid == window.processIdentifier && held.source == window.displayID && held.frame == window.frame
+    }
+
     private func conflictingDestination(_ window: WindowSnapshot) -> DisplayID? {
-        if let held = confirmedOverhangs[window.id], held.pid == window.processIdentifier,
-           held.source == window.displayID, held.frame == window.frame { return nil }
+        if isConfirmedOverhang(window) { return nil }
         // A window can physically cross displays before its Space changes.
         guard settledDisplayFrames[window.displayID]?.contains(window.frame.center) == false,
               window.isEligible, !window.isFloating, rule(for: window).allowsBentoParticipation else { return nil }
@@ -4522,7 +4526,7 @@ final class BetterTileModel {
         if conflictingDestination(window) != nil {
             deferDisplayTransfer(window)
             if onFocus { pendingWindowEvents.recordFrameChanges([window.id]) }
-        } else if confirmedOverhangs[window.id] == nil {
+        } else if !isConfirmedOverhang(window) {
             watchForFirstArrival(on: window.displayID)
         }
         return true
@@ -4533,8 +4537,7 @@ final class BetterTileModel {
         guard observedProcessIdentifiers[window.id] == window.processIdentifier else { return false }
         // A focus notification can be the only signal. Its cached Space
         // may still name the source even though the frame has crossed.
-        if onFocus, let held = confirmedOverhangs[window.id], held.pid == window.processIdentifier,
-           held.source == window.displayID, held.frame == window.frame {
+        if onFocus, isConfirmedOverhang(window) {
             // Revalidate on a new focus event without restarting the retry loop.
             return true
         }

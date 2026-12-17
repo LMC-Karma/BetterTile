@@ -668,7 +668,7 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
 enum MonitorTransferTiming: CaseIterable {
     case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
     case focusOnly, activationOnly, manualOverhang, secondDrag, fixedOverhang, omittedOnce, lateFocus, omittedFirst
-    case omittedFocus, omittedActivation
+    case omittedFocus, omittedActivation, refreshedOverhang
 }
 
 @Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
@@ -694,7 +694,8 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         moved.constraints.isResizable = false
     }
     let omittedFocus = timing == .omittedFocus || timing == .omittedActivation
-    if timing == .manualOverhang || timing == .lateFocus || timing == .fixedOverhang || omittedFocus {
+    let startsOverhanging = timing == .manualOverhang || timing == .lateFocus || timing == .refreshedOverhang
+    if startsOverhanging || timing == .fixedOverhang || omittedFocus {
         // Select Manual after establishing the native source identity.
         model.setActiveMode(.manual)
         try #require(model.activeMode(for: source.id) == .manual)
@@ -747,7 +748,7 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         system.offscreenWindowIDs.remove(moved.id)
         #expect(system.frameWriteCounts[moved.id] == nil)
     }
-    if timing == .manualOverhang || timing == .lateFocus {
+    if startsOverhanging {
         await system.advance(by: .milliseconds(1200))
         #expect(system.windows[0].frame == moved.frame)
         let before = system.completeSweepCount
@@ -768,6 +769,17 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         // Ownership finally changes after the hold. AX reports the same
         // frame, and only the complete inventory can see the new Space.
         system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
+        if timing == .refreshedOverhang {
+            // Ownership is now current in the targeted read, but the
+            // complete sweep temporarily misses this same window.
+            _ = system.refreshNativeDesktopObservation()
+            system.windows[0].displayID = destination.id
+            let id = moved.id
+            system.onVisibleWindowSweep = { [weak system] _ in
+                system?.offscreenWindowIDs.insert(id)
+                system?.onVisibleWindowSweep = nil
+            }
+        }
         if timing == .lateFocus {
             system.windows[0].displayID = source.id
             system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier))
@@ -775,6 +787,10 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
             system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
         }
         await system.advance(by: .milliseconds(200))
+        if timing == .refreshedOverhang {
+            try #require(system.offscreenWindowIDs.remove(moved.id) != nil)
+            await system.advance(by: .milliseconds(450))
+        }
         #expect(system.desktopObservation?.windowMembership[moved.id] == [NativeSpaceID(rawValue: 22)])
         #expect(system.windows[0].frame == target)
         return
