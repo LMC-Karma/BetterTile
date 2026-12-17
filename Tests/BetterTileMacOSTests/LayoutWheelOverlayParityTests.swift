@@ -146,6 +146,9 @@ import Testing
     static func difference(_ a: CGImage, _ b: CGImage, tolerance: Int = 2) -> (maximum: Int, count: Int)? {
         guard a.width == b.width, a.height == b.height,
               let da = a.dataProvider?.data as Data?, let db = b.dataProvider?.data as Data? else { return nil }
+        // Identical images need no per-channel scan. Even a one-byte
+        // difference still goes through the full tolerance check below.
+        if tolerance >= 0, da == db { return (0, 0) }
         var maximum = 0, count = 0
         var index = 0
         let pixels = a.width * a.height
