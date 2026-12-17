@@ -857,8 +857,19 @@ final class BetterTileModel {
         }
         linkedResize.resizeEndedHandler = { [weak self] in
             guard let self, !self.isShutDown, !self.isHoldingDisplayChange else { return }
-            self.refreshDividerBoundaries()
-            self.schedulePendingWindowEvents()
+            // A queued topology pass already refreshes the handles. Run
+            // that single inventory on the next turn, after the final write.
+            // Keep creation readiness, failed-read and recovery deadlines.
+            if self.pendingWindowEvents.topologyChanged, self.windowEventTask == nil,
+               self.pendingWindowArrivals.isEmpty, !self.defersWindowEventWork,
+               self.savedLayoutApplier?.ownedDisplayID == nil,
+               self.system.unresponsiveApplicationRecoveryDeadlines.isEmpty,
+               self.windowEventRetryBackoff.delay == WindowEventRetryBackoff.initialDelay {
+                self.schedulePendingWindowEvents(after: .zero)
+            } else {
+                self.refreshDividerBoundaries()
+                self.schedulePendingWindowEvents()
+            }
         }
         layoutWheel.captureHandler = { [weak self] pointer in self?.captureLayoutWheelTarget(pointer: pointer) }
         layoutWheel.previewHandler = { [weak self] command, target in
@@ -3607,7 +3618,13 @@ final class BetterTileModel {
 
     private func scheduleLaunchDiscovery(_ pid: Int32, after delay: Duration?) {
         guard var discovery = launchDiscoveries[pid] else { return }
-        guard let delay else { endLaunchDiscovery(pid, reason: "bound_reached"); return }
+        guard let delay else {
+            // The last scheduled read may have fallen inside a long
+            // linked resize. Include that app in the release inventory.
+            if linkedResize.isResizing { pendingWindowEvents.recordTopologyChange() }
+            endLaunchDiscovery(pid, reason: "bound_reached")
+            return
+        }
         discovery.task?.cancel()
         let clock = clock
         discovery.task = Task { @MainActor [weak self] in
@@ -7474,6 +7491,9 @@ final class BetterTileModel {
     }
 
     private func refreshDividerBoundaries(windows suppliedWindows: [WindowSnapshot]? = nil) {
+        // Activation and other refreshes cannot restore a stale handle
+        // while the native edge owns the gesture.
+        guard !linkedResize.isResizing else { return }
         let presentation = dividerPresentation(windows: suppliedWindows ?? ((try? observeVisibleWindows()) ?? []))
         dividerResize.refresh(
             boundaries: presentation.boundaries, obscuringFrames: presentation.obscuringFrames,

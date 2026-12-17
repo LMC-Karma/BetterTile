@@ -519,6 +519,8 @@ func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease(ending: String) throws
         f.resizeSource(to: Double(500 + i), timestamp: UInt64(2 + i))
         f.controller.displayTick()
     }
+    // Activation can arrive in the middle of a shared-edge gesture.
+    f.model.handleApplicationActivation()
     f.system.eventHandler?(.init(kind: .resized, windowID: f.source, processIdentifier: f.system.windows[0].processIdentifier))
     f.model.processPendingWindowEvents()
     #expect(f.model.windowEventTask == nil)
@@ -569,4 +571,46 @@ func nativeLinkedResizeDefersAnExpiredApplicationRecoveryUntilRelease() async th
     f.send(.leftMouseUp, 4)
     #expect(f.system.applicationHoldsUntil[pid] == nil)
     #expect(f.model.windowEventTask != nil)
+}
+
+@Test(.appTestApplication) @MainActor
+func linkedResizeReleaseFindsAWindowThatOutlastedLaunchDiscovery() async throws {
+    let f = try LinkedResizeFixture()
+    defer { f.model.shutdown() }
+    let destination = DisplayID(rawValue: "destination")
+    let bounds = BTRect(x: 2000, y: 0, width: 1400, height: 900)
+    f.system.availableDisplays.append(DisplaySnapshot(id: destination, frame: bounds, visibleFrame: bounds))
+    f.model.configuration.defaultLayoutMode = .bento
+    f.model.configuration.singleWindowPlacement = .maximize
+    f.model.setActiveMode(.manual)
+    try #require(f.model.activeMode(for: destination) == .bento)
+    let pid: Int32 = 68
+    f.model.handleApplicationLaunch(LaunchedApplication(processIdentifier: pid, isManaged: true))
+    try #require(f.model.hasLaunchDiscovery)
+
+    f.model.primaryButtonIsPressed = { true }
+    f.send(.leftMouseDown, 1)
+    f.send(.leftMouseDragged, 2)
+    f.controller.displayTick()
+    f.resizeSource(to: 560, timestamp: 3)
+    f.controller.displayTick()
+    try #require(f.controller.isResizing)
+    let before = f.system.completeSweepCount
+    let id = WindowID(rawValue: "launched")
+    f.system.windows.append(WindowSnapshot(id: id, processIdentifier: pid,
+        frame: BTRect(x: 2050, y: 150, width: 300, height: 300), displayID: destination))
+    try #require(await f.system.waitFor(timeout: LaunchDiscoverySchedule.bound + .seconds(1)) {
+        !f.model.hasLaunchDiscovery
+    })
+    try #require(f.controller.isResizing)
+    #expect(f.system.launchedApplicationReads.isEmpty)
+    #expect(f.system.frameWriteCounts[id] == nil)
+    #expect(f.system.completeSweepCount == before)
+
+    f.model.primaryButtonIsPressed = { false }
+    f.send(.leftMouseUp, 4)
+    await f.system.advance(by: .milliseconds(100))
+    #expect(try frame(id, in: f.system) == bounds)
+    #expect(f.system.completeSweepCount - before == 1)
+    #expect(try frame(f.peer, in: f.system).minX == 560)
 }
