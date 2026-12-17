@@ -283,6 +283,56 @@ import Testing
     #expect(f.state?.frames(in: f.bounds) == before.frames(in: f.bounds))
 }
 
+@Test(.appTestApplication) @MainActor
+func spaceReturnUsesFreshDisplaysAfterSessionSelection() async throws {
+    let f = TabbedDesktopFixture(count: 3, secondDisplay: true)
+    defer { f.model.shutdown() }
+    try await f.start()
+    let system = f.system
+    let second = system.availableDisplays[1].id
+    system.focusedID = system.windows.first { $0.displayID == second }?.id
+    f.model.setActiveMode(.bento)
+    try await f.settle()
+    try #require(f.session(second)?.mode == .bento)
+    let home = system.windows
+    let peers = home.filter { $0.displayID == second }
+    try await f.switchTo(f.away, windows: f.other + peers, focus: f.other[0].id)
+
+    system.windows = home
+    system.focusedID = f.ids[0]
+    system.desktopObservation?.currentSpaceByDisplay[f.display] = f.home
+    let writes = system.frameWriteCounts
+    var reads = 0
+    system.onDisplays = { [unowned system] in
+        reads += 1
+        // Disconnect after the first snapshot. Keep the stale window inventory.
+        if reads == 2 {
+            system.availableDisplays.removeLast()
+            system.desktopObservation?.currentSpaceByDisplay[second] = nil
+            system.desktopObservation?.knownSpacesByDisplay[second] = nil
+        }
+    }
+    f.model.beginActiveSpaceStabilization()
+    #expect(reads == 2, "One read for session selection and one for overlay selection")
+    #expect(f.session(f.display)?.id == f.homeSessionID)
+    #expect(system.frameWriteCounts == writes)
+
+    // The work area changes again before the first stabilization sample.
+    system.availableDisplays[0].visibleFrame.size.width = 900
+    var refreshed = false
+    system.onDisplays = { refreshed = true }
+    var placements: [Placement] = []
+    system.onFrameWrite = { id, frame in
+        #expect(refreshed)
+        placements.append(Placement(windowID: id, frame: frame))
+    }
+    try await f.settle()
+    #expect(f.session(second) == nil)
+    #expect(f.session(f.display)?.id == f.homeSessionID)
+    #expect(!placements.isEmpty)
+    #expect(placements.allSatisfy { f.ids.contains($0.windowID) && $0.frame.maxX <= 900 })
+}
+
 /// A Space switch only on an Adaptive secondary display leaves primary Tabbed panes alone.
 @Test(.appTestApplication) @MainActor func secondaryAdaptiveSpaceSwitchKeepsPrimaryTabbedState() async throws {
     let f = TabbedDesktopFixture(secondDisplay: true)
