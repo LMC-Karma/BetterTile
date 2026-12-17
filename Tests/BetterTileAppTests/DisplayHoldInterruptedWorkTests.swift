@@ -573,8 +573,8 @@ func nativeLinkedResizeDefersAnExpiredApplicationRecoveryUntilRelease() async th
     #expect(f.model.windowEventTask != nil)
 }
 
-@Test(.appTestApplication) @MainActor
-func linkedResizeReleaseFindsAWindowThatOutlastedLaunchDiscovery() async throws {
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func linkedResizeReleaseFindsAWindowThatOutlastedLaunchDiscovery(sourceResized: Bool) async throws {
     let f = try LinkedResizeFixture()
     defer { f.model.shutdown() }
     let destination = DisplayID(rawValue: "destination")
@@ -607,10 +607,17 @@ func linkedResizeReleaseFindsAWindowThatOutlastedLaunchDiscovery() async throws 
     #expect(f.system.frameWriteCounts[id] == nil)
     #expect(f.system.completeSweepCount == before)
 
+    if sourceResized {
+        f.system.eventHandler?(.init(kind: .resized, windowID: f.source,
+            processIdentifier: f.system.windows[0].processIdentifier))
+    }
     f.model.primaryButtonIsPressed = { false }
     f.send(.leftMouseUp, 4)
     await f.system.advance(by: .milliseconds(100))
     #expect(try frame(id, in: f.system) == bounds)
-    #expect(f.system.completeSweepCount - before == 1)
+    await f.system.advance(by: .milliseconds(200))
+    // With a source frame to classify and no native Space membership,
+    // recheck the inventory before placing the new window.
+    #expect(f.system.completeSweepCount - before == (sourceResized ? 2 : 1))
     #expect(try frame(f.peer, in: f.system).minX == 560)
 }
