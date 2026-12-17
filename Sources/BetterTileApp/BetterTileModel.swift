@@ -211,11 +211,16 @@ final class BetterTileModel {
     private var menuPanelDeferredFocus: MenuPanelDeferredFocus?
     private var menuForeground: (processIdentifier: Int32, bundleIdentifier: String?)? {
         didSet {
-            menuWindowsHidden = false
+            menuWindowVisibility = .unknown
             menuRestoresAwaitingFrames.removeAll()
         }
     }
-    private var menuWindowsHidden = false
+    private enum MenuWindowVisibility {
+        case unknown, listed, minimized, applicationHidden
+
+        var knownAbsent: Bool { self == .minimized || self == .applicationHidden }
+    }
+    private var menuWindowVisibility = MenuWindowVisibility.unknown
     private var menuRestoresAwaitingFrames: Set<WindowID> = []
     private var checkMenuVisibilityOnObservation = false
     private var menuProtectedProcess: Int32? {
@@ -7760,9 +7765,9 @@ extension BetterTileModel {
         }
         // A named restore can end without a frame. A creation or focus
         // change can describe a different window even during that wait.
-        if menuWindowsHidden, event.kind == .created || event.kind == .focused
+        if menuWindowVisibility.knownAbsent, event.kind == .created || event.kind == .focused
             || (event.kind == .restored && event.windowID == nil) {
-            menuWindowsHidden = false
+            menuWindowVisibility = .unknown
             changed = true
         }
         if changed, !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground {
@@ -7773,9 +7778,14 @@ extension BetterTileModel {
     private func updateMenuWindowVisibility(_ windows: [WindowSnapshot], inventoryChanged: Bool) -> Bool {
         guard let pid = menuForeground?.processIdentifier else { return false }
         let pending = menuRestoresAwaitingFrames.count
-        let wasHidden = menuWindowsHidden
-        guard inventoryChanged || (checkMenuVisibilityOnObservation && (pending > 0 || !wasHidden)
-            && menuProtectedProcess != nil) else { return false }
+        let previousVisibility = menuWindowVisibility
+        // An app can unhide without activating. Recheck only when a fresh
+        // inventory cannot distinguish that from an app that is still hidden.
+        if !inventoryChanged {
+            guard checkMenuVisibilityOnObservation, menuProtectedProcess == pid,
+                  pending > 0 || previousVisibility == .unknown || previousVisibility == .applicationHidden
+            else { return false }
+        }
         checkMenuVisibilityOnObservation = false
         var listed = false
         for window in windows where window.processIdentifier == pid {
@@ -7787,21 +7797,24 @@ extension BetterTileModel {
             }
         }
         if listed {
-            menuWindowsHidden = false
+            menuWindowVisibility = .listed
         } else if menuProtectedProcess == pid, system.isKnownApplicationHidden(pid) {
             // A creation may have no window ID yet. Check its owner even
             // after the last known window was minimized or closed.
             menuRestoresAwaitingFrames.removeAll()
-            menuWindowsHidden = true
+            menuWindowVisibility = .applicationHidden
+        } else if previousVisibility == .applicationHidden {
+            menuWindowVisibility = .unknown
         } else if inventoryChanged {
             let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
             if !previous.isEmpty {
-                menuWindowsHidden = previous.allSatisfy {
-                    $0.isHidden || $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
+                let minimized = previous.allSatisfy {
+                    $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
                 }
+                menuWindowVisibility = minimized ? .minimized : .unknown
             }
         }
-        return pending != menuRestoresAwaitingFrames.count || wasHidden != menuWindowsHidden
+        return pending != menuRestoresAwaitingFrames.count || previousVisibility != menuWindowVisibility
     }
 
     func ownWindowGeometryChanged() {
@@ -7820,7 +7833,7 @@ extension BetterTileModel {
         if let pid = own ? menuProtectedProcess : front {
             if !menuRestoresAwaitingFrames.isEmpty, pid == menuProtectedProcess { return nil }
             guard let foreign = foregroundFrames(for: pid, windows: windows, focused: focused) else {
-                return pid == menuProtectedProcess && menuWindowsHidden ? frames : nil
+                return pid == menuProtectedProcess && menuWindowVisibility.knownAbsent ? frames : nil
             }
             frames.append(contentsOf: foreign)
         }

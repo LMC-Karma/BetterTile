@@ -987,8 +987,11 @@ can identify another window, so a previous minimize no longer proves that
 all the app's windows are hidden. Hiding the app ends all pending restores.
 If the owner has no readable window, classification and placement share one
 check of that owner per full inventory. Its launch date must still match
-the recorded launch, even for a creation without a window ID. A Space change or a change of foreground
-owner discards pending restores for the old context.
+the recorded launch, even for a creation without a window ID. An app can
+unhide without activating. Each fresh inventory checks a hidden owner until
+its frames return. Confirmed minimization alone needs no such check. A Space
+change or a change of foreground owner discards pending restores for the old
+context.
 
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer

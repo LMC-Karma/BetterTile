@@ -481,6 +481,11 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
         #expect(strip.isVisible)
         system.windows[index].isHidden = false
         system.windows[system.windows.count - 1].isHidden = false
+        // The app can unhide without activating. Its frame is still missing.
+        let beforeUnhide = system.hiddenOwnerReads.count
+        model.watchdog()
+        #expect(!strip.isVisible)
+        #expect(system.hiddenOwnerReads.count == beforeUnhide + 1)
         system.offscreenWindowIDs.remove(created.id)
         model.watchdog()
         #expect(strip.isVisible)
@@ -488,6 +493,10 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
         system.eventHandler?(.init(kind: .minimized, windowID: created.id, processIdentifier: pid))
         model.processPendingWindowEvents()
         try #require(strip.isVisible)
+        let whenMinimized = system.hiddenOwnerReads.count
+        model.watchdog()
+        #expect(strip.isVisible)
+        #expect(system.hiddenOwnerReads.count == whenMinimized)
     }
     for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
         system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
