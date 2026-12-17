@@ -2320,8 +2320,13 @@ final class BetterTileModel {
         // These callbacks may already belong to the move that triggered the
         // drag monitor. Fitting them here would resize the tree before the
         // drag is frozen. The fresh visible-window snapshot above is the
-        // authoritative baseline for this gesture.
+        // authoritative baseline for this gesture. A different display
+        // still owns its pending transfer and any deferred peer snaps.
+        let pendingFrames = pendingDisplayTransfers.isEmpty ? [] : pendingWindowEvents.frameEventWindowIDs
         pendingWindowEvents.removeAll()
+        for source in Set(pendingDisplayTransfers.values.map(\.source)) where source != displayID {
+            pendingWindowEvents.recordFrameChanges(pendingFrames.intersection(transferMembers(on: source)))
+        }
         settlementTasks[displayID]?.cancel()
         settlementTasks.removeValue(forKey: displayID)
         bentoDragEventBuffer = WindowEventBuffer()
@@ -4444,6 +4449,31 @@ final class BetterTileModel {
         }
     }
 
+    private func transferMembers(on source: DisplayID) -> Set<WindowID> {
+        guard let session = sessionStore.session(for: source) else { return [] }
+        return session.windowIDs.union(session.bentoState.root?.windowIDs ?? [])
+            .union(session.tabbedState?.windowIDs ?? [])
+    }
+
+    private func targetedFrameInventory(_ changed: Set<WindowID>) -> [WindowSnapshot]? {
+        guard !pendingDisplayTransfers.values.contains(where: { clock.now >= $0.deadline }),
+              let targeted = try? system.cachedVisibleWindows(refreshing: changed) else { return nil }
+        var needsSweep = false
+        for window in targeted where changed.contains(window.id) {
+            // The first complete inventory can omit the crossing window.
+            // Keep its retry before discarding the targeted snapshot.
+            if needsDesktopArrival(window) {
+                if conflictingDestination(window) != nil { deferDisplayTransfer(window) }
+                else { watchForFirstArrival(on: window.displayID) }
+                needsSweep = true
+            } else if pendingDisplayTransfers[window.id] != nil || confirmedOverhangs[window.id] != nil {
+                // Ownership can change even when the frame stays the same.
+                needsSweep = true
+            }
+        }
+        return needsSweep ? nil : targeted
+    }
+
     // A monitor move can precede updated Space ownership. Keep its frame
     // event until a full inventory resolves the conflict or the last check
     // confirms the old owner. Unrelated desktops continue to reconcile.
@@ -5147,14 +5177,7 @@ final class BetterTileModel {
         if let suppliedWindows {
             windows = suppliedWindows
         } else if !refreshTopology, !changedIDs.isEmpty,
-                  !pendingDisplayTransfers.values.contains(where: { clock.now >= $0.deadline }),
-                  let targeted = try? system.cachedVisibleWindows(refreshing: changedIDs),
-                  !targeted.contains(where: {
-                      // A new frame event can signal an ownership change
-                      // even when the coordinates match a known overhang.
-                      changedIDs.contains($0.id) && (needsDesktopArrival($0)
-                          || pendingDisplayTransfers[$0.id] != nil || confirmedOverhangs[$0.id] != nil)
-                  }) {
+                  let targeted = targetedFrameInventory(changedIDs) {
             windows = targeted
         } else {
             guard let completeSweep = try? observeVisibleWindows(reconcilesRecovery: refreshTopology) else {
@@ -5185,10 +5208,7 @@ final class BetterTileModel {
         var missingBySource: [DisplayID: Set<WindowID>] = [:]
         if !missingFrames.isEmpty {
             for source in Set(pendingDisplayTransfers.values.map(\.source)) {
-                guard let session = sessionStore.session(for: source) else { continue }
-                let members = session.windowIDs.union(session.bentoState.root?.windowIDs ?? [])
-                    .union(session.tabbedState?.windowIDs ?? [])
-                missingBySource[source] = members.intersection(missingFrames)
+                missingBySource[source] = transferMembers(on: source).intersection(missingFrames)
             }
         }
         for (id, transfer) in pendingDisplayTransfers {
@@ -7098,7 +7118,7 @@ final class BetterTileModel {
         for display in displays {
             if !displayChangeAllowsLayout(on: display.id)
                 || pendingDisplayTransfers.values.contains(where: { $0.source == display.id && clock.now < $0.deadline }) {
-                if let held = sessionStore.session(for: display.id) { deferredWindowIDs.formUnion(held.windowIDs.union(held.bentoState.root?.windowIDs ?? []).union(held.tabbedState?.windowIDs ?? [])) }
+                deferredWindowIDs.formUnion(transferMembers(on: display.id))
                 continue
             }
             if isPaneGapOnlyRefresh {

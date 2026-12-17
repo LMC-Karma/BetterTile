@@ -667,7 +667,7 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
 
 enum MonitorTransferTiming: CaseIterable {
     case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
-    case focusOnly, activationOnly, manualOverhang, secondDrag, fixedOverhang, omittedOnce, lateFocus
+    case focusOnly, activationOnly, manualOverhang, secondDrag, fixedOverhang, omittedOnce, lateFocus, omittedFirst
 }
 
 @Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
@@ -717,6 +717,13 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         #expect(system.windows[0].frame == moved.frame)
         return
     }
+    if timing == .omittedFirst {
+        let id = moved.id
+        system.onVisibleWindowSweep = { [weak system] _ in
+            system?.offscreenWindowIDs.insert(id)
+            system?.onVisibleWindowSweep = nil
+        }
+    }
     switch timing {
     case .focusOnly, .activationOnly:
         // focusedWindow returns a fresh frame with the cached owner.
@@ -728,6 +735,10 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
     }
     await system.advance(by: .milliseconds(200))
+    if timing == .omittedFirst {
+        try #require(system.offscreenWindowIDs.remove(moved.id) != nil)
+        #expect(system.frameWriteCounts[moved.id] == nil)
+    }
     if timing == .omittedOnce {
         system.offscreenWindowIDs.insert(moved.id)
         await system.advance(by: .milliseconds(120))
@@ -810,9 +821,9 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     #expect(system.windows[0].frame == target)
 }
 
-@Test(.appTestApplication, arguments: ["visible", "duringTransfer", "onReturn"]) @MainActor
+@Test(.appTestApplication, arguments: ["visible", "duringTransfer", "onReturn", "unrelatedDrag"]) @MainActor
 func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
-    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    let (system, model) = try await displayTransferFixture(count: omission == "unrelatedDrag" ? 3 : 2, destinationCount: 0)
     defer { model.shutdown() }
     let source = system.availableDisplays[0], destination = system.availableDisplays[1]
     let original = system.windows[0], peer = system.windows[1]
@@ -821,6 +832,15 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
         knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
         windowMembership: [original.id: [a], peer.id: [a]])
+    if omission == "unrelatedDrag" {
+        let third = system.availableDisplays[2]
+        let c = NativeSpaceID(rawValue: 33)
+        system.desktopObservation?.currentSpaceByDisplay[third.id] = c
+        system.desktopObservation?.knownSpacesByDisplay[third.id] = [c]
+        for window in system.windows where window.displayID == third.id {
+            system.desktopObservation?.windowMembership[window.id] = [c]
+        }
+    }
     system.physicalDesktopObservation = system.desktopObservation
     model.setActiveMode(.bento)
     await system.advance(by: .milliseconds(350))
@@ -833,14 +853,20 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
         system.eventHandler?(.init(kind: .moved, windowID: window.id, processIdentifier: window.processIdentifier))
     }
     await system.advance(by: .milliseconds(200))
+    if omission == "unrelatedDrag" {
+        let other = system.windows[2]
+        try #require(model.beginBentoDrag(displayID: other.displayID, sourceID: other.id))
+        system.windows[0] = original
+        model.finishBentoDrag(displayID: other.displayID, sourceID: other.id, end: .restore)
+    }
     if omission == "onReturn" { system.windows[0] = original }
-    if omission != "visible" { system.offscreenWindowIDs.insert(peer.id) }
+    if omission == "duringTransfer" || omission == "onReturn" { system.offscreenWindowIDs.insert(peer.id) }
     let beforeRetry = system.completeSweepCount
     await system.advance(by: .milliseconds(120))
     try #require(system.completeSweepCount > beforeRetry)
     system.offscreenWindowIDs.remove(peer.id)
     // The crossing is cancelled. The peer has no second notification.
-    system.windows[0] = original
+    if omission == "visible" || omission == "duringTransfer" { system.windows[0] = original }
     await system.advance(by: .milliseconds(600))
     #expect(system.windows[1].frame == left)
     #expect(system.windows[0].frame.minX == left.maxX)
