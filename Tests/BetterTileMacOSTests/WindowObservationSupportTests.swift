@@ -241,7 +241,7 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
     let d = snapshot("d")
     #expect(cache.merge([d], expectedWindowIDs: [d.id]) == [snapshot("a"), snapshot("c", x: 3), d, snapshot("e"), snapshot("z")])
     #expect(first == [snapshot("c", x: 1), snapshot("e")])
-    #expect(cache.merge([d, snapshot("x")], expectedWindowIDs: [d.id]) == nil)
+    #expect(cache.merge([snapshot("x")], expectedWindowIDs: [d.id]) == nil)
     #expect(cache.snapshots == nil)
 }
 
