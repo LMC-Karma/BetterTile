@@ -109,16 +109,21 @@ func seamUnavailableExactIdentitiesRetainLegacyHoverCoverage(partialIdentity: Bo
         kCGWindowNumber: 7, kCGWindowOwnerPID: 44, kCGWindowLayer: 3, kCGWindowBounds: bounds,
         kCGWindowIsOnscreen: false
     ]
+    let third: NSDictionary = [
+        kCGWindowNumber: 11, kCGWindowOwnerPID: 46, kCGWindowLayer: 0, kCGWindowBounds: bounds,
+        kCGWindowIsOnscreen: true
+    ]
     let malformed: NSDictionary = [
         kCGWindowNumber: 8, kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowBounds: ["X": 0]
     ]
     let frame = BTRect(x: -800.5, y: 32, width: 300, height: 240.25)
     for fallback in [true, false] {
         let records = AccessibilityWindowSystem.windowServerRecords(
-            from: [first, malformed, second], defaultOnscreen: fallback)
+            from: [first, malformed, second, third], defaultOnscreen: fallback)
         #expect(records == [
             WindowServerRecord(windowID: 12, processIdentifier: 42, layer: 0, frame: frame, isOnscreen: fallback),
-            WindowServerRecord(windowID: 7, processIdentifier: 44, layer: 3, frame: frame, isOnscreen: false)
+            WindowServerRecord(windowID: 7, processIdentifier: 44, layer: 3, frame: frame, isOnscreen: false),
+            WindowServerRecord(windowID: 11, processIdentifier: 46, layer: 0, frame: frame, isOnscreen: true)
         ])
     }
 }
