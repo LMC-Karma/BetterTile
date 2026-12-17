@@ -813,6 +813,10 @@ func autoHideScheduledRevealUsesManualClockAndCancelsOnHide(cancelled: Bool) asy
     let reveal = try #require(overlay.visibilityTask)
     await timing.manual.waitForSleepers(count: 1)
     timing.manual.advance(by: .milliseconds(79))
+    // Reduce Motion changes ask the owner to advance even while the
+    // reveal is pending. Exercise that call without notifying other tests.
+    overlay.advanceBarVisibility()
+    #expect(!reveal.isCancelled)
     #expect(view.collapsed)
     if cancelled { overlay.hide() }
     timing.manual.advance(by: .milliseconds(1))
