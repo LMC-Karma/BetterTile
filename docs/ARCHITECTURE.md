@@ -379,8 +379,11 @@ can still be unreadable when macOS reports focus or a frame change. Those
 signals can start the same checks if the earlier ones have ended. A signal
 in the last 100 ms can add a check 100 ms after that signal. New evidence
 during that extra wait starts a fresh schedule for the waiting displays.
-When a focus notification has no window identity, the application must
-own a previously observed window missing from the current desktop.
+AX reports focus for an application without a window identity. To recover
+unreadable focus, the application must own a previously observed window
+missing from the latest inventory. If the adapter returns another app's
+window, the sender must still own the foreground. Repeated unreadable
+focus events within 100 ms share the immediate inventory.
 Confirmed closures, minimizes and transfers with their own retry task do
 not start these extra checks. Placement still needs a complete inventory.
 The next Space change cancels the checks.

@@ -844,8 +844,8 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     #expect(system.windows[0].frame == target)
 }
 
-@Test(.appTestApplication) @MainActor
-func anotherArrivalDoesNotEndPendingDisplayTransfer() async throws {
+@Test(.appTestApplication, arguments: [true, false]) @MainActor
+func anotherArrivalDoesNotEndPendingDisplayTransfer(ownerChanges: Bool) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }
     model.configuration.singleWindowPlacement = .maximize
@@ -875,6 +875,15 @@ func anotherArrivalDoesNotEndPendingDisplayTransfer() async throws {
     #expect(system.frameWriteCounts[moved.id] == nil)
     #expect(system.windows[0].frame == moved.frame)
 
+    if !ownerChanges {
+        await system.advance(by: .milliseconds(600))
+        #expect(source.visibleFrame.contains(system.windows[0].frame.center))
+        #expect(system.windows.last?.frame == destination.visibleFrame)
+        let sweeps = system.completeSweepCount
+        await system.advance(by: .seconds(2))
+        #expect(system.completeSweepCount == sweeps)
+        return
+    }
     system.physicalDesktopObservation?.windowMembership[moved.id] = [b]
     await system.advance(by: .milliseconds(600))
     #expect(system.windows[1].frame == source.visibleFrame)

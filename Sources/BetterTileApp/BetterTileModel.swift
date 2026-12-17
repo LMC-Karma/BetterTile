@@ -4490,18 +4490,25 @@ final class BetterTileModel {
         }
     }
 
-    private func discoverUnreadableFocus(_ event: WindowSystemEvent) {
+    private func discoverUnreadableFocus(_ event: WindowSystemEvent, hasFallback: Bool) {
         guard sessionStore.sessions.values.contains(where: { acceptsFirstArrival($0) }) else { return }
+        // The adapter can return another recent application's window.
+        // Only trust a mismatch if the sender still owns the foreground.
+        let front = (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier
+        guard front == event.processIdentifier || (front == nil && !hasFallback) else { return }
         // AX sends focus for the application. If its window is still
         // unreadable, one missing member warrants a shared inventory check.
         // Only the fresh inventory can identify and place the arrival.
         func matches(_ id: WindowID) -> Bool {
             observedProcessIdentifiers[id] == event.processIdentifier
-                && savedLayoutWindowLocations?[id] == nil && canWatchForMissingArrival(id)
+                && canWatchForMissingArrival(id) && !observedRuleWindows.contains(where: { $0.id == id })
         }
         guard event.windowID.map(matches) ?? observedProcessIdentifiers.keys.contains(where: matches) else { return }
+        // A burst of unreadable focus callbacks shares the immediate
+        // inventory. Keep the last signal's follow-up even across turns.
+        let covered = missingArrivalCheck.map { clock.now < $0 } ?? false
         watchForMissingArrival()
-        discoverDesktopArrival()
+        if !covered { discoverDesktopArrival() }
     }
 
     private func transferMembers(on source: DisplayID) -> Set<WindowID> {
@@ -5076,8 +5083,8 @@ final class BetterTileModel {
             if let current, current.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == current.id, prepareDesktopArrival(current, onFocus: true) {
                 discoverDesktopArrival()
-            } else if current == nil {
-                discoverUnreadableFocus(event)
+            } else if current?.processIdentifier != event.processIdentifier {
+                discoverUnreadableFocus(event, hasFallback: current != nil)
             }
             if let focused = current, focused.isEligible,
                focused.processIdentifier == event.processIdentifier,
