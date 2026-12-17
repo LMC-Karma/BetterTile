@@ -70,6 +70,22 @@ static float smoothUnion(float a, float b, float k, thread float &weight) {
     return mix(b, a, weight) - k * weight * (1 - weight);
 }
 
+// At distance 42 the offset shadow has alpha at most exp(-(42 - 3) / 6),
+// below half a BGRA8 step. Allow for antialiasing and for each smooth union
+// to reduce the distance by up to a quarter of its merge radius.
+static bool beyondWheelShadow(float2 p, float body, float aa, int count, constant Uniforms &u) {
+    float reach = max(42.0, aa) + 0.25 * u.glowStyle.w * count;
+    if (body <= reach) { return false; }
+    for (int i = 0; i < count && i < maximumDroplets; i++) {
+        float4 drop = u.droplets[i];
+        // For oval amplitude a, (1 + a) / sqrt(1 + a*a/2) peaks at sqrt(3).
+        float extent = reach + 1.75 * drop.z;
+        float2 offset = abs(p - drop.xy);
+        if (max(offset.x, offset.y) <= extent) { return false; }
+    }
+    return true;
+}
+
 static float4 over(float4 top, float4 bottom) { return top + bottom * (1 - top.a); }
 
 // The same angle in -pi...pi.
@@ -119,14 +135,20 @@ fragment half4 liquidWheelFragment(VertexOut in [[stage_in]],
     float recede = u.blur.x;
     float blurred = recede > 0 ? clamp(0.5 - (r - (outer.radius - 1.0) * recede) / aa, 0.0, 1.0) : 0.0;
     for (int i = 0; i < count && i < maximumDroplets; i++) {
+        // Check once, only on frames with droplets. Keep the usual body and shadow path.
+        if (i == 0 && beyondWheelShadow(p, body, aa, count, u)) { break; }
         float4 drop = u.droplets[i];
         float4 shape = u.dropletShape[i];
         if (drop.z <= 0.01) { continue; }
         float2 q = p - drop.xy;
         float dist = max(length(q), 1e-3);
-        float a = atan2(q.y, q.x);
-        float amplitude = 1 + shape.x * cos(2 * a) + shape.y * sin(2 * a);
-        float size = drop.z * amplitude * rsqrt(1 + 0.5 * (shape.x * shape.x + shape.y * shape.y));
+        // A circular droplet needs no angle or oval correction.
+        float size = drop.z;
+        if (shape.x != 0 || shape.y != 0) {
+            float a = atan2(q.y, q.x);
+            float amplitude = 1 + shape.x * cos(2 * a) + shape.y * sin(2 * a);
+            size = drop.z * amplitude * rsqrt(1 + 0.5 * (shape.x * shape.x + shape.y * shape.y));
+        }
         float dd = dist - size;
         if (recede > 0 && drop.z > 2) {
             float reach = (drop.z - 1.0) * min(drop.w, 1.0) * recede;
