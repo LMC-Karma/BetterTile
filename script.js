@@ -1,6 +1,3 @@
-// BetterTile website: mobile menu and video playback. Nothing else. The tour autoplays in view;
-// feature demos play only when pressed. Play measures its video on click, and the picture and its
-// control both count as "in view".
 (() => {
   // Menu
   const bar = document.querySelector('.bar-inner');
@@ -12,7 +9,7 @@
     menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Menu');
   };
   // The nav sits before Download in the DOM (the desktop order), so on open focus moves to the first
-  // link: Tab then walks the five links, Download and the Menu button. Escape returns to the button.
+  // link: Tab then walks the links, Download and the Menu button. Escape returns to the button.
   menuBtn.addEventListener('click', () => {
     const open = menuBtn.getAttribute('aria-expanded') !== 'true';
     setMenu(open);
@@ -31,88 +28,160 @@
     if (e.key === 'Escape' && menuBtn.getAttribute('aria-expanded') === 'true') { setMenu(false); menuBtn.focus(); }
   });
   menuBtn.hidden = false; // shown only once its handler is attached
+  const $ = (s,root=document) => root.querySelector(s)
+  const all = (s,root=document) => [...root.querySelectorAll(s)]
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+  const floatBar=()=>$('.bar').classList.toggle('floating',scrollY>14)
+  addEventListener('scroll',floatBar,{passive:true})
+  floatBar()
 
-  // Videos. The markup carries native controls so videos play without JS; the script
-  // swaps them for one quiet corner button per video. At most one video plays at a time.
-  // The tour autoplays while it is mostly in view and loops. A feature demo plays only after
-  // the visitor presses Play (on the button or the picture); it loops while any part of it or its
-  // control is in view, pauses on its current frame when it leaves, and does not resume by itself.
-  // A pressed demo pauses the tour, and the tour does not start over it. Reduced motion: the tour
-  // also waits for Play. With preload="none", nothing but the tour loads before a press.
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
-  // Each control lives in its video's figure.
-  const controlOf = (f) => f.closest('figure')?.querySelector('.play');
-  const frames = [...document.querySelectorAll('.media-frame')].filter((f) => f.querySelector('video') && controlOf(f));
-  const tour = frames.find((f) => f.closest('#tour')) || null;
-  const seen = new Map(); // frame -> { ratio, area }
-  const seenControl = new Map(); // frame -> ratio of its control
-  let chosen = null;      // the frame the visitor pressed Play on; it plays only while some part is in view
-  const hasIO = 'IntersectionObserver' in window;
-  // A frame counts as in view while any part of it, or of its control, is on screen.
-  const inView = (f) => !hasIO || (seen.get(f)?.ratio || 0) > 0 || (seenControl.get(f) || 0) > 0;
-  // A click can arrive before the observer reports a video that just scrolled into view
-  // (keyboard focus, a fast tap). Measure the frame and its control at once, so Play always
-  // starts a video whose control shows, even when the picture itself has just left the screen.
-  const ratioOf = (el) => {
-    const r = el.getBoundingClientRect();
-    const w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
-    const h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
-    const total = r.width * r.height;
-    return { ratio: total ? (w * h) / total : 0, area: w * h };
-  };
-  const measure = (f) => { seen.set(f, ratioOf(f)); seenControl.set(f, ratioOf(controlOf(f)).ratio); };
+  const dock=$('.dock'), toolbar=$('.transport'), choices=all('[data-pick]')
+  const screen=$('.screen'), videos=all('video')
+  const frame=v=>v.closest('.media-frame')
+  const button=v=>$('.play',frame(v))
+  const visible=v=>{
+    const r=v.getBoundingClientRect()
+    return !v.closest('[inert]') && r.height>0 && r.bottom>78 && r.top<innerHeight
+  }
+  let active=$('video',screen), chosen=null, autoplay=!reduce.matches
+  let centered=null, pausedSlide=null
+  // The rail reports only a settled slide. The player owns all play/pause
+  // decisions so the overview and the feature can never compete for playback.
+  $('#slides')?.addEventListener('centerchange',event=>{
+    if(centered===event.detail)return
+    if(centered){
+      centered.pause()
+      if(chosen===centered)chosen=null
+    }
+    centered=event.detail
+    if(centered && centered!==pausedSlide)pausedSlide=null
+    viewport()
+  })
+  const sync=v=>{
+    const btn=button(v)
+    const label=v.paused ? btn.dataset.labelPlay : btn.dataset.labelPause
+    btn.dataset.state=v.paused?'paused':'playing'
+    btn.setAttribute('aria-label',label)
+    if(v===active){
+      toolbar.dataset.running=String(!v.paused)
+      toolbar.setAttribute('aria-label',label)
+      toolbar.title=label
+    }
+  }
+  function start(v){
+    videos.forEach(other=>{if(other!==v&&!other.paused)other.pause()})
+    // WebKit can leave a newly selected file idle with no metadata.
+    if(v.readyState===0 && v.paused && v.networkState!==v.NETWORK_LOADING)v.load()
+    v.play().catch(()=>sync(v))
+  }
+  function toggle(v){
+    autoplay=false
+    if(v===centered)pausedSlide=v.paused?null:v
+    if(v.paused){chosen=v;start(v)}
+    else{chosen=null;v.pause()}
+  }
+  function viewport(){
+    if(document.hidden){videos.forEach(v=>v.pause());return}
+    if(chosen&&(chosen.ended||!visible(chosen))){chosen.pause();chosen=null}
+    if(chosen){if(chosen.paused)start(chosen);return}
+    if(centered && !centered.ended && centered!==pausedSlide && !reduce.matches){
+      const rect=centered.getBoundingClientRect()
+      const visibleHeight=Math.min(innerHeight,rect.bottom)-Math.max(78,rect.top)
+      if(visibleHeight>=Math.min(rect.height,innerHeight-78)*.5 && visible(centered)){
+        if(centered.paused)start(centered)
+        return
+      }
+      if(!centered.paused)centered.pause()
+    }
+    if(!autoplay)return
+    const r=active.getBoundingClientRect()
+    const area=Math.min(innerHeight,r.bottom)-Math.max(78,r.top)
+    if(area>Math.min(130,r.height*.42)){
+      if(active.paused)start(active)
+    } else if(!active.paused)active.pause()
+  }
+  videos.forEach(v=>{
+    const btn=button(v)
+    v.controls=false;btn.hidden=false
+    for(const e of ['play','pause'])v.addEventListener(e,()=>sync(v))
+    btn.addEventListener('click',()=>toggle(v))
+    v.addEventListener('click',()=>toggle(v))
+    sync(v)
+  })
+  toolbar.addEventListener('click',()=>toggle(active))
+  function indicator(){
+    const selected=$('.picker [aria-pressed=true]'),slider=$('.picker i')
+    slider.hidden=!selected
+    if(!selected)return
+    slider.style.width=selected.offsetWidth+'px'
+    slider.style.transform='translateX('+selected.offsetLeft+'px)'
+  }
 
-  const show = (btn, playing) => {
-    btn.dataset.state = playing ? 'playing' : 'paused';
-    btn.setAttribute('aria-label', playing ? (btn.dataset.labelPause || 'Pause video') : (btn.dataset.labelPlay || 'Play video'));
-  };
+  // Keep the pane boundaries still. Only the light on the glass changes.
+  let light
+  function glow(){
+    if(reduce.matches)return
+    if(light?.playState==='running')return
+    light=$('.east i:nth-child(2)').animate(
+      [{filter:'brightness(1)'},{filter:'brightness(1.19)',offset:.36},{filter:'brightness(1)'}],
+      {duration:580,easing:'ease-in-out'})
+  }
+  const panels=all(':scope > article',screen)
+  function select(key,user=false){
+    const block=panels.find(panel=>panel.id===key)
+    if(!block)return
+    const next=$('video',block), changed=next!==active
+    if(changed){active.pause();chosen=null}
+    active=next
+    for(const panel of panels)panel.inert=panel!==block
+    for(const b of choices)b.setAttribute('aria-pressed',String(b.dataset.pick===key))
+    indicator();sync(next)
+    if(user){
+      if(changed){
+        glow()
+        const glyph=$('.picker [aria-pressed=true] svg')
+        if(!reduce.matches){
+          const mid={linked:'translateX(2px)',adaptive:'scale(1.11)',wheel:'rotate(45deg)',tabbed:'translateY(-3px)',tour:'scale(1.1)'}
+          glyph.getAnimations().forEach(a=>a.cancel())
+          glyph.animate([{transform:'none'},{transform:mid[key],offset:.45},{transform:key==='wheel'?'rotate(90deg)':'none'}],{duration:420,easing:'ease-in-out'})
+        }
+      }
+      autoplay=false;chosen=next
+      if(!visible(next)||dock.getBoundingClientRect().top<74){
+        dock.scrollIntoView({behavior:'instant',block:'start'})
+        toolbar.focus({preventScroll:true})
+      }
+      start(next)
+    }
+  }
 
-  const update = () => {
-    // A pressed video keeps priority only while in view. Once it leaves, it pauses and the flag clears.
-    if (chosen && !inView(chosen)) chosen = null;
-    let best = chosen && !chosen.userPaused ? chosen : null;
-    // Only the tour starts by itself: mostly in view, not paused by hand, no reduced motion.
-    if (!best && tour && !reduce.matches && !tour.userPaused && (seen.get(tour)?.ratio || 0) >= 0.45) best = tour;
-    frames.forEach((f) => {
-      const v = f.querySelector('video');
-      const play = f === best && !document.hidden;
-      if (play && v.paused) v.play().catch(() => {});
-      else if (!play && !v.paused) v.pause();
-    });
-  };
-
-  frames.forEach((frame) => {
-    const video = frame.querySelector('video');
-    const btn = controlOf(frame);
-    frame.userPaused = false; // an explicit Pause; it always wins
-    video.controls = false;
-    show(btn, false);
-    video.addEventListener('play', () => show(btn, true));
-    video.addEventListener('pause', () => show(btn, false));
-    const toggle = () => {
-      if (video.paused) { frame.userPaused = false; chosen = frame; measure(frame); update(); }
-      else { frame.userPaused = true; if (chosen === frame) chosen = null; video.pause(); update(); }
-    };
-    btn.addEventListener('click', toggle);
-    // The picture is a pointer target too; keyboard users press the button.
-    video.addEventListener('click', toggle);
-    btn.hidden = false;
-  });
-
-  reduce.addEventListener('change', update);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) frames.forEach((f) => f.querySelector('video').pause());
-    else update();
-  });
-
-  if (!hasIO) return;
-  const frameOfControl = new Map(frames.map((f) => [controlOf(f), f]));
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach(({ target, intersectionRatio, intersectionRect }) => {
-      if (frameOfControl.has(target)) seenControl.set(frameOfControl.get(target), intersectionRatio);
-      else seen.set(target, { ratio: intersectionRatio, area: intersectionRect.width * intersectionRect.height });
-    });
-    update();
-  }, { threshold: [0, 0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.9, 1] });
-  frames.forEach((f) => { io.observe(f); io.observe(controlOf(f)); });
-})();
+  function route(){
+    const target=document.getElementById(location.hash.slice(1))
+    const block=target?.closest('.screen>article')
+    if(block){
+      select(block.id)
+      dock.scrollIntoView({behavior:'instant',block:'start'})
+      viewport()
+    }
+  }
+  choices.forEach(b=>b.addEventListener('click',()=>select(b.dataset.pick,true)))
+  dock.hidden=false
+  select(choices[0].dataset.pick);route()
+  new IntersectionObserver(([entry])=>{
+    $('.stage').classList.toggle('away',!entry.isIntersecting)
+  },{rootMargin:'-78px 0px 0px'}).observe(dock)
+  new ResizeObserver(indicator).observe($('.picker'))
+  document.fonts.ready.then(indicator)
+  addEventListener('hashchange',route)
+  document.addEventListener('visibilitychange',viewport)
+  const io=new IntersectionObserver(viewport,{threshold:[0,.01,.1,.2,.28,.4,.5,.7,1],rootMargin:'-78px 0px 0px'})
+  videos.forEach(v=>io.observe(v))
+  reduce.addEventListener('change',()=>{
+    if(reduce.matches){
+      light?.cancel()
+      if(centered && chosen!==centered)centered.pause()
+      if(autoplay)active.pause()
+      autoplay=false
+    }
+  })
+})()

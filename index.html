@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BetterTile — Your windows. Working together.</title>
+<title>BetterTile — Move one edge. Resize both.</title>
 <meta name="description" content="Drag the edge between two windows and both resize together. BetterTile is a free, native macOS window manager with linked resizing, Adaptive tiling, snapping and Saved Layouts.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#07090d">
@@ -25,13 +25,16 @@
 <link rel="icon" href="assets/identity/favicon.svg" type="image/svg+xml">
 <link rel="icon" type="image/png" href="assets/identity/app-icon-native-dark-32.png">
 <link rel="apple-touch-icon" href="assets/identity/app-icon-native-dark-256.png">
-<link rel="preload" href="assets/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+
 <link rel="stylesheet" href="styles.css">
 <script>document.documentElement.classList.add('js')</script>
 <script src="script.js" defer></script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"BetterTile","description":"A free, native macOS window manager. Snap windows into place, resize neighbours together, let Adaptive tiling make room as your work grows, and bring a desktop back with Saved Layouts.","url":"https://lmc-karma.github.io/BetterTile/","image":"https://lmc-karma.github.io/BetterTile/assets/identity/social-preview.png","operatingSystem":"macOS 26 or later","applicationCategory":"UtilitiesApplication","downloadUrl":"https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg","releaseNotes":"https://github.com/LMC-Karma/BetterTile/releases/latest","license":"https://www.gnu.org/licenses/gpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<link rel="stylesheet" href="home.css">
+<script defer src="motion.js"></script>
+<script defer src="carousel.js"></script>
 </head>
-<body>
+<body class="home">
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="bar">
@@ -41,69 +44,67 @@
       <span>BetterTile</span>
     </a>
     <nav class="nav" id="site-nav" aria-label="Main">
-      <a href="#linked">Features</a>
+      <a href="#features">Demos</a><a href="#library">Features</a>
       <a href="#privacy">Privacy</a>
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
       <a href="https://github.com/LMC-Karma/BetterTile">GitHub</a>
     </nav>
-    <a class="btn btn-quiet" href="https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg" data-download>Download</a>
+    <a class="btn btn-primary" href="https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg" data-download>Download</a>
     <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menu" hidden>
       <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 7h14M3 13h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
   </div>
 </header>
 
-<main id="main">
-  <section class="hero" id="top" aria-labelledby="hero-title">
-    <div class="field" aria-hidden="true">
-      <svg class="hero-panes" viewBox="0 0 720 560" focusable="false">
-        <g fill="#0a1666" fill-opacity=".16" stroke="#fff" stroke-opacity=".34">
-          <rect x="40" y="-40" width="300" height="230" rx="12"/>
-          <rect x="354" y="-40" width="420" height="150" rx="12"/>
-          <rect x="354" y="124" width="190" height="260" rx="12"/>
-          <rect x="40" y="204" width="300" height="180" rx="12"/>
-          <rect x="558" y="124" width="216" height="260" rx="12" fill="#bcd0ff" fill-opacity=".2" stroke-opacity=".7"/>
-        </g>
-      </svg>
-    </div>
-    <div class="wrap hero-copy">
-      <h1 id="hero-title">Your windows.<span>Working together.</span></h1>
-      <div class="hero-foot">
-        <p class="lede">A free window manager for macOS. Drag the edge between two windows and both resize together.</p>
-        <div class="action">
+<main id="main"><section class="hero" id="top" aria-labelledby="hero-title">
+ <div class="wall" aria-hidden="true"><div class="wing west"><i></i><i></i><i></i><i></i><b><svg class="junction" viewBox="-42 -42 84 84" focusable="false">
+ <defs>
+  <linearGradient id="lens" x1="0" y1="0" x2=".25" y2="1">
+   <stop stop-color="#fff"/><stop offset=".4" stop-color="#d7f2ff"/>
+   <stop offset=".56" stop-color="#f2fcff"/><stop offset="1" stop-color="#a7dfff"/>
+  </linearGradient>
+  <path id="cross" d="M-6 -36a6 6 0 0 1 12 0V-11.4a5.4 5.4 0 0 0 5.4 5.4H36a6 6 0 0 1 0 12H11.4A5.4 5.4 0 0 0 6 11.4V36a6 6 0 0 1 -12 0V11.4A5.4 5.4 0 0 0 -11.4 6H-36a6 6 0 0 1 0 -12H-11.4A5.4 5.4 0 0 0 -6 -11.4Z"/>
+ </defs>
+ <use href="#cross" stroke="#103884" stroke-opacity=".48" stroke-width="2"/>
+ <use href="#cross" fill="url(#lens)" stroke="white" stroke-opacity=".85" stroke-width="1"/>
+ <path d="M-4 -36a4 4 0 0 1 6 -3.46M-40 0a4 4 0 0 1 4 -4M36 -4a4 4 0 0 1 4 4M4 36a4 4 0 0 1 -4 4" fill="none" stroke="white" stroke-width="1.4" stroke-linecap="round"/>
+</svg></b></div><div class="wing east"><i></i><i></i><i></i><i></i><b></b></div></div>
+ <div class="intro wrap"><div class="offer">
+ <h1 id="hero-title" aria-label="Move one edge. Resize both."><span aria-hidden="true">Move one edge.</span> <span aria-hidden="true"><em>Resize</em> <em>both.</em></span></h1>
+ <p class="pitch">A free window manager for macOS that keeps your windows in sync.</p><div class="action">
           <a class="btn btn-primary" href="https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg" data-download>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for Mac
           </a>
-          <p class="req"><span class="req-key">Apple silicon Mac · macOS 26 or later</span> <span>Free and open source · Public beta</span></p>
-        </div>
-      </div>
-    </div>
-    <div class="wrap">
-      <figure class="media media-hero media-tour" id="tour">
+          <p class="req"><span class="req-key">Apple silicon · macOS 26 or later</span> <span>Free and open source · Public beta</span></p>
+        </div></div>
+ </div>
+ <div class="wrap stage" id="features">
+ <div class="dock" id="features-title" hidden><div class="picker" role="group" aria-label="Choose a demonstration"><i aria-hidden="true"></i><button type="button" data-pick="tour" aria-controls="tour" aria-pressed="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="20.5" height="15.5" rx="1.75"/><path d="M6 4.25V19.75M18 4.25V19.75M1.75 9.5H6M1.75 14.5H6M18 9.5H22.25M18 14.5H22.25M6 12H18"/></svg><span>Overview</span></button>
+    <button type="button" data-pick="linked" aria-controls="linked" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5.25 13.75H3.5A1.75 1.75 0 0 1 1.75 12V5A1.75 1.75 0 0 1 3.5 3.25H13.5A1.75 1.75 0 0 1 15.25 5V6.75"/><rect x="8.75" y="10.25" width="13.5" height="10.5" rx="1.75"/></svg><span>Resize</span></button>
+    <button type="button" data-pick="adaptive" aria-controls="adaptive" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="11.25" height="10.5" rx="1.75"/><rect x="16.5" y="4.25" width="5.75" height="10.5" rx="1.75"/><path d="M5.25 19.75H18.75M7.25 17.75L5.25 19.75L7.25 21.75M16.75 17.75L18.75 19.75L16.75 21.75"/></svg><span>Tile</span></button>
+    <button type="button" data-pick="tabbed" aria-controls="tabbed" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="20.5" height="15.5" rx="1.75"/><path d="M9.25 4.25V8.5H22.25M15.75 4.25V8.5"/></svg><span>Tabs</span></button>
+    <button type="button" data-pick="wheel" aria-controls="wheel" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle transform="rotate(0 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(45 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(90 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(135 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(180 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(225 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(270 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(315 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="3.12" stroke-width="1.8"/></svg><span>Wheel</span></button></div>
+ <button class="transport" type="button" aria-label="Play demo"><svg width="20" height="20" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path class="stop" d="M5 4h3v12H5zm7 0h3v12h-3z"/><path class="go" d="M5 3l12 7-12 7z"/></svg></button></div>
+ <div class="screen" aria-live="polite"><article id="tour"><figure class="media media-hero media-tour">
         <div class="tour-stage" id="overview">
           <div class="media-mat">
             <div class="media-frame">
-              <video controls muted playsinline loop preload="none" poster="assets/media/overview-desktop.jpg" width="1384" height="778" aria-describedby="tour-description" aria-label="A 38-second tour of BetterTile: windows snap into place, resize together and return to a Saved Layout">
+              <video controls muted playsinline loop preload="none" poster="assets/media/overview-desktop.jpg" width="1384" height="778" aria-describedby="tour-description" aria-label="A 38-second overview of BetterTile: windows snap into place, resize together and return to a Saved Layout">
                 <source media="(max-width: 600px)" src="assets/media/overview-phone.mp4" type="video/mp4">
                 <source src="assets/media/overview.mp4" type="video/mp4">
               </video>
-              <button class="play" type="button" aria-label="Play the tour" data-label-play="Play the tour" data-label-pause="Pause the tour" hidden>
+              <button class="play" type="button" aria-label="Play the overview" data-label-play="Play the overview" data-label-pause="Pause the overview" hidden>
                 <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
                 <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
               </button>
             </div>
           </div>
         </div>
-        <p class="visually-hidden" id="tour-description">The tour has no sound. It opens on overlapping windows and the line “Stop arranging windows by hand.” Next, the BetterTile name appears with the line “A free, native window manager for macOS.” Each feature then gets a short title. Drag snapping: a window is dragged to an edge and snaps into place. Linked resizing: dragging the edge between two windows resizes both. Adaptive tiling: new windows open and the layout makes room for each one. Tabbed: the Layout Gallery turns the display into a two-by-two grid of panes. Layout Wheel: the wheel opens at the pointer, Right Half moves the browser to the right half, and Repair Layout then tiles the other windows. Saved Layouts: the BetterTile menu applies a layout named Writing, and a notice offers Undo. Multiple displays: the Next Display shortcut moves a window to a second display. The tour ends with the BetterTile icon and name, a short tagline and a Download the beta button.</p>
-      </figure>
-    </div>
-  </section>
-
-  <section class="section linked" id="linked" aria-labelledby="linked-title">
-    <div class="wrap feature-row feature-row-flip">
-      <figure class="media media-lead" id="demo">
+        <p class="visually-hidden" id="tour-description">The overview has no sound. It opens on overlapping windows and the line “Stop arranging windows by hand.” Next, the BetterTile name appears with the line “A free, native window manager for macOS.” Each feature then gets a short title. Drag snapping: a window is dragged to an edge and snaps into place. Linked resizing: dragging the edge between two windows resizes both. Adaptive tiling: new windows open and the layout makes room for each one. Tabbed: the Layout Gallery turns the display into a two-by-two grid of panes. Layout Wheel: the wheel opens at the pointer, Right Half moves the browser to the right half, and Repair Layout then tiles the other windows. Saved Layouts: the BetterTile menu applies a layout named Writing, and a notice offers Undo. Multiple displays: the Next Display shortcut moves a window to a second display. The tour ends with the BetterTile icon and name, a short tagline and a Download the beta button.</p>
+      </figure><div class="caption"><h2>Overview</h2><p>See how to snap windows, resize them together and restore a Saved Layout in 38 seconds.</p></div></article>
+    <article id="linked"><figure class="media media-lead" id="demo">
         <div class="media-frame">
           <video controls muted playsinline loop preload="none" poster="assets/media/resize.jpg" width="1920" height="1080" aria-label="Linked resizing: dragging the boundary between a browser and a terminal resizes both">
             <source media="(max-width: 600px)" src="assets/media/resize-phone.mp4" type="video/mp4">
@@ -114,32 +115,8 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
         </div>
-      </figure>
-      <div class="feature-copy">
-        <h2 id="linked-title">Linked resizing.<span>Both windows&nbsp;follow.</span></h2>
-        <p>Drag the edge two windows share. One gets more room, its neighbour gives it up, and both sides stay&nbsp;aligned.</p>
-        <div class="modes">
-          <div class="mode">
-            <h3>Live Resize</h3>
-            <p>Every change applies as you&nbsp;move.</p>
-          </div>
-          <div class="mode">
-            <h3>Resize Preview</h3>
-            <p>The new frames show during the drag and apply when you&nbsp;release.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="adaptive" aria-labelledby="adaptive-title">
-    <div class="wrap feature-row" id="bento">
-      <div class="feature-copy">
-        <h2 id="adaptive-title">Adaptive tiling.<span>Grows as you work.</span></h2>
-        <p>Open a new window and the layout makes room. It chooses the split that keeps movement and resizing to a&nbsp;minimum.</p>
-        <p class="dim">When an app stops responding and comes back, its windows rejoin the&nbsp;layout.</p>
-      </div>
-      <figure class="media">
+      </figure><div class="caption"><h2 id="linked-title">Linked resizing</h2><p>Drag the edge between two windows. One grows as the other shrinks.</p></div></article>
+    <article id="adaptive"><figure class="media">
           <div class="media-frame">
             <video controls muted playsinline loop preload="none" poster="assets/media/bento.jpg" width="1920" height="1080" aria-label="Adaptive tiling: a new window joins the layout and the others make room">
               <source media="(max-width: 600px)" src="assets/media/bento-phone.mp4" type="video/mp4">
@@ -150,108 +127,8 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure>
-    </div>
-  </section>
-
-  <section class="section" id="features" aria-labelledby="features-title">
-    <div class="wrap">
-      <div class="split-head">
-        <h2 id="features-title">Every other way<br>to place a window.</h2>
-        <p class="split-copy">Drag it to an edge, press a shortcut, or pick it from a wheel. Then bring back a whole desktop in one&nbsp;step.</p>
-      </div>
-
-      <div class="grid">
-        <article class="item" id="snapping">
-          <figure class="media">
-          <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/snap.jpg" width="1920" height="1080" aria-label="Drag snapping: a window snaps to a corner">
-              <source media="(max-width: 600px)" src="assets/media/snap-phone.mp4" type="video/mp4">
-              <source src="assets/media/snap.mp4" type="video/mp4">
-            </video>
-            <button class="play" type="button" aria-label="Play the Drag snapping demo" data-label-play="Play the Drag snapping demo" data-label-pause="Pause the Drag snapping demo" hidden>
-            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
-          </button>
-          </div>
-        </figure>
-          <h3>Drag snapping</h3>
-          <p>Drag a title bar toward an edge or corner. See the placement, then release to snap. Adjust the Snap Zones in Settings.</p>
-        </article>
-
-        <article class="item" id="keyboard">
-          <figure class="media">
-          <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/keyboard.jpg" width="1920" height="1080" aria-label="Keyboard shortcuts: windows move with a key press, then a placement is undone">
-              <source media="(max-width: 600px)" src="assets/media/keyboard-phone.mp4" type="video/mp4">
-              <source src="assets/media/keyboard.mp4" type="video/mp4">
-            </video>
-            <button class="play" type="button" aria-label="Play the Keyboard shortcuts demo" data-label-play="Play the Keyboard shortcuts demo" data-label-pause="Pause the Keyboard shortcuts demo" hidden>
-            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
-          </button>
-          </div>
-        </figure>
-          <h3>Keyboard shortcuts and undo</h3>
-          <p>Place windows with global shortcuts, and undo a placement to try&nbsp;another.</p>
-        </article>
-
-        <article class="item" id="wheel">
-          <figure class="media">
-          <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/wheel.jpg" width="1920" height="1080" aria-label="Layout Wheel: a ring of placements opens at the pointer">
-              <source media="(max-width: 600px)" src="assets/media/wheel-phone.mp4" type="video/mp4">
-              <source src="assets/media/wheel.mp4" type="video/mp4">
-            </video>
-            <button class="play" type="button" aria-label="Play the Layout Wheel demo" data-label-play="Play the Layout Wheel demo" data-label-pause="Pause the Layout Wheel demo" hidden>
-            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
-          </button>
-          </div>
-        </figure>
-          <h3>Layout Wheel</h3>
-          <p>Hold <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⇧</kbd>, choose a sector, and release. Escape or the center cancels. Build a Custom wheel with one or two&nbsp;levels.</p>
-        </article>
-
-        <article class="item" id="wheel-grouped">
-          <figure class="media">
-          <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/wheel-grouped.jpg" width="1920" height="1080" aria-label="Layout Wheel, Grouped style: each group opens its own fan of commands">
-              <source media="(max-width: 600px)" src="assets/media/wheel-grouped-phone.mp4" type="video/mp4">
-              <source src="assets/media/wheel-grouped.mp4" type="video/mp4">
-            </video>
-            <button class="play" type="button" aria-label="Play the Grouped Layout Wheel demo" data-label-play="Play the Grouped Layout Wheel demo" data-label-pause="Pause the Grouped Layout Wheel demo" hidden>
-            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
-          </button>
-          </div>
-        </figure>
-          <h3>Grouped Layout Wheel</h3>
-          <p>Choose a group at the pointer, then flick to a&nbsp;command.</p>
-        </article>
-
-        <article class="item item-wide" id="saved-layouts">
-          <figure class="media">
-          <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/saved-layouts.jpg" width="1920" height="1080" aria-label="Saved Layouts: a saved arrangement is applied to the desktop">
-              <source media="(max-width: 600px)" src="assets/media/saved-layouts-phone.mp4" type="video/mp4">
-              <source src="assets/media/saved-layouts.mp4" type="video/mp4">
-            </video>
-            <button class="play" type="button" aria-label="Play the Saved Layouts demo" data-label-play="Play the Saved Layouts demo" data-label-pause="Pause the Saved Layouts demo" hidden>
-            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
-          </button>
-          </div>
-        </figure>
-          <div class="item-copy">
-            <h3>Saved Layouts</h3>
-            <p>Save a desktop’s arrangement and apply it later from the menu bar, the Layout Wheel or its own shortcut. Bind a layout to a set of displays, and BetterTile applies it when they&nbsp;connect.</p>
-            <p class="dim">Apply never opens an app or takes a window from another desktop. Undo Apply puts the windows&nbsp;back.</p>
-          </div>
-        </article>
-
-        <article class="item" id="tabbed">
-          <figure class="media">
+        </figure><div class="caption" id="bento"><h2 id="adaptive-title">Adaptive tiling</h2><p>Open a window and the others make room. Close it and they fill the gap.</p></div></article>
+    <article id="tabbed"><figure class="media">
           <div class="media-frame">
             <video controls muted playsinline loop preload="none" poster="assets/media/tabbed.jpg" width="1920" height="1080" aria-label="Tabbed: windows grouped as tabs in resizable panes">
               <source media="(max-width: 600px)" src="assets/media/tabbed-phone.mp4" type="video/mp4">
@@ -262,13 +139,24 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure>
-          <h3>Tabbed</h3>
-          <p>Group windows in resizable panes. Select a tab to bring its window forward. Drag tabs between panes, or drop a floating window into a pane as a&nbsp;tab.</p>
-        </article>
-
-        <article class="item" id="gallery">
-          <figure class="media">
+        </figure><div class="caption"><h2>Tabbed</h2><p>Keep several windows in one pane. Switch between tabs or drag a tab to another pane.</p></div></article>
+    <article id="wheel"><figure class="media">
+          <div class="media-frame">
+            <video controls muted playsinline loop preload="none" poster="assets/media/wheel.jpg" width="1920" height="1080" aria-label="Layout Wheel: a ring of placements opens at the pointer">
+              <source media="(max-width: 600px)" src="assets/media/wheel-phone.mp4" type="video/mp4">
+              <source src="assets/media/wheel.mp4" type="video/mp4">
+            </video>
+            <button class="play" type="button" aria-label="Play the Layout Wheel demo" data-label-play="Play the Layout Wheel demo" data-label-pause="Pause the Layout Wheel demo" hidden>
+            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
+          </button>
+          </div>
+        </figure><div class="caption"><h2>Layout Wheel</h2><p>Hold <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⇧</kbd>, point to a command and release. Press Escape to cancel.</p></div></article></div></div></section>
+  <section class="section library" id="library" aria-labelledby="library-heading" aria-roledescription="carousel">
+   <div class="wrap rail-head"><h2 id="library-heading">More ways to arrange your windows.</h2></div>
+   <div id="slides" class="directory" tabindex="0" aria-label="Feature demos" role="group"><article id="gallery" class="feature slide" role="group" aria-roledescription="slide" aria-label="1 of 7">
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5.25 4.25H18.75"/><rect x="1.75" y="7.75" width="11.25" height="12" rx="1.75"/><rect x="16.5" y="7.75" width="5.75" height="12" rx="1.75"/></svg><span>Layout Gallery</span></h3><p>Choose a layout by its shape. Each pane keeps its tabs.</p></div>
+     <div class="stage-art"><figure class="media">
           <div class="media-frame">
             <video controls muted playsinline loop preload="none" poster="assets/media/layout-gallery.jpg" width="1920" height="1080" aria-label="Layout Gallery: a picture of each Tabbed layout">
               <source media="(max-width: 600px)" src="assets/media/layout-gallery-phone.mp4" type="video/mp4">
@@ -279,30 +167,66 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure>
-          <h3>Layout Gallery</h3>
-          <p>Choose a Tabbed layout from a picture of its panes. Every pane keeps its&nbsp;tabs.</p>
-        </article>
-
-        <article class="item" id="repair">
-          <figure class="media" id="more">
+        </figure></div></article>
+    <article id="snapping" class="feature slide" role="group" aria-roledescription="slide" aria-label="2 of 7">
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="2" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="9.25" y="2" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="16.5" y="2" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="2" y="9.25" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="9.25" y="9.25" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="16.5" y="9.25" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="2" y="16.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="9.25" y="16.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="16.5" y="16.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/></svg><span>Drag snapping</span></h3><p>Drag a window to an edge or corner. Let go when the preview fits.</p></div>
+     <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/repair-layout.jpg" width="1920" height="1080" aria-label="Repair Layout: a desktop's layout is rebuilt from its visible windows">
-              <source media="(max-width: 600px)" src="assets/media/repair-layout-phone.mp4" type="video/mp4">
-              <source src="assets/media/repair-layout.mp4" type="video/mp4">
+            <video controls muted playsinline loop preload="none" poster="assets/media/snap.jpg" width="1920" height="1080" aria-label="Drag snapping: a window snaps to a corner">
+              <source media="(max-width: 600px)" src="assets/media/snap-phone.mp4" type="video/mp4">
+              <source src="assets/media/snap.mp4" type="video/mp4">
             </video>
-            <button class="play" type="button" aria-label="Play the Repair Layout demo" data-label-play="Play the Repair Layout demo" data-label-pause="Pause the Repair Layout demo" hidden>
+            <button class="play" type="button" aria-label="Play the Drag snapping demo" data-label-play="Play the Drag snapping demo" data-label-pause="Pause the Drag snapping demo" hidden>
             <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure>
-          <h3>Repair Layout</h3>
-          <p>Rebuild a desktop’s layout from its visible windows. Adaptive panes return to equal&nbsp;shares.</p>
-        </article>
-
-        <article class="item" id="displays">
-          <figure class="media">
+        </figure></div></article>
+    <article id="keyboard" class="feature slide" role="group" aria-roledescription="slide" aria-label="3 of 7">
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="5.5" width="21" height="13" rx="1.75"/><path d="M5 9h.4m4 0h.4m4 0h.4m4 0h.4M5 12h.4m4 0h.4m4 0h.4m4 0h.4M8 15H16"/></svg><span>Keyboard shortcuts</span></h3><p>Move a window with a shortcut. Undo the move to put it back.</p></div>
+     <div class="stage-art"><figure class="media">
+          <div class="media-frame">
+            <video controls muted playsinline loop preload="none" poster="assets/media/keyboard.jpg" width="1920" height="1080" aria-label="Keyboard shortcuts: windows move with a key press, then a placement is undone">
+              <source media="(max-width: 600px)" src="assets/media/keyboard-phone.mp4" type="video/mp4">
+              <source src="assets/media/keyboard.mp4" type="video/mp4">
+            </video>
+            <button class="play" type="button" aria-label="Play the Keyboard shortcuts demo" data-label-play="Play the Keyboard shortcuts demo" data-label-pause="Pause the Keyboard shortcuts demo" hidden>
+            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
+          </button>
+          </div>
+        </figure></div></article>
+    <article id="wheel-grouped" class="feature slide" role="group" aria-roledescription="slide" aria-label="4 of 7">
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle transform="rotate(0 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(45 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(90 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(135 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(180 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(225 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(270 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(315 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="3.12" stroke-width="1.8"/></svg><span>Grouped Layout Wheel</span></h3><p>Open a group on the wheel, then flick toward a command.</p></div>
+     <div class="stage-art"><figure class="media">
+          <div class="media-frame">
+            <video controls muted playsinline loop preload="none" poster="assets/media/wheel-grouped.jpg" width="1920" height="1080" aria-label="Layout Wheel, Grouped style: each group opens its own fan of commands">
+              <source media="(max-width: 600px)" src="assets/media/wheel-grouped-phone.mp4" type="video/mp4">
+              <source src="assets/media/wheel-grouped.mp4" type="video/mp4">
+            </video>
+            <button class="play" type="button" aria-label="Play the Grouped Layout Wheel demo" data-label-play="Play the Grouped Layout Wheel demo" data-label-pause="Pause the Grouped Layout Wheel demo" hidden>
+            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
+          </button>
+          </div>
+        </figure></div></article>
+    <article id="saved-layouts" class="feature slide" role="group" aria-roledescription="slide" aria-label="5 of 7">
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="9" width="20" height="12" rx="1.75"/><path d="M5 6H19M8 3H16"/></svg><span>Saved Layouts</span></h3><p>Save a desktop and restore it with a shortcut or when your displays reconnect.</p></div>
+     <div class="stage-art"><figure class="media">
+          <div class="media-frame">
+            <video controls muted playsinline loop preload="none" poster="assets/media/saved-layouts.jpg" width="1920" height="1080" aria-label="Saved Layouts: a saved arrangement is applied to the desktop">
+              <source media="(max-width: 600px)" src="assets/media/saved-layouts-phone.mp4" type="video/mp4">
+              <source src="assets/media/saved-layouts.mp4" type="video/mp4">
+            </video>
+            <button class="play" type="button" aria-label="Play the Saved Layouts demo" data-label-play="Play the Saved Layouts demo" data-label-pause="Pause the Saved Layouts demo" hidden>
+            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
+          </button>
+          </div>
+        </figure></div></article>
+    <article id="displays" class="feature slide" role="group" aria-roledescription="slide" aria-label="6 of 7">
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1" y="5" width="14" height="10" rx="1.75"/><rect x="11" y="10" width="12" height="9" rx="1.75"/></svg><span>Multiple displays</span></h3><p>Move a window to another display. The other windows fill the gap.</p></div>
+     <div class="stage-art"><figure class="media">
           <div class="media-frame">
             <video controls muted playsinline loop preload="none" poster="assets/media/multi-display.jpg" width="1920" height="1080" aria-label="Multiple displays: a window moves to the next display">
               <source media="(max-width: 600px)" src="assets/media/multi-display-phone.mp4" type="video/mp4">
@@ -313,46 +237,47 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure>
-          <h3>Multiple displays</h3>
-          <p>Next Display and Previous Display make room on the destination and close the gap on the&nbsp;source.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="privacy" aria-labelledby="privacy-title">
-    <div class="wrap privacy-row">
-      <div class="privacy-copy">
-        <h2 id="privacy-title">Free and open source.</h2>
-        <p>BetterTile is open source under GPL v3 or later. There is no paid tier, subscription, advertising, behavioral tracking or sale of user&nbsp;data.</p>
-        <p class="links">
-          <a class="link" href="https://github.com/LMC-Karma/BetterTile">Explore the source <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-          <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md">Read the network disclosure <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-          <a class="link" href="privacy.html">Read the privacy notice</a>
-        </p>
-      </div>
-      <div class="ledger">
-        <dl>
-          <div>
-            <dt>Permissions</dt>
-            <dd>
-              <ul class="perms" aria-label="macOS permissions">
-                <li class="perm-on"><span class="signal">Accessibility</span><span class="perm-state">Requested</span><span class="perm-why">Moves and resizes your windows. The app explains it before macOS&nbsp;asks.</span></li>
-                <li class="perm-off"><span>Screen Recording</span><span>Not requested</span></li>
-                <li class="perm-off"><span>Input Monitoring</span><span>Not requested</span></li>
-                <li class="perm-off"><span>Full Disk Access</span><span>Not requested</span></li>
-              </ul>
-            </dd>
+        </figure></div></article>
+    <article id="repair" class="feature slide" role="group" aria-roledescription="slide" aria-label="7 of 7">
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="8.5" height="15.5" rx="1.75"/><rect x="13.75" y="4.25" width="8.5" height="15.5" rx="1.75"/></svg><span>Repair Layout</span></h3><p>Rebuild the layout from your visible windows. Adaptive panes return to equal shares.</p></div>
+     <div class="stage-art"><figure class="media" id="more">
+          <div class="media-frame">
+            <video controls muted playsinline loop preload="none" poster="assets/media/repair-layout.jpg" width="1920" height="1080" aria-label="Repair Layout: a desktop's layout is rebuilt from its visible windows">
+              <source media="(max-width: 600px)" src="assets/media/repair-layout-phone.mp4" type="video/mp4">
+              <source src="assets/media/repair-layout.mp4" type="video/mp4">
+            </video>
+            <button class="play" type="button" aria-label="Play the Repair Layout demo" data-label-play="Play the Repair Layout demo" data-label-pause="Pause the Repair Layout demo" hidden>
+            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
+          </button>
           </div>
-          <div><dt>Stays on your Mac</dt><dd>Window positions and sizes, settings and shortcuts, Saved Layouts and App&nbsp;Groups.</dd></div>
-          <div><dt>Leaves your Mac</dt><dd>An update check to GitHub, every 4 hours by default. You can turn it&nbsp;off.</dd></div>
-          <div><dt>Tracking</dt><dd><span class="signal">None</span></dd></div>
-        </dl>
-      </div>
-    </div>
-  </section>
-
+        </figure></div></article></div>
+   <div class="rail-controls" hidden>
+     <div class="rail-dots" role="group" aria-label="Choose a feature"><button class="rail-dot" type="button" aria-label="Layout Gallery" aria-controls="gallery"><i><b></b></i></button>
+       <button class="rail-dot" type="button" aria-label="Drag snapping" aria-controls="snapping"><i><b></b></i></button>
+       <button class="rail-dot" type="button" aria-label="Keyboard shortcuts" aria-controls="keyboard"><i><b></b></i></button>
+       <button class="rail-dot" type="button" aria-label="Grouped Layout Wheel" aria-controls="wheel-grouped"><i><b></b></i></button>
+       <button class="rail-dot" type="button" aria-label="Saved Layouts" aria-controls="saved-layouts"><i><b></b></i></button>
+       <button class="rail-dot" type="button" aria-label="Multiple displays" aria-controls="displays"><i><b></b></i></button>
+       <button class="rail-dot" type="button" aria-label="Repair Layout" aria-controls="repair"><i><b></b></i></button></div>
+     <button class="rail-toggle" type="button" aria-label="Play carousel" aria-controls="slides" data-mode="play">
+       <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+         <path class="resume" d="M7 5a1 1 0 0 1 1.5-.86l11 7a1 1 0 0 1 0 1.72l-11 7A1 1 0 0 1 7 19Z"/>
+         <path class="pause" stroke="currentColor" stroke-width="4" stroke-linecap="round" d="M8 6v12M16 6v12"/>
+         <path class="again" d="M4 10a8 8 0 1 1 1 7M4 4v6h6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/>
+       </svg>
+     </button>
+   </div>
+   <span class="visually-hidden" role="status"></span></section>
+  <section class="section wrap trust" id="privacy" aria-labelledby="privacy-title">
+ <div class="trust-head"><h2 id="privacy-title">Free and open source.</h2>
+ <p>Every feature is free. No ads or subscriptions. We don’t track how you use BetterTile or sell your data.</p></div>
+ <div class="facts"><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="1.75"/><path d="M8 10V7A4 4 0 0 1 16 7V10M12 14V17"/></svg><h3>One permission</h3><p>BetterTile only asks for Accessibility so it can move and resize windows.</p></div><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="1.75"/><path d="M8 21H16M12 18V21"/></svg><h3>On your Mac</h3><p>Your window positions, settings and Saved Layouts stay on your Mac. BetterTile works offline.</p></div><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M8 6L2 12 8 18M16 6L22 12 16 18M14 3L10 21"/></svg><h3>Update checks</h3><p>BetterTile checks GitHub for updates and asks before downloading or installing them. You can turn off checks in General settings.</p></div></div>
+ <p class="links">
+        <a class="link" href="https://github.com/LMC-Karma/BetterTile">Explore the source <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md">Read the network disclosure <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <a class="link" href="privacy.html">Read the privacy notice</a>
+      </p></section>
   <section class="section" id="install" aria-labelledby="install-title">
     <div class="wrap">
       <div class="split-head split-quiet">
@@ -394,44 +319,36 @@
     <div class="wrap faq">
       <div class="faq-head">
         <h2 id="faq-title" class="h-quiet">Questions</h2>
-        <p>Feature ideas and bug reports are welcome on&nbsp;GitHub.</p>
+        <p>Still need help?</p>
         <p class="links">
-          <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/README.md">Read the docs <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-          <a class="link" href="https://github.com/LMC-Karma/BetterTile/issues">Open an issue <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/README.md">Read the guide <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="link" href="https://github.com/LMC-Karma/BetterTile/issues">Report a problem <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
         </p>
       </div>
       <div class="faq-list">
         <details>
-          <summary>Which Macs can run it?</summary>
-          <p>BetterTile needs an Apple silicon Mac with macOS 26 or later.</p>
+          <summary>Will it work on my Mac?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>You need a Mac with Apple silicon (M1 or later) running macOS 26 or later.</p>
         </details>
         <details>
-          <summary>Why does it need Accessibility?</summary>
-          <p>Accessibility lets BetterTile read window frames, then move and resize eligible windows. The app explains the permission before it asks for it.</p>
+          <summary>Will it rearrange my windows?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>Only if you want it to. Choose <strong>Manual</strong> during setup to keep your windows where they are.</p>
         </details>
         <details>
-          <summary>Is it really free?</summary>
-          <p>Yes. BetterTile is free and open source under GPL v3 or later. There is no paid tier, trial expiry, subscription, advertising, behavioral tracking or sale of user&nbsp;data.</p>
+          <summary>Why does it need Accessibility?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>macOS requires your permission before BetterTile can move or resize windows in other apps.</p>
         </details>
         <details>
-          <summary>Does the app use the internet?</summary>
-          <p>Window and configuration data stay on your Mac. Update checks and downloads contact GitHub, which receives ordinary connection metadata. Automatic checks run every four hours by default and can be turned off. Send Feedback opens a GitHub form; it submits nothing by itself.</p>
+          <summary>Can I still use macOS tiling?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>Yes. If you see two previews when you drag a window to the edge, turn off <strong>Drag Snapping</strong> in BetterTile’s General settings.</p>
         </details>
         <details>
-          <summary>How do updates work?</summary>
-          <p>BetterTile shows the release notes and asks before it downloads or installs anything. Sparkle verifies an EdDSA signature on each update. This is separate from the app’s Developer ID code signature.</p>
+          <summary>Can I use Stage Manager?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>Yes, but dragging a group moves just one window. Turn off Stage Manager to use <strong>Tabbed</strong>.</p>
         </details>
         <details>
-          <summary>Updating from a self-signed beta?</summary>
-          <p>Earlier betas were self-signed, so after the first notarized update macOS asks for Accessibility once more. In System Settings → Privacy &amp; Security → Accessibility, remove the old BetterTile entry with −. Then choose Request Access… in BetterTile’s Setup and turn it&nbsp;on.</p>
-        </details>
-        <details>
-          <summary>What are the current limits?</summary>
-          <p>Turn off Stage Manager before you use Tabbed. Pane assignments, followed Saved Layouts and Undo history last only for the current app session. Tabs cannot yet be dragged between displays. BetterTile does not move windows between macOS desktops. Some apps refuse requested window sizes.</p>
-        </details>
-        <details>
-          <summary>Can I keep using macOS tiling?</summary>
-          <p>Yes. BetterTile works with windows that macOS tiling arranged. For dragging to screen edges, use either BetterTile Drag Snapping or macOS edge tiling, so the two previews do not compete.</p>
+          <summary>How do I uninstall BetterTile?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>Quit BetterTile from the menu bar, then move it from Applications to the Trash. <a class="inline-link" href="https://github.com/LMC-Karma/BetterTile/blob/main/README.md#how-do-i-uninstall-bettertile-and-reset-its-accessibility-permission">How to remove saved settings and permissions</a></p>
         </details>
       </div>
     </div>
