@@ -1246,13 +1246,19 @@ final class SnapPreviewPanel {
             dx: BentoPreviewMetrics.motionPanelInset,
             dy: BentoPreviewMetrics.motionPanelInset
         )
-        panel.setFrame(
-            destination,
-            display: true,
-            animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                && SnapPreviewMotion.animates(from: panel.frame, to: destination,
-                                              screenFrames: NSScreen.screens.map(\.frame))
-        )
+        let current = panel.frame
+        if current.equalTo(destination) {
+            // Validity can change even when the preview has settled.
+            panel.displayIfNeeded()
+        } else {
+            panel.setFrame(
+                destination,
+                display: true,
+                animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    && SnapPreviewMotion.animates(from: current, to: destination,
+                                                  screenFrames: NSScreen.screens.map(\.frame))
+            )
+        }
         panel.orderFrontRegardless()
     }
 

@@ -643,6 +643,63 @@ func tabbedSnapGestureUsesMouseDownFrameAndPlansItsFixedZonePreview(available: B
     }
 }
 
+@MainActor private final class CountingSnapPanel: NSPanel {
+    var currentFrame = CGRect.zero
+    var frameWrites = 0
+    var frontOrders = 0
+    var shown = false
+    var displayedInvalid: Bool?
+
+    override var frame: CGRect { currentFrame }
+    override var isVisible: Bool { shown }
+    override func setFrame(_ frameRect: NSRect, display flag: Bool, animate: Bool) {
+        frameWrites += 1
+        currentFrame = frameRect
+        if flag { displayIfNeeded() }
+    }
+    override func displayIfNeeded() {
+        displayedInvalid = (contentView as? PlacementWireframeView)?.isInvalid
+    }
+    override func orderFrontRegardless() { frontOrders += 1; shown = true }
+    override func orderOut(_ sender: Any?) { shown = false }
+}
+
+@Test(.macOSTestApplication) @MainActor func snapPreviewSkipsOnlySettledFrameWrites() {
+    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: true)
+    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
+    let target = BTRect(x: 12000, y: 100, width: 600, height: 400)
+    var screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func show(invalid: Bool = false) {
+        preview.show(frame: target, invalid: invalid, mainScreenFrame: screen)
+    }
+
+    show()
+    let settled = panel.frame
+    for _ in 0..<5 { show() }
+    #expect(panel.frameWrites == 1)
+    #expect(panel.frontOrders == 6)
+    show(invalid: true)
+    #expect(panel.displayedInvalid == true)
+    show()
+    #expect(panel.displayedInvalid == false)
+    #expect(panel.frameWrites == 1)
+
+    // A repeated target still needs a write if the panel hasn't reached it.
+    panel.currentFrame.origin.x += 1
+    show()
+    #expect(panel.frame == settled)
+    #expect(panel.frameWrites == 2)
+    screen.size.height += 100
+    show()
+    #expect(panel.frame == settled.offsetBy(dx: 0, dy: 100))
+    preview.hide()
+    #expect(!panel.isVisible)
+    show()
+    #expect(panel.isVisible)
+    #expect(panel.frontOrders == 11)
+}
+
 @Test(.macOSTestApplication) @MainActor func tabbedSnapRepeatedTicksRetainPreviewPanelsAndClearTransitions() async throws {
     for (competingCenter, acceptsCenter) in [(false, false), (true, false), (true, true)] {
         try await checkSnapPreviewRetention(competingCenter: competingCenter, acceptsCenter: acceptsCenter)
