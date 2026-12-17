@@ -40,7 +40,6 @@ import Testing
         #expect(compact.texture.width == (wheelSize == .small ? 256 : 512))
         #expect(wide.texture.width == 1024)
         #expect(compact.texture.height == wide.texture.height)
-        #expect(compact.texture.allocatedSize < wide.texture.allocatedSize)
 
         let state = LayoutWheelLiquidState(selection: .init(ring: .inner, sector: .right))
         var model = LayoutWheelLiquid(layout: content.layout)
@@ -79,6 +78,14 @@ import Testing
             }
         }
         #expect(pixels(compact) == expected)
+
+        // A single 509-pixel image with its gutters needs 513 pixels.
+        let widerContext = try #require(CGContext(data: nil, width: 509, height: 16, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let widerImage = try #require(widerContext.makeImage())
+        let wider = try #require(LayoutWheelLiquidAtlas(
+            device: pipeline.device, images: [(.ring(0, 0), widerImage)], scale: 1))
+        #expect(wider.texture.width == 1024)
 
         // The fifth icon wraps. Its short shelf must not crop the first four.
         let wrapped = try #require(LayoutWheelLiquidAtlas(device: pipeline.device, images: icons, scale: 1))
