@@ -638,17 +638,17 @@ public struct BentoLayoutFitter: Sendable {
                 guard let expected = originalFrames[id], let actual = currentFrames[id] else { continue }
                 switch geometry.axis {
                 case .vertical:
-                    if geometry.before.windowIDs.contains(id), abs(expected.maxX - beforeEdge) <= tolerance {
+                    if geometry.before.contains(windowID: id), abs(expected.maxX - beforeEdge) <= tolerance {
                         changedCandidates.append(actual.maxX + halfGap)
                     }
-                    if geometry.after.windowIDs.contains(id), abs(expected.minX - afterEdge) <= tolerance {
+                    if geometry.after.contains(windowID: id), abs(expected.minX - afterEdge) <= tolerance {
                         changedCandidates.append(actual.minX - halfGap)
                     }
                 case .horizontal:
-                    if geometry.before.windowIDs.contains(id), abs(expected.maxY - beforeEdge) <= tolerance {
+                    if geometry.before.contains(windowID: id), abs(expected.maxY - beforeEdge) <= tolerance {
                         changedCandidates.append(actual.maxY + halfGap)
                     }
-                    if geometry.after.windowIDs.contains(id), abs(expected.minY - afterEdge) <= tolerance {
+                    if geometry.after.contains(windowID: id), abs(expected.minY - afterEdge) <= tolerance {
                         changedCandidates.append(actual.minY - reserve - halfGap)
                     }
                 }

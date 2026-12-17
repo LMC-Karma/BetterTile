@@ -2974,7 +2974,7 @@ final class BetterTileModel {
     @discardableResult
     private func restoreBentoDragIfNeeded(_ session: BentoDragSession) -> Bool {
         // A floating window has no slot; it stays where the drag left it.
-        guard session.originalState.root?.windowIDs.contains(session.sourceWindowID) == true else { return false }
+        guard session.originalState.root?.contains(windowID: session.sourceWindowID) == true else { return false }
         let restorePlacement = session.restorePlacement
         guard let source = try? observeVisibleWindows().first(where: { $0.id == session.sourceWindowID }),
               !source.frame.approximatelyEquals(restorePlacement.frame, tolerance: 1)
@@ -4714,12 +4714,12 @@ final class BetterTileModel {
                 coordinator.removeClosedWindow(windowID)
                 confirmedGoneWindowIDs.insert(windowID)
                 for id in bentoStateBeforeFocus.keys
-                    where bentoStateBeforeFocus[id]?.layout.root?.windowIDs.contains(windowID) == true {
+                    where bentoStateBeforeFocus[id]?.layout.root?.contains(windowID: windowID) == true {
                     bentoStateBeforeFocus[id]?.closedWindowIDs.insert(windowID)
                 }
                 for displayID in focusRestores.keys
                     where focusRestores[displayID]?.session.excludedFocusWindowIDs.contains(windowID) == true
-                        || focusRestores[displayID]?.session.bentoState.root?.windowIDs.contains(windowID) == true {
+                        || focusRestores[displayID]?.session.bentoState.root?.contains(windowID: windowID) == true {
                     focusRestores[displayID]?.closedWindowIDs.insert(windowID)
                 }
                 sessionStore.removeClosedTabbedWindow(windowID)
@@ -5953,7 +5953,7 @@ final class BetterTileModel {
                         let observation = BentoObservation(bounds: display.visibleFrame, windows: windows.filter {
                             $0.displayID == display.id && members.contains($0.id) && $0.isEligible
                         })
-                        for id in unavailable.sorted() where runtime.layout.root?.windowIDs.contains(id) == true {
+                        for id in unavailable.sorted() where runtime.layout.root?.contains(windowID: id) == true {
                             runtime = BentoPlanner().plan(state: runtime, observation: observation,
                                                           intent: .remove(id, minimized: true)).state
                         }
@@ -7854,7 +7854,7 @@ extension BetterTileModel {
         if let tabbed = session.tabbedState, tabbed.windowIDs.contains(id) || tabbed.floatingWindowIDs.contains(id) {
             return true
         }
-        return session.bentoState.root?.windowIDs.contains(id) == true || session.bentoState.floatingWindowIDs.contains(id)
+        return session.bentoState.root?.contains(windowID: id) == true || session.bentoState.floatingWindowIDs.contains(id)
     }
 
     private func hideTabbedOverlay(on displayID: DisplayID) {
@@ -11152,7 +11152,7 @@ extension BetterTileModel {
         if case let .bento(state) = plan.targetSession, !placements.isEmpty {
             let changed = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
             // Settle only validated participants: Undo restores a tree that can hold other windows.
-            let tiled = snapshot.windows.filter { ids.contains($0.id) && state.root?.windowIDs.contains($0.id) == true }.map {
+            let tiled = snapshot.windows.filter { ids.contains($0.id) && state.root?.contains(windowID: $0.id) == true }.map {
                 Placement(windowID: $0.id, frame: changed[$0.id] ?? $0.frame)
             }
             let settled = await coordinator.settleAuthoritativePlacements(tiled,
