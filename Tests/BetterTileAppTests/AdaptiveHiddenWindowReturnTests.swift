@@ -62,7 +62,7 @@ struct AdaptiveHiddenWindowReturnTests {
         #expect(s.frameWriteCounts == writes)
         #expect(frames(s) == before)
     }
-    @Test func manualRefreshSkipsHiddenApplicationsWhileAdaptiveChecksThem() async throws {
+    @Test func manualRefreshSkipsHiddenApplications() async throws {
         let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let model = makeModel(system: system)
         defer { model.shutdown() }
@@ -72,14 +72,6 @@ struct AdaptiveHiddenWindowReturnTests {
         try await settle(system, model)
         #expect(system.completeSweepCount > before)
         #expect(system.hiddenApplicationReads == 0)
-
-        model.setActiveMode(.bento)
-        try await settle(system, model)
-        let reads = system.hiddenApplicationReads
-        model.handleApplicationTopologyChange()
-        await system.advance(by: .milliseconds(250))
-        try await settle(system, model)
-        #expect(system.hiddenApplicationReads > reads)
     }
 
     @Test(arguments: [[3], [2, 3], [0, 1, 2, 3, 4]])
@@ -101,11 +93,13 @@ struct AdaptiveHiddenWindowReturnTests {
         // their windows as minimized. Keep those identities out of inventories.
         s.offscreenWindowIDs.formUnion(hiddenIDs)
         s.focusedWindowIsUnknown = hiddenIndexes.count == s.windows.count
+        let reads = s.hiddenApplicationReads
         for _ in 0..<3 {
             m.handleApplicationTopologyChange()
             await s.advance(by: .milliseconds(250))
             try await settle(s, m)
         }
+        #expect(s.hiddenApplicationReads > reads)
         #expect(Set(try state(s, m).root?.windowIDs ?? []).isDisjoint(with: hiddenIDs))
         s.focusedID = s.windows.first { !hiddenIDs.contains($0.id) }?.id
         m.configuration.bentoNewWindowSide = .left
