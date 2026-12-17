@@ -283,8 +283,12 @@ import Testing
     #expect(f.state?.frames(in: f.bounds) == before.frames(in: f.bounds))
 }
 
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func pendingTabbedEntryRetainsAdaptiveRollbackAcrossDisplayOmission(omitDisplay: Bool) async throws {
+private enum EntryDisplayOmission: CaseIterable {
+    case none, screenOnly, screenAndSpace
+}
+
+@Test(.appTestApplication, arguments: EntryDisplayOmission.allCases) @MainActor
+private func pendingTabbedEntryRetainsAdaptiveRollbackAcrossDisplayOmission(omission: EntryDisplayOmission) async throws {
     let f = TabbedDesktopFixture(count: 2, secondDisplay: true)
     defer { f.model.shutdown() }
     let system = f.system
@@ -304,13 +308,19 @@ func pendingTabbedEntryRetainsAdaptiveRollbackAcrossDisplayOmission(omitDisplay:
     try #require(system.frameWriteCounts == writes)
     for id in f.ids { system.failedFrameWriteNumbers[id] = [writes[id, default: 0] + 1] }
 
-    // The native observation still knows the same Space. Only the first
-    // display read misses its monitor. The settled inventory includes it.
+    // The first screen list can briefly omit the display. The native
+    // desktop observation can have the same gap or still list its Space.
     let displays = system.availableDisplays
+    let observation = try #require(system.desktopObservation)
+    if omission == .screenAndSpace {
+        system.desktopObservation?.currentSpaceByDisplay[f.display] = nil
+        system.desktopObservation?.knownSpacesByDisplay[f.display] = nil
+    }
     var reads = 0
     system.onDisplays = { [unowned system] in
         reads += 1
-        system.availableDisplays = omitDisplay && reads == 1 ? [displays[1]] : displays
+        system.availableDisplays = omission != .none && reads == 1 ? [displays[1]] : displays
+        if reads == 2 { system.desktopObservation = observation }
     }
     f.model.beginActiveSpaceStabilization()
     #expect(reads == 2)
