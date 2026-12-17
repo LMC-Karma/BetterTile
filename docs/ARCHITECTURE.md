@@ -895,9 +895,25 @@ path. The Layout Wheel previews the destination placement from the same plan.
 
 Continuous resize gestures keep only the newest pointer or observed-window
 sample and consume it on an AppKit display-link tick. Live Accessibility batches
-run at no more than 60 Hz; ghost-only feedback may follow the display's native
-rate. Intermediate ticks reuse one frame transaction, skip unchanged targets,
-and avoid repeated participant sweeps. They also skip the trailing
+request the display rate up to 120 Hz. Linked resize keeps the previous
+60 Hz limit through its first successful shared-edge write. It hides the
+hover handles until release, including during application activation.
+A pending topology pass can refresh the handles on the next main-actor
+turn without a separate inventory. If launch discovery ends during the
+resize, that pass checks for the new window. A lost mouse-up event is
+detected on an idle tick, which runs the same final validation. A new press before that tick ends the
+old gesture without writing to the new target. An expired application
+recovery waits for release instead of waking repeatedly during a resize.
+Two consecutive samples that average at least 70% of the frame interval
+reduce the request to at most 60 Hz for that gesture. Two consecutive
+measured batches more than two points from the frames sent do the same.
+A sample with no measured frames preserves the previous result. This can
+also happen when an application clamps or rounds the requested size.
+One sample taking at least 1/60 second also lowers the request. macOS
+chooses the actual rate. Each gesture starts fresh. Idle ticks and the
+exact release bypass this budget. Ghost feedback follows the display's
+native rate. Intermediate ticks reuse one frame transaction, skip unchanged
+targets, and avoid repeated participant sweeps. They also skip the trailing
 clamp-correcting size write; the next tick or the release corrects a clamp.
 Live ticks read each written window back but never send a position nudge;
 only a final write does, for a kept size the learned minimum does not already
