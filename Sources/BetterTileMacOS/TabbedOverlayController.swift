@@ -2080,10 +2080,9 @@ struct TabbedAutoHideAnimation {
     var titles: [String] = [] {
         didSet {
             guard titles != oldValue else { return }
-            // A wider title can change the hidden count and menu position.
+            // Title widths affect the tab views. The pane controls and
+            // hidden count depend on the strip size and tab count.
             layoutTabs(animated: false)
-            needsLayout = true
-            needsDisplay = true
         }
     }
     var icons: [NSImage?] = [] {
@@ -2264,6 +2263,7 @@ struct TabbedAutoHideAnimation {
 
     func updateToolTips() {
         removeAllToolTips()
+        let strip = self.strip
         addToolTip(NSRect(x: 0, y: 0, width: 32, height: barHeight), owner: "Use this pane for new windows" as NSString, userData: nil)
         let menuHelp = strip.hiddenCount > 0
             ? "\(strip.hiddenCount) more tabs. Show all tabs and layout actions"

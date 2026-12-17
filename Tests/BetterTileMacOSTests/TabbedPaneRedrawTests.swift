@@ -354,6 +354,7 @@ func tabbedPaneRedrawVisualReference() throws {
     windows[0].title = "Renamed document"
     refresh()
     #expect(content.titles.first == "Renamed document")
+    #expect(content.drawCount == before)
     #expect(content.tabDrawCounts[windows[0].id, default: 0] > tabs[windows[0].id, default: 0])
 
     // An incoming tab uses its other pane's title until the drop commits.
