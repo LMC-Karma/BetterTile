@@ -168,6 +168,10 @@ fragment half4 liquidWheelFragment(VertexOut in [[stage_in]],
     float4 tint = mix(u.bodyTint, u.wellTint, well);
     color = over(tint * fill, color);
 
+    // Outside both the body and fading droplets, only the shadow remains.
+    // All lighting below is masked by fill or one of its two coverages.
+    if (fill == 0) { return half4(color * opacity); }
+
     // A broad sheen across the glass, brightest toward the light.
     float sheen = u.light.w * pow(clamp(0.5 + 0.5 * dot(p / restRadius, toLight), 0.0, 1.0), 2.0) * (1 - well);
     color = over(float4(sheen) * fill, color);
