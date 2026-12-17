@@ -380,6 +380,69 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     #expect(strip.isVisible)
 }
 
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
+    defer { model.shutdown() }
+    var panels: [NSPanel] = []
+    model.tabbedOverlayFactory = {
+        TabbedOverlayController(panelFactory: {
+            let panel = OffscreenTestWindows.tabbedPanel()
+            panels.append(panel)
+            return panel
+        })
+    }
+    model.configuration.defaultTabbedPreset = .single
+    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+    model.setActiveMode(.tabbed)
+    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+    let strip = try #require(panels.first { $0.level == .floating && $0.isVisible })
+    var outside = system.mainDisplay.visibleFrame
+    outside.origin.y += 250
+    let pid: Int32 = 900_001
+    var excluded = WindowSnapshot(id: .init(rawValue: "restoring"), processIdentifier: pid,
+                                  bundleIdentifier: "test.excluded", frame: outside, displayID: system.mainDisplay.id)
+    if anotherWindow {
+        var other = excluded
+        other.id = .init(rawValue: "still-visible")
+        system.windows.append(other)
+    }
+    excluded.isMinimized = true
+    let index = system.windows.count
+    system.windows.append(excluded)
+    model.ownWindowFrames = { [outside] }
+    system.frontmostOverride = pid
+    model.menuPanelWillOpen()
+    system.frontmostOverride = getpid()
+    model.menuPanelDidDismiss()
+    model.watchdog()
+    model.ownWindowGeometryChanged()
+    try #require(strip.isVisible)
+
+    // The restore can reach us while the last inventory still lists a
+    // minimized window. The next inventory cannot read its frame yet.
+    system.windows[index].isMinimized = false
+    system.offscreenWindowIDs.insert(excluded.id)
+    system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
+    #expect(!strip.isVisible)
+    model.processPendingWindowEvents()
+    #expect(!strip.isVisible)
+    system.offscreenWindowIDs.remove(excluded.id)
+    model.watchdog()
+    #expect(strip.isVisible)
+    if anotherWindow {
+        // A second minimize or a close settles the restore without
+        // waiting for another frame. The other window stays readable.
+        for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
+            system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
+            #expect(!strip.isVisible)
+            system.eventHandler?(.init(kind: end, windowID: excluded.id, processIdentifier: pid))
+            #expect(strip.isVisible)
+        }
+    }
+}
+
 @Test(.appTestApplication, arguments: ["termination", "activation", "ruleChange"]) @MainActor
 func protectedForegroundSurvivesMenuActivationAndDismissal(ending: String) async throws {
     let system = FakeAppWindowSystem()

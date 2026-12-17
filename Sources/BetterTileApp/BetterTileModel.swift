@@ -209,9 +209,13 @@ final class BetterTileModel {
     }
     private var menuPanelDeferredFocus: MenuPanelDeferredFocus?
     private var menuForeground: (processIdentifier: Int32, bundleIdentifier: String?)? {
-        didSet { menuWindowsHidden = false }
+        didSet {
+            menuWindowsHidden = false
+            menuRestoresAwaitingFrames.removeAll()
+        }
     }
     private var menuWindowsHidden = false
+    private var menuRestoresAwaitingFrames: Set<WindowID> = []
     private var menuProtectedProcess: Int32? {
         guard let menuForeground,
               !configuration.applicationRules.rule(for: menuForeground.bundleIdentifier).allowsBentoParticipation
@@ -4232,6 +4236,7 @@ final class BetterTileModel {
     }
 
     func beginActiveSpaceStabilization() {
+        menuRestoresAwaitingFrames.removeAll()
         invalidateMenuPanelFocusReplay()
         savedLayoutApplier?.cancel()
         cancelPaneApplicationRequest()
@@ -4689,14 +4694,8 @@ final class BetterTileModel {
             windowID: event.windowID, reason: "window_destroyed") }
         #endif
         guard !isShutDown else { return }
-        // A restored or new window can precede its first readable frame.
-        // Drop the old absence evidence even if the inventory is unchanged.
-        if menuWindowsHidden, menuForeground?.processIdentifier == event.processIdentifier,
-           event.kind == .restored || event.kind == .created || event.kind == .focused {
-            menuWindowsHidden = false
-            if !isStabilizingSpace, let front = protectedTabbedForeground {
-                updateProtectedOcclusion(front: front)
-            }
+        if menuForeground?.processIdentifier == event.processIdentifier {
+            observeMenuWindowVisibility(event)
         }
         switch event.kind {
         case .created, .destroyed, .minimized, .restored, .focused:
@@ -6314,7 +6313,14 @@ final class BetterTileModel {
         }, uniquingKeysWith: { _, new in new })
         if let previous = savedLayoutWindowLocations, previous != next { savedLayoutInventoryRevision &+= 1 }
         savedLayoutWindowLocations = next
-        if observedRuleWindows != windows {
+        var restored = false
+        if !menuRestoresAwaitingFrames.isEmpty, let owner = menuForeground?.processIdentifier {
+            for window in windows where window.processIdentifier == owner && !window.isHidden && !window.isMinimized {
+                if menuRestoresAwaitingFrames.remove(window.id) != nil { restored = true }
+            }
+        }
+        let inventoryChanged = observedRuleWindows != windows
+        if inventoryChanged {
             // Full inventories omit hidden apps and offscreen minimized windows.
             // Only treat absence as hidden with evidence for every lost window.
             if let pid = menuForeground?.processIdentifier {
@@ -6331,12 +6337,12 @@ final class BetterTileModel {
                 }
             }
             observedRuleWindows = windows
-            // Moving an excluded window changes no pane. Use the frames
-            // already read for the event instead of waiting for a new layout.
-            if !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground,
-               front != getpid() || menuProtectedProcess != nil {
-                updateProtectedOcclusion(front: front)
-            }
+        }
+        // Moving an excluded window changes no pane. A restore can also
+        // return to exactly the frame in the last inventory.
+        if inventoryChanged || restored, !tabbedOverlays.isEmpty, !isStabilizingSpace,
+           let front = protectedTabbedForeground, front != getpid() || menuProtectedProcess != nil {
+            updateProtectedOcclusion(front: front)
         }
         endLaunchDiscoveries(satisfiedBy: windows)
     }
@@ -7758,6 +7764,26 @@ extension BetterTileModel {
 
     private func allowsAutomaticTabbedRaise() -> Bool { protectedTabbedForeground == nil }
 
+    /// A restore can precede a readable frame. Neither a stale minimized
+    /// snapshot nor a different window of that app settles the restore.
+    private func observeMenuWindowVisibility(_ event: WindowSystemEvent) {
+        var changed = false
+        if let id = event.windowID {
+            if event.kind == .restored {
+                changed = menuRestoresAwaitingFrames.insert(id).inserted
+            } else if event.kind == .minimized || event.kind == .destroyed {
+                changed = menuRestoresAwaitingFrames.remove(id) != nil
+            }
+        }
+        if menuWindowsHidden, event.kind == .restored || event.kind == .created || event.kind == .focused {
+            menuWindowsHidden = false
+            changed = true
+        }
+        if changed, !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground {
+            updateProtectedOcclusion(front: front)
+        }
+    }
+
     func ownWindowGeometryChanged() {
         guard !tabbedOverlays.isEmpty, !isStabilizingSpace,
               (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier == getpid() else { return }
@@ -7772,6 +7798,7 @@ extension BetterTileModel {
         let frames = own ? ownWindowFrames() : []
         guard var frames else { return nil }
         if let pid = own ? menuProtectedProcess : front {
+            if !menuRestoresAwaitingFrames.isEmpty, pid == menuProtectedProcess { return nil }
             guard let foreign = foregroundFrames(for: pid, windows: windows, focused: focused) else {
                 return pid == menuProtectedProcess && menuWindowsHidden ? frames : nil
             }

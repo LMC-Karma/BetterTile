@@ -979,6 +979,11 @@ check the current rule for the previous app until it quits or another app
 takes focus. Frame events for excluded windows also update floating strips
 without a new layout. An unknown protected frame hides unanchored strips
 on that display. Known hidden and minimized windows do not obscure strips.
+If the previous app restores a window while BetterTile still has focus,
+its frame stays unknown until that window returns to the inventory with a
+visible frame. A different window of the same app cannot supply it.
+Minimizing or closing the window ends the wait. A Space change or a change
+of foreground owner discards pending restores for the old context.
 
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer
