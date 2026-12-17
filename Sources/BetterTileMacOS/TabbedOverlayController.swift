@@ -2019,7 +2019,13 @@ struct TabbedAutoHideAnimation {
     }
     weak var owner: TabbedOverlayController?
     var presentation: TabbedStripPresentation = .alwaysVisible {
-        didSet { if presentation != oldValue { layoutTabs(animated: false); needsDisplay = true } }
+        didSet {
+            guard presentation != oldValue else { return }
+            // An empty pane keeps its frame when the strip height changes.
+            needsLayout = true
+            layoutTabs(animated: false)
+            needsDisplay = true
+        }
     }
     var keyboardTab: WindowID? { didSet { if keyboardTab != oldValue { layoutTabs(animated: false); needsDisplay = true } } }
     private var barHeight: Double { presentation.barHeight }

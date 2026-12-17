@@ -373,3 +373,17 @@ func tabbedPaneRedrawVisualReference() throws {
     #expect(fixture.content.tabDrawCounts[id, default: 0] > draws[id, default: 0])
     try fixture.expectFreshCache()
 }
+
+@Test(.macOSTestApplication) @MainActor func emptyPaneUpdatesControlsWhenOnlyPresentationChanges() {
+    let fixture = PaneRedrawFixture(empty: true, presentation: .alwaysVisible)
+    defer { fixture.window.close() }
+    let pane = fixture.view.pane
+    let bounds = fixture.content.bounds
+    for presentation in [TabbedStripPresentation.compact, .alwaysVisible] {
+        fixture.view.pane = pane
+        fixture.view.presentation = presentation
+        fixture.flush()
+        #expect(fixture.content.bounds == bounds)
+        #expect(fixture.content.addButton.frame == fixture.content.strip.addFrame.insetBy(dx: 2, dy: 2))
+    }
+}
