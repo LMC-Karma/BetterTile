@@ -17,6 +17,75 @@ import Testing
         return data
     }
 
+    @Test(.liquidPipeline, arguments: [LayoutWheelSize.small, .medium])
+    func compactAtlasMatchesFullWidthRendering(wheelSize: LayoutWheelSize) throws {
+        let pipeline = try #require(LayoutWheelLiquidPipeline.prepare())
+        let encoder = try #require(LayoutWheelLiquidEncoder(pipeline: pipeline))
+        var configuration = LayoutWheelConfiguration()
+        configuration.appearance.size = wheelSize
+        let content = LayoutWheelLiquidDefaults.content(configuration: configuration, currentMode: .manual)
+        let style = LayoutWheelLiquidStyle.make(dark: false, opaque: false)
+        var images = LayoutWheelLiquidImages()
+        var icons: [(LayoutWheelLiquidAtlas.Key, CGImage)] = []
+        for (index, slot) in content.rings[0].slots.enumerated() {
+            let icon = images.icon(slot, symbol: content.iconSymbolSize(ringIndex: 0),
+                                   color: style.ink, dark: false, scale: 1)
+            icons.append((.ring(0, index), try #require(icon)))
+        }
+        images.finishIconRendering()
+        let compact = try #require(LayoutWheelLiquidAtlas(device: pipeline.device, images: icons, scale: 1))
+        // Two unused sets force the old width without moving the first eight icons.
+        let extra = (icons + icons).enumerated().map { (LayoutWheelLiquidAtlas.Key.ring(1, $0.offset), $0.element.1) }
+        let wide = try #require(LayoutWheelLiquidAtlas(device: pipeline.device, images: icons + extra, scale: 1))
+        #expect(compact.texture.width == (wheelSize == .small ? 256 : 512))
+        #expect(wide.texture.width == 1024)
+        #expect(compact.texture.height == wide.texture.height)
+        #expect(compact.texture.allocatedSize < wide.texture.allocatedSize)
+
+        let state = LayoutWheelLiquidState(selection: .init(ring: .inner, sector: .right))
+        var model = LayoutWheelLiquid(layout: content.layout)
+        model.open()
+        model.update(content.liquidInput(state))
+        let size = CGSize(width: content.diameter, height: content.diameter)
+        func render(_ atlas: LayoutWheelLiquidAtlas) throws -> Data {
+            var sprites: [SIMD4<Float>] = []
+            LayoutWheelLiquidPresenter.fillSprites(&sprites, model: model, content: content, state: state, atlas: atlas)
+            try #require(sprites.count == icons.count * 3)
+            let image = try #require(encoder.image(model, style: style, size: size, scale: 1,
+                sprites: .init(atlas: atlas, instances: sprites, viewSize: size)))
+            return try #require(image.dataProvider?.data) as Data
+        }
+        for _ in 0..<8 { model.advance(1 / 120) }
+        let reference = try render(wide)
+        #expect(try render(compact) == reference)
+    }
+
+    @Test(.liquidPipeline) func atlasKeepsTwoPixelGuttersAtTheWidthBoundary() throws {
+        let pipeline = try #require(LayoutWheelLiquidPipeline.prepare())
+        let context = try #require(CGContext(data: nil, width: 253, height: 16, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 253, height: 16))
+        let icon = try #require(context.makeImage())
+        let icons = (0..<5).map { (LayoutWheelLiquidAtlas.Key.ring(0, $0), icon) }
+        // Two icons and three gutters occupy exactly 512 pixels.
+        let compact = try #require(LayoutWheelLiquidAtlas(device: pipeline.device, images: Array(icons.prefix(2)), scale: 1))
+        try #require(compact.texture.width == 512 && compact.texture.height == 20)
+        var expected = Data(count: 512 * 20 * 4)
+        for row in 2..<18 {
+            for x in [2, 257] {
+                let start = (row * 512 + x) * 4
+                expected[start..<(start + 253 * 4)] = Data(repeating: 255, count: 253 * 4)
+            }
+        }
+        #expect(pixels(compact) == expected)
+
+        // The fifth icon wraps. Its short shelf must not crop the first four.
+        let wrapped = try #require(LayoutWheelLiquidAtlas(device: pipeline.device, images: icons, scale: 1))
+        #expect(wrapped.texture.width == 1024 && wrapped.texture.height == 38)
+        #expect(wrapped.entries[.ring(0, 4)]?.uv == SIMD4<Float>(2 / 1024, 20 / 38, 255 / 1024, 36 / 38))
+    }
+
     @Test(.liquidPipeline, arguments: [LayoutWheelStyle.custom, .grouped], [LayoutWheelLevelCount.one, .two])
     func availabilityChangesKeepTheSameRasterAtlas(style: LayoutWheelStyle, levels: LayoutWheelLevelCount) throws {
         try #require(MTLCreateSystemDefaultDevice() != nil)
