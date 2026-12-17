@@ -7798,20 +7798,26 @@ extension BetterTileModel {
         }
         if listed {
             menuWindowVisibility = .listed
-        } else if menuProtectedProcess == pid, system.isKnownApplicationHidden(pid) {
-            // A creation may have no window ID yet. Check its owner even
-            // after the last known window was minimized or closed.
-            menuRestoresAwaitingFrames.removeAll()
-            menuWindowVisibility = .applicationHidden
-        } else if previousVisibility == .applicationHidden {
-            menuWindowVisibility = .unknown
-        } else if inventoryChanged {
-            let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
-            if !previous.isEmpty {
-                let minimized = previous.allSatisfy {
-                    $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
+        } else {
+            // A hide and unhide cannot restore a minimized window. An
+            // unrelated frame change must not erase that evidence.
+            if inventoryChanged {
+                let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
+                if !previous.isEmpty {
+                    let minimized = previous.allSatisfy {
+                        $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
+                    }
+                    menuWindowVisibility = minimized ? .minimized : .unknown
                 }
-                menuWindowVisibility = minimized ? .minimized : .unknown
+            }
+            if pending > 0 || menuWindowVisibility != .minimized {
+                // A creation can precede its window ID. Check the owner.
+                if menuProtectedProcess == pid, system.isKnownApplicationHidden(pid) {
+                    menuRestoresAwaitingFrames.removeAll()
+                    menuWindowVisibility = .applicationHidden
+                } else if menuWindowVisibility == .applicationHidden {
+                    menuWindowVisibility = .unknown
+                }
             }
         }
         return pending != menuRestoresAwaitingFrames.count || previousVisibility != menuWindowVisibility

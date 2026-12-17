@@ -497,6 +497,21 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
         model.watchdog()
         #expect(strip.isVisible)
         #expect(system.hiddenOwnerReads.count == whenMinimized)
+
+        // Hiding the app does not restore a minimized window. Force an
+        // inventory change on a different app while this owner is hidden.
+        let other = try #require(system.windows.firstIndex { $0.processIdentifier != pid })
+        for hidden in [true, false] {
+            for i in system.windows.indices where system.windows[i].processIdentifier == pid {
+                system.windows[i].isHidden = hidden
+            }
+            system.windows[other].frame.origin.x += 1
+            model.watchdog()
+            #expect(strip.isVisible)
+        }
+        model.watchdog()
+        #expect(strip.isVisible)
+        #expect(system.hiddenOwnerReads.count == whenMinimized)
     }
     for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
         system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
