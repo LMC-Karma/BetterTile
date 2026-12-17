@@ -53,7 +53,11 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
         newWindowRequests.append((processIdentifier, bundleIdentifier))
         return newWindowRequestResult
     }
-    var hiddenApplicationWindowIDs: Set<WindowID> { Set(windows.filter { $0.isHidden }.map(\.id)) }
+    private(set) var hiddenWindowReads = 0
+    var hiddenApplicationWindowIDs: Set<WindowID> {
+        hiddenWindowReads += 1
+        return Set(windows.filter { $0.isHidden }.map(\.id))
+    }
     var permission = true
     var ignoredFrameWriteWindowIDs: Set<WindowID> = []
     var enforcedMinimumWidths: [WindowID: Double] = [:]

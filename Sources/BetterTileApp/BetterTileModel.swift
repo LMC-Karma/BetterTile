@@ -216,6 +216,7 @@ final class BetterTileModel {
     }
     private var menuWindowsHidden = false
     private var menuRestoresAwaitingFrames: Set<WindowID> = []
+    private var checkMenuRestoresOnObservation = false
     private var menuProtectedProcess: Int32? {
         guard let menuForeground,
               !configuration.applicationRules.rule(for: menuForeground.bundleIdentifier).allowsBentoParticipation
@@ -4473,6 +4474,9 @@ final class BetterTileModel {
     /// reconcile arrivals. Frame-only and presentation reads still need to
     /// queue a topology pass when they release a hold.
     private func observeVisibleWindows(reconcilesRecovery: Bool = false) throws -> [WindowSnapshot] {
+        // Classification and placement can record the same inventory twice.
+        // Check for a hidden app once per fresh sweep while a restore is pending.
+        checkMenuRestoresOnObservation = !menuRestoresAwaitingFrames.isEmpty
         let heldBeforeRead = Set(system.unresponsiveApplicationRecoveryDeadlines.keys)
         var observed: [WindowSnapshot] = []
         #if DEBUG
@@ -7753,10 +7757,10 @@ extension BetterTileModel {
                 changed = menuRestoresAwaitingFrames.remove(id) != nil
             }
         }
-        // A named restore temporarily overrides earlier hidden evidence.
-        // Keep the evidence in case it closes or minimizes before a frame.
-        if menuWindowsHidden, menuRestoresAwaitingFrames.isEmpty,
-           event.kind == .restored || event.kind == .created || event.kind == .focused {
+        // A named restore can end without a frame. A creation or focus
+        // change can describe a different window even during that wait.
+        if menuWindowsHidden, event.kind == .created || event.kind == .focused
+            || (event.kind == .restored && event.windowID == nil) {
             menuWindowsHidden = false
             changed = true
         }
@@ -7767,7 +7771,9 @@ extension BetterTileModel {
 
     private func updateMenuWindowVisibility(_ windows: [WindowSnapshot], inventoryChanged: Bool) -> Bool {
         guard let pid = menuForeground?.processIdentifier,
-              inventoryChanged || !menuRestoresAwaitingFrames.isEmpty else { return false }
+              inventoryChanged || (checkMenuRestoresOnObservation && !menuRestoresAwaitingFrames.isEmpty)
+        else { return false }
+        checkMenuRestoresOnObservation = false
         let pending = menuRestoresAwaitingFrames.count
         var listed = false
         for window in windows where window.processIdentifier == pid {

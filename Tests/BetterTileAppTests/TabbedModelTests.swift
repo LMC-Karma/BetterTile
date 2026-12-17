@@ -426,8 +426,18 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
     system.offscreenWindowIDs.insert(excluded.id)
     system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
     #expect(!strip.isVisible)
+    let initialReads = system.hiddenWindowReads
     model.processPendingWindowEvents()
     #expect(!strip.isVisible)
+    if !anotherWindow {
+        // Classification and placement share the same window inventory.
+        let readsOnRestore = system.hiddenWindowReads - initialReads
+        #expect(readsOnRestore == 1)
+        let beforeWatchdog = system.hiddenWindowReads
+        model.watchdog()
+        #expect(system.hiddenWindowReads - beforeWatchdog == 1)
+        #expect(!strip.isVisible)
+    }
     if anotherWindow {
         // Hiding the whole app settles even the unreadable window.
         for i in system.windows.indices where system.windows[i].processIdentifier == pid {
@@ -450,6 +460,24 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
     system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: pid))
     model.processPendingWindowEvents()
     try #require(strip.isVisible)
+    if !anotherWindow {
+        // A new window can arrive before the restored one is readable.
+        // Ending the restore does not prove the new window is hidden.
+        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
+        system.eventHandler?(.init(kind: .created, windowID: nil, processIdentifier: pid))
+        system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: pid))
+        #expect(!strip.isVisible)
+        var created = excluded
+        created.id = .init(rawValue: "created")
+        created.isMinimized = false
+        system.windows.append(created)
+        model.watchdog()
+        #expect(strip.isVisible)
+        system.offscreenWindowIDs.insert(created.id)
+        system.eventHandler?(.init(kind: .minimized, windowID: created.id, processIdentifier: pid))
+        model.processPendingWindowEvents()
+        try #require(strip.isVisible)
+    }
     for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
         system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
         #expect(!strip.isVisible)
