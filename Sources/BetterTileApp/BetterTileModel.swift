@@ -734,6 +734,7 @@ final class BetterTileModel {
             self?.tabbedOverlays[displayID]?.tabDropZone(at: point, dragging: windowID)
         }
         dragSnap.primaryButtonIsPressed = { [weak self] in self?.primaryButtonIsPressed() == true }
+        linkedResize.primaryButtonIsPressed = dragSnap.primaryButtonIsPressed
         dragSnap.activeModeProvider = { [weak self] displayID in self?.activeMode(for: displayID) }
         dragSnap.bentoStateProvider = { [weak self] displayID in self?.sessionStore.session(for: displayID)?.bentoState }
         dragSnap.bentoDragBeganHandler = { [weak self] displayID, sourceID, sourceFrame in
@@ -839,7 +840,12 @@ final class BetterTileModel {
         }
         linkedResize.rollbackFailureHandler = dividerResize.rollbackFailureHandler
         dividerResize.gestureWillBeginHandler = { [weak self] in self?.prepareWindowGesture() }
-        linkedResize.gestureWillBeginHandler = { [weak self] in self?.prepareWindowGesture() }
+        linkedResize.gestureWillBeginHandler = { [weak self] in
+            self?.prepareWindowGesture()
+            // The native edge owns the pointer. Hide stale hover targets
+            // until release instead of enumerating all apps on every tick.
+            self?.dividerResize.refresh(boundaries: [])
+        }
         // A resize that starts during a hold is a new explicit action on its display.
         linkedResize.resizeWillBeginHandler = { [weak self] in self?.releaseDisplayChangeHoldForUserAction(on: $0) }
         dividerResize.gestureEndedHandler = { [weak self] in
@@ -849,8 +855,21 @@ final class BetterTileModel {
             guard let self else { return false }
             return self.activeMode(for: displayID) == .manual && !self.dividerResize.isDragging
         }
-        linkedResize.layoutChangedHandler = { [weak self] _, _ in
-            self?.refreshDividerBoundaries()
+        linkedResize.resizeEndedHandler = { [weak self] in
+            guard let self, !self.isShutDown, !self.isHoldingDisplayChange else { return }
+            // A queued topology pass already refreshes the handles. Run
+            // that single inventory on the next turn, after the final write.
+            // Keep creation readiness, failed-read and recovery deadlines.
+            if self.pendingWindowEvents.topologyChanged, self.windowEventTask == nil,
+               self.pendingWindowArrivals.isEmpty, !self.defersWindowEventWork,
+               self.savedLayoutApplier?.ownedDisplayID == nil,
+               self.system.unresponsiveApplicationRecoveryDeadlines.isEmpty,
+               self.windowEventRetryBackoff.delay == WindowEventRetryBackoff.initialDelay {
+                self.schedulePendingWindowEvents(after: .zero)
+            } else {
+                self.refreshDividerBoundaries()
+                self.schedulePendingWindowEvents()
+            }
         }
         layoutWheel.captureHandler = { [weak self] pointer in self?.captureLayoutWheelTarget(pointer: pointer) }
         layoutWheel.previewHandler = { [weak self] command, target in
@@ -3599,7 +3618,13 @@ final class BetterTileModel {
 
     private func scheduleLaunchDiscovery(_ pid: Int32, after delay: Duration?) {
         guard var discovery = launchDiscoveries[pid] else { return }
-        guard let delay else { endLaunchDiscovery(pid, reason: "bound_reached"); return }
+        guard let delay else {
+            // The last scheduled read may have fallen inside a long
+            // linked resize. Include that app in the release inventory.
+            if linkedResize.isResizing { pendingWindowEvents.recordTopologyChange() }
+            endLaunchDiscovery(pid, reason: "bound_reached")
+            return
+        }
         discovery.task?.cancel()
         let clock = clock
         discovery.task = Task { @MainActor [weak self] in
@@ -3694,7 +3719,7 @@ final class BetterTileModel {
     /// A gesture, a display hold or a Space change defers window-event passes
     /// and launch discovery reads alike.
     private var isWindowGestureActive: Bool {
-        activeBentoDrag != nil || dragSnap.isGestureActive || dividerResize.isDragging
+        activeBentoDrag != nil || dragSnap.isGestureActive || dividerResize.isDragging || linkedResize.isResizing
     }
 
     private var defersWindowEventWork: Bool {
@@ -4604,8 +4629,9 @@ final class BetterTileModel {
     /// Wake once after a held application's deadline, then back off. Recovery
     /// observes the current desktop; it never retains a placement proposal.
     private func scheduleUnresponsiveApplicationRecovery() {
-        guard !isShutDown, !isStabilizingSpace, !isHoldingDisplayChange,
-              activeBentoDrag == nil, !dragSnap.isGestureActive, !dividerResize.isDragging else { return }
+        // A deferred pass cannot advance the retry deadline. Release
+        // refreshes the inventory and resumes pending recovery.
+        guard !isShutDown, !defersWindowEventWork else { return }
         let deadlines = system.unresponsiveApplicationRecoveryDeadlines
         applicationRecoveries = applicationRecoveries.filter { deadlines[$0.key] != nil }
         for pid in deadlines.keys where applicationRecoveries[pid] == nil {
@@ -7465,6 +7491,9 @@ final class BetterTileModel {
     }
 
     private func refreshDividerBoundaries(windows suppliedWindows: [WindowSnapshot]? = nil) {
+        // Activation and other refreshes cannot restore a stale handle
+        // while the native edge owns the gesture.
+        guard !linkedResize.isResizing else { return }
         let presentation = dividerPresentation(windows: suppliedWindows ?? ((try? observeVisibleWindows()) ?? []))
         dividerResize.refresh(
             boundaries: presentation.boundaries, obscuringFrames: presentation.obscuringFrames,

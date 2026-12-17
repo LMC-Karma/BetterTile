@@ -1227,6 +1227,7 @@ func multiWindowFrameWritesShareOneBatchIncludingRollback(fail: Bool) {
     var frame = system.windows[0].frame
     frame.size.width -= 40
     #expect(coordinator.applyLive(transaction: &transaction, placements: [Placement(windowID: id, frame: frame)], validateParticipants: false).isApplied)
+    #expect(transaction.hasLaggingReadback == nil)
     #expect(system.intermediateFrameWriteCounts[id] == 1)
     frame.size.width -= 40
     #expect(coordinator.applyLive(transaction: &transaction, placements: [Placement(windowID: id, frame: frame)], validateParticipants: true).isApplied)
