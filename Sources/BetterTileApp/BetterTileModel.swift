@@ -420,6 +420,9 @@ final class BetterTileModel {
         let retry: Task<Void, Never>
     }
     private var pendingDisplayTransfers: [WindowID: PendingDisplayTransfer] = [:]
+    // Only replayed transfer frames lack fresh notification evidence.
+    // Share the event buffer's deferred set until a new signal arrives.
+    private var replayedTransferFrames: Set<WindowID> = []
     // A window may legitimately straddle displays. A stationary frame that
     // exhausted its ownership checks must not rearm on every topology pass.
     private var confirmedOverhangs: [WindowID: (pid: Int32, source: DisplayID, frame: BTRect)] = [:]
@@ -3220,6 +3223,7 @@ final class BetterTileModel {
         desktopArrivalTask?.cancel()
         for transfer in pendingDisplayTransfers.values { transfer.retry.cancel() }
         pendingDisplayTransfers.removeAll()
+        replayedTransferFrames.removeAll()
         confirmedOverhangs.removeAll()
         tabbedCurtainRecheckTask?.cancel()
         // A held divider can roll back to pane frames. Finish that rollback
@@ -4245,6 +4249,7 @@ final class BetterTileModel {
         desktopArrivalTask?.cancel()
         for transfer in pendingDisplayTransfers.values { transfer.retry.cancel() }
         pendingDisplayTransfers.removeAll()
+        replayedTransferFrames.removeAll()
         confirmedOverhangs.removeAll()
         desktopArrivalTask = nil
         awaitingFirstArrival.removeAll()
@@ -4886,6 +4891,10 @@ final class BetterTileModel {
         // Lifecycle evidence survives gesture buffering and Space stabilization.
         // A stale scan must not restore a pane before minimization is observed.
         if let windowID = event.windowID {
+            if !replayedTransferFrames.isEmpty,
+               event.kind == .moved || event.kind == .resized || event.kind == .destroyed {
+                replayedTransferFrames.remove(windowID)
+            }
             if event.kind == .minimized {
                 confirmedMinimizedWindowIDs.insert(windowID)
                 if displayChangeHold.isWaitingForWakeOrUnlock {
@@ -5257,12 +5266,10 @@ final class BetterTileModel {
                 missingBySource[source] = transferMembers(on: source).intersection(missingFrames)
             }
         }
-        // Transfer retries replay a missing peer's last frame. Its source
-        // already owns those checks, so do not start a second retry cycle.
-        for id in changedIDs where !visibleIDs.contains(id) {
-            if !missingBySource.values.contains(where: { $0.contains(id) }) {
-                watchForMissingArrival(id)
-            }
+        // Only a fresh peer move can start another check. It may arrive
+        // in the same pass that expires the original transfer.
+        for id in changedIDs where !visibleIDs.contains(id) && !replayedTransferFrames.contains(id) {
+            watchForMissingArrival(id)
         }
         for (id, transfer) in pendingDisplayTransfers {
             // A drag can discard a buffered frame. Always expire the hold,
@@ -5314,6 +5321,7 @@ final class BetterTileModel {
         }
         defer { applicationRecoveryGeneration = previousRecoveryGeneration }
         pendingWindowEvents.acknowledge(pendingEvents)
+        replayedTransferFrames = deferredFrames
         if !deferredFrames.isEmpty { pendingWindowEvents.recordFrameChanges(deferredFrames) }
         // Hold release does not observe off-screen windows. A stale classification
         // must also leave their exact event identities for the current desktop.

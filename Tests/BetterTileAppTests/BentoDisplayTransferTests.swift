@@ -898,3 +898,39 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     #expect(system.windows[0].frame.minX == left.maxX)
     #expect(model.desktopArrivalTask == nil)
 }
+
+@Test(.appTestApplication) @MainActor
+func aNewPeerMoveAtTransferExpiryKeepsItsOwnArrivalCheck() async throws {
+    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    defer { model.shutdown() }
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    let first = system.windows[0], peer = system.windows[1]
+    let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+    system.simulatesNativeClassification = true
+    system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+        knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+        windowMembership: [first.id: [a], peer.id: [a]])
+    system.physicalDesktopObservation = system.desktopObservation
+    model.setActiveMode(.manual)
+    model.configuration.singleWindowPlacement = .maximize
+    try #require(model.activeMode(for: source.id) == .manual)
+    try #require(model.activeMode(for: destination.id) == .bento)
+    system.windows[0].frame = StandardActionEngine().transferFrame(first.frame, from: source, to: destination)
+    system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
+    await system.advance(by: .milliseconds(920))
+
+    // The last ownership check at 970 ms misses a different window
+    // whose first move notification has just arrived.
+    let sweeps = system.completeSweepCount
+    system.offscreenWindowIDs.insert(peer.id)
+    system.eventHandler?(.init(kind: .moved, windowID: peer.id, processIdentifier: peer.processIdentifier))
+    await system.advance(by: .milliseconds(80))
+    try #require(system.completeSweepCount > sweeps)
+    system.offscreenWindowIDs.remove(peer.id)
+    system.windows[1].displayID = destination.id
+    system.windows[1].frame = StandardActionEngine().transferFrame(peer.frame, from: source, to: destination)
+    system.physicalDesktopObservation?.windowMembership[peer.id] = [b]
+    await system.advance(by: .milliseconds(200))
+    #expect(system.windows[1].frame == destination.visibleFrame)
+    #expect(system.frameWriteCounts[first.id] == nil)
+}
