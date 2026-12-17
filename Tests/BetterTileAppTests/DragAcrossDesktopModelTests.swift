@@ -1334,6 +1334,7 @@ func aWorkAreaRefreshStartsAfterCarriedDropCleanup(afterWrite: Bool) async throw
 enum DesktopArrivalSignal: CaseIterable {
     case focus, activation, move, resize, afterSuppression, membershipOnly, leavesBeforeRefresh
     case unreadableFocus, earlyNotification, tabbedSource, duringSwitch, earlierDeparture, staleBurst, alreadyThere
+    case silentArrival, noNativeMembership, identityReturns, newFocus, newActivation
 }
 
 @Test(.appTestApplication, arguments: LayoutMode.availableModes, DesktopArrivalSignal.allCases) @MainActor
@@ -1371,6 +1372,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     if signal == .membershipOnly || signal == .earlierDeparture || signal == .alreadyThere {
         system.desktopObservation?.windowMembership[first.id] = [spaceB]
     }
+    if signal == .noNativeMembership || signal == .identityReturns { system.desktopObservation = nil }
     model.beginActiveSpaceStabilization()
     if signal == .duringSwitch {
         system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
@@ -1381,6 +1383,22 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     system.desktopObservation?.windowMembership[first.id] = [spaceB]
     system.focusedWindowIsAbsent = false
     switch signal {
+    case .newFocus, .newActivation:
+        let new = window("new", pid: 66, x: 0, display: display)
+        system.windows = [new]
+        system.focusedID = new.id
+        let before = system.completeSweepCount
+        if signal == .newActivation { model.handleApplicationActivation() }
+        else { system.eventHandler?(.init(kind: .focused, windowID: new.id, processIdentifier: new.processIdentifier)) }
+        await system.advance(by: .milliseconds(16))
+        #expect(system.completeSweepCount - before == (signal == .newActivation ? 1 : 0))
+        #expect(system.frameWriteCounts.isEmpty)
+        system.eventHandler?(.init(kind: .created, windowID: new.id, processIdentifier: new.processIdentifier))
+        await system.advance(by: .milliseconds(200))
+        if destination == .bento { #expect(system.windows.first?.frame == bounds) }
+        if destination == .tabbed { #expect(model.activeTabbedState?.windowIDs == [new.id]) }
+        if destination == .manual { #expect(system.frameWriteCounts.isEmpty) }
+        return
     case .activation:
         model.handleApplicationActivation()
     case .focus, .leavesBeforeRefresh, .unreadableFocus, .earlyNotification:
@@ -1408,6 +1426,16 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
         if signal == .afterSuppression { await system.advance(by: .milliseconds(350)) }
         system.eventHandler?(.init(kind: signal == .resize ? .resized : .moved,
                                    windowID: first.id, processIdentifier: first.processIdentifier))
+    case .silentArrival, .noNativeMembership, .identityReturns:
+        // Both samples missed the window and no AX event follows.
+        system.windows = []
+        await system.advance(by: .milliseconds(160))
+        system.windows = [tiled]
+        if signal == .identityReturns {
+            system.desktopObservation = .init(currentSpaceByDisplay: [display: spaceB],
+                knownSpacesByDisplay: [display: [spaceA, spaceB]],
+                windowMembership: [first.id: [spaceB], second.id: [spaceA]])
+        }
     case .staleBurst:
         system.windows = []
         system.focusedWindowIsAbsent = true
@@ -1426,11 +1454,21 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
         break
     }
     let delay = switch signal {
-    case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch: 600
+    case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch, .silentArrival, .noNativeMembership, .identityReturns: 600
     case .afterSuppression: 150
     default: 16
     }
     await system.advance(by: .milliseconds(delay))
+    if signal == .noNativeMembership {
+        // Without a Space ID the existing overlap matcher recognises A's
+        // window. Discovery cannot assume it belongs to a new desktop.
+        if destination != .manual {
+            #expect(model.observedRuleWindows.map(\.id) == [first.id])
+            #expect(model.activeMode(for: display) == .bento)
+        }
+        #expect(system.frameWriteCounts.isEmpty)
+        return
+    }
     switch destination {
     case .manual, .linked:
         await system.advance(by: .milliseconds(500))

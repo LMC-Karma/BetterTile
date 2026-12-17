@@ -665,8 +665,8 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
     await operation.value
 }
 
-@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], [false, true]) @MainActor
-func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, staleMembership: Bool) async throws {
+@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], [0, 1, 2]) @MainActor
+func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, staleReads: Int) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }
     model.configuration.singleWindowPlacement = singlePlacement
@@ -674,14 +674,14 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     var moved = system.windows[0]
     moved.frame = StandardActionEngine().transferFrame(moved.frame, from: source, to: destination)
     moved.displayID = destination.id
-    if staleMembership {
+    if staleReads > 0 {
         let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
         system.simulatesNativeClassification = true
         system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
             knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
             windowMembership: [moved.id: [a], system.windows[1].id: [a]])
         system.physicalDesktopObservation = system.desktopObservation
-        system.physicalDesktopObservation?.windowMembership[moved.id] = [b]
+        if staleReads == 1 { system.physicalDesktopObservation?.windowMembership[moved.id] = [b] }
     }
     system.windows[0] = moved
     let target = singlePlacement.flatMap {
@@ -689,5 +689,11 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     } ?? moved.frame
     system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
     await system.advance(by: .milliseconds(200))
+    if staleReads == 2 {
+        #expect(system.windows[0].frame == moved.frame)
+        #expect(system.frameWriteCounts[moved.id] == nil)
+        system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
+        await system.advance(by: .milliseconds(450))
+    }
     #expect(system.windows[0].frame == target)
 }
