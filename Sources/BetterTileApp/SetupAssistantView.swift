@@ -6,34 +6,18 @@ import BetterTileCore
 import BetterTileMacOS
 import SwiftUI
 
-enum SetupPage: Int, CaseIterable, Identifiable {
-    case welcome
-    case accessibility
-    case mode
-    case compatibility
-    case features
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .welcome: "Welcome"
-        case .accessibility: "Accessibility"
-        case .mode: "Starting Mode"
-        case .compatibility: "macOS Compatibility"
-        case .features: "Things to Try"
-        }
-    }
+enum SetupPage: String {
+    case welcome, accessibility, mode, features
 
     init?(diagnosticName: String) {
-        switch diagnosticName.lowercased() {
-        case "welcome": self = .welcome
-        case "accessibility": self = .accessibility
-        case "mode": self = .mode
-        case "compatibility": self = .compatibility
-        case "features": self = .features
-        default: return nil
-        }
+        let name = diagnosticName.lowercased()
+        self.init(rawValue: name == "compatibility" ? "mode" : name)
+    }
+
+    func afterPermissionChange(granted: Bool) -> Self {
+        if granted && self == .accessibility { return .mode }
+        if !granted && self == .mode { return .accessibility }
+        return self
     }
 }
 
@@ -42,9 +26,11 @@ struct SetupAssistantView: View {
 
     @Bindable var model: BetterTileModel
     @State private var page: SetupPage
-    /// Applied at Finish, so Adaptive never rearranges windows while setup is open.
     @State private var startingMode: LayoutMode
     @State private var feature: SetupFeature = .snap
+    @State private var showCompatibility = false
+    @State private var guideRequested = false
+    @State private var guide: NSPanel?
     let close: () -> Void
 
     init(model: BetterTileModel, initialPage: SetupPage, close: @escaping () -> Void) {
@@ -56,450 +42,244 @@ struct SetupAssistantView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            HStack {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
+                Text("BetterTile Setup").font(.headline)
+                Spacer()
+                if model.hasAccessibilityPermission {
+                    Label("Accessibility on", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else if model.isWaitingForAccessibilityPermission {
+                    ProgressView().controlSize(.small)
+                    Text("Checking for access…")
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
             Divider()
             ScrollView {
-                pageContent
-                    .frame(maxWidth: 610, alignment: .topLeading)
-                    .padding(.horizontal, 34)
-                    .padding(.vertical, 28)
-                    .frame(maxWidth: .infinity, minHeight: 400, alignment: .top)
+                Group {
+                    switch page {
+                    case .welcome: welcome
+                    case .accessibility: accessibilityPage
+                    case .mode: modes
+                    case .features: tour
+                    }
+                }
+                .frame(maxWidth: 850)
+                .padding(22)
+                .frame(maxWidth: .infinity)
             }
+            .id(page)
             Divider()
-            navigation
+            navigation.padding(18)
         }
         .frame(minWidth: 680, minHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: model.hasAccessibilityPermission, initial: true) {
+            if model.hasAccessibilityPermission { dismissGuide() }
+            page = page.afterPermissionChange(granted: model.hasAccessibilityPermission)
+        }
+        .onChange(of: model.isWaitingForAccessibilityPermission) {
+            if !model.isWaitingForAccessibilityPermission { dismissGuide() }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+            updateGuide()
+        }
+        .onDisappear { dismissGuide() }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("BetterTile Setup")
-                        .font(.headline)
-                    Text(page.title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    private var welcome: some View {
+        HStack(spacing: 22) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Welcome to BetterTile").font(.largeTitle.bold())
+                Text("Snap windows side by side, then drag the edge between them to resize both.")
+                if !model.hasAccessibilityPermission {
+                    permissionExplanation
                 }
-                Spacer()
-                Text("Step \(page.rawValue + 1) of \(SetupPage.allCases.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
             }
-            ProgressView(
-                value: Double(page.rawValue + 1),
-                total: Double(SetupPage.allCases.count)
-            )
-            .accessibilityLabel("Setup progress")
-            .accessibilityValue("Step \(page.rawValue + 1) of \(SetupPage.allCases.count)")
+            .frame(width: 230, alignment: .leading)
+            SetupClipView(clip: .hero)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
+        .padding(.vertical, 36)
     }
 
-    @ViewBuilder
-    private var pageContent: some View {
-        switch page {
-        case .welcome:
-            welcomePage
-        case .accessibility:
-            accessibilityPage
-        case .mode:
-            modePage
-        case .compatibility:
-            compatibilityPage
-        case .features:
-            featuresPage
-        }
-    }
-
-    private var welcomePage: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text("Welcome to BetterTile")
-                        .font(.largeTitle.weight(.semibold))
-                    Text("BETA")
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(.orange.opacity(0.16), in: Capsule())
-                        .foregroundStyle(.orange)
-                }
-                Text("Put windows side by side and keep them there, without hunting for gaps or overlaps.")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            GroupBox {
-                HStack(alignment: .top, spacing: SettingsSpacing.s4) {
-                    SetupClipView(clip: .hero, caption: "Repair Layout arranges three windows")
-                        .frame(maxWidth: .infinity)
-                    VStack(alignment: .leading, spacing: 14) {
-                        welcomePoint(
-                            "Pick how windows behave",
-                            detail: "Arrange windows yourself, or let BetterTile lay them out. You choose in step 3.",
-                            symbol: "rectangle.split.2x1"
-                        )
-                        welcomePoint(
-                            "One permission",
-                            detail: "Accessibility lets BetterTile move and resize windows. Nothing else is requested.",
-                            symbol: "hand.raised.fill"
-                        )
-                        welcomePoint(
-                            "Stays on this Mac",
-                            detail: "Your settings and window information never leave this computer.",
-                            symbol: "lock.shield.fill"
-                        )
-                    }
-                    .frame(width: 230, alignment: .leading)
-                }
-                .padding(6)
-            }
-
-            Text("Setup takes about two minutes. Close it any time; it reopens from the menu bar.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
+    private var permissionExplanation: some View {
+        Text("BetterTile needs Accessibility access to read window positions and move and resize windows. Your window information stays on this Mac.")
+            .foregroundStyle(.secondary)
     }
 
     private var accessibilityPage: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Allow BetterTile to manage windows")
-                .font(.largeTitle.weight(.semibold))
-            Text(
-                "BetterTile uses the public macOS Accessibility API to read, move, and resize "
-                    + "eligible windows. It observes global left-button ordering for snapping "
-                    + "and linked resizing. Layout Wheel observes its configured modifiers and, "
-                    + "only during a gesture, limited keys and pointer movement. Its optional "
-                    + "Middle Click trigger reserves the chosen plain or Option–middle click system-wide while "
-                    + "enabled. BetterTile does not request Screen Recording or Input Monitoring."
-            )
-            .font(.body)
-            .foregroundStyle(.secondary)
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 16) {
-                    AccessibilityPermissionStatus(model: model)
-
-                    if !model.hasAccessibilityPermission {
-                        Text("1. Request access or open Accessibility settings.")
-                        Text("2. Turn on BetterTile in the application list.")
-                        Text("3. Return here; the status updates automatically.")
-
-                        HStack(spacing: 10) {
-                            Button("Request Access…") { model.requestAccessibilityPermission() }
-                                .buttonStyle(.borderedProminent)
-                            Button("Open Accessibility Settings") {
-                                model.openAccessibilitySettings()
-                            }
-                            Button("Check Again") { model.recheckAccessibilityPermission() }
-                        }
-
-                    } else {
-                        Text("BetterTile is ready to manage windows. You can continue setup.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(6)
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Turn on BetterTile in Accessibility").font(.largeTitle.bold())
+            permissionExplanation
+            Text("In System Settings, open Privacy & Security → Accessibility. Turn on BetterTile and confirm if macOS asks.")
+            Text("If BetterTile is missing, drag the app from the guide into the list, or click + and choose BetterTile in Applications.")
+            HStack {
+                Button("Request Access…") { model.requestAccessibilityPermission() }
+                Button("Check Again") { model.recheckAccessibilityPermission() }
             }
-
-            Label(
-                "Accessibility is the only required setup item. You may view the remaining pages now, but Finish stays disabled until access is granted.",
-                systemImage: "info.circle"
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            Text("When access is on, return to BetterTile to choose a starting mode.").foregroundStyle(.secondary)
         }
+        .frame(maxWidth: 510, alignment: .leading)
     }
 
-    private var modePage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("How should BetterTile handle your windows?")
-                    .font(.largeTitle.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Choose a starting mode. Snapping and linked resizing work in every mode.")
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(alignment: .top, spacing: SettingsSpacing.s3) {
+    private var modes: some View {
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Choose a starting mode").font(.headline)
                 ForEach(LayoutMode.availableModes, id: \.self) { mode in
-                    PictureChoice(
-                        mode.title,
-                        detail: mode.setupSummary,
-                        badge: mode == .manual ? "New to tiling" : nil,
-                        isSelected: startingMode == mode,
-                        thumbnailHeight: WindowLayoutSettings.modePictureHeight,
-                        action: { startingMode = mode }
-                    ) {
-                        LayoutGlyphView(.mode(mode), size: 52)
-                            .foregroundStyle(startingMode == mode
-                                ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                    choice(mode.title, selected: startingMode == mode, action: { startingMode = mode }) {
+                        LayoutGlyphView(.mode(mode), size: 24)
                     }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                Text("New here? Try Manual. You can change modes later from the menu bar.")
+                    .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
             }
-
-            GroupBox {
-                HStack(alignment: .top, spacing: SettingsSpacing.s4) {
-                    SetupClipView(clip: startingMode.setupClip)
-                        .frame(maxWidth: .infinity)
+            .frame(width: 180)
+            VStack(alignment: .leading, spacing: 10) {
+                SetupClipView(clip: startingMode.setupClip).id(startingMode)
+                Text(startingMode.setupHeading).font(.title2.bold())
+                Text(startingMode.setupDescription)
+                Text(startingMode == model.configuration.defaultLayoutMode.availableMode
+                     ? "Your current layout stays as it is."
+                     : "This changes desktops that use your current default mode.")
+                    .fontWeight(.medium)
+                DisclosureGroup("Already use macOS tiling?", isExpanded: $showCompatibility) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(startingMode.title)
-                            .font(.title3.weight(.semibold))
-                        Text(startingMode.setupDescription)
-                            .fixedSize(horizontal: false, vertical: true)
-                        setupFact("Good for", startingMode.setupGoodFor)
-                        setupFact("When you select Finish", startingMode.setupFinishEffect)
+                        Text("Window → Move & Resize still works. If you prefer macOS for edge drags, turn off Drag Snapping in BetterTile Settings → General.")
+                        Text("With Stage Manager on, dragging a group moves only one window. Turn Stage Manager off to use Tabbed.")
+                        Button("Open Desktop & Dock Settings") { openDesktopAndDockSettings() }
                     }
-                    .frame(width: 210, alignment: .leading)
+                    .padding(.top, 8)
                 }
-                .padding(6)
             }
-
-            Text("This mode applies to all desktops. Later, give any desktop its own mode from the menu bar, or change it in Settings ▸ Window Layout.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func setupFact(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased())
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var compatibilityPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("BetterTile and macOS window tiling")
-                .font(.largeTitle.weight(.semibold))
-            Text(
-                "macOS has its own window tiling. BetterTile is built to sit alongside it, "
-                    + "so you do not have to give either one up."
-            )
-            .foregroundStyle(.secondary)
-
-            RecommendationCard(
-                title: "Move & Resize keeps working",
-                symbol: "rectangle.split.2x1",
-                explanation:
-                    "Window ▸ Move & Resize and its keyboard equivalents work as they always did. "
-                        + "Adaptive recognises where macOS put a window and adopts that arrangement, "
-                        + "so you can tile with either and carry on resizing with BetterTile's dividers.",
-                directions: [
-                    "Nothing to change. Use whichever you reach for.",
-                ],
-                isAcknowledged: nil
-            )
-
-            RecommendationCard(
-                title: "Pick one way to drag",
-                symbol: "hand.draw",
-                explanation:
-                    "Dragging to a screen edge is the one place the two overlap: macOS and BetterTile "
-                        + "would both try to interpret the same drag. Adaptive adopts the result either way, "
-                        + "so this is about which one you want to feel.",
-                directions: [
-                    "Keep BetterTile Drag Snapping on for BetterTile's zones and previews, or",
-                    "Turn it off in Settings ▸ General and use macOS's edge tiling instead.",
-                    "Your snap zones are kept either way.",
-                ],
-                isAcknowledged: configurationBinding(
-                    \.macOSTilingRecommendationAcknowledged
-                )
-            )
-
-            RecommendationCard(
-                title: "Choose Stage Manager behavior",
-                symbol: "uiwindow.split.2x1",
-                explanation:
-                    "BetterTile resolves a Stage Manager thumbnail to one real window and leaves "
-                        + "the rest of its group alone. Adaptive behavior is still most predictable "
-                        + "when Stage Manager is off.",
-                directions: [
-                    "Leave Stage Manager on for single-window thumbnail drags, or",
-                    "Turn it off in Desktop & Dock or Control Center for ordinary Adaptive desktops.",
-                ],
-                isAcknowledged: configurationBinding(
-                    \.stageManagerRecommendationAcknowledged
-                )
-            )
-
-            Button("Open Desktop & Dock Settings") { openDesktopAndDockSettings() }
-            Text("If the button does not reach the section directly, choose Desktop & Dock in the System Settings sidebar.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var featuresPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
+    private var tour: some View {
+        HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Things to try first")
-                    .font(.largeTitle.weight(.semibold))
-                Text("Select a feature to watch it. Each one works right after setup.")
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(alignment: .top, spacing: SettingsSpacing.s4) {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(SetupFeature.allCases) { item in
-                            featureRow(item)
-                        }
+                Text("Things to try").font(.headline)
+                ForEach(SetupFeature.allCases) { item in
+                    choice(item.title, selected: feature == item, action: { feature = item }) {
+                        Image(systemName: item.symbol)
+                            .foregroundStyle(feature == item ? Color.white : item.tint)
+                            .frame(width: 22, height: 22)
                     }
                 }
-                .frame(width: 236)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    SetupClipView(clip: feature.clip)
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "sparkle")
-                            .foregroundStyle(.tint)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("TRY IT NOW")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tint)
-                            Text(feature.tryIt)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(SettingsColor.fill, in: .settings(SettingsRadius.inner))
-                }
-                .frame(maxWidth: .infinity)
             }
-
-            HStack(spacing: 10) {
-                Link(destination: URL(string: "https://lmc-karma.github.io/BetterTile/")!) {
-                    Label("Full Guide on the Website", systemImage: "arrow.up.forward.square")
+            .frame(width: 196)
+            VStack(alignment: .leading, spacing: 10) {
+                SetupClipView(clip: feature.clip).id(feature)
+                Text(feature.summary).font(.title2.bold())
+                Text(feature.tryIt)
+                Menu("Help and Feedback") {
+                    Link("Website", destination: URL(string: "https://lmc-karma.github.io/BetterTile/")!)
+                    Link("Report a Bug", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml")!)
+                    Link("Suggest an Improvement", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=feature.yml")!)
                 }
-                Link(
-                    "Report a Bug",
-                    destination: URL(
-                        string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml"
-                    )!
-                )
-                Link(
-                    "Suggest an Improvement",
-                    destination: URL(
-                        string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=feature.yml"
-                    )!
-                )
+                .fixedSize()
             }
-            .buttonStyle(.bordered)
         }
     }
 
-    private func featureRow(_ item: SetupFeature) -> some View {
-        Button {
-            feature = item
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: item.symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(item.tint, in: .settings(SettingsRadius.mini))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title)
-                        .font(.headline)
-                    Text(item.summary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void,
+                        @ViewBuilder icon: () -> some View) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                icon()
+                Text(title)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(10)
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .background(selected ? Color.accentColor : .clear, in: .settings(SettingsRadius.control))
             .contentShape(Rectangle())
-            .background(
-                feature == item ? AnyShapeStyle(Color.accentColor.opacity(0.14)) : AnyShapeStyle(.clear),
-                in: .settings(SettingsRadius.control)
-            )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var navigation: some View {
         HStack(spacing: 10) {
-            Button("Set Up Later", action: close)
-                .keyboardShortcut(.cancelAction)
-
-            Spacer()
-
-            if page != .welcome {
-                Button("Back") {
-                    page = SetupPage(rawValue: page.rawValue - 1) ?? .welcome
+            if page == .features {
+                Button(model.hasAccessibilityPermission ? "Back to Modes" : "Back") {
+                    page = model.hasAccessibilityPermission ? .mode : .welcome
                 }
-            }
-
-            if page != .features {
-                Button("Continue") {
-                    page = SetupPage(rawValue: page.rawValue + 1) ?? .features
+                if let next = feature.next {
+                    Button("Next") { feature = next }
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
             } else {
-                Label("Starting mode: \(startingMode.title)", systemImage: "rectangle.split.2x1")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if !model.hasAccessibilityPermission {
-                    Label("Accessibility is still required", systemImage: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                Button("Set Up Later", action: close).keyboardShortcut(.cancelAction)
+                Button(page == .mode ? "Take a Quick Tour" : "Preview Features") {
+                    dismissGuide()
+                    feature = .snap
+                    page = .features
                 }
-                Button("Finish") { finishSetup() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!model.hasAccessibilityPermission)
             }
+            Spacer()
+            Group {
+                if !model.hasAccessibilityPermission {
+                    Button("Open Accessibility Settings") {
+                        page = .accessibility
+                        guideRequested = true
+                        model.openAccessibilitySettings()
+                        updateGuide()
+                    }
+                } else if page == .welcome {
+                    Button("Choose Starting Mode") { page = .mode }
+                } else {
+                    Button(page == .features && feature.next != nil
+                           ? "Skip Tour and Start in \(startingMode.title)" : "Start in \(startingMode.title)") {
+                        Self.finish(model: model, mode: startingMode, close: close)
+                    }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
     }
 
-    private func welcomePoint(_ title: String, detail: String, symbol: String) -> some View {
-        featurePoint(title, detail: detail, symbol: symbol)
+    static func finish(model: BetterTileModel, mode: LayoutMode, close: () -> Void) {
+        guard model.refreshPermission(recoverWindows: false) else { return }
+        model.updateConfiguration { $0.setupCompletionVersion = Self.currentVersion }
+        close()
+        model.applyStartingMode(mode)
+        model.flushConfiguration()
     }
 
-    private func featurePoint(_ title: String, detail: String, symbol: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .frame(width: 28)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.headline)
-                Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+    private func dismissGuide() {
+        guideRequested = false
+        guide?.close()
+        guide = nil
+    }
+
+    private func updateGuide() {
+        guard guideRequested else { return }
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences" else {
+            guide?.orderOut(nil)
+            return
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func configurationBinding(
-        _ keyPath: WritableKeyPath<BetterTileConfiguration, Bool>
-    ) -> Binding<Bool> {
-        Binding(
-            get: { model.configuration[keyPath: keyPath] },
-            set: { value in
-                model.updateConfiguration { $0[keyPath: keyPath] = value }
+        if guide == nil {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.level = .floating
+            panel.isExcludedFromWindowsMenu = true
+            panel.hidesOnDeactivate = false
+            panel.isMovableByWindowBackground = true
+            panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            let host = NSHostingView(rootView: AccessibilityGuide { dismissGuide() })
+            panel.contentView = host
+            panel.setContentSize(host.fittingSize)
+            if let frame = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame {
+                panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.minY + 16))
             }
-        )
+            guide = panel
+        }
+        guide?.orderFrontRegardless()
     }
 
     private func openDesktopAndDockSettings() {
@@ -513,117 +293,46 @@ struct SetupAssistantView: View {
         else { return }
         NSWorkspace.shared.open(settingsURL)
     }
-
-    private func finishSetup() {
-        guard model.hasAccessibilityPermission else { return }
-        model.updateConfiguration {
-            $0.setupCompletionVersion = Self.currentVersion
-        }
-        close()
-        model.applyStartingMode(startingMode)
-        model.flushConfiguration()
-    }
 }
 
-struct AccessibilityPermissionStatus: View {
-    @Bindable var model: BetterTileModel
+private struct AccessibilityGuide: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Label(
-                model.hasAccessibilityPermission
-                    ? "Accessibility Granted"
-                    : "Accessibility Required",
-                systemImage: model.hasAccessibilityPermission
-                    ? "checkmark.circle.fill"
-                    : "xmark.circle.fill"
-            )
-            .font(.headline)
-            .foregroundStyle(model.hasAccessibilityPermission ? .green : .red)
-            Spacer()
-            if model.isWaitingForAccessibilityPermission {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Checking…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.title).foregroundStyle(.blue)
+                    .symbolEffect(.bounce, options: .repeat(3), value: bounce)
+                    .accessibilityHidden(true)
+                Text("Turn on BetterTile in Accessibility").font(.headline)
+                Spacer()
+                Button("Dismiss Guide", systemImage: "xmark.circle.fill", action: dismiss)
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
             }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            model.isWaitingForAccessibilityPermission
-                ? "Accessibility status: checking for access"
-                : model.hasAccessibilityPermission
-                ? "Accessibility status: granted"
-                : "Accessibility status: required"
-        )
-    }
-}
-
-private struct RecommendationCard: View {
-    let title: String
-    let symbol: String
-    let explanation: String
-    let directions: [String]
-    /// Nil for a card that only explains something, with nothing for the user
-    /// to confirm.
-    var isAcknowledged: Binding<Bool>?
-
-    var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: symbol)
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title)
-                            .font(.headline)
-                        if let isAcknowledged {
-                            Label(
-                                isAcknowledged.wrappedValue
-                                    ? "Confirmed by you"
-                                    : "Your choice — either works",
-                                systemImage: isAcknowledged.wrappedValue
-                                    ? "checkmark.circle.fill"
-                                    : "questionmark.circle.fill"
-                            )
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(isAcknowledged.wrappedValue ? .green : .secondary)
-                        } else {
-                            Label("Nothing to change", systemImage: "checkmark.circle.fill")
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(.green)
-                        }
-                    }
-                }
-
-                Text(explanation)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(directions.enumerated()), id: \.offset) { index, direction in
-                        Text("\(index + 1). \(direction)")
-                            .font(.caption)
-                    }
-                }
-
-                if let isAcknowledged {
-                    Toggle("Done — I have chosen", isOn: isAcknowledged)
-                }
+            HStack {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 38, height: 38)
+                Text("Missing from the list? Drag BetterTile there.")
+                Spacer()
+                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
             }
-            .padding(6)
+            .padding(8)
+            .background(.quaternary, in: .rect(cornerRadius: 12))
+            .contentShape(Rectangle())
+            .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
         }
+        .padding(16)
+        .frame(width: 410)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .onAppear { if !reduceMotion { bounce = true } }
     }
+
+    @State private var bounce = false
 }
 
 /// A feature on the Setup Assistant's last page, with the clip that shows it.
-private enum SetupFeature: CaseIterable, Identifiable {
+enum SetupFeature: CaseIterable, Identifiable {
     case snap, resize, wheel, keys, saved, repair
 
     var id: Self { self }
@@ -633,7 +342,7 @@ private enum SetupFeature: CaseIterable, Identifiable {
         case .snap: "Snap to edges"
         case .resize: "Resize together"
         case .wheel: "Layout Wheel"
-        case .keys: "Keyboard shortcuts"
+        case .keys: "Shortcuts"
         case .saved: "Saved Layouts"
         case .repair: "Repair Layout"
         }
@@ -641,23 +350,23 @@ private enum SetupFeature: CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .snap: "Drag a window to an edge or corner"
-        case .resize: "Neighbors follow a shared border"
-        case .wheel: "Pick a position at the pointer"
-        case .keys: "Halves, thirds, quarters, displays"
-        case .saved: "Bring back a whole arrangement"
-        case .repair: "Tidy a messy desktop in one step"
+        case .snap: "Put a window on one side"
+        case .resize: "Resize two windows at once"
+        case .wheel: "Choose a position with your pointer"
+        case .keys: "Move a window with the keyboard"
+        case .saved: "Bring back an arrangement"
+        case .repair: "Tidy up your desktop"
         }
     }
 
     var tryIt: String {
         switch self {
-        case .snap: "Drag any window to the left edge of the screen. Release when the preview appears."
-        case .resize: "Snap two windows side by side, then drag the border between them."
+        case .snap: "Drag a window by its title bar to the left edge of your screen. Let go when you see the preview."
+        case .resize: "Snap two windows side by side. Drag the edge between them to give one window more room."
         case .wheel: "Hold Control, Option and Shift. The wheel opens at the pointer. Move toward a position and release."
         case .keys: "Press Control-Option-Left Arrow to move the front window to the left half. Control-Option-Return fills the screen."
         case .saved: "Arrange a few windows, then choose Save Current Layout in Settings ▸ Saved Layouts. Apply it later from the menu bar."
-        case .repair: "Open the BetterTile menu bar icon and choose Repair Layout."
+        case .repair: "If windows overlap or leave gaps, click BetterTile in the menu bar and choose Repair Layout."
         }
     }
 
@@ -695,43 +404,24 @@ private enum SetupFeature: CaseIterable, Identifiable {
     }
 }
 
-/// The Setup Assistant's words for each starting mode.
+extension SetupFeature {
+    var next: Self? { Self.allCases.drop(while: { $0 != self }).dropFirst().first }
+}
+
 private extension LayoutMode {
-    var setupSummary: String {
+    var setupHeading: String {
         switch self {
-        case .manual, .linked: "You place windows. BetterTile helps when asked."
-        case .bento: "BetterTile arranges windows side by side."
-        case .tabbed: "Windows become tabs in one pane."
+        case .manual, .linked: "Place windows yourself"
+        case .bento: "Keep windows side by side"
+        case .tabbed: "Switch windows with tabs"
         }
     }
 
     var setupDescription: String {
         switch self {
-        case .manual, .linked:
-            "Windows stay where you put them. When you want order, drag a window to a screen edge to snap it, "
-                + "or drag the border between two windows to resize both."
-        case .bento:
-            "BetterTile arranges up to six windows side by side. A new window takes room from the others, "
-                + "and a closed window gives its room back."
-        case .tabbed:
-            "Your windows start as tabs in one pane, so you switch with one click instead of searching "
-                + "for a window. For more panes, choose Layout Gallery from the tab bar\u{2019}s \u{2026} menu."
-        }
-    }
-
-    var setupGoodFor: String {
-        switch self {
-        case .manual, .linked: "Trying BetterTile without changing how you work."
-        case .bento: "Keeping every window visible without arranging them yourself."
-        case .tabbed: "Many windows of a few kinds, such as documents. Works best with Stage Manager off."
-        }
-    }
-
-    var setupFinishEffect: String {
-        switch self {
-        case .manual, .linked: "Nothing moves. Your windows stay where they are."
-        case .bento: "BetterTile arranges the visible windows on each desktop."
-        case .tabbed: "BetterTile puts the visible windows on each desktop into one pane as tabs."
+        case .manual, .linked: "Drag a window to a screen edge to snap it into place. Other windows stay where you put them."
+        case .bento: "BetterTile arranges up to six windows. Open another window and the others make room."
+        case .tabbed: "BetterTile groups windows into one pane. Click a tab to switch windows. Turn off Stage Manager first."
         }
     }
 

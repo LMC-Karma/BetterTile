@@ -239,6 +239,15 @@ off switch.
 
 ## Permissions and dependencies
 
+Setup explains Accessibility before opening System Settings. A temporary
+BetterTile panel offers the running app’s file URL for a user-initiated drag.
+The drop destination receives that URL. The guide checks whether System
+Settings is frontmost without reading its windows or permission list. Only
+macOS can grant access. BetterTile uses its existing trust check before
+starting, even when the user skips the tour. The guide adds no permission,
+private API, stored data, or network request. Users can dismiss it and use
+the system list or the existing permission prompt instead.
+
 The application picker reads names and bundle identifiers from running apps and
 from application bundles in `/Applications`, `/System/Applications`, and
 `~/Applications`, including Utilities. The installed list leaves out

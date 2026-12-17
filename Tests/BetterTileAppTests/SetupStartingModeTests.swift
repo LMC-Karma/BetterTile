@@ -68,3 +68,44 @@ func startingModeMatchingTheDefaultMovesNothing() async throws {
     #expect(model.activeMode(for: system.mainDisplay.id) ?? .manual == .manual)
     #expect(system.windows.map(\.frame) == before)
 }
+
+@Test func setupPermissionChangesRespectFeaturePreviews() {
+    #expect(SetupPage.accessibility.afterPermissionChange(granted: true) == .mode)
+    #expect(SetupPage.mode.afterPermissionChange(granted: false) == .accessibility)
+    for granted in [true, false] {
+        #expect(SetupPage.features.afterPermissionChange(granted: granted) == .features)
+        #expect(SetupPage.welcome.afterPermissionChange(granted: granted) == .welcome)
+    }
+}
+
+@Test func setupTourEndsAfterRepair() {
+    var item: SetupFeature? = .snap
+    for expected in SetupFeature.allCases {
+        #expect(item == expected)
+        item = item?.next
+    }
+    #expect(item == nil)
+}
+
+@Test(.appTestApplication) @MainActor
+func setupRechecksPermissionBeforeStartingWithoutTheTour() {
+    _ = NSApplication.shared
+    let system = FakeAppWindowSystem()
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    let before = system.windows.map(\.frame)
+    var closes = 0
+    model.hasAccessibilityPermission = true
+    system.permission = false
+    SetupAssistantView.finish(model: model, mode: .bento) { closes += 1 }
+    #expect(closes == 0)
+    #expect(model.configuration.setupCompletionVersion == 0)
+    #expect(model.configuration.defaultLayoutMode == .manual)
+    #expect(!model.hasAccessibilityPermission)
+
+    system.permission = true
+    SetupAssistantView.finish(model: model, mode: .manual) { closes += 1 }
+    #expect(closes == 1)
+    #expect(model.configuration.setupCompletionVersion == SetupAssistantView.currentVersion)
+    #expect(system.windows.map(\.frame) == before)
+}
