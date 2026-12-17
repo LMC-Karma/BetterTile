@@ -224,6 +224,7 @@ func displayHoldWakesOnlyForEligibleLockChecks(reason: String) async throws {
     }
     #expect(checks == (reason == "lock" ? [.seconds(2), .seconds(4), .seconds(6)] : []))
     #expect(wakes == checks.count)
+    if reason != "lock" { #expect(clock.pendingSleepCount == 0) }
     #expect(model.isHoldingDisplayChange)
 }
 
