@@ -873,10 +873,14 @@ path. The Layout Wheel previews the destination placement from the same plan.
 
 Continuous resize gestures keep only the newest pointer or observed-window
 sample and consume it on an AppKit display-link tick. Live Accessibility batches
-request the display rate up to 120 Hz. Two consecutive samples that take
-at least one frame each, or a single sample taking at least 1/60 second,
-limit the rest of that gesture to 60 Hz on faster displays. Each gesture
-starts fresh. Idle ticks and the exact release bypass this budget. Ghost
+request the display rate up to 120 Hz. Linked resize keeps the previous
+60 Hz limit through its first successful shared-edge write. It hides the
+hover handles until release, when one inventory refreshes them.
+Two consecutive samples that miss the display interval or report a frame
+more than two points from the last write reduce the request to at most 60 Hz
+for that gesture. One sample taking at least 1/60 second also does this.
+macOS chooses the actual rate. Each gesture starts fresh. Idle ticks and the
+exact release bypass this budget. Ghost
 feedback follows the display's native rate. Intermediate ticks reuse one
 frame transaction, skip unchanged targets,
 and avoid repeated participant sweeps. They also skip the trailing

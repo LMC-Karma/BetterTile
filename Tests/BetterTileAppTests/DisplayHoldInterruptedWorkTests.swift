@@ -506,3 +506,22 @@ func aLockFoundByAnUnchangedScreenNotificationRestartsTheEventTapOnce() async th
     #expect(f.delivery.workers == workers + 1, "The tap restarted \(f.delivery.workers - workers) times")
     f.model.displayChangeScreenIsLocked = { false }
 }
+
+@Test(.appTestApplication) @MainActor
+func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease() throws {
+    let f = try LinkedResizeFixture()
+    defer { f.model.shutdown() }
+    f.send(.leftMouseDown, 1)
+    f.send(.leftMouseDragged, 2)
+    f.controller.displayTick()
+    let baseline = f.system.completeSweepCount
+    for i in 1...120 {
+        f.resizeSource(to: Double(500 + i), timestamp: UInt64(2 + i))
+        f.controller.displayTick()
+    }
+    #expect(f.system.completeSweepCount - baseline == 0)
+    #expect(try frame(f.peer, in: f.system).minX == 620)
+    f.send(.leftMouseUp, 123)
+    #expect(f.system.completeSweepCount - baseline == 1)
+    #expect(try frame(f.peer, in: f.system).minX == 620)
+}

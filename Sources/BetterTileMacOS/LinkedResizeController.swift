@@ -14,6 +14,7 @@ public final class LinkedResizeController {
         }
     }
     public var rollbackFailureHandler: ((DisplayID, String?) -> Void)?
+    public var resizeEndedHandler: (() -> Void)?
     public var layoutChangedHandler: ((DisplayID, [WindowID: BTRect]) -> Void)?
     /// Runs when a drag first resizes a window, not on every click. The
     /// gesture then re-reads its windows' minimums.
@@ -291,7 +292,7 @@ public final class LinkedResizeController {
             }
             sourceID = focused.id
             installGestureMonitors()
-            displayTicks.start(screen: screen(for: focused.displayID), liveResize: true) { [weak self] in
+            displayTicks.start(screen: screen(for: focused.displayID), resize: .linked) { [weak self] in
                 self?.displayTick()
             }
         } catch {
@@ -302,7 +303,9 @@ public final class LinkedResizeController {
     func displayTick() {
         guard hasPendingDisplayUpdate else { return }
         hasPendingDisplayUpdate = false
-        displayTicks.consumeSample { _ = continueGesture(validateParticipants: false) }
+        displayTicks.consumeSample(lagging: transaction?.hasLaggingReadback == true) {
+            _ = continueGesture(validateParticipants: false)
+        }
     }
 
     /// Resends the last requested neighbor frames when release brings no new
@@ -370,6 +373,7 @@ public final class LinkedResizeController {
             if transaction.hasDegradedApply { endGesture() }
             return false
         }
+        if self.transaction == nil, !validateParticipants { displayTicks.confirmLinkedResize() }
         self.transaction = transaction
         let frames = Dictionary(uniqueKeysWithValues: result.placements.map { ($0.windowID, $0.frame) })
         for index in baselineWindows.indices {
@@ -380,6 +384,7 @@ public final class LinkedResizeController {
     }
 
     private func endGesture() {
+        let wasResizing = hasStartedResizing
         hasStartedResizing = false
         var rollbackFailure: (DisplayID, String?)?
         if let transaction {
@@ -402,6 +407,7 @@ public final class LinkedResizeController {
         displayTicks.stop()
         removeGestureMonitors()
         applyPendingEventTapHandoff()
+        if wasResizing { resizeEndedHandler?() }
         if let (displayID, reason) = rollbackFailure { rollbackFailureHandler?(displayID, reason) }
     }
 

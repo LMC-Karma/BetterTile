@@ -109,6 +109,14 @@ public struct WindowFrameTransaction: Sendable {
     /// with what the window reported, not with the last request.
     fileprivate var measuredLiveFrames: [WindowID: BTRect] = [:]
 
+    // Compare with what we actually sent. A growing window deliberately
+    // trails its proposal, which is not evidence of a slow application.
+    var hasLaggingReadback: Bool {
+        measuredLiveFrames.contains { id, frame in
+            lastAppliedFrames[id]?.approximatelyEquals(frame, tolerance: 2) == false
+        }
+    }
+
     fileprivate init(baselineFrames: [WindowID: BTRect]) {
         id = UUID()
         self.baselineFrames = baselineFrames

@@ -125,7 +125,11 @@ import Testing
     system.focusedWindowID = focused
     var configuration = BetterTileConfiguration()
     configuration.linkedResizeEnabled = true
-    let displayTicks = ResizeDisplayLink(automatic: false)
+    var elapsed = 0.0
+    let displayTicks = ResizeDisplayLink(automatic: false, now: {
+        defer { elapsed += 0.025 }
+        return elapsed
+    })
     let controller = LinkedResizeController(
         coordinator: WindowCoordinator(system: system),
         configuration: configuration,
@@ -146,8 +150,8 @@ import Testing
 
     controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 2))
-    #expect(displayTicks.cadence?.preferred == 120)
     displayTicks.fire()
+    #expect(displayTicks.cadence?.preferred == 60)
     for width in 501...620 {
         system.windows[0].frame.size.width = Double(width)
         controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: UInt64(width)))
@@ -157,17 +161,26 @@ import Testing
     displayTicks.fire()
     #expect(system.frameWriteCounts[second] == 1)
     #expect(system.frameWriteCounts[focused] == nil)
+    #expect(displayTicks.cadence?.preferred == 120)
     // One read refreshes minimums when resizing starts; one validates the tick.
     #expect(system.targetedSnapshotRequests == 2)
     #expect(system.windows[1].frame == BTRect(x: 620, y: 0, width: 380, height: 800))
 
+    displayTicks.fire()
+    #expect(displayTicks.cadence?.preferred == 120)
+    system.windows[0].frame.size.width = 630
+    controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 680))
+    displayTicks.fire()
+    #expect(displayTicks.cadence?.preferred == 60)
     system.windows[0].frame.size.width = 650
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 700))
-    #expect(system.frameWriteCounts[second] == 1)
+    #expect(system.frameWriteCounts[second] == 2)
     controller.handleSharedGestureEvent(event(.leftMouseUp, timestamp: 701))
 
-    #expect(system.frameWriteCounts[second] == 2)
-    #expect(system.targetedSnapshotRequests == 3)
+    #expect(system.frameWriteCounts[second] == 3)
+    // Without a cached readback, the second tick checks for a refused size.
+    #expect(system.targetedSnapshotRequests == 4)
+    #expect(displayTicks.cadence == nil)
     #expect(system.windows[1].frame == BTRect(x: 650, y: 0, width: 350, height: 800))
 }
 

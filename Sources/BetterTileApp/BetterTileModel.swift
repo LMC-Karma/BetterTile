@@ -839,7 +839,12 @@ final class BetterTileModel {
         }
         linkedResize.rollbackFailureHandler = dividerResize.rollbackFailureHandler
         dividerResize.gestureWillBeginHandler = { [weak self] in self?.prepareWindowGesture() }
-        linkedResize.gestureWillBeginHandler = { [weak self] in self?.prepareWindowGesture() }
+        linkedResize.gestureWillBeginHandler = { [weak self] in
+            self?.prepareWindowGesture()
+            // The native edge owns the pointer. Hide stale hover targets
+            // until release instead of enumerating all apps on every tick.
+            self?.dividerResize.refresh(boundaries: [])
+        }
         // A resize that starts during a hold is a new explicit action on its display.
         linkedResize.resizeWillBeginHandler = { [weak self] in self?.releaseDisplayChangeHoldForUserAction(on: $0) }
         dividerResize.gestureEndedHandler = { [weak self] in
@@ -849,8 +854,9 @@ final class BetterTileModel {
             guard let self else { return false }
             return self.activeMode(for: displayID) == .manual && !self.dividerResize.isDragging
         }
-        linkedResize.layoutChangedHandler = { [weak self] _, _ in
-            self?.refreshDividerBoundaries()
+        linkedResize.resizeEndedHandler = { [weak self] in
+            guard let self, !self.isShutDown, !self.isHoldingDisplayChange else { return }
+            self.refreshDividerBoundaries()
         }
         layoutWheel.captureHandler = { [weak self] pointer in self?.captureLayoutWheelTarget(pointer: pointer) }
         layoutWheel.previewHandler = { [weak self] command, target in

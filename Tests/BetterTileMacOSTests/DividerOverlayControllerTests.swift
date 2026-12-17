@@ -585,7 +585,11 @@ enum DividerTestEnding: CaseIterable {
     ]
     var configuration = BetterTileConfiguration()
     configuration.resizeFeedbackMode = .live
-    let displayTicks = ResizeDisplayLink(automatic: false)
+    var elapsed = 0.0
+    let displayTicks = ResizeDisplayLink(automatic: false, now: {
+        defer { elapsed += 0.012 }
+        return elapsed
+    })
     let controller = DividerOverlayController(
         coordinator: WindowCoordinator(system: system),
         configuration: configuration,
@@ -616,12 +620,14 @@ enum DividerTestEnding: CaseIterable {
 
     #expect(system.frameWriteCounts.isEmpty)
     displayTicks.fire()
+    #expect(displayTicks.cadence?.preferred == 120)
     // The shrinking window takes the sample first. The growing window
     // trails by one tick, so it never covers its neighbour.
     #expect(system.frameWriteCounts == [right: 1])
     #expect(system.windows.first(where: { $0.id == right })?.frame.minX == bounds.midX + 60)
     #expect((system.windows.first(where: { $0.id == left })?.frame.maxX ?? .infinity) <= bounds.midX + 60)
     displayTicks.fire()
+    #expect(displayTicks.cadence?.preferred == 60)
     #expect(system.frameWriteCounts == [left: 1, right: 1])
     #expect(system.windows.first(where: { $0.id == left })?.frame.maxX == bounds.midX + 60)
 
@@ -1984,6 +1990,11 @@ final class ManualDividerReleaseTests {
         for _ in 0..<120 { cadence.observe(seconds: 0.003) }
         #expect(cadence.preferred == min(expected, 60))
     }
+    var variable = LiveResizeCadence(displayMaximum: 144)
+    for _ in 0..<12 { variable.observe(seconds: 0.010, interval: 1.0 / 72) }
+    #expect(variable.preferred == 120)
+    for _ in 0..<2 { variable.observe(seconds: 0.002, readbackLag: true) }
+    #expect(variable.preferred == 60)
     var stalled = LiveResizeCadence(displayMaximum: 120)
     stalled.observe(seconds: 0.080)
     #expect(stalled.preferred == 60)
