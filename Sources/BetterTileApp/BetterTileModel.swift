@@ -3926,6 +3926,7 @@ final class BetterTileModel {
         cancelPendingFocusRestore(on: nil)
         applicationRecoveryTask?.cancel()
         applicationRecoveryTask = nil
+        applicationRecoveryDeadline = nil
         for (display, taskID) in tabbedTaskIDs {
             if let owner = sessionStore.session(for: display), !owner.automaticWritesSuspended {
                 displayHoldTabbedHandoffs[taskID] = owner

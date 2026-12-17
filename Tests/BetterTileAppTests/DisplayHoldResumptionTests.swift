@@ -196,6 +196,32 @@ func displayHoldDebounceKeepsANewerDividerGesture() async throws {
     #expect(system.windows.map(\.frame) == baseline)
 }
 
+@Test(.appTestApplication) @MainActor
+func displayHoldResumesPendingApplicationRecoveryAfterUnlock() async throws {
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    let pid: Int32 = 89
+    system.windows.append(.init(id: .init(rawValue: "held"), processIdentifier: pid,
+        frame: BTRect(x: 100, y: 100, width: 350, height: 240), displayID: system.mainDisplay.id))
+    system.applicationHoldsUntil[pid] = system.uptime + 5
+    model.watchdog()
+    let scheduled = try #require(model.applicationRecoveryDeadline)
+    let initial = try #require(model.applicationRecoveryTask)
+    model.handleDisplayChangeApplicationActivation(bundleID: "com.apple.loginwindow")
+    #expect(initial.isCancelled)
+    #expect(model.applicationRecoveryTask == nil)
+    await system.advance(by: .milliseconds(400))
+    model.handleDisplayChangeApplicationActivation(bundleID: "com.example.Foreground")
+    try await holdSettled(model, system)
+    try #require(system.applicationHoldsUntil[pid] != nil)
+    #expect(model.applicationRecoveryDeadline == scheduled)
+    #expect(model.applicationRecoveryTask != nil)
+    // A normal watchdog tick is still several seconds away.
+    await system.advance(by: .seconds(3))
+    #expect(system.applicationHoldsUntil[pid] == nil)
+}
+
 @Test(.appTestApplication, arguments: ["lock", "inactive", "sleep"]) @MainActor
 func displayHoldWakesOnlyForEligibleLockChecks(reason: String) async throws {
     let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
