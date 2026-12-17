@@ -196,9 +196,12 @@ func displayHoldDebounceKeepsANewerDividerGesture() async throws {
     #expect(system.windows.map(\.frame) == baseline)
 }
 
-@Test(.appTestApplication) @MainActor
-func displayHoldResumesPendingApplicationRecoveryAfterUnlock() async throws {
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func displayHoldResumesPendingApplicationRecoveryAfterUnlock(duringApply: Bool) async throws {
     let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    let h = ApplyHarness(system: system)
+    defer { h.close() }
+    h.addWindow()
     let model = makeModel(system: system)
     defer { model.shutdown() }
     let pid: Int32 = 89
@@ -216,9 +219,33 @@ func displayHoldResumesPendingApplicationRecoveryAfterUnlock() async throws {
     try await holdSettled(model, system)
     try #require(system.applicationHoldsUntil[pid] != nil)
     #expect(model.applicationRecoveryDeadline == scheduled)
-    #expect(model.applicationRecoveryTask != nil)
+    let timer = try #require(model.applicationRecoveryTask)
     // A normal watchdog tick is still several seconds away.
-    await system.advance(by: .seconds(3))
+    if duringApply {
+        let applier = try #require(model.savedLayoutApplier)
+        applier.observesKeyboard = false
+        applier.application = h.applier.application
+        let commit = applier.commit
+        defer { applier.commit = commit }
+        var checked = false
+        applier.commit = { _, desktop, _, _ in
+            #expect(applier.ownedDisplayID == desktop.displayID)
+            let before = system.completeSweepCount
+            _ = await system.join(timer)
+            // Apply owns placement. Wait for its completion instead of
+            // scheduling another retry at the already expired deadline.
+            #expect(model.applicationRecoveryTask == nil)
+            #expect(system.completeSweepCount == before)
+            #expect(system.applicationHoldsUntil[pid] != nil)
+            checked = true
+            return true
+        }
+        _ = await applier.apply(h.document(mode: .bento))
+        try #require(checked)
+        await system.advance(by: .milliseconds(400))
+    } else {
+        await system.advance(by: .seconds(3))
+    }
     #expect(system.applicationHoldsUntil[pid] == nil)
 }
 

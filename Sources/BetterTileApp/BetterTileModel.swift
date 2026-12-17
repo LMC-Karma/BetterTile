@@ -4659,6 +4659,9 @@ final class BetterTileModel {
             }
             if !due.isEmpty {
                 self.pendingWindowEvents.recordTopologyChange()
+                // Apply schedules this pass when it releases the display.
+                // Until then, a new timer would retry the same expired deadline.
+                guard self.savedLayoutApplier?.ownedDisplayID == nil else { return }
                 self.applicationRecoveryGeneration = generation
                 self.applicationRecoveryProbePIDs = Set(due.keys)
                 defer {
