@@ -426,16 +426,17 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
     system.offscreenWindowIDs.insert(excluded.id)
     system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
     #expect(!strip.isVisible)
-    let initialReads = system.hiddenWindowReads
+    let initialReads = system.hiddenOwnerReads.count
     model.processPendingWindowEvents()
     #expect(!strip.isVisible)
     if !anotherWindow {
         // Classification and placement share the same window inventory.
-        let readsOnRestore = system.hiddenWindowReads - initialReads
+        let readsOnRestore = system.hiddenOwnerReads.count - initialReads
         #expect(readsOnRestore == 1)
-        let beforeWatchdog = system.hiddenWindowReads
+        #expect(system.hiddenOwnerReads.last == pid)
+        let beforeWatchdog = system.hiddenOwnerReads.count
         model.watchdog()
-        #expect(system.hiddenWindowReads - beforeWatchdog == 1)
+        #expect(system.hiddenOwnerReads.count - beforeWatchdog == 1)
         #expect(!strip.isVisible)
     }
     if anotherWindow {
@@ -471,6 +472,16 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
         created.id = .init(rawValue: "created")
         created.isMinimized = false
         system.windows.append(created)
+        // The app hides while the created window is still unreadable.
+        // This is a fresh inventory with exactly the same visible IDs.
+        system.offscreenWindowIDs.insert(created.id)
+        system.windows[index].isHidden = true
+        system.windows[system.windows.count - 1].isHidden = true
+        model.watchdog()
+        #expect(strip.isVisible)
+        system.windows[index].isHidden = false
+        system.windows[system.windows.count - 1].isHidden = false
+        system.offscreenWindowIDs.remove(created.id)
         model.watchdog()
         #expect(strip.isVisible)
         system.offscreenWindowIDs.insert(created.id)

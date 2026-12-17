@@ -985,8 +985,9 @@ visible frame. A different window of the same app cannot supply it.
 Minimizing or closing the window ends the wait. A creation or focus change
 can identify another window, so a previous minimize no longer proves that
 all the app's windows are hidden. Hiding the app ends all pending restores.
-While a frame is missing, classification and placement share one check for
-a hidden app per full inventory. A Space change or a change of foreground
+If the owner has no readable window, classification and placement share one
+check of that owner per full inventory. Its launch date must still match
+the recorded launch, even for a creation without a window ID. A Space change or a change of foreground
 owner discards pending restores for the old context.
 
 After a focus change, application activation, or tab selection,

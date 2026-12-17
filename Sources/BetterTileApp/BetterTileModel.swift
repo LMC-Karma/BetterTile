@@ -14,6 +14,7 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
     var unresponsiveApplicationRecoveryDeadlines: [Int32: TimeInterval] { get }
     /// Known identities owned by currently hidden application launches.
     var hiddenApplicationWindowIDs: Set<WindowID> { get }
+    func isKnownApplicationHidden(_ processIdentifier: Int32) -> Bool
     /// Known windows of the applications that the last complete sweep did not read.
     var unreadableApplicationWindowIDs: Set<WindowID> { get }
     func visibleWindows(recoveringApplicationPIDs: inout Set<Int32>) throws -> [WindowSnapshot]
@@ -216,7 +217,7 @@ final class BetterTileModel {
     }
     private var menuWindowsHidden = false
     private var menuRestoresAwaitingFrames: Set<WindowID> = []
-    private var checkMenuRestoresOnObservation = false
+    private var checkMenuVisibilityOnObservation = false
     private var menuProtectedProcess: Int32? {
         guard let menuForeground,
               !configuration.applicationRules.rule(for: menuForeground.bundleIdentifier).allowsBentoParticipation
@@ -4475,8 +4476,8 @@ final class BetterTileModel {
     /// queue a topology pass when they release a hold.
     private func observeVisibleWindows(reconcilesRecovery: Bool = false) throws -> [WindowSnapshot] {
         // Classification and placement can record the same inventory twice.
-        // Check for a hidden app once per fresh sweep while a restore is pending.
-        checkMenuRestoresOnObservation = !menuRestoresAwaitingFrames.isEmpty
+        // A missing owner can hide even if the visible windows stay the same.
+        checkMenuVisibilityOnObservation = menuForeground != nil
         let heldBeforeRead = Set(system.unresponsiveApplicationRecoveryDeadlines.keys)
         var observed: [WindowSnapshot] = []
         #if DEBUG
@@ -7770,11 +7771,12 @@ extension BetterTileModel {
     }
 
     private func updateMenuWindowVisibility(_ windows: [WindowSnapshot], inventoryChanged: Bool) -> Bool {
-        guard let pid = menuForeground?.processIdentifier,
-              inventoryChanged || (checkMenuRestoresOnObservation && !menuRestoresAwaitingFrames.isEmpty)
-        else { return false }
-        checkMenuRestoresOnObservation = false
+        guard let pid = menuForeground?.processIdentifier else { return false }
         let pending = menuRestoresAwaitingFrames.count
+        let wasHidden = menuWindowsHidden
+        guard inventoryChanged || (checkMenuVisibilityOnObservation && (pending > 0 || !wasHidden)
+            && menuProtectedProcess != nil) else { return false }
+        checkMenuVisibilityOnObservation = false
         var listed = false
         for window in windows where window.processIdentifier == pid {
             listed = true
@@ -7786,23 +7788,20 @@ extension BetterTileModel {
         }
         if listed {
             menuWindowsHidden = false
-        } else {
-            // A full inventory omits hidden apps and offscreen minimized windows.
-            // Hiding the app settles all restores, including unreadable ones.
+        } else if menuProtectedProcess == pid, system.isKnownApplicationHidden(pid) {
+            // A creation may have no window ID yet. Check its owner even
+            // after the last known window was minimized or closed.
+            menuRestoresAwaitingFrames.removeAll()
+            menuWindowsHidden = true
+        } else if inventoryChanged {
             let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
-            guard !previous.isEmpty || pending > 0 else { return false }
-            let hidden = system.hiddenApplicationWindowIDs
-            if !menuRestoresAwaitingFrames.isDisjoint(with: hidden)
-                || previous.contains(where: { hidden.contains($0.id) }) {
-                menuRestoresAwaitingFrames.removeAll()
-                menuWindowsHidden = true
-            } else if !previous.isEmpty {
+            if !previous.isEmpty {
                 menuWindowsHidden = previous.allSatisfy {
                     $0.isHidden || $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
                 }
             }
         }
-        return pending != menuRestoresAwaitingFrames.count
+        return pending != menuRestoresAwaitingFrames.count || wasHidden != menuWindowsHidden
     }
 
     func ownWindowGeometryChanged() {
