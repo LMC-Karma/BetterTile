@@ -1328,3 +1328,88 @@ func aWorkAreaRefreshStartsAfterCarriedDropCleanup(afterWrite: Bool) async throw
     #expect(fixture.session?.tabbedState?.windowIDs.contains(fixture.a1) == true)
     #expect(fixture.session?.automaticWritesSuspended == false)
 }
+
+/// Mission Control moved an existing window. Both stabilization reads on B
+/// happened before the window became visible, so no creation event follows.
+enum DesktopArrivalSignal: CaseIterable {
+    case focus, activation, move, resize, afterSuppression, membershipOnly, leavesBeforeRefresh
+}
+
+@Test(.appTestApplication, arguments: LayoutMode.availableModes, DesktopArrivalSignal.allCases) @MainActor
+func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: DesktopArrivalSignal) async throws {
+    let system = makeManualWindowSystem()
+    let display = system.mainDisplay.id
+    system.availableDisplays = [.init(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
+    let first = window("first", pid: 41, x: 0, display: display)
+    let second = window("second", pid: 42, x: 500, display: display)
+    system.windows = [first, second]
+    system.focusedID = first.id
+    system.desktopObservation = .init(currentSpaceByDisplay: [display: spaceA],
+        knownSpacesByDisplay: [display: [spaceA, spaceB]],
+        windowMembership: [first.id: [spaceA], second.id: [spaceA]])
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.configuration.defaultLayoutMode = .bento
+    model.configuration.bentoInnerGap = 0
+    model.setActiveMode(.bento)
+    await system.advance(by: .milliseconds(350))
+    let tiled = try #require(system.windows.first { $0.id == first.id })
+    try #require(tiled.frame != bounds)
+
+    model.configuration.defaultLayoutMode = destination
+    model.configuration.defaultTabbedPreset = .single
+    system.windows = []
+    system.focusedWindowIsAbsent = true
+    system.desktopObservation?.currentSpaceByDisplay[display] = spaceB
+    if signal == .membershipOnly { system.desktopObservation?.windowMembership[first.id] = [spaceB] }
+    model.beginActiveSpaceStabilization()
+    try #require(await system.waitFor { !model.isStabilizingSpace })
+    try #require(model.activeMode(for: display) == destination)
+    system.frameWriteCounts = [:]
+    system.windows = [tiled]
+    system.desktopObservation?.windowMembership[first.id] = [spaceB]
+    system.focusedWindowIsAbsent = false
+    switch signal {
+    case .activation:
+        model.handleApplicationActivation()
+    case .focus, .leavesBeforeRefresh:
+        system.eventHandler?(.init(kind: .focused, windowID: first.id, processIdentifier: first.processIdentifier))
+        if signal == .leavesBeforeRefresh {
+            system.windows = []
+            system.focusedWindowIsAbsent = true
+            system.desktopObservation?.windowMembership[first.id] = [spaceA]
+            await system.advance(by: .milliseconds(600))
+            #expect(system.frameWriteCounts.isEmpty)
+            return
+        }
+    case .move, .resize, .afterSuppression:
+        if signal == .afterSuppression { await system.advance(by: .milliseconds(350)) }
+        system.eventHandler?(.init(kind: signal == .resize ? .resized : .moved,
+                                   windowID: first.id, processIdentifier: first.processIdentifier))
+    case .membershipOnly:
+        break
+    }
+    let delay = signal == .membershipOnly ? 600 : signal == .afterSuppression ? 150 : 16
+    await system.advance(by: .milliseconds(delay))
+    switch destination {
+    case .manual, .linked:
+        await system.advance(by: .milliseconds(500))
+        #expect(system.frameWriteCounts.isEmpty)
+    case .bento:
+        #expect(system.windows.first?.frame == bounds)
+    case .tabbed:
+        #expect(model.activeTabbedState?.windowIDs == [first.id])
+        #expect(system.frameWriteCounts[first.id] != nil)
+    }
+    #expect(system.frameWriteCounts[second.id] == nil)
+}
+
+@Test(.appTestApplication) @MainActor
+func releasingOnAnEmptyAdaptiveDesktopNeedsNoDebounce() async throws {
+    let fixture = try await carry(to: .emptyAdaptive)
+    defer { fixture.model.shutdown() }
+    fixture.send(.leftMouseUp, x: 300, y: 420)
+    fixture.button.pressed = false
+    await fixture.system.advance(by: .milliseconds(16))
+    #expect(fixture.carriedFrame == bounds)
+}

@@ -750,11 +750,12 @@ final class BetterTileModel {
             guard let self else { return }
             // A layout drag start clears pending events; the held window
             // still needs its arrival pass.
-            if self.heldCarriedWindowArrival {
+            let carried = self.heldCarriedWindowArrival
+            if carried {
                 self.heldCarriedWindowArrival = false
                 self.pendingWindowEvents.recordTopologyChange()
             }
-            self.schedulePendingWindowEvents()
+            self.schedulePendingWindowEvents(expeditesArrival: carried)
         }
         dragSnap.carriedWindowSnappedHandler = { [weak self] displayID, _ in
             // The user placed a window carried from another desktop with a
@@ -4381,10 +4382,31 @@ final class BetterTileModel {
         handleTabbedFocus()
     }
 
+    // An existing window can appear after two stable empty Space samples.
+    // Focus is a hint only. Reconcile from a fresh inventory before any write.
+    private func discoverDesktopArrival(_ window: WindowSnapshot) {
+        guard needsDesktopArrival(window) else { return }
+        pendingWindowEvents.recordTopologyChange()
+        schedulePendingWindowEvents(expeditesArrival: true)
+    }
+
+    private func acceptsFirstArrival(_ session: LayoutSession) -> Bool {
+        (session.mode == .bento || session.mode == .tabbed)
+            && session.windowIDs.isEmpty && !session.automaticWritesSuspended
+    }
+
+    private func needsDesktopArrival(_ window: WindowSnapshot) -> Bool {
+        guard savedLayoutWindowLocations?[window.id]?.display != window.displayID,
+              let session = sessionStore.session(for: window.displayID),
+              acceptsFirstArrival(session) else { return false }
+        return window.isEligible && !window.isFloating && rule(for: window).allowsBentoParticipation
+    }
+
     private func refreshFocusedDisplayWithoutLayout(recordsUserAction: Bool) {
         dividerResize.hideAndCancel()
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
+            discoverDesktopArrival(focused)
             rememberUserActionDisplay(focused.displayID)
         } else { activeDisplayID = focused.displayID }
         refreshSavedLayoutActionTarget()
@@ -4797,7 +4819,17 @@ final class BetterTileModel {
         }
         switch event.kind {
         case .moved, .resized:
-            guard (suppressSpaceFrameEventsUntil.map { clock.now >= $0 } ?? true) else { return }
+            if let until = suppressSpaceFrameEventsUntil, clock.now < until {
+                // Ignore stale coordinates, but a previously tiled window
+                // absent from the stable sample may have just arrived.
+                if let id = event.windowID, observedProcessIdentifiers[id] == event.processIdentifier,
+                   savedLayoutWindowLocations?[id] == nil,
+                   sessionStore.sessions.values.contains(where: { acceptsFirstArrival($0) }) {
+                    pendingWindowEvents.recordTopologyChange()
+                    schedulePendingWindowEvents(expeditesArrival: true)
+                }
+                return
+            }
             pendingWindowEvents.record(event)
             if let windowID = event.windowID { previewTabbedNativeResize(windowID) }
             // Do not leave a handle at a coordinate macOS has invalidated.
@@ -4834,6 +4866,7 @@ final class BetterTileModel {
                focused.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == focused.id,
                rule(for: focused).allowsDirectPlacement {
+                discoverDesktopArrival(focused)
                 rememberUserActionDisplay(focused.displayID)
                 refreshSavedLayoutActionTarget()
             }
@@ -4990,7 +5023,7 @@ final class BetterTileModel {
         defer { applicationRecoveryGeneration = priorRecoveryGeneration }
         let pendingEvents = pendingWindowEvents
         var changedIDs = pendingEvents.frameEventWindowIDs
-        let refreshTopology = pendingEvents.topologyChanged
+        var refreshTopology = pendingEvents.topologyChanged
             || (pendingBentoFocusCheck && bentoPeersNeedTopologyRefresh())
         if !refreshTopology, changedIDs.isEmpty {
             pendingBentoFocusCheck = false
@@ -4999,11 +5032,16 @@ final class BetterTileModel {
         }
         let observationGeneration = spaceStabilizationGeneration
         let windows: [WindowSnapshot]
+        // A frame notification can be the only signal of a display transfer.
+        // Never admit a new participant from a partial inventory.
+        func includesArrival(_ snapshots: [WindowSnapshot]) -> Bool {
+            snapshots.contains { changedIDs.contains($0.id) && needsDesktopArrival($0) }
+        }
         if let suppliedWindows {
             windows = suppliedWindows
-        } else if !refreshTopology,
-           !changedIDs.isEmpty,
-           let targeted = try? system.cachedVisibleWindows(refreshing: changedIDs) {
+        } else if !refreshTopology, !changedIDs.isEmpty,
+                  let targeted = try? system.cachedVisibleWindows(refreshing: changedIDs),
+                  !includesArrival(targeted) {
             windows = targeted
         } else {
             guard let completeSweep = try? observeVisibleWindows(reconcilesRecovery: refreshTopology) else {
@@ -5012,6 +5050,9 @@ final class BetterTileModel {
                 return
             }
             windows = completeSweep
+            if !refreshTopology {
+                refreshTopology = includesArrival(windows)
+            }
         }
         // The adapter caches this by generation; ordinary frame merges do not advance it.
         let nativeObservation = system.nativeDesktopObservation()
@@ -6793,6 +6834,7 @@ final class BetterTileModel {
         } }
         #endif
         defer { scheduleUnresponsiveApplicationRecovery() }
+        let previousWindows = desktopTransition ? observedRuleWindows : []
         recordObservedWindows(observedWindows, observation: nativeObservation)
         if nativeObservation == nil { discardSpacePanelOverlays() }
         let windows = nativeObservation?.windowsOnCurrentSpaces(observedWindows) ?? observedWindows
@@ -6923,6 +6965,17 @@ final class BetterTileModel {
                 displayIdentifier: display.persistentIdentifier,
                 carryOver: configuration.keepsDesktopLayoutsAcrossDisplays
             )
+            // Mission Control may update Space ownership before Accessibility
+            // can enumerate the moved window. It need not emit another event.
+            if desktopTransition, displayWindows.isEmpty, acceptsFirstArrival(activation.session),
+               let space = nativeObservation?.currentSpace(on: display.id),
+               nativeObservation?.allowsAutomaticLayout(on: display.id) == true,
+               previousWindows.contains(where: {
+                   $0.isEligible && !$0.isFloating && nativeObservation?.windowMembership[$0.id] == [space]
+                       && rule(for: $0).allowsBentoParticipation
+               }) {
+                scheduleArrivalSweep()
+            }
             finishDesktopRestoration(activation.session)
             selectTabbedOverlay(for: activation.session)
             if focused?.displayID == display.id { resolvedActiveDisplay = display.id }

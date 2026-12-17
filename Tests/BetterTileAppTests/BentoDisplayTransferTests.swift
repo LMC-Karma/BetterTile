@@ -664,3 +664,21 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
     #expect(observed.contains(.milliseconds(1550)))
     await operation.value
 }
+
+@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil]) @MainActor
+func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?) async throws {
+    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    defer { model.shutdown() }
+    model.configuration.singleWindowPlacement = singlePlacement
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    var moved = system.windows[0]
+    moved.frame = StandardActionEngine().transferFrame(moved.frame, from: source, to: destination)
+    moved.displayID = destination.id
+    system.windows[0] = moved
+    let target = singlePlacement.flatMap {
+        StandardActionEngine().targetFrame(for: $0, window: moved, display: destination)
+    } ?? moved.frame
+    system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+    await system.advance(by: .milliseconds(200))
+    #expect(system.windows[0].frame == target)
+}
