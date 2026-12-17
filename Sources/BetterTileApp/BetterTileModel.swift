@@ -5176,17 +5176,30 @@ final class BetterTileModel {
                 deferDisplayTransfer(window)
             }
         }
+        let visibleIDs = Set(windows.map(\.id))
+        // The moving window can return before a peer's pending snap is
+        // readable. Keep the original retry deadline for both events.
+        let missingFrames: Set<WindowID> = pendingDisplayTransfers.isEmpty ? [] :
+            changedIDs.subtracting(visibleIDs)
+                .subtracting(confirmedGoneWindowIDs).subtracting(confirmedMinimizedWindowIDs)
+        var missingBySource: [DisplayID: Set<WindowID>] = [:]
+        if !missingFrames.isEmpty {
+            for source in Set(pendingDisplayTransfers.values.map(\.source)) {
+                guard let session = sessionStore.session(for: source) else { continue }
+                let members = session.windowIDs.union(session.bentoState.root?.windowIDs ?? [])
+                    .union(session.tabbedState?.windowIDs ?? [])
+                missingBySource[source] = members.intersection(missingFrames)
+            }
+        }
         for (id, transfer) in pendingDisplayTransfers {
             // A drag can discard a buffered frame. Always expire the hold,
             // even if this pass belongs to a different window.
             let expired = clock.now >= transfer.deadline
             guard expired || changedIDs.contains(id) else { continue }
-            let observed = windows.first { $0.id == id }
-            // A single empty AX sample is not evidence that the window
-            // left. Keep the existing deadline and remaining retries.
-            if observed == nil && !expired && !confirmedGoneWindowIDs.contains(id)
-                && !confirmedMinimizedWindowIDs.contains(id) { continue }
-            if let window = observed, window.displayID == transfer.source,
+            if !expired, missingFrames.contains(id) || missingBySource[transfer.source]?.isEmpty == false {
+                continue
+            }
+            if let window = windows.first(where: { $0.id == id }), window.displayID == transfer.source,
                conflictingDestination(window) != nil {
                 guard expired else { continue }
                 confirmedOverhangs[id] = (window.processIdentifier, transfer.source, window.frame)
@@ -5212,20 +5225,12 @@ final class BetterTileModel {
         changedIDs.formUnion(recoveredFrameIDs)
         // A peer's resize can also write every window in the source tree.
         // Retain the peer event until the transfer check releases the tree.
-        let visibleIDs = Set(windows.map(\.id))
         var deferredFrames: Set<WindowID> = []
         if !pendingDisplayTransfers.isEmpty {
             let sources = Set(pendingDisplayTransfers.values.map(\.source))
             deferredFrames = Set(windows.filter { sources.contains($0.displayID) && changedIDs.contains($0.id) }.map(\.id))
-            // A retry can also omit a peer whose native snap is pending.
-            // Retain only missing source members until the hold ends.
-            let missing = changedIDs.subtracting(visibleIDs)
-                .subtracting(confirmedGoneWindowIDs).subtracting(confirmedMinimizedWindowIDs)
-            if !missing.isEmpty {
-                for source in sources {
-                    guard let session = sessionStore.session(for: source) else { continue }
-                    deferredFrames.formUnion(session.windowIDs.intersection(missing))
-                }
+            for source in sources {
+                if let missing = missingBySource[source] { deferredFrames.formUnion(missing) }
             }
             changedIDs.subtract(deferredFrames)
         }

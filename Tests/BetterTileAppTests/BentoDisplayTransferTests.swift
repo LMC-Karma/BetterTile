@@ -810,8 +810,8 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     #expect(system.windows[0].frame == target)
 }
 
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func aPeerSnapSurvivesAnOmittedTransferSample(omitPeer: Bool) async throws {
+@Test(.appTestApplication, arguments: ["visible", "duringTransfer", "onReturn"]) @MainActor
+func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }
     let source = system.availableDisplays[0], destination = system.availableDisplays[1]
@@ -833,8 +833,11 @@ func aPeerSnapSurvivesAnOmittedTransferSample(omitPeer: Bool) async throws {
         system.eventHandler?(.init(kind: .moved, windowID: window.id, processIdentifier: window.processIdentifier))
     }
     await system.advance(by: .milliseconds(200))
-    if omitPeer { system.offscreenWindowIDs.insert(peer.id) }
+    if omission == "onReturn" { system.windows[0] = original }
+    if omission != "visible" { system.offscreenWindowIDs.insert(peer.id) }
+    let beforeRetry = system.completeSweepCount
     await system.advance(by: .milliseconds(120))
+    try #require(system.completeSweepCount > beforeRetry)
     system.offscreenWindowIDs.remove(peer.id)
     // The crossing is cancelled. The peer has no second notification.
     system.windows[0] = original
