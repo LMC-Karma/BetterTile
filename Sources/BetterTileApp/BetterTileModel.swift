@@ -211,7 +211,12 @@ final class BetterTileModel {
     private var menuPanelDeferredFocus: MenuPanelDeferredFocus?
     private var menuForeground: (processIdentifier: Int32, bundleIdentifier: String?)? {
         didSet {
-            menuWindowVisibility = .unknown
+            if let pid = menuForeground?.processIdentifier,
+               observedRuleWindows.contains(where: { $0.processIdentifier == pid }) {
+                menuWindowVisibility = .listed
+            } else {
+                menuWindowVisibility = .unknown
+            }
             menuRestoresAwaitingFrames.removeAll()
         }
     }
@@ -7763,12 +7768,12 @@ extension BetterTileModel {
                 changed = menuRestoresAwaitingFrames.remove(id) != nil
             }
         }
-        // A named restore can end without a frame. A creation or focus
-        // change can describe a different window even during that wait.
-        if menuWindowVisibility.knownAbsent, event.kind == .created || event.kind == .focused
-            || (event.kind == .restored && event.windowID == nil) {
+        // This can be a different window even if the last inventory still
+        // lists the window being minimized. Its absence proves nothing
+        // about the new window.
+        if event.kind == .created || event.kind == .focused || (event.kind == .restored && event.windowID == nil) {
+            changed = changed || menuWindowVisibility.knownAbsent
             menuWindowVisibility = .unknown
-            changed = true
         }
         if changed, !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground {
             updateProtectedOcclusion(front: front)
@@ -7801,14 +7806,11 @@ extension BetterTileModel {
         } else {
             // A hide and unhide cannot restore a minimized window. An
             // unrelated frame change must not erase that evidence.
-            if inventoryChanged {
-                let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
-                if !previous.isEmpty {
-                    let minimized = previous.allSatisfy {
-                        $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
-                    }
-                    menuWindowVisibility = minimized ? .minimized : .unknown
+            if previousVisibility == .listed {
+                let minimized = observedRuleWindows.allSatisfy {
+                    $0.processIdentifier != pid || $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
                 }
+                menuWindowVisibility = minimized ? .minimized : .unknown
             }
             if pending > 0 || menuWindowVisibility != .minimized {
                 // A creation can precede its window ID. Check the owner.

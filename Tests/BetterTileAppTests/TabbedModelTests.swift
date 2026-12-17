@@ -380,11 +380,7 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     #expect(strip.isVisible)
 }
 
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
-    defer { model.shutdown() }
+@MainActor private func makeExcludedAppStrip(_ model: BetterTileModel) async throws -> NSPanel {
     var panels: [NSPanel] = []
     model.tabbedOverlayFactory = {
         TabbedOverlayController(panelFactory: {
@@ -397,7 +393,55 @@ func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws
     model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
     model.setActiveMode(.tabbed)
     try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
-    let strip = try #require(panels.first { $0.level == .floating && $0.isVisible })
+    return try #require(panels.first { $0.level == .floating && $0.isVisible })
+}
+
+@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.created, .focused, .restored]) @MainActor
+func unreadableWindowBeforeMinimizedWindowLeavesInventory(signal: WindowSystemEvent.Kind) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
+    defer { model.shutdown() }
+    let strip = try await makeExcludedAppStrip(model)
+    let pid: Int32 = 900_001
+    var outside = system.mainDisplay.visibleFrame
+    outside.origin.y += 250
+    let window = WindowSnapshot(id: .init(rawValue: "minimizing"), processIdentifier: pid,
+                                bundleIdentifier: "test.excluded", frame: outside, displayID: system.mainDisplay.id)
+    let index = system.windows.count
+    system.windows.append(window)
+    model.ownWindowFrames = { [outside] }
+    system.frontmostOverride = pid
+    model.menuPanelWillOpen()
+    system.frontmostOverride = getpid()
+    model.menuPanelDidDismiss()
+    model.watchdog()
+    try #require(strip.isVisible)
+
+    // Both notifications arrive before the first inventory that omits the
+    // minimized window. The second window has no readable identity yet.
+    system.offscreenWindowIDs.insert(window.id)
+    system.windows[index].isMinimized = true
+    system.eventHandler?(.init(kind: .minimized, windowID: window.id, processIdentifier: pid))
+    system.eventHandler?(.init(kind: signal, windowID: nil, processIdentifier: pid))
+    system.windows[index].isHidden = true
+    model.processPendingWindowEvents()
+    #expect(strip.isVisible)
+    system.windows[index].isHidden = false
+    model.watchdog()
+    #expect(!strip.isVisible)
+    var arriving = window
+    arriving.id = .init(rawValue: "arriving")
+    system.windows.append(arriving)
+    model.watchdog()
+    #expect(strip.isVisible)
+}
+
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
+    defer { model.shutdown() }
+    let strip = try await makeExcludedAppStrip(model)
     var outside = system.mainDisplay.visibleFrame
     outside.origin.y += 250
     let pid: Int32 = 900_001
