@@ -8,8 +8,10 @@ import Testing
 /// adapter) and on the preview path (the state the representable builds). Set
 /// `BT_WHEEL_SAMPLE_COST_REPORT` to a file path to run it.
 @MainActor @Suite(.macOSTestApplication, .serialized) struct LayoutWheelPointerSampleCostTests {
-    @Test func pointerSampleCost() throws {
-        guard let path = ProcessInfo.processInfo.environment["BT_WHEEL_SAMPLE_COST_REPORT"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_SAMPLE_COST_REPORT"] != nil,
+                   "Set BT_WHEEL_SAMPLE_COST_REPORT to run this diagnostic."))
+    func pointerSampleCost() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_SAMPLE_COST_REPORT"])
         try #require(MTLCreateSystemDefaultDevice() != nil)
         let now = { ProcessInfo.processInfo.systemUptime } // real-time: this opt-in benchmark reports actual cost
         var wheel = LayoutWheelConfiguration(style: .grouped, levelCount: .two)
