@@ -4689,6 +4689,15 @@ final class BetterTileModel {
             windowID: event.windowID, reason: "window_destroyed") }
         #endif
         guard !isShutDown else { return }
+        // A restored or new window can precede its first readable frame.
+        // Drop the old absence evidence even if the inventory is unchanged.
+        if menuWindowsHidden, menuForeground?.processIdentifier == event.processIdentifier,
+           event.kind == .restored || event.kind == .created || event.kind == .focused {
+            menuWindowsHidden = false
+            if !isStabilizingSpace, let front = protectedTabbedForeground {
+                updateProtectedOcclusion(front: front)
+            }
+        }
         switch event.kind {
         case .created, .destroyed, .minimized, .restored, .focused:
             savedLayoutInventoryRevision &+= 1

@@ -362,6 +362,9 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
         model.processPendingWindowEvents()
         model.ownWindowGeometryChanged()
         #expect(strip.isVisible)
+        // The restore notification can precede the first readable frame.
+        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: excluded.processIdentifier))
+        #expect(!strip.isVisible)
         system.windows.removeLast()
     }
 
