@@ -4612,8 +4612,9 @@ final class BetterTileModel {
     /// Wake once after a held application's deadline, then back off. Recovery
     /// observes the current desktop; it never retains a placement proposal.
     private func scheduleUnresponsiveApplicationRecovery() {
-        guard !isShutDown, !isStabilizingSpace, !isHoldingDisplayChange,
-              activeBentoDrag == nil, !dragSnap.isGestureActive, !dividerResize.isDragging else { return }
+        // A deferred pass cannot advance the retry deadline. Release
+        // refreshes the inventory and resumes pending recovery.
+        guard !isShutDown, !defersWindowEventWork else { return }
         let deadlines = system.unresponsiveApplicationRecoveryDeadlines
         applicationRecoveries = applicationRecoveries.filter { deadlines[$0.key] != nil }
         for pid in deadlines.keys where applicationRecoveries[pid] == nil {
