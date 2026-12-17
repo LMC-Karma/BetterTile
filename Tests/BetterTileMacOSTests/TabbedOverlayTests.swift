@@ -1344,7 +1344,7 @@ func slotOnlyRefreshKeepsPendingTabDrag(resizing: Bool) throws {
     var loads: [String: Int] = [:]
     let overlay = TabbedOverlayController(loadApplicationIcon: { bundle in
         loads[bundle, default: 0] += 1
-        guard bundle != "missing" else { return nil }
+        if bundle == "missing", loads[bundle] == 1 { return nil }
         let icon = NSImage(size: NSSize(width: 32, height: 32))
         if bundle == "shared" { shared = icon }
         return icon
@@ -1353,14 +1353,15 @@ func slotOnlyRefreshKeepsPendingTabDrag(resizing: Bool) throws {
                                      backing: .buffered, defer: false)
     })
     defer { overlay.hide() }
-    func refresh(_ remaining: [WindowSnapshot]) {
+    @discardableResult func refresh(_ remaining: [WindowSnapshot]) -> TabbedLayoutState {
         var state = TabbedLayoutState()
         state.reconcile(windowIDs: remaining.map(\.id), removed: [], focused: remaining.first?.id)
         overlay.refresh(state: state, bounds: bounds, windows: windows)
+        return state
     }
     autoreleasepool {
         refresh(windows)
-        refresh(Array(windows.dropFirst()))
+        _ = refresh(Array(windows.dropFirst()))
     }
     #expect(shared != nil)
     #expect(loads == ["shared": 1, "missing": 1, "survivor": 1])
@@ -1372,6 +1373,9 @@ func slotOnlyRefreshKeepsPendingTabDrag(resizing: Bool) throws {
         }
     }
     #expect(shared == nil)
-    refresh(windows)
+    let restored = refresh(windows)
     #expect(loads == ["shared": 2, "missing": 2, "survivor": 1])
+    let pane = try #require(restored.panes.first)
+    let menu = overlay.menu(pane: pane, windowID: nil)
+    #expect(menu.item(withTitle: "missing")?.image?.size == NSSize(width: 16, height: 16))
 }
