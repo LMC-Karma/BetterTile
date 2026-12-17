@@ -1410,9 +1410,13 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
             system.windows = [second]
             system.offscreenWindowIDs.insert(second.id)
             system.focusedWindowIsAbsent = false
-            system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: first.processIdentifier))
-            await system.advance(by: .milliseconds(50))
-            #expect(system.completeSweepCount == before)
+            for unknown in [false, true] {
+                system.frontmostIsUnknown = unknown
+                system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: first.processIdentifier))
+                await system.advance(by: .milliseconds(25))
+                #expect(system.completeSweepCount == before)
+            }
+            system.frontmostIsUnknown = false
             system.frontmostOverride = first.processIdentifier
         }
         let focus = signal != .lateUnreadableMove
