@@ -221,12 +221,31 @@ enum DividerInteractionResolver {
     }
 }
 
+/// One gesture gets a fresh budget. A slow gesture stays at the previous
+/// 60 Hz limit to avoid repeatedly probing a busy application.
+struct LiveResizeCadence {
+    private(set) var preferred: Int
+    private var missedDeadline = false
+
+    init(displayMaximum: Int) {
+        preferred = displayMaximum > 0 ? min(displayMaximum, 120) : 60
+    }
+
+    mutating func observe(seconds: TimeInterval) {
+        guard preferred > 60 else { return }
+        let late = seconds >= 1 / Double(preferred)
+        if (late && missedDeadline) || seconds >= 1.0 / 60 { preferred = 60 }
+        missedDeadline = late
+    }
+}
+
 @MainActor
 final class ResizeDisplayLink: NSObject {
     private let automatic: Bool
     private var link: CADisplayLink?
     private var tickHandler: (() -> Void)?
     private weak var sampledScreen: NSScreen?
+    private(set) var cadence: LiveResizeCadence?
 
     init(automatic: Bool = true) {
         self.automatic = automatic
@@ -236,28 +255,41 @@ final class ResizeDisplayLink: NSObject {
     func start(
         on view: NSView? = nil,
         screen: NSScreen? = nil,
-        maximumFramesPerSecond: Int? = nil,
+        liveResize: Bool = false,
         tick: @escaping () -> Void
     ) -> Bool {
         stop()
         tickHandler = tick
+        if liveResize {
+            let maximum = automatic ? (view?.window?.screen ?? screen)?.maximumFramesPerSecond ?? 60 : 120
+            cadence = LiveResizeCadence(displayMaximum: maximum)
+        }
         guard automatic else { return true }
         let displayLink = view?.displayLink(target: self, selector: #selector(handleTick(_:)))
             ?? screen?.displayLink(target: self, selector: #selector(handleTick(_:)))
         guard let displayLink else { stop(); return false }
         link = displayLink
-        if let maximumFramesPerSecond {
-            let displayMaximum = (view?.window?.screen ?? screen)?.maximumFramesPerSecond ?? maximumFramesPerSecond
-            let preferred = Float(max(1, min(displayMaximum, maximumFramesPerSecond)))
-            displayLink.preferredFrameRateRange = CAFrameRateRange(
-                minimum: min(20, preferred),
-                maximum: preferred,
-                preferred: preferred
-            )
-        }
+        updateRate()
         displayLink.add(to: .main, forMode: .common)
         displayLink.add(to: .main, forMode: .eventTracking)
         return true
+    }
+
+    private func updateRate() {
+        guard let link, let cadence else { return }
+        let rate = Float(cadence.preferred)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(20, rate), maximum: rate, preferred: rate)
+    }
+
+    /// Measure only consumed samples. Idle callbacks and release do not affect pacing.
+    func consumeSample(_ work: () -> Void) {
+        guard let rate = cadence?.preferred, rate > 60 else { return work() }
+        let current = link
+        let start = CACurrentMediaTime()
+        work()
+        guard current === link else { return }
+        cadence?.observe(seconds: CACurrentMediaTime() - start)
+        if cadence?.preferred != rate { updateRate() }
     }
 
     @discardableResult
@@ -287,6 +319,7 @@ final class ResizeDisplayLink: NSObject {
 
     func stop() {
         link?.invalidate()
+        cadence = nil
         link = nil
         sampledScreen = nil
         tickHandler = nil
@@ -837,7 +870,7 @@ public final class DividerOverlayController {
         if let startPoint { presentHandle(for: interaction, near: startPoint, active: true) }
         displayTicks.start(
             on: handlePanel?.contentView,
-            maximumFramesPerSecond: configuration.resizeFeedbackMode == .live ? 60 : nil
+            liveResize: configuration.resizeFeedbackMode == .live
         ) { [weak self] in
             self?.displayTick()
         }
@@ -998,7 +1031,7 @@ public final class DividerOverlayController {
         guard hasPendingDisplayUpdate || (configuration.resizeFeedbackMode == .live && transaction?.hasTrailingWrites == true),
               let latestDragPoint else { return }
         hasPendingDisplayUpdate = false
-        applyDrag(to: latestDragPoint, validateParticipants: false)
+        displayTicks.consumeSample { applyDrag(to: latestDragPoint, validateParticipants: false) }
     }
 
     private func applyDrag(to appKitPoint: CGPoint, validateParticipants: Bool, minimumCorrections: Int = 0) {

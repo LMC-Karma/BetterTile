@@ -291,7 +291,7 @@ public final class LinkedResizeController {
             }
             sourceID = focused.id
             installGestureMonitors()
-            displayTicks.start(screen: screen(for: focused.displayID), maximumFramesPerSecond: 60) { [weak self] in
+            displayTicks.start(screen: screen(for: focused.displayID), liveResize: true) { [weak self] in
                 self?.displayTick()
             }
         } catch {
@@ -302,7 +302,7 @@ public final class LinkedResizeController {
     func displayTick() {
         guard hasPendingDisplayUpdate else { return }
         hasPendingDisplayUpdate = false
-        continueGesture(validateParticipants: false)
+        displayTicks.consumeSample { _ = continueGesture(validateParticipants: false) }
     }
 
     /// Resends the last requested neighbor frames when release brings no new

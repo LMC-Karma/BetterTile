@@ -516,6 +516,7 @@ enum DividerTestEnding: CaseIterable {
         return
     }
     #expect(controller.isDragging)
+    #expect(displayTicks.cadence?.preferred == (feedback == .live ? 120 : nil))
     #expect(system.frameWriteCounts.isEmpty)
     let screen = try #require(NSScreen.screens.first)
     for delta in [20.0, 50.0] {
@@ -1967,4 +1968,23 @@ final class ManualDividerReleaseTests {
         #expect(controller.windowsHaveLanded(targets, baseline: [:]))
         #expect(controller.releaseVerificationTask == nil)
     }
+}
+
+@Test func liveResizePacesOnlyHighRefreshDisplays() {
+    for (maximum, expected) in [(0, 60), (48, 48), (60, 60), (90, 90), (120, 120), (165, 120)] {
+        var cadence = LiveResizeCadence(displayMaximum: maximum)
+        for _ in 0..<120 { cadence.observe(seconds: 0.003) }
+        #expect(cadence.preferred == expected)
+        cadence.observe(seconds: 0.012)
+        cadence.observe(seconds: 0.003)
+        cadence.observe(seconds: 0.012)
+        #expect(cadence.preferred == expected)
+        cadence.observe(seconds: 0.012)
+        #expect(cadence.preferred == min(expected, 60))
+        for _ in 0..<120 { cadence.observe(seconds: 0.003) }
+        #expect(cadence.preferred == min(expected, 60))
+    }
+    var stalled = LiveResizeCadence(displayMaximum: 120)
+    stalled.observe(seconds: 0.080)
+    #expect(stalled.preferred == 60)
 }

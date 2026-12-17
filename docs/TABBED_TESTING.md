@@ -240,7 +240,9 @@ checks above remain separate.
   can become 40/60 when the right pane needs more width. Row splits also
   adjust to minimum heights, including the tab strip. Impossible layouts
   are rejected. The real windows update from the latest pointer sample on each
-  display tick, up to 60 times per second. Release applies the exact final
+  display tick, up to 120 times per second in Live Resize. Check that a
+  slow application can limit the gesture to 60 Hz and that the next drag
+  starts at the higher rate again. Release applies the exact final
   position, then checks the frames accepted by each app. A rejected final frame
   restores the last verified windows and Tabbed state. A minimum learned on
   live release is applied before completion, without requiring another drag

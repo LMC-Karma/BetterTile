@@ -146,6 +146,7 @@ import Testing
 
     controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 2))
+    #expect(displayTicks.cadence?.preferred == 120)
     displayTicks.fire()
     for width in 501...620 {
         system.windows[0].frame.size.width = Double(width)

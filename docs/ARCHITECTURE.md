@@ -873,8 +873,12 @@ path. The Layout Wheel previews the destination placement from the same plan.
 
 Continuous resize gestures keep only the newest pointer or observed-window
 sample and consume it on an AppKit display-link tick. Live Accessibility batches
-run at no more than 60 Hz; ghost-only feedback may follow the display's native
-rate. Intermediate ticks reuse one frame transaction, skip unchanged targets,
+request the display rate up to 120 Hz. Two consecutive samples that take
+at least one frame each, or a single sample taking at least 1/60 second,
+limit the rest of that gesture to 60 Hz on faster displays. Each gesture
+starts fresh. Idle ticks and the exact release bypass this budget. Ghost
+feedback follows the display's native rate. Intermediate ticks reuse one
+frame transaction, skip unchanged targets,
 and avoid repeated participant sweeps. They also skip the trailing
 clamp-correcting size write; the next tick or the release corrects a clamp.
 Live ticks read each written window back but never send a position nudge;
