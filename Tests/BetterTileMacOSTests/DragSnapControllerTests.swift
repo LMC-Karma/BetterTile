@@ -1652,6 +1652,18 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
     try check(cue)
 }
 
+@Test(.macOSTestApplication) @MainActor
+func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
+    let view = BentoDropCueView()
+    let target = BTRect(x: 0, y: 0, width: 400, height: 300)
+    view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+    for position in [BentoPaneDropPosition.left, .center, .right] {
+        view.update(position: position, phase: .armed, targetFrame: target,
+                    sourceFrame: BTRect(x: 0, y: 0, width: 200, height: 300))
+        #expect(view.detailFrames() == [view.bounds])
+    }
+}
+
 /// Draw the same paths in a single backing store to catch gaps, overlapping
 /// translucent edges and parts that fail to redraw after a size change.
 @MainActor private final class FullDragPreview: NSView {
@@ -1661,7 +1673,7 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor
 func dragPreviewRegionsMatchWholePathDrawing() throws {
-    let frame = NSRect(x: 18000, y: 0, width: 499, height: 341)
+    let frame = NSRect(x: 18000, y: 0, width: 633, height: 447)
     let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
     defer { panel.orderOut(nil) }
@@ -1681,6 +1693,7 @@ func dragPreviewRegionsMatchWholePathDrawing() throws {
     func compare(_ preview: DragPreviewSurface) throws {
         whole.preview = preview
         let actual = try pixels(preview)
+        #expect(preview.detailFrames() != [preview.bounds])
         let expected = try pixels(whole)
         #expect(expected.contains { $0 != 0 })
         #expect(actual.elementsEqual(expected))
@@ -1691,10 +1704,10 @@ func dragPreviewRegionsMatchWholePathDrawing() throws {
     wireframe.isInvalid = true
     try compare(wireframe)
     let cue = BentoDropCueView()
-    let target = BTRect(x: 0, y: 0, width: 499, height: 341)
+    let target = BTRect(x: 0, y: 0, width: 633, height: 447)
     for width in [20.0, 40.0, 224.5] {
         cue.update(position: .left, phase: .armed, targetFrame: target,
-                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 341))
+                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 447))
         try compare(cue)
     }
     cue.update(position: .center, phase: .tracking, targetFrame: target, sourceFrame: nil)

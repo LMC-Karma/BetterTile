@@ -1580,7 +1580,9 @@ final class BentoDropCueView: DragPreviewSurface {
 
     override func detailFrames() -> [NSRect] {
         let w = bounds.width, h = bounds.height
-        guard w > 128, h > 160, bounds.integral == bounds else { return [bounds] }
+        // For small panes it costs more to switch between rail and badge
+        // layers than to redraw one image (at most 4 MiB in BGRA8 at 2x).
+        guard w * h > 512 * 512, w > 128, h > 160, bounds.integral == bounds else { return [bounds] }
         if position == .center {
             // The swap badge sits at the top. A label sits at the center.
             // Include the shadow and keep the bands disjoint.
