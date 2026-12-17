@@ -196,6 +196,58 @@ func displayHoldDebounceKeepsANewerDividerGesture() async throws {
     #expect(system.windows.map(\.frame) == baseline)
 }
 
+@Test(.appTestApplication, arguments: ["lock", "inactive", "sleep"]) @MainActor
+func displayHoldWakesOnlyForEligibleLockChecks(reason: String) async throws {
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    let clock = try #require(system.manualClock)
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    let origin = clock.now
+    if reason != "sleep" {
+        model.handleDisplayChangeApplicationActivation(bundleID: "com.apple.loginwindow")
+    }
+    if reason == "inactive" { model.handleDisplayChange(.sessionResigned) }
+    if reason == "sleep" { model.handleDisplayChange(.sleep) }
+    var checks: [Duration] = []
+    model.displayChangeScreenIsLocked = {
+        checks.append(clock.now - origin)
+        return true
+    }
+
+    // This fixture has only the hold sampler. Count resumed sleeps separately
+    // from lock checks so an idle timer cannot hide behind the two-second gate.
+    await system.advance(by: .zero)
+    var wakes = 0
+    for _ in 0..<24 {
+        wakes += clock.advance(by: .milliseconds(250)).count
+        try #require(await system.waitFor(stoppingTimeAt: clock.now) { clock.returningSleepCount == 0 })
+    }
+    #expect(checks == (reason == "lock" ? [.seconds(2), .seconds(4), .seconds(6)] : []))
+    #expect(wakes == checks.count)
+    #expect(model.isHoldingDisplayChange)
+}
+
+@Test(.appTestApplication) @MainActor
+func displayHoldRestartKeepsTheFirstEligibleUnlockSample() async throws {
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    let origin = system.clock.now
+    model.handleDisplayChangeApplicationActivation(bundleID: "com.apple.loginwindow")
+    await system.advance(by: .milliseconds(600))
+    // The display event sees an unlocked screen but the activation was lost.
+    // The restarted sampler's first eligible 250 ms tick is at 2.1 seconds.
+    model.handleDisplayChange(.wake)
+    var checks: [Duration] = []
+    model.displayChangeScreenIsLocked = {
+        checks.append(system.clock.now - origin)
+        return false
+    }
+    try #require(await system.waitFor { !model.isHoldingDisplayChange })
+    #expect(checks == [.milliseconds(2100)])
+    #expect(system.clock.now - origin == .milliseconds(2350))
+}
+
 @Test(.appTestApplication) @MainActor
 func displayHoldLockCheckStartsAfterTwoSeconds() async throws {
     let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
