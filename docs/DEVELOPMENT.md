@@ -161,6 +161,23 @@ Release identity. If one variant is already running, the other asks to quit it
 before registering shortcuts or observing windows. This permits both apps to
 remain on the Mac without letting them manage the desktop at the same time.
 
+### Preview Setup without changing permissions
+
+In Xcode, edit the BetterTile scheme. Under Run → Arguments, add
+`--preview-setup` to Arguments Passed On Launch. Run the Debug build.
+Disable the argument to return to normal startup.
+
+The preview runs in a separate window without starting the window manager.
+The installed release can keep running. Choose Missing, Listed, Checking,
+Denied, or Granted. In Missing, drag the app row into the sample list.
+The preview accepts only its own app URL. Use Replay to repeat the three
+bounces. Reduce Motion suppresses them. The system setting also takes
+precedence. Choose Simulate Grant to test mode selection and the tour.
+Starting a mode exits the preview without saving or moving windows.
+
+This checks the guide and its drag data. Test the actual System Settings
+drop, confirmation and floating panel placement separately.
+
 ---
 
 ## 4. Run the tests
