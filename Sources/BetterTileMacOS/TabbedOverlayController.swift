@@ -1959,6 +1959,9 @@ struct TabbedAutoHideAnimation {
     /// Counts actual backing-layer draws, including AppKit-driven invalidation.
     private(set) var drawCount = 0
     private(set) var tabDrawCounts: [WindowID: Int] = [:]
+    func renderedTabFrame(_ id: WindowID) -> NSRect? {
+        tabViews[id].map { convert($0.bounds, from: $0) }
+    }
     #endif
     // AppKit does not retain tooltip owners; delayed callbacks still use them.
     private var toolTipOwners: [NSView.ToolTipTag: NSString] = [:]
@@ -2032,6 +2035,9 @@ struct TabbedAutoHideAnimation {
     var pane = TabbedPane() {
         didSet {
             if let pressed = pressedSelection, pane.selected == pressed || !pane.tabs.contains(pressed) { pressedSelection = nil }
+            // A preview can include a tab from another pane. Its title
+            // affects the slot widths even when our own tabs are unchanged.
+            if previewOrder != nil { needsLayout = true }
             guard pane != oldValue else { return }
             galleryButton.isHidden = requestStatus != nil || !pane.tabs.isEmpty || bounds.height < 90
             needsLayout = true

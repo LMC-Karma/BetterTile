@@ -355,6 +355,20 @@ func tabbedPaneRedrawVisualReference() throws {
     refresh()
     #expect(content.titles.first == "Renamed document")
     #expect(content.tabDrawCounts[windows[0].id, default: 0] > tabs[windows[0].id, default: 0])
+
+    // An incoming tab uses its other pane's title until the drop commits.
+    let incoming = WindowID(rawValue: "incoming")
+    windows.append(WindowSnapshot(id: incoming, processIdentifier: 2, title: "Short", frame: bounds,
+                                  displayID: windows[0].displayID))
+    refresh()
+    content.reduceMotion = { true }
+    view.previewDrag(order: [incoming] + view.pane.tabs, lifted: incoming)
+    refresh()
+    let previous = view.strip.tabFrame(1)
+    windows[3].title = "A much longer title while dragging the incoming tab"
+    refresh()
+    if presentation == .alwaysVisible { #expect(view.strip.tabFrame(1) != previous) }
+    #expect(content.renderedTabFrame(windows[0].id) == view.strip.tabFrame(1))
 }
 
 @Test(.macOSTestApplication) @MainActor func tabbedPaneRedrawRecognizesAReplacedIcon() throws {
