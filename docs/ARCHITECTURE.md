@@ -924,6 +924,15 @@ after the user moved or resized it, ends the check. Undo history records the
 release once, after any correction. If a correction fails or is cancelled,
 every window returns to its frame from before the gesture.
 
+When a write needs a frame readback, the adapter asks for position and
+size in one Accessibility request. A malformed or unsupported response
+falls back to individual reads of both attributes. The adapter never mixes
+a partial result with another sample. A busy or unavailable application
+gets no second request after a messaging failure. A missing measurement
+leaves the write result intact. The same rule applies to a single window,
+a committed batch and intermediate drag frames. The separate position
+check for a possible size clamp still reads only the position.
+
 Frame batches share enhanced-accessibility setup per application. The
 coordinator keeps placement and rollback in one synchronous batch. The macOS
 adapter restores each application's original setting before the batch returns,
