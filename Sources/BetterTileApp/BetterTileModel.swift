@@ -4489,11 +4489,16 @@ final class BetterTileModel {
         }?.key
     }
 
-    private func needsDesktopArrival(_ window: WindowSnapshot) -> Bool {
+    private func needsDesktopArrival(_ window: WindowSnapshot, onFocus: Bool = false) -> Bool {
         // A brand-new window belongs to the creation readiness path.
         guard observedProcessIdentifiers[window.id] == window.processIdentifier else { return false }
         // A focus notification can be the only signal. Its cached Space
         // may still name the source even though the frame has crossed.
+        if onFocus, let held = confirmedOverhangs[window.id], held.pid == window.processIdentifier,
+           held.source == window.displayID, held.frame == window.frame {
+            // Revalidate on a new focus event without restarting the retry loop.
+            return true
+        }
         if conflictingDestination(window) != nil { return pendingDisplayTransfers[window.id] == nil }
         guard savedLayoutWindowLocations?[window.id]?.display != window.displayID,
               let session = sessionStore.session(for: window.displayID),
@@ -4504,7 +4509,7 @@ final class BetterTileModel {
     private func refreshFocusedDisplayWithoutLayout(recordsUserAction: Bool) {
         dividerResize.hideAndCancel()
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
-        if recordsUserAction, needsDesktopArrival(focused) { discoverDesktopArrival() }
+        if recordsUserAction, needsDesktopArrival(focused, onFocus: true) { discoverDesktopArrival() }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
             rememberUserActionDisplay(focused.displayID)
         } else { activeDisplayID = focused.displayID }
@@ -4961,7 +4966,7 @@ final class BetterTileModel {
             // Record the target without the activation path's divider inventory.
             let current = try? system.focusedWindow()
             if let current, current.processIdentifier == event.processIdentifier,
-               event.windowID == nil || event.windowID == current.id, needsDesktopArrival(current) {
+               event.windowID == nil || event.windowID == current.id, needsDesktopArrival(current, onFocus: true) {
                 discoverDesktopArrival()
             } else if current == nil, let id = event.windowID, savedLayoutWindowLocations?[id] == nil,
                       observedProcessIdentifiers[id] == event.processIdentifier {
@@ -5142,6 +5147,7 @@ final class BetterTileModel {
         if let suppliedWindows {
             windows = suppliedWindows
         } else if !refreshTopology, !changedIDs.isEmpty,
+                  !pendingDisplayTransfers.values.contains(where: { clock.now >= $0.deadline }),
                   let targeted = try? system.cachedVisibleWindows(refreshing: changedIDs),
                   !targeted.contains(where: {
                       // A new frame event can signal an ownership change
@@ -5175,7 +5181,12 @@ final class BetterTileModel {
             // even if this pass belongs to a different window.
             let expired = clock.now >= transfer.deadline
             guard expired || changedIDs.contains(id) else { continue }
-            if let window = windows.first(where: { $0.id == id }), window.displayID == transfer.source,
+            let observed = windows.first { $0.id == id }
+            // A single empty AX sample is not evidence that the window
+            // left. Keep the existing deadline and remaining retries.
+            if observed == nil && !expired && !confirmedGoneWindowIDs.contains(id)
+                && !confirmedMinimizedWindowIDs.contains(id) { continue }
+            if let window = observed, window.displayID == transfer.source,
                conflictingDestination(window) != nil {
                 guard expired else { continue }
                 confirmedOverhangs[id] = (window.processIdentifier, transfer.source, window.frame)
