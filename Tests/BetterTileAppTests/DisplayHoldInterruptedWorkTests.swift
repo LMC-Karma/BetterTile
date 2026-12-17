@@ -507,8 +507,8 @@ func aLockFoundByAnUnchangedScreenNotificationRestartsTheEventTapOnce() async th
     f.model.displayChangeScreenIsLocked = { false }
 }
 
-@Test(.appTestApplication) @MainActor
-func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease() throws {
+@Test(.appTestApplication, arguments: ["release", "idle", "newPress"]) @MainActor
+func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease(ending: String) throws {
     let f = try LinkedResizeFixture()
     defer { f.model.shutdown() }
     f.send(.leftMouseDown, 1)
@@ -524,8 +524,21 @@ func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease() throws {
     #expect(f.model.windowEventTask == nil)
     #expect(f.system.completeSweepCount - baseline == 0)
     #expect(try frame(f.peer, in: f.system).minX == 620)
-    f.send(.leftMouseUp, 123)
+    if ending == "idle" {
+        f.model.primaryButtonIsPressed = { true }
+        f.controller.displayTick()
+        #expect(f.controller.isResizing)
+        f.model.primaryButtonIsPressed = { false }
+        f.controller.displayTick()
+    } else if ending == "newPress" {
+        f.system.hitTestsWindows = true
+        f.send(.leftMouseDown, 123)
+    } else {
+        f.send(.leftMouseUp, 123)
+    }
+    #expect(!f.controller.isResizing)
     #expect(f.model.windowEventTask != nil)
-    #expect(f.system.completeSweepCount - baseline == 1)
+    // A new press also captures the next gesture's baseline.
+    #expect(f.system.completeSweepCount - baseline == (ending == "newPress" ? 2 : 1))
     #expect(try frame(f.peer, in: f.system).minX == 620)
 }

@@ -880,7 +880,8 @@ mouse-up event is lost, an idle tick detects the released button and
 runs the same final validation.
 Two consecutive samples that average at least 70% of the frame interval
 reduce the request to at most 60 Hz for that gesture. Two consecutive
-readbacks more than two points from the frames sent do the same. This can
+measured batches more than two points from the frames sent do the same.
+A sample with no measured frames preserves the previous result. This can
 also happen when an application clamps or rounds the requested size.
 One sample taking at least 1/60 second also lowers the request. macOS
 chooses the actual rate. Each gesture starts fresh. Idle ticks and the

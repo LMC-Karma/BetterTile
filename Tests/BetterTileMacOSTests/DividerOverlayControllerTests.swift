@@ -2000,7 +2000,10 @@ final class ManualDividerReleaseTests {
     var variable = LiveResizeCadence(displayMaximum: 144)
     for _ in 0..<12 { variable.observe(seconds: 0.009, interval: 1.0 / 72) }
     #expect(variable.preferred == 120)
-    for _ in 0..<2 { variable.observe(seconds: 0.002, readbackLag: true) }
+    variable.observe(seconds: 0.002, readbackLag: true)
+    variable.observe(seconds: 0.002, readbackLag: nil)
+    #expect(variable.preferred == 120)
+    variable.observe(seconds: 0.002, readbackLag: true)
     #expect(variable.preferred == 60)
     var stalled = LiveResizeCadence(displayMaximum: 120)
     stalled.observe(seconds: 0.080)

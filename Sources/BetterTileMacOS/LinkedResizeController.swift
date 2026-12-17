@@ -47,7 +47,7 @@ public final class LinkedResizeController {
     }
     var removeEventMonitor: (Any) -> Void = { NSEvent.removeMonitor($0) }
     private var hasPendingDisplayUpdate = false
-    var primaryButtonIsPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
+    public var primaryButtonIsPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
 
     public init(coordinator: WindowCoordinator, configuration: BetterTileConfiguration) {
         self.coordinator = coordinator
@@ -223,6 +223,9 @@ public final class LinkedResizeController {
         GestureEventLatency.record(event, from: source, consumer: "linkedResize")
         switch event.kind {
         case .leftMouseDown:
+            // Another press can beat the idle tick after a lost release.
+            // Never apply the old baseline to the new gesture's target.
+            if isGestureActive { endGesture() }
             isLeftButtonDown = true
             // Focus may settle after the press, but the native app can resize
             // before admission runs. Keep the original shared edges now.

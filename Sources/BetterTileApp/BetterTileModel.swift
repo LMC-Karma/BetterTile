@@ -734,6 +734,7 @@ final class BetterTileModel {
             self?.tabbedOverlays[displayID]?.tabDropZone(at: point, dragging: windowID)
         }
         dragSnap.primaryButtonIsPressed = { [weak self] in self?.primaryButtonIsPressed() == true }
+        linkedResize.primaryButtonIsPressed = dragSnap.primaryButtonIsPressed
         dragSnap.activeModeProvider = { [weak self] displayID in self?.activeMode(for: displayID) }
         dragSnap.bentoStateProvider = { [weak self] displayID in self?.sessionStore.session(for: displayID)?.bentoState }
         dragSnap.bentoDragBeganHandler = { [weak self] displayID, sourceID, sourceFrame in

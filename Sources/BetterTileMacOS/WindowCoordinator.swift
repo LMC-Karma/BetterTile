@@ -110,7 +110,7 @@ public struct WindowFrameTransaction: Sendable {
     fileprivate var measuredLiveFrames: [WindowID: BTRect] = [:]
 
     /// Only the latest writes count, including any intentional growth delay.
-    fileprivate(set) var hasLaggingReadback = false
+    fileprivate(set) var hasLaggingReadback: Bool?
     fileprivate(set) var liveWriteCount = 0
 
     fileprivate init(baselineFrames: [WindowID: BTRect]) {
@@ -712,7 +712,7 @@ public final class WindowCoordinator {
         placements: [Placement],
         validateParticipants: Bool = true
     ) -> WindowMutationOutcome {
-        transaction.hasLaggingReadback = false
+        transaction.hasLaggingReadback = nil
         let previousProposal = transaction.previousLiveProposal
         if case let .failed(reason) = preview(transaction: &transaction, placements: placements) {
             return .failed(reason: reason)
@@ -784,8 +784,8 @@ public final class WindowCoordinator {
                 for placement in writes {
                     let actual = system.measuredFrameAfterWrite(for: placement.windowID)
                     transaction.measuredLiveFrames[placement.windowID] = actual
-                    if let actual, !actual.approximatelyEquals(placement.frame, tolerance: 2) {
-                        transaction.hasLaggingReadback = true
+                    if let actual, transaction.hasLaggingReadback != true {
+                        transaction.hasLaggingReadback = !actual.approximatelyEquals(placement.frame, tolerance: 2)
                     }
                 }
             } else {
