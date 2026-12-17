@@ -2395,9 +2395,12 @@ Cancel replaces native glass with opaque shapes before shrinking the whole
 presentation. Reduce Motion snaps presentation channels and exits immediately.
 The renderer owns no command callback, window observation or mutation path.
 
-`LayoutWheelController` selects the liquid presenter at launch through
-`LayoutWheelPresenting`. Only the Metal pipeline prepares at launch and on
-configuration changes while closed. Icons, names, the atlas and hidden panel
+`LayoutWheelController` creates the presenter and prepares the Metal pipeline
+at launch if the Layout Wheel is enabled with a keyboard or mouse trigger.
+Otherwise it waits for the first configuration change that meets both
+conditions. It applies the current capture setting and prewarms the presenter
+before installing input monitors. Disabling the wheel later keeps the
+presenter for reuse. Icons, names, the atlas and hidden panel content
 prepare when the trigger hold starts, within the existing 220 ms hold. An open
 wheel refreshes changed drawing content and appearance in place. Every cancelled hold releases its drawables. Opening uses the
 captured pointer and the content's full fan extent when clamping to the display.
@@ -2457,9 +2460,10 @@ failed preparation or open does not stay with the session: the start of every
 later gesture, whether a keyboard hold or a mouse button, tries the liquid
 renderer again, and a hold that ends before the wheel opens takes its fallback
 with it. One failure is different. When the Metal device or the shader library is
-missing at launch, the pipeline marks itself failed for the process, and the panel
-wheel serves the whole session. Neither the device nor the library can change
-while the app runs, and a retry would cost a failed pipeline build on every hold.
+missing on first preparation, the pipeline marks itself failed for the process.
+The panel wheel serves the whole session. Neither the device nor the library
+can change while the app runs. A retry would cost a failed pipeline build on
+every hold.
 
 What still differs is real:
 
