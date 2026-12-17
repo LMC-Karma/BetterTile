@@ -164,7 +164,14 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             }
         }
     }
-    public private(set) var isInteracting = false
+    public private(set) var isInteracting = false {
+        didSet {
+            // The outline changes even if a lost mouse-up ends the drag
+            // while the tab preview stays in place until the drop commits.
+            guard isInteracting != oldValue else { return }
+            (panes[state.activePaneID]?.contentView as? TabbedPaneView)?.content.needsDisplay = true
+        }
+    }
     public private(set) var isDropPending = false
     public var acceptsTabDrags = true {
         didSet {
