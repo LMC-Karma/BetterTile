@@ -1613,3 +1613,41 @@ struct ReservedAreaSnapTests {
         #expect(system.windows[0].frame == baseline)
     }
 }
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
+    let frame = NSRect(x: 18000, y: 0, width: 1800, height: 1120)
+    let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    defer { panel.orderOut(nil) }
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.isOpaque = false
+    let wireframe = PlacementWireframeView()
+    let cue = BentoDropCueView()
+    let target = BTRect(x: 0, y: 0, width: 1800, height: 1120)
+
+    func check(_ view: NSView) throws {
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        #expect(view.bounds.size == frame.size)
+        let painted = view.subviews.filter { !$0.wantsUpdateLayer }.map(\.frame)
+        try #require(!painted.isEmpty)
+        #expect(painted.reduce(0) { $0 + $1.width * $1.height } < frame.width * frame.height / 5)
+        for (index, region) in painted.enumerated() {
+            #expect(view.bounds.contains(region))
+            #expect(!painted.prefix(index).contains { $0.intersects(region) })
+        }
+    }
+
+    try check(wireframe)
+    for position in [BentoPaneDropPosition.center, .left, .right, .top, .bottom] {
+        cue.update(position: position, phase: .armed, targetFrame: target,
+                   sourceFrame: BTRect(x: 32, y: 35, width: 700, height: 500))
+        try check(cue)
+    }
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
+    try check(cue)
+}
