@@ -237,7 +237,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private(set) var previewedGalleryState: TabbedLayoutState?
     private var barVisibility: [UUID: TabbedBarVisibility] = [:]
     private var selectionPanes: Set<UUID> = []
-    private(set) var visibilityTask: Task<Void, Never>?
+    private var visibilityTimer: (deadline: TimeInterval, task: Task<Void, Never>)?
+    var visibilityTask: Task<Void, Never>? { visibilityTimer?.task }
     private var visibilityGlobalMonitor: Any?
     private var visibilityLocalMonitor: Any?
     public var dividerIsDragging: () -> Bool = { false }
@@ -417,19 +418,28 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private func scheduleVisibility() {
         guard !spaceChangeSuspended else { return }
         syncVisibilityEscape()
-        visibilityTask?.cancel()
         var deadlines = barVisibility.values.compactMap(\.nextDeadline)
         deadlines += panes.values.compactMap { ($0.contentView as? TabbedPaneView)?.autoHideAnimationDeadline }
         // Poll only while a press hold can outlive its lost mouse-up.
         if !selectionPanes.isEmpty { deadlines.append(now + 0.050) }
-        guard automaticallyAdvanceVisibility, let deadline = deadlines.min() else { return }
-        let delay = max(0, deadline - now)
+        guard automaticallyAdvanceVisibility, let deadline = deadlines.min() else {
+            visibilityTask?.cancel()
+            visibilityTimer = nil
+            return
+        }
+        // A refresh or display-options change can leave the same reveal
+        // pending. Its timer advances the current pane state when it fires.
+        if let timer = visibilityTimer, timer.deadline == deadline, !timer.task.isCancelled { return }
+        visibilityTask?.cancel()
         let clock = timerClock
-        visibilityTask = Task { @MainActor [weak self] in
-            try? await clock.sleep(for: .seconds(delay))
+        let wake = clock.now.advanced(by: .seconds(max(0, deadline - now)))
+        let task = Task { @MainActor [weak self] in
+            try? await clock.sleep(until: wake)
             guard let self, !Task.isCancelled else { return }
+            self.visibilityTimer = nil
             self.advanceBarVisibility()
         }
+        visibilityTimer = (deadline, task)
     }
 
     /// Uses the injected monotonic clock; tests advance without wall-clock sleeps.
