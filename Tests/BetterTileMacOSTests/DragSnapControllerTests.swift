@@ -1652,15 +1652,27 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
     try check(cue)
 }
 
-@Test(.macOSTestApplication) @MainActor
+@Test(.macOSTestApplication, .macOSUI) @MainActor
 func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    defer { panel.orderOut(nil) }
     let view = BentoDropCueView()
-    let target = BTRect(x: 0, y: 0, width: 400, height: 300)
-    view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
-    for position in [BentoPaneDropPosition.left, .center, .right] {
+    panel.contentView = view
+    let samples: [(CGFloat, CGFloat, BentoPaneDropPosition, Int)] = [
+        (400, 300, .left, 1), (400, 300, .center, 1), (400, 300, .right, 1),
+        (512, 512, .left, 1), (513, 512, .center, 4), (513, 512, .left, 2), (512, 512, .center, 1),
+    ]
+    for (width, height, position, count) in samples {
+        let target = BTRect(x: 0, y: 0, width: width, height: height)
         view.update(position: position, phase: .armed, targetFrame: target,
-                    sourceFrame: BTRect(x: 0, y: 0, width: 200, height: 300))
-        #expect(view.detailFrames() == [view.bounds])
+                    sourceFrame: BTRect(x: 0, y: 0, width: width / 2, height: height))
+        panel.setFrame(NSRect(x: 18000, y: 0, width: width, height: height), display: true)
+        panel.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        #expect(view.subviews.count == count)
+        #expect(view.subviews.map(\.frame) == view.detailFrames())
+        if count == 1 { #expect(view.subviews.first?.frame == view.bounds) }
     }
 }
 
