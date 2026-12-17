@@ -344,6 +344,24 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
         model.ownWindowFrames = { [] }
         model.ownWindowGeometryChanged()
         #expect(!strip.isVisible)
+        // A full inventory omits the last minimized window. Keep Settings
+        // clear without hiding strips outside its frame.
+        model.ownWindowFrames = { [BTRect(x: 1400, y: 0, width: 400, height: 400)] }
+        system.windows[system.windows.count - 1].isHidden = true
+        system.offscreenWindowIDs.insert(excluded.id)
+        model.watchdog()
+        model.ownWindowGeometryChanged()
+        #expect(strip.isVisible)
+        system.windows[system.windows.count - 1].isHidden = false
+        system.offscreenWindowIDs.remove(excluded.id)
+        model.watchdog()
+        model.ownWindowGeometryChanged()
+        #expect(!strip.isVisible)
+        system.offscreenWindowIDs.insert(excluded.id)
+        system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: excluded.processIdentifier))
+        model.processPendingWindowEvents()
+        model.ownWindowGeometryChanged()
+        #expect(strip.isVisible)
         system.windows.removeLast()
     }
 
@@ -359,8 +377,8 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     #expect(strip.isVisible)
 }
 
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func protectedForegroundSurvivesMenuActivationAndDismissal(terminates: Bool) async throws {
+@Test(.appTestApplication, arguments: ["termination", "activation", "ruleChange"]) @MainActor
+func protectedForegroundSurvivesMenuActivationAndDismissal(ending: String) async throws {
     let system = FakeAppWindowSystem()
     let model = makeModel(system: system)
     defer { model.shutdown() }
@@ -387,7 +405,9 @@ func protectedForegroundSurvivesMenuActivationAndDismissal(terminates: Bool) asy
         #expect(system.raiseRequests.isEmpty)
         #expect(system.focusRequests.isEmpty)
     }
-    if terminates {
+    if ending == "ruleChange" {
+        model.configuration.applicationRules.set(.manageNormally, for: "test.excluded")
+    } else if ending == "termination" {
         model.handleApplicationTermination(processIdentifier: 900_001)
     } else {
         system.frontmostOverride = nil

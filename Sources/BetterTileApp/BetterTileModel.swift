@@ -208,7 +208,16 @@ final class BetterTileModel {
         let focusEpoch: Int
     }
     private var menuPanelDeferredFocus: MenuPanelDeferredFocus?
-    private var menuProtectedProcess: Int32?
+    private var menuForeground: (processIdentifier: Int32, bundleIdentifier: String?)? {
+        didSet { menuWindowsHidden = false }
+    }
+    private var menuWindowsHidden = false
+    private var menuProtectedProcess: Int32? {
+        guard let menuForeground,
+              !configuration.applicationRules.rule(for: menuForeground.bundleIdentifier).allowsBentoParticipation
+        else { return nil }
+        return menuForeground.processIdentifier
+    }
     /// Counts panel presentations, commands, and other focus choices. A placement that started
     /// under an earlier count must not replay its focus.
     private var menuPanelFocusEpoch = 0
@@ -225,8 +234,7 @@ final class BetterTileModel {
         // front so opening it cannot release a deferred automatic raise.
         if let front = (system as? any TabbedWindowSystem)?.frontmostApplication,
            front.processIdentifier != getpid() {
-            menuProtectedProcess = configuration.applicationRules.rule(for: front.bundleIdentifier)
-                .allowsBentoParticipation ? nil : front.processIdentifier
+            menuForeground = front
         }
         invalidateMenuPanelFocusReplay()
         menuPanelDismissalAuthorization = { true }
@@ -3530,7 +3538,7 @@ final class BetterTileModel {
     /// Retires only the quitting process's arrivals and discovery. Arrivals and
     /// discoveries of other applications keep their own deadlines.
     func handleApplicationTermination(processIdentifier: Int32?) {
-        if let processIdentifier, processIdentifier == menuProtectedProcess { menuProtectedProcess = nil }
+        if let processIdentifier, processIdentifier == menuForeground?.processIdentifier { menuForeground = nil }
         if let processIdentifier { forgetUnreturnedFocusPeers(ofProcess: processIdentifier) }
         refreshApplicationTopology(retiring: processIdentifier)
     }
@@ -4389,9 +4397,9 @@ final class BetterTileModel {
     func handleApplicationActivation(fromManagedApplication: Bool = true) {
         // Dismissal starts the fade. BetterTile can remain active after it
         // ends, so only a different foreground owner replaces this choice.
-        if menuProtectedProcess != nil,
+        if menuForeground != nil,
            let front = (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier, front != getpid() {
-            menuProtectedProcess = nil
+            menuForeground = nil
         }
         layoutWheel.cancel(reason: .applicationActivated)
         refreshFocusedDisplayWithoutLayout(recordsUserAction: fromManagedApplication)
@@ -6298,6 +6306,21 @@ final class BetterTileModel {
         if let previous = savedLayoutWindowLocations, previous != next { savedLayoutInventoryRevision &+= 1 }
         savedLayoutWindowLocations = next
         if observedRuleWindows != windows {
+            // Full inventories omit hidden apps and offscreen minimized windows.
+            // Only treat absence as hidden with evidence for every lost window.
+            if let pid = menuForeground?.processIdentifier {
+                if windows.contains(where: { $0.processIdentifier == pid }) {
+                    menuWindowsHidden = false
+                } else {
+                    let previous = observedRuleWindows.filter { $0.processIdentifier == pid }
+                    if !previous.isEmpty {
+                        let hidden = system.hiddenApplicationWindowIDs
+                        menuWindowsHidden = previous.allSatisfy {
+                            $0.isHidden || $0.isMinimized || hidden.contains($0.id) || confirmedMinimizedWindowIDs.contains($0.id)
+                        }
+                    }
+                }
+            }
             observedRuleWindows = windows
             // Moving an excluded window changes no pane. Use the frames
             // already read for the event instead of waiting for a new layout.
@@ -7740,7 +7763,9 @@ extension BetterTileModel {
         let frames = own ? ownWindowFrames() : []
         guard var frames else { return nil }
         if let pid = own ? menuProtectedProcess : front {
-            guard let foreign = foregroundFrames(for: pid, windows: windows, focused: focused) else { return nil }
+            guard let foreign = foregroundFrames(for: pid, windows: windows, focused: focused) else {
+                return pid == menuProtectedProcess && menuWindowsHidden ? frames : nil
+            }
             frames.append(contentsOf: foreign)
         }
         return frames

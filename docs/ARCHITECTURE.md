@@ -975,9 +975,10 @@ Floating tab strips hide where they overlap the protected app, even when
 the order is unreadable. The app supplies its own visible Settings and
 Setup frames. Moving or resizing either updates floating strips without
 an Accessibility sweep. When the menu takes focus, automatic updates still
-protect the excluded app until another app takes focus. Frame events for
-excluded windows also update floating strips without a new layout. If no frame is
-available for a protected app, unanchored strips on that display hide.
+check the current rule for the previous app until it quits or another app
+takes focus. Frame events for excluded windows also update floating strips
+without a new layout. An unknown protected frame hides unanchored strips
+on that display. Known hidden and minimized windows do not obscure strips.
 
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer
