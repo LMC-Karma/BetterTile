@@ -4478,13 +4478,30 @@ final class BetterTileModel {
     // A complete inventory can still miss the window, especially if a
     // peer closure bypassed the targeted read. Reuse the shared checks
     // without assuming a destination or placing from stale coordinates.
-    private func watchForMissingArrival(_ id: WindowID) {
-        guard observedProcessIdentifiers[id] != nil, pendingDisplayTransfers[id] == nil,
-              !confirmedGoneWindowIDs.contains(id), !confirmedMinimizedWindowIDs.contains(id) else { return }
+    private func canWatchForMissingArrival(_ id: WindowID) -> Bool {
+        observedProcessIdentifiers[id] != nil && pendingDisplayTransfers[id] == nil
+            && !confirmedGoneWindowIDs.contains(id) && !confirmedMinimizedWindowIDs.contains(id)
+    }
+
+    private func watchForMissingArrival() {
         for session in sessionStore.sessions.values where acceptsFirstArrival(session) {
             missingArrivalCheck = clock.now.advanced(by: .milliseconds(100))
             watchForFirstArrival(on: session.displayID)
         }
+    }
+
+    private func discoverUnreadableFocus(_ event: WindowSystemEvent) {
+        guard sessionStore.sessions.values.contains(where: { acceptsFirstArrival($0) }) else { return }
+        // AX sends focus for the application. If its window is still
+        // unreadable, one missing member warrants a shared inventory check.
+        // Only the fresh inventory can identify and place the arrival.
+        func matches(_ id: WindowID) -> Bool {
+            observedProcessIdentifiers[id] == event.processIdentifier
+                && savedLayoutWindowLocations?[id] == nil && canWatchForMissingArrival(id)
+        }
+        guard event.windowID.map(matches) ?? observedProcessIdentifiers.keys.contains(where: matches) else { return }
+        watchForMissingArrival()
+        discoverDesktopArrival()
     }
 
     private func transferMembers(on source: DisplayID) -> Set<WindowID> {
@@ -4535,8 +4552,11 @@ final class BetterTileModel {
     }
 
     private func acceptsFirstArrival(_ session: LayoutSession) -> Bool {
-        (session.mode == .bento || session.mode == .tabbed)
-            && session.windowIDs.isEmpty && !session.automaticWritesSuspended
+        session.windowIDs.isEmpty && managesArrivals(session)
+    }
+
+    private func managesArrivals(_ session: LayoutSession) -> Bool {
+        (session.mode == .bento || session.mode == .tabbed) && !session.automaticWritesSuspended
     }
 
     private func isConfirmedOverhang(_ window: WindowSnapshot) -> Bool {
@@ -4551,9 +4571,13 @@ final class BetterTileModel {
               window.isEligible, !window.isFloating, rule(for: window).allowsBentoParticipation else { return nil }
         return settledDisplayFrames.first { id, bounds in
             guard bounds.contains(window.frame.center), let session = sessionStore.session(for: id) else { return false }
+            // Only an empty desktop starts a hold. A different arrival
+            // cannot settle an existing window's ownership conflict.
+            guard managesArrivals(session), session.windowIDs.isEmpty || pendingDisplayTransfers[window.id] != nil
+            else { return false }
             // A fixed-size window can join Tabbed, but Adaptive floats it.
-            return acceptsFirstArrival(session) && (session.mode == .tabbed
-                || (window.constraints.isResizable && window.constraints.isMovable))
+            return session.mode == .tabbed
+                || (window.constraints.isResizable && window.constraints.isMovable)
         }?.key
     }
 
@@ -5052,11 +5076,8 @@ final class BetterTileModel {
             if let current, current.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == current.id, prepareDesktopArrival(current, onFocus: true) {
                 discoverDesktopArrival()
-            } else if current == nil, let id = event.windowID, savedLayoutWindowLocations?[id] == nil,
-                      observedProcessIdentifiers[id] == event.processIdentifier {
-                // The cached Space can hide the focused window until a full sweep.
-                watchForMissingArrival(id)
-                discoverDesktopArrival()
+            } else if current == nil {
+                discoverUnreadableFocus(event)
             }
             if let focused = current, focused.isEligible,
                focused.processIdentifier == event.processIdentifier,
@@ -5268,8 +5289,10 @@ final class BetterTileModel {
         }
         // Only a fresh peer move can start another check. It may arrive
         // in the same pass that expires the original transfer.
-        for id in changedIDs where !visibleIDs.contains(id) && !replayedTransferFrames.contains(id) {
-            watchForMissingArrival(id)
+        if changedIDs.contains(where: {
+            !visibleIDs.contains($0) && !replayedTransferFrames.contains($0) && canWatchForMissingArrival($0)
+        }) {
+            watchForMissingArrival()
         }
         for (id, transfer) in pendingDisplayTransfers {
             // A drag can discard a buffered frame. Always expire the hold,

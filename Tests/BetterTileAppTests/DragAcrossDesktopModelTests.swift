@@ -1395,9 +1395,16 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
         let nearEnd = signal == .beforeLastCheck || signal == .duringFinalSleep
         await system.advance(by: .milliseconds(nearEnd ? 820 : 1100))
         let before = system.completeSweepCount
+        if signal == .lateUnreadableFocus {
+            // An unrelated application has no missing member to recover.
+            system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: 66))
+            await system.advance(by: .milliseconds(150))
+            #expect(system.completeSweepCount == before)
+        }
         let focus = signal != .lateUnreadableMove
+        // The AX observer reports application focus without a window ID.
         system.eventHandler?(.init(kind: focus ? .focused : .moved,
-                                   windowID: first.id, processIdentifier: first.processIdentifier))
+                                   windowID: focus ? nil : first.id, processIdentifier: first.processIdentifier))
         await system.advance(by: .milliseconds(focus ? 80 : 180))
         if destination != .manual { try #require(system.completeSweepCount > before) }
         #expect(system.frameWriteCounts.isEmpty)
@@ -1407,7 +1414,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
             // Focus returns at 900 ms, but the next two inventories omit
             // the window. It becomes visible at 950 ms with no new event.
             system.offscreenWindowIDs.insert(first.id)
-            system.eventHandler?(.init(kind: .focused, windowID: first.id, processIdentifier: first.processIdentifier))
+            system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: first.processIdentifier))
             await system.advance(by: .milliseconds(50))
             #expect(system.frameWriteCounts.isEmpty)
             system.offscreenWindowIDs.remove(first.id)

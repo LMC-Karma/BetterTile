@@ -379,9 +379,15 @@ can still be unreadable when macOS reports focus or a frame change. Those
 signals can start the same checks if the earlier ones have ended. A signal
 in the last 100 ms can add a check 100 ms after that signal. New evidence
 during that extra wait starts a fresh schedule for the waiting displays.
+When a focus notification has no window identity, the application must
+own a previously observed window missing from the current desktop.
 Confirmed closures, minimizes and transfers with their own retry task do
 not start these extra checks. Placement still needs a complete inventory.
 The next Space change cancels the checks.
+
+Only an empty managed destination starts a display transfer hold. If another
+window arrives first, keep the hold until the crossing window returns, its
+Space ownership changes or the original 850 ms limit expires.
 
 When a display disappears, or Mission Control removes a native Space, its
 sessions move to an in-memory retirement list. Normal refresh retires them after

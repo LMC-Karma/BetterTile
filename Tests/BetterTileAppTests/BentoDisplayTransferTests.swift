@@ -844,6 +844,44 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     #expect(system.windows[0].frame == target)
 }
 
+@Test(.appTestApplication) @MainActor
+func anotherArrivalDoesNotEndPendingDisplayTransfer() async throws {
+    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    defer { model.shutdown() }
+    model.configuration.singleWindowPlacement = .maximize
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    var moved = system.windows[0]
+    let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+    system.simulatesNativeClassification = true
+    system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+        knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+        windowMembership: [moved.id: [a], system.windows[1].id: [a]])
+    system.physicalDesktopObservation = system.desktopObservation
+    moved.frame = StandardActionEngine().transferFrame(moved.frame, from: source, to: destination)
+    moved.displayID = destination.id
+    system.windows[0] = moved
+    system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+    await system.advance(by: .milliseconds(150))
+    try #require(system.frameWriteCounts[moved.id] == nil)
+
+    // A different window fills the destination before ownership catches up.
+    let other = WindowSnapshot(id: WindowID(rawValue: "other"), processIdentifier: 88,
+        frame: moved.frame, displayID: destination.id, constraints: moved.constraints)
+    system.windows.append(other)
+    system.physicalDesktopObservation?.windowMembership[other.id] = [b]
+    system.eventHandler?(.init(kind: .restored, windowID: other.id, processIdentifier: other.processIdentifier))
+    await system.advance(by: .milliseconds(420))
+    try #require(system.windows.last?.frame == destination.visibleFrame)
+    #expect(system.frameWriteCounts[moved.id] == nil)
+    #expect(system.windows[0].frame == moved.frame)
+
+    system.physicalDesktopObservation?.windowMembership[moved.id] = [b]
+    await system.advance(by: .milliseconds(600))
+    #expect(system.windows[1].frame == source.visibleFrame)
+    #expect(destination.visibleFrame.contains(system.windows[0].frame.center))
+    #expect(system.windows[0].frame != system.windows.last?.frame)
+}
+
 @Test(.appTestApplication, arguments: ["visible", "duringTransfer", "onReturn", "unrelatedDrag"]) @MainActor
 func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
     let (system, model) = try await displayTransferFixture(count: omission == "unrelatedDrag" ? 3 : 2, destinationCount: 0)
