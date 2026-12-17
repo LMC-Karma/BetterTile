@@ -665,7 +665,7 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
     await operation.value
 }
 
-@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], [0, 1, 2]) @MainActor
+@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], [0, 1, 2, 3, 4]) @MainActor
 func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, staleReads: Int) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }
@@ -687,9 +687,27 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     let target = singlePlacement.flatMap {
         StandardActionEngine().targetFrame(for: $0, window: moved, display: destination)
     } ?? moved.frame
+    let initialSweeps = system.completeSweepCount
+    if staleReads == 3 {
+        let peer = system.windows.removeLast()
+        system.eventHandler?(.init(kind: .destroyed, windowID: peer.id, processIdentifier: peer.processIdentifier))
+    }
     system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
     await system.advance(by: .milliseconds(200))
-    if staleReads == 2 {
+    if staleReads == 4 {
+        // An overhanging window never changes ownership. Resume the
+        // ordinary frame policy after the last fresh ownership check.
+        await system.advance(by: .milliseconds(1200))
+        #expect(system.windows[0].frame.center.x < destination.frame.minX)
+        // One discovery, three retries, then divider and topology refreshes
+        // after the normal restore. No further polling once restored.
+        let sweeps = system.completeSweepCount - initialSweeps
+        #expect(sweeps <= 6)
+        await system.advance(by: .seconds(2))
+        #expect(system.completeSweepCount - initialSweeps == sweeps)
+        return
+    }
+    if staleReads >= 2 {
         #expect(system.windows[0].frame == moved.frame)
         #expect(system.frameWriteCounts[moved.id] == nil)
         system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]

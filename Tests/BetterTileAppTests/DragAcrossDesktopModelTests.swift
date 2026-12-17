@@ -1334,7 +1334,7 @@ func aWorkAreaRefreshStartsAfterCarriedDropCleanup(afterWrite: Bool) async throw
 enum DesktopArrivalSignal: CaseIterable {
     case focus, activation, move, resize, afterSuppression, membershipOnly, leavesBeforeRefresh
     case unreadableFocus, earlyNotification, tabbedSource, duringSwitch, earlierDeparture, staleBurst, alreadyThere
-    case silentArrival, noNativeMembership, identityReturns, newFocus, newActivation
+    case silentArrival, noNativeMembership, identityReturns, identityFollowsWindow, newFocus, newActivation
 }
 
 @Test(.appTestApplication, arguments: LayoutMode.availableModes, DesktopArrivalSignal.allCases) @MainActor
@@ -1372,7 +1372,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     if signal == .membershipOnly || signal == .earlierDeparture || signal == .alreadyThere {
         system.desktopObservation?.windowMembership[first.id] = [spaceB]
     }
-    if signal == .noNativeMembership || signal == .identityReturns { system.desktopObservation = nil }
+    if signal == .noNativeMembership || signal == .identityReturns || signal == .identityFollowsWindow { system.desktopObservation = nil }
     model.beginActiveSpaceStabilization()
     if signal == .duringSwitch {
         system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
@@ -1426,12 +1426,16 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
         if signal == .afterSuppression { await system.advance(by: .milliseconds(350)) }
         system.eventHandler?(.init(kind: signal == .resize ? .resized : .moved,
                                    windowID: first.id, processIdentifier: first.processIdentifier))
-    case .silentArrival, .noNativeMembership, .identityReturns:
+    case .silentArrival, .noNativeMembership, .identityReturns, .identityFollowsWindow:
         // Both samples missed the window and no AX event follows.
         system.windows = []
         await system.advance(by: .milliseconds(160))
         system.windows = [tiled]
-        if signal == .identityReturns {
+        if signal == .identityFollowsWindow {
+            await system.advance(by: .milliseconds(300))
+            #expect(system.frameWriteCounts.isEmpty)
+        }
+        if signal == .identityReturns || signal == .identityFollowsWindow {
             system.desktopObservation = .init(currentSpaceByDisplay: [display: spaceB],
                 knownSpacesByDisplay: [display: [spaceA, spaceB]],
                 windowMembership: [first.id: [spaceB], second.id: [spaceA]])
@@ -1454,7 +1458,7 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
         break
     }
     let delay = switch signal {
-    case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch, .silentArrival, .noNativeMembership, .identityReturns: 600
+    case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch, .silentArrival, .noNativeMembership, .identityReturns, .identityFollowsWindow: 600
     case .afterSuppression: 150
     default: 16
     }
