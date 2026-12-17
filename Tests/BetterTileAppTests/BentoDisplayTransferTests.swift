@@ -666,7 +666,7 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
 }
 
 enum MonitorTransferTiming: CaseIterable {
-    case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
+    case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner, focusOnly, activationOnly, manualOverhang, secondDrag
 }
 
 @Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
@@ -687,6 +687,12 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         system.physicalDesktopObservation = system.desktopObservation
         if timing == .staleCache { system.physicalDesktopObservation?.windowMembership[moved.id] = [b] }
     }
+    if timing == .manualOverhang {
+        // Select Manual after establishing the native source identity.
+        model.setActiveMode(.manual)
+        try #require(model.activeMode(for: source.id) == .manual)
+        try #require(model.activeMode(for: destination.id) == .bento)
+    }
     system.windows[0] = moved
     let target = singlePlacement.flatMap {
         StandardActionEngine().targetFrame(for: $0, window: moved, display: destination)
@@ -696,17 +702,42 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
         let peer = system.windows.removeLast()
         system.eventHandler?(.init(kind: .destroyed, windowID: peer.id, processIdentifier: peer.processIdentifier))
     }
-    if timing != .closureOnly {
+    switch timing {
+    case .focusOnly, .activationOnly:
+        // focusedWindow returns a fresh frame with the cached owner.
+        system.windows[0].displayID = source.id
+        if timing == .activationOnly { model.handleApplicationActivation() }
+        else { system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier)) }
+    case .closureOnly: break
+    default:
         system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
     }
     await system.advance(by: .milliseconds(200))
-    if timing == .heldDrag {
+    if timing == .manualOverhang {
+        await system.advance(by: .milliseconds(1200))
+        #expect(system.windows[0].frame == moved.frame)
+        let before = system.completeSweepCount
+        system.eventHandler?(.init(kind: .destroyed, windowID: WindowID(rawValue: "unrelated"), processIdentifier: 84))
+        await system.advance(by: .milliseconds(1500))
+        #expect(system.completeSweepCount - before <= 2)
+        #expect(system.windows[0].frame == moved.frame)
+        return
+    }
+    if timing == .heldDrag || timing == .secondDrag {
         let peer = system.windows[1].id
         try #require(model.beginBentoDrag(displayID: source.id, sourceID: peer))
         let sweeps = system.completeSweepCount
         await system.advance(by: .milliseconds(1100))
         #expect(system.completeSweepCount == sweeps)
         #expect(system.frameWriteCounts[moved.id] == nil)
+        if timing == .secondDrag {
+            model.finishBentoDrag(displayID: source.id, sourceID: peer, end: .restore)
+            try #require(model.beginBentoDrag(displayID: source.id, sourceID: peer))
+            model.finishBentoDrag(displayID: source.id, sourceID: peer, end: .restore)
+            await system.advance(by: .milliseconds(500))
+            #expect(system.windows[0].frame.center.x < destination.frame.minX)
+            return
+        }
         system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
         model.finishBentoDrag(displayID: source.id, sourceID: peer, end: .restore)
         await system.advance(by: .milliseconds(500))
@@ -729,6 +760,7 @@ func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?
     if timing != .immediate && timing != .staleCache {
         #expect(system.windows[0].frame == moved.frame)
         #expect(system.frameWriteCounts[moved.id] == nil)
+        system.windows[0].displayID = destination.id
         system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
         await system.advance(by: .milliseconds(450))
     }
