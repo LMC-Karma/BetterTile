@@ -3,6 +3,28 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
+@Test(.macOSTestApplication) func focusFallbackReadsEachCandidateOnceAndStopsAtTheFirstMatch() {
+    let window = WindowSnapshot(
+        id: WindowID(rawValue: "match"), processIdentifier: 42,
+        frame: BTRect(x: 0, y: 0, width: 800, height: 600), displayID: DisplayID(rawValue: "main")
+    )
+    var reads: [Int] = []
+    func find(_ match: Int?) -> WindowSnapshot? {
+        AccessibilityWindowSystem.firstFocusFallback(in: [1, 2, 3]) { candidate in
+            reads.append(candidate)
+            return candidate == match ? window : nil
+        }
+    }
+    #expect(find(2) == window)
+    #expect(reads == [1, 2])
+    reads.removeAll()
+    #expect(find(1) == window)
+    #expect(reads == [1])
+    reads.removeAll()
+    #expect(find(nil) == nil)
+    #expect(reads == [1, 2, 3])
+}
+
 @Test(.macOSTestApplication) func stageManagerThumbnailFramesAreRejected() {
     let full = BTRect(x: 100, y: 100, width: 800, height: 600)
     let decorated = BTRect(x: 100, y: 99, width: 800, height: 601)
