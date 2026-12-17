@@ -195,6 +195,8 @@ final class BetterTileModel {
     /// Nil builds the production helper from the sources below.
     var paneApplicationRequestFocusFactory: (() -> ApplicationRequestFocus)?
     var applicationRequestFrontmost: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    /// Settings and Setup are absent from the managed window inventory.
+    var ownWindowFrames: () -> [BTRect]? = { nil }
     var menuPanelIsShown: () -> Bool = { false }
     private struct MenuPanelDeferredFocus {
         let windowID: WindowID
@@ -7690,7 +7692,10 @@ extension BetterTileModel {
     private var protectedTabbedForeground: Int32? {
         guard let front = (system as? any TabbedWindowSystem)?.frontmostApplication else { return nil }
         // The menu defers focus until dismissal and keeps its own ordering rules.
-        if front.processIdentifier == getpid() { return menuPanelIsShown() ? nil : front.processIdentifier }
+        if front.processIdentifier == getpid() {
+            if let frames = ownWindowFrames() { return frames.isEmpty ? nil : front.processIdentifier }
+            return menuPanelIsShown() ? nil : front.processIdentifier
+        }
         let rule = configuration.applicationRules.rule(for: front.bundleIdentifier)
         return rule.allowsBentoParticipation ? nil : front.processIdentifier
     }
@@ -7854,7 +7859,11 @@ extension BetterTileModel {
                              restorationFrames: restorationFrames,
                              arrivals: wasUninitialized ? [] : state.windowIDs.subtracting(before.windowIDs),
                              appliedFeedback: floatedFeedback, focusedBeforePlacement: focused,
-                             allowingRaise: { requestedEntry || self.allowsAutomaticTabbedRaise() })
+                             allowingRaise: {
+                                 guard let front = self.protectedTabbedForeground else { return true }
+                                 // Entering Tabbed from Settings must leave Settings in front.
+                                 return requestedEntry && front != getpid()
+                             })
         } else {
             if let committed = sessionStore.commit(session, replacing: session.revision), !force {
                 completeApplicationRecoveryReconciliation(windows: windows, session: committed)
@@ -7967,13 +7976,16 @@ extension BetterTileModel {
         }
         let anchors = repairTabbedOrder(state: state, windows: windows, bounds: display.visibleFrame, displayID: display.id)
         var obscuringFrames = obscuring.map { [$0] } ?? []
-        if tabbedRepairDeferred.contains(display.id), let front = protectedTabbedForeground {
-            // Strips without a validated anchor float above normal windows.
-            // When the foreground has no readable frame, keep those strips
-            // hidden on this display until the deferred repair runs.
-            obscuringFrames = windows.filter { $0.processIdentifier == front }.map(\.frame)
-            if let focused, focused.processIdentifier == front { obscuringFrames.append(focused.frame) }
-            if obscuringFrames.isEmpty { obscuringFrames = [display.visibleFrame] }
+        // Only unanchored strips use these frames. They can float even
+        // when the stack is unreadable and no repair can be scheduled.
+        if let front = protectedTabbedForeground {
+            if front == getpid() {
+                obscuringFrames = ownWindowFrames() ?? [display.visibleFrame]
+            } else {
+                obscuringFrames = windows.filter { $0.processIdentifier == front }.map(\.frame)
+                if let focused, focused.processIdentifier == front { obscuringFrames.append(focused.frame) }
+                if obscuringFrames.isEmpty { obscuringFrames = [display.visibleFrame] }
+            }
         }
         let numbered = Set(state.selectedWindowIDs).union(anchors ?? [])
         let windowNumbers = (system as? any TabbedWindowSystem)?.windowNumbers(
@@ -9802,6 +9814,10 @@ extension BetterTileModel {
             guard !plan.isEmpty else { return nil }
             Self.tabbedLog.debug("stacking repair: raising \(plan.map(\.rawValue).joined(separator: ","), privacy: .public); floats kept in place: \(keptInPlace.map(\.rawValue).sorted().joined(separator: ","), privacy: .public)")
             // Focus changes caused by these raises are not user selections.
+            guard allowsAutomaticTabbedRaise() else {
+                if let displayID { tabbedRepairDeferred.insert(displayID) }
+                return nil
+            }
             tabbedFocusSuppressedUntil = max(tabbedFocusSuppressedUntil ?? tabbedClock.now, tabbedClock.now.advanced(by: .milliseconds(300)))
             var deferred = false
             let outcome = coordinator.raiseTabbedWindows(plan, allowingRaise: {

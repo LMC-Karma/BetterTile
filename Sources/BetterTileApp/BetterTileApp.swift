@@ -782,6 +782,13 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         guard quitRunningSiblingIfNeeded() else { return }
         modelStarted = true
         model.openSettings = { [weak self] in self?.showSettings() }
+        model.ownWindowFrames = { [weak self] in
+            guard let self, let screen = NSScreen.screens.first else { return nil }
+            return [settingsWindow, setupWindow].compactMap { window in
+                guard let window, window.isVisible, !window.isMiniaturized, window.isOnActiveSpace else { return nil }
+                return CoordinateConverter.toTopLeft(window.frame, mainScreenFrame: screen.frame)
+            }
+        }
         WindowActionGroup.assertComplete()
         ColorModePreference.apply()
         AppIconStyle.applyAtLaunch()

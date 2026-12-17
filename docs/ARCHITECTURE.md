@@ -967,11 +967,14 @@ when BetterTile Settings or an app excluded from tiling is in front. Before
 each raise, including retries, rollback and stacking repair, the model checks
 the frontmost process and its bundle ID together. Both enabled exclusion rules
 protect the foreground even if no window from that app appears in the inventory.
-An explicit command and a pane application request keep their own focus rules.
-A repair that needs a blocked raise leaves the curtain order unverified. A
-focus change or the watchdog retries the repair on that display. While it
-waits, floating tab strips hide where they overlap the protected app. If no
-frame for that app is available, all unanchored strips on that display hide.
+Entering Tabbed while Settings or Setup is in front leaves that window in
+front. Direct tab selections and pane application requests keep their own
+focus rules. A repair that needs a blocked raise leaves the curtain order
+unverified. A focus change or the watchdog retries it on that display.
+Floating tab strips hide where they overlap the protected app, even when
+the order is unreadable. The app supplies its own visible Settings and
+Setup frames. If no frame is available for a protected app, unanchored
+strips on that display hide.
 
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer

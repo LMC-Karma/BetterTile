@@ -282,8 +282,8 @@ func failedTabbedEntryRestoresNative(failure: String, startsInTabbed: Bool) asyn
     #expect(model.lastActionFeedback?.kind == .failure)
 }
 
-@Test(.appTestApplication) @MainActor
-func protectedForegroundHidesUnanchoredStripDuringDeferredRepair() async throws {
+@Test(.appTestApplication, arguments: ["deferred", "unreadable", "unidentified"]) @MainActor
+func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     let system = FakeAppWindowSystem()
     addTabbedWindows(1, to: system)
     let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
@@ -302,17 +302,53 @@ func protectedForegroundHidesUnanchoredStripDuringDeferredRepair() async throws 
     let strip = try #require(panels.first { $0.level == .floating && $0.isVisible })
     let selected = try #require(model.activeTabbedState?.activeWindowID)
     system.stack = system.windows.sorted { $0.id != selected && $1.id == selected }.map(stackEntry)
+    if order == "unreadable" { system.stack = nil }
+    if order == "unidentified" {
+        system.stack?.insert(TabbedStackEntry(windowID: nil, frame: system.mainDisplay.visibleFrame), at: 0)
+    }
     system.frontmostOverride = getpid()
     model.handleApplicationActivation()
     await model.tabbedFocusTask?.value
-    #expect(model.tabbedRepairDeferred.contains(system.mainDisplay.id))
+    if order == "deferred" { #expect(model.tabbedRepairDeferred.contains(system.mainDisplay.id)) }
     #expect(!strip.isVisible)
+    if order == "unreadable" {
+        model.ownWindowFrames = { [BTRect(x: 1400, y: 0, width: 400, height: 400)] }
+        model.handleApplicationActivation()
+        await model.tabbedFocusTask?.value
+        #expect(strip.isVisible)
+        model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
+        model.handleApplicationActivation()
+        await model.tabbedFocusTask?.value
+        #expect(!strip.isVisible)
+    }
 
     system.frontmostOverride = nil
     system.focusedID = selected
-    model.retryDeferredTabbedRepair()
+    if order == "deferred" {
+        model.retryDeferredTabbedRepair()
+    } else {
+        model.handleApplicationActivation()
+        await model.tabbedFocusTask?.value
+    }
     #expect(model.tabbedRepairDeferred.isEmpty)
     #expect(strip.isVisible)
+}
+
+@Test(.appTestApplication) @MainActor
+func protectedForegroundDuringEntryFromSettings() async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    system.frontmostOverride = getpid()
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
+    model.setActiveMode(.tabbed)
+    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+    #expect(system.raiseRequests.isEmpty)
+    #expect(system.focusRequests.isEmpty)
+    model.ownWindowFrames = { [] }
+    system.availableDisplays[0].visibleFrame.size.height -= 100
+    model.watchdog()
+    #expect(await waitFor { !system.raiseRequests.isEmpty })
 }
 
 @Test(.appTestApplication) @MainActor

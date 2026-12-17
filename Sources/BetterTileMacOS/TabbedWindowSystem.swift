@@ -28,6 +28,7 @@ public protocol TabbedWindowSystem: TargetedWindowSystem {
     /// The application that really has focus. `focusedWindow()` can report
     /// another application's window when BetterTile or an unreadable
     /// application is in front.
+    var frontmostProcessIdentifier: Int32? { get }
     /// Read the PID and bundle ID together, including apps with no visible window.
     var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? { get }
     /// Whether the window's application reports this window as its focused
@@ -43,5 +44,7 @@ public protocol TabbedWindowSystem: TargetedWindowSystem {
 }
 
 public extension TabbedWindowSystem {
-    var frontmostProcessIdentifier: Int32? { frontmostApplication?.processIdentifier }
+    var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? {
+        frontmostProcessIdentifier.map { ($0, nil) }
+    }
 }

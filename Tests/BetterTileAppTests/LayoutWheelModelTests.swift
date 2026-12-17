@@ -280,6 +280,7 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     var frontmostBundleOverride: String?
     /// Simulates macOS reporting no frontmost application.
     var frontmostIsUnknown = false
+    var frontmostProcessIdentifier: Int32? { frontmostApplication?.processIdentifier }
     var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? {
         guard !frontmostIsUnknown,
               let pid = frontmostOverride ?? (windows.first { $0.id == focusedID } ?? windows.first)?.processIdentifier
