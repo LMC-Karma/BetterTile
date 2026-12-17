@@ -1275,6 +1275,12 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         setupWindow?.orderFrontRegardless()
     }
 
+    func windowDidMove(_ notification: Notification) { model.ownWindowGeometryChanged() }
+    func windowDidResize(_ notification: Notification) { model.ownWindowGeometryChanged() }
+    func windowDidMiniaturize(_ notification: Notification) { model.ownWindowGeometryChanged() }
+    func windowDidDeminiaturize(_ notification: Notification) { model.ownWindowGeometryChanged() }
+    func windowDidBecomeKey(_ notification: Notification) { model.ownWindowGeometryChanged() }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               window === settingsWindow || window === setupWindow
@@ -1282,6 +1288,8 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let interval = Self.signposter.beginInterval("closeWindow")
         defer { Self.signposter.endInterval("closeWindow", interval) }
         model.flushConfiguration()
+        // Read visibility after AppKit has finished closing the window.
+        Task { @MainActor [weak self] in self?.model.ownWindowGeometryChanged() }
         if window === setupWindow {
             // A new request starts at its requested page. Retaining the closed
             // hosting controller would retain the previous SwiftUI page state.

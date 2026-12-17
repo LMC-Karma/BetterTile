@@ -973,8 +973,10 @@ focus rules. A repair that needs a blocked raise leaves the curtain order
 unverified. A focus change or the watchdog retries it on that display.
 Floating tab strips hide where they overlap the protected app, even when
 the order is unreadable. The app supplies its own visible Settings and
-Setup frames. If no frame is available for a protected app, unanchored
-strips on that display hide.
+Setup frames. Moving or resizing either updates floating strips without
+an Accessibility sweep. When the menu takes focus, automatic updates still
+protect the excluded app that was in front when it opened. If no frame is
+available for a protected app, unanchored strips on that display hide.
 
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer

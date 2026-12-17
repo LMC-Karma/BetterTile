@@ -312,14 +312,15 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     if order == "deferred" { #expect(model.tabbedRepairDeferred.contains(system.mainDisplay.id)) }
     #expect(!strip.isVisible)
     if order == "unreadable" {
+        let sweeps = system.completeSweepCount
+        let delegate = BetterTileAppDelegate(model: model, closeMenuPanel: { _ in })
         model.ownWindowFrames = { [BTRect(x: 1400, y: 0, width: 400, height: 400)] }
-        model.handleApplicationActivation()
-        await model.tabbedFocusTask?.value
+        delegate.windowDidMove(Notification(name: NSWindow.didMoveNotification))
         #expect(strip.isVisible)
         model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
-        model.handleApplicationActivation()
-        await model.tabbedFocusTask?.value
+        delegate.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         #expect(!strip.isVisible)
+        #expect(system.completeSweepCount == sweeps)
     }
 
     system.frontmostOverride = nil
@@ -332,6 +333,46 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     }
     #expect(model.tabbedRepairDeferred.isEmpty)
     #expect(strip.isVisible)
+}
+
+@Test(.appTestApplication) @MainActor
+func protectedForegroundSurvivesMenuActivationAndDismissal() async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+    model.configuration.defaultLayoutMode = .tabbed
+    system.frontmostOverride = 900_001
+    system.frontmostBundleOverride = "test.excluded"
+    model.ownWindowFrames = { [] }
+    model.menuPanelWillOpen()
+    model.menuPanelIsShown = { true }
+    system.frontmostOverride = getpid()
+    system.frontmostBundleOverride = nil
+    model.watchdog()
+    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+    model.menuPanelIsShown = { false }
+    model.menuPanelDidDismiss()
+    #expect(system.raiseRequests.isEmpty)
+    #expect(system.focusRequests.isEmpty)
+}
+
+@Test(.appTestApplication) @MainActor
+func protectedForegroundIncludesUnfocusedExcludedWindows() throws {
+    let system = FakeAppWindowSystem()
+    addTabbedWindows(2, to: system)
+    for index in 1...2 {
+        system.windows[index].bundleIdentifier = "test.excluded"
+        system.windows[index].processIdentifier = 900_001
+    }
+    system.windows[2].frame.origin.x += 500
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+    model.watchdog()
+    let frames = model.foregroundFrames(for: 900_001, windows: [system.windows[0]], focused: system.windows[1])
+    #expect(frames.count == 2)
+    #expect(frames.contains(system.windows[2].frame))
 }
 
 @Test(.appTestApplication) @MainActor
@@ -391,6 +432,7 @@ func protectedForegroundOnAdaptiveDisplayDuringTabbedArrival() async throws {
 func protectedForegroundAppearingBetweenRaises(startsDuring: String) async throws {
     let system = FakeAppWindowSystem()
     let model = try await makeTwoTabbedColumns(system)
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
     defer { model.shutdown() }
     let state = try #require(model.activeTabbedState)
     let raises = system.raiseRequests.count
@@ -441,6 +483,7 @@ func protectedForegroundDuringAutomaticEntry(rule: ApplicationRule, mode: Layout
 func protectedForegroundDuringPlacementAndRollback(fails: Bool) async throws {
     let system = FakeAppWindowSystem()
     let model = makeModel(system: system)
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
     defer { model.shutdown() }
     model.setActiveMode(.tabbed)
     try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
@@ -465,6 +508,7 @@ func protectedForegroundDuringPlacementAndRollback(fails: Bool) async throws {
 func protectedForegroundDefersOnlyNecessaryStackingRepair(settings: Bool) async throws {
     let system = FakeAppWindowSystem()
     let model = try await makeOnePaneWithHiddenTabs(system)
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
     defer { model.shutdown() }
     let display = system.mainDisplay
     let state = try #require(model.activeTabbedState)

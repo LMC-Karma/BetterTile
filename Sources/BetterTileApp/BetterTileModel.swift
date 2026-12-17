@@ -208,6 +208,7 @@ final class BetterTileModel {
         let focusEpoch: Int
     }
     private var menuPanelDeferredFocus: MenuPanelDeferredFocus?
+    private var menuProtectedProcess: Int32?
     /// Counts panel presentations, commands, and other focus choices. A placement that started
     /// under an earlier count must not replay its focus.
     private var menuPanelFocusEpoch = 0
@@ -220,6 +221,12 @@ final class BetterTileModel {
     private(set) var menuPanelLateFocusTask: Task<Void, Never>?
 
     func menuPanelWillOpen() {
+        // The menu activates BetterTile. Preserve the app that was in
+        // front so opening it cannot release a deferred automatic raise.
+        menuProtectedProcess = nil
+        if let protected = protectedTabbedForeground, protected != getpid() {
+            menuProtectedProcess = protected
+        }
         invalidateMenuPanelFocusReplay()
         menuPanelDismissalAuthorization = { true }
     }
@@ -228,6 +235,7 @@ final class BetterTileModel {
     /// during the fade is not reported until it ends, so a replay at the fade's end could focus a window
     /// on the desktop the user is leaving.
     func menuPanelDidDismiss(authorization: @escaping () -> Bool = { true }) {
+        defer { menuProtectedProcess = nil }
         menuPanelDismissalAuthorization = authorization
         // One dismissal focuses once. A placement that commits after this focus must not focus again.
         if replayMenuPanelFocus(authorized: authorization()) { menuPanelDismissalAuthorization = { false } }
@@ -7693,7 +7701,8 @@ extension BetterTileModel {
         guard let front = (system as? any TabbedWindowSystem)?.frontmostApplication else { return nil }
         // The menu defers focus until dismissal and keeps its own ordering rules.
         if front.processIdentifier == getpid() {
-            if let frames = ownWindowFrames() { return frames.isEmpty ? nil : front.processIdentifier }
+            if let frames = ownWindowFrames() { return frames.isEmpty ? menuProtectedProcess : front.processIdentifier }
+            if let menuProtectedProcess { return menuProtectedProcess }
             return menuPanelIsShown() ? nil : front.processIdentifier
         }
         let rule = configuration.applicationRules.rule(for: front.bundleIdentifier)
@@ -7701,6 +7710,23 @@ extension BetterTileModel {
     }
 
     private func allowsAutomaticTabbedRaise() -> Bool { protectedTabbedForeground == nil }
+
+    func ownWindowGeometryChanged() {
+        guard !tabbedOverlays.isEmpty, !isStabilizingSpace,
+              (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier == getpid(),
+              let frames = ownWindowFrames(), !frames.isEmpty || menuProtectedProcess == nil else { return }
+        for overlay in tabbedOverlays.values { overlay.updateFloatingOcclusion(frames) }
+    }
+
+    /// Placement can supply just the participating windows. Include other
+    /// windows of the foreground app from the last unfiltered inventory.
+    func foregroundFrames(for pid: Int32, windows: [WindowSnapshot], focused: WindowSnapshot?) -> [BTRect] {
+        var byID: [WindowID: BTRect] = [:]
+        for window in observedRuleWindows where window.processIdentifier == pid { byID[window.id] = window.frame }
+        for window in windows where window.processIdentifier == pid { byID[window.id] = window.frame }
+        if let focused, focused.processIdentifier == pid { byID[focused.id] = focused.frame }
+        return Array(byID.values)
+    }
 
     private func refreshTabbedSession(
         _ original: LayoutSession, display: DisplaySnapshot, windows: [WindowSnapshot],
@@ -7982,8 +8008,7 @@ extension BetterTileModel {
             if front == getpid() {
                 obscuringFrames = ownWindowFrames() ?? [display.visibleFrame]
             } else {
-                obscuringFrames = windows.filter { $0.processIdentifier == front }.map(\.frame)
-                if let focused, focused.processIdentifier == front { obscuringFrames.append(focused.frame) }
+                obscuringFrames = foregroundFrames(for: front, windows: windows, focused: focused)
                 if obscuringFrames.isEmpty { obscuringFrames = [display.visibleFrame] }
             }
         }
@@ -8526,6 +8551,7 @@ extension BetterTileModel {
         // The menu panel's ownership of focus is decided for the whole request. A retry after
         // dismissal keeps the deferral, so only the authorized close path can replay focus.
         let requestDefersFocus = menuPanelIsShown()
+        let mayDeferFocus = !requestDefersFocus || allowingRaise()
         let requestFocusEpoch = menuPanelFocusEpoch
         transferProvisionalTabbedFloat(provisionalSourceID, sessionID: original.id, displayID: display.id, to: taskID)
         let placement = Self.startTabbedPlacement(immediately: startsNow) { @MainActor [weak self] in
@@ -8619,7 +8645,7 @@ extension BetterTileModel {
                     defersFocus = true
                     deferredFocusEpoch = self.menuPanelFocusEpoch
                 }
-                deferredFocus = defersFocus && allowingRaise() ? requestedFocus : nil
+                deferredFocus = defersFocus && mayDeferFocus && allowingRaise() ? requestedFocus : nil
                 outcome = await self.coordinator.applyTabbed(
                     placements: proposal.placements,
                     rollbackFrames: rollbackFrames,

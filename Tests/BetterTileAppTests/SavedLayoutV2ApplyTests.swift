@@ -643,6 +643,7 @@ extension SavedLayoutV2ApplyTests {
         let applier = try #require(model.savedLayoutApplier)
         applier.observesKeyboard = false
         h.system.frontmostOverride = ProcessInfo.processInfo.processIdentifier
+        model.ownWindowFrames = { [h.system.mainDisplay.visibleFrame] }
         let before = h.system.windows.map(\.frame)
         let result = await applier.apply(tabbedPair(), automatic: automatic)
         #expect(result.issues.isEmpty)
