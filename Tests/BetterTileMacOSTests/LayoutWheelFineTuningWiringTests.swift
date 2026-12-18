@@ -395,8 +395,10 @@ import Testing
         }
     }
 
-    @Test func snapshotPreparationCost() async throws {
-        guard let folder = ProcessInfo.processInfo.environment["BT_WHEEL_SNAPSHOT_TIMING_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_SNAPSHOT_TIMING_DIR"] != nil,
+                   "Set BT_WHEEL_SNAPSHOT_TIMING_DIR to run this diagnostic."))
+    func snapshotPreparationCost() async throws {
+        let folder = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_SNAPSHOT_TIMING_DIR"])
         let snapshots = LayoutWheelStyleSnapshots()
         let render = snapshots.render
         var times: [Double] = []
