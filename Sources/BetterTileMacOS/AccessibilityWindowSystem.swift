@@ -368,14 +368,16 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 }
             }
             let windows: [AXUIElement] = value(kAXWindowsAttribute, from: appElement) ?? []
-            if let snapshot = windows.lazy.compactMap({
+            if let snapshot = Self.firstFocusFallback(in: windows, needsConfirmation: {
+                self.minimumSizeLearner.needsSizeConfirmation(for: $0)
+            }, read: {
                 self.snapshot(
                     $0,
                     application: applicationInstance,
                     bundleIdentifier: application.bundleIdentifier,
                     displays: availableDisplays
                 ).flatMap(self.classifyByNativeMembership)
-            }).first {
+            }) {
                 retainRecent(snapshot.id)
                 if let element = elements[snapshot.id] {
                     registerWindowNotifications(element, snapshot: snapshot)
@@ -388,6 +390,20 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             if pid == frontmostPID, Self.isUnresponsive(pid) {
                 throw WindowSystemError.operationFailed(Self.unresponsiveApplicationMessage)
             }
+        }
+        return nil
+    }
+
+    /// A lazy compactMap followed by first can read the matching window
+    /// twice. Each read queries Accessibility and updates window metadata.
+    nonisolated static func firstFocusFallback<Element>(
+        in windows: [Element], needsConfirmation: (WindowID) -> Bool,
+        read: (Element) -> WindowSnapshot?
+    ) -> WindowSnapshot? {
+        for window in windows {
+            guard let snapshot = read(window) else { continue }
+            // Keep the second independent sample when it can change a size bound.
+            return needsConfirmation(snapshot.id) ? read(window) : snapshot
         }
         return nil
     }
