@@ -35,7 +35,7 @@ struct ApplicationRecoveryObservationTests {
         let model = makeModel(system: system)
         model.configuration.defaultLayoutMode = .manual
         model.configuration.singleWindowPlacement = nil
-        // Setup needs Adaptive, not its success pill. Recovery keeps the original setting.
+        // Hide the success pill only while entering Adaptive for setup.
         let resultPills = model.configuration.resultPills
         model.configuration.resultPills = .problemsOnly
         model.setActiveMode(.bento)
