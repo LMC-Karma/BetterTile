@@ -76,7 +76,8 @@ import BetterTileCore
             windowMembership: [system.windows[0].id: [.init(rawValue: 2)]])
         model = makeOffscreenModel(store: .init(fileURL: root.appendingPathComponent("config.json")), system: system,
             startRuntime: false, shortcutMonitor: hotKeys.monitor)
-        model.savedLayoutScreenNames = { [other] in [other.id: "Studio", .init(rawValue: "main"): "Built-in"] }
+        let labels = [other.id: "Studio", DisplayID(rawValue: "main"): "Built-in"]
+        model.savedLayoutScreenName = { labels[$0] }
     }
     func finish() async {
         for _ in 0..<2000 {
@@ -135,6 +136,28 @@ extension SavedLayoutActionsTests {
         system.focusedWindowIsAbsent = true
         f.model.refreshSavedLayoutActionTarget()
         #expect(f.model.savedLayoutActionTargetName == "Studio")
+    }
+
+    @Test func actionTargetReadsOnlyTheCurrentLabelAndDoesNotKeepAStaleName() throws {
+        let f = try SavedLayoutActionFixture(); defer { f.close() }
+        var requests: [DisplayID] = []
+        var labels: [String?] = ["Studio", "Office", nil]
+        f.model.savedLayoutScreenName = { id in
+            requests.append(id)
+            return labels.isEmpty ? nil : labels.removeFirst()
+        }
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Studio")
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Office")
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Selected screen")
+        #expect(requests == Array(repeating: f.other.id, count: 3))
+
+        f.system.focusedWindowIsAbsent = true
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == nil)
+        #expect(requests.count == 3)
     }
 
     @Test func realFocusPathRemembersScreenAndDisconnectInvalidatesIt() async throws {

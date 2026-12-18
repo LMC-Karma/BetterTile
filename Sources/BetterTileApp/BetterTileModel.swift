@@ -124,9 +124,7 @@ final class BetterTileModel {
     private var appGroupsLoadTask: Task<Void, Never>?
     let savedLayoutActions: SavedLayoutActions
     private let runsActionRegistration: Bool
-    var savedLayoutScreenNames: () -> [DisplayID: String] = {
-        Dictionary(uniqueKeysWithValues: DisplayFingerprintReader.current().map { ($0.id, $0.fingerprint.name) })
-    }
+    var savedLayoutScreenName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     private(set) var savedLayoutActionTargetName: String?
     private var userActionDisplayID: DisplayID?
     private(set) var savedLayoutShortcutFailures: Set<String> = []
@@ -10743,7 +10741,7 @@ extension BetterTileModel {
         savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
         savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, displays: displays)
         savedLayoutActionTargetName = savedLayoutFollowingDisplayID.flatMap { id in
-            savedLayoutScreenNames()[id] ?? "Selected screen"
+            savedLayoutScreenName(id) ?? "Selected screen"
         }
     }
 
@@ -10884,7 +10882,7 @@ extension BetterTileModel {
         applier.feedback = { [weak self] in self?.presentSavedLayoutResult($0) }
         applier.currentDisplayID = { [weak self] in self?.actionDisplayID() }
         applier.displayName = { [weak self] id, displays in
-            self?.savedLayoutScreenNames()[id] ?? savedLayoutDisplayName(id, among: displays)
+            self?.savedLayoutScreenName(id) ?? savedLayoutDisplayName(id, among: displays)
         }
         applier.reservesOtherOwnerWindow = { [weak self] window in self?.reservesPaneOwnerWindow(window) ?? true }
         applier.didFinish = { [weak self] in self?.schedulePendingWindowEvents() }
