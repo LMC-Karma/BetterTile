@@ -300,6 +300,43 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
     #expect(!ExactWindowIDResolver(disabled: true).isAvailable)
 }
 
+@Test(.macOSTestApplication)
+func frameReadbackUsesOneBatchAndFallsBackOnlyForUsableWindows() throws {
+    var position = CGPoint(x: -413.5, y: 21.25)
+    var size = CGSize(width: 801.5, height: 632.75)
+    var stale = CGPoint(x: 4, y: 9)
+    let point = try #require(AXValueCreate(.cgPoint, &position))
+    let extent = try #require(AXValueCreate(.cgSize, &size))
+    let previous = try #require(AXValueCreate(.cgPoint, &stale))
+    let expected = BTRect(x: -413.5, y: 21.25, width: 801.5, height: 632.75)
+    var calls: [String] = []
+    func measure(_ status: AXError, _ values: [Any] = [], fallback: AXValue? = nil) -> BTRect? {
+        calls.removeAll()
+        return AccessibilityWindowSystem.frameAfterWrite(batch: { result in
+            calls.append("batch")
+            result = values as CFArray
+            return status
+        }, read: { name in
+            calls.append(name)
+            return name == kAXPositionAttribute ? fallback : extent
+        })
+    }
+    #expect(measure(.success, [point, extent]) == expected)
+    #expect(calls == ["batch"])
+    for status in [AXError.cannotComplete, .invalidUIElement, .apiDisabled] {
+        #expect(measure(status, fallback: point) == nil)
+        #expect(calls == ["batch"])
+    }
+    for malformed: [Any] in [[previous, NSNull()], [extent, point], [previous], []] {
+        #expect(measure(.success, malformed, fallback: point) == expected)
+        #expect(calls == ["batch", kAXPositionAttribute, kAXSizeAttribute])
+    }
+    #expect(measure(.notImplemented, fallback: point) == expected)
+    #expect(calls == ["batch", kAXPositionAttribute, kAXSizeAttribute])
+    #expect(measure(.attributeUnsupported) == nil)
+    #expect(calls == ["batch", kAXPositionAttribute])
+}
+
 @Test(.macOSTestApplication) func malformedRequiredBatchValueRequestsIndividualFallback() throws {
     var point = CGPoint(x: 100, y: 100)
     var size = CGSize(width: 600, height: 400)
