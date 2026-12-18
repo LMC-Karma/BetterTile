@@ -62,7 +62,7 @@ public struct BentoTabbedLayoutState: Hashable, Sendable {
     public mutating func add(_ id: WindowID, to paneID: UUID, at position: Int? = nil, select: Bool = true) -> Bool {
         guard let index = panes.firstIndex(where: { $0.id == paneID }),
               !panes.contains(where: { $0.tabs.contains(id) }),
-              layout.root?.windowIDs.contains(id) != true else { return false }
+              layout.root?.contains(windowID: id) != true else { return false }
         let oldSelected = panes[index].selected
         let selects = select || oldSelected == nil
         if selects {
@@ -91,7 +91,7 @@ public struct BentoTabbedLayoutState: Hashable, Sendable {
     /// Adds a window that is in no pane and not in the tree as floating.
     public mutating func addFloating(_ id: WindowID) {
         guard !panes.contains(where: { $0.tabs.contains(id) }),
-              layout.root?.windowIDs.contains(id) != true else { return }
+              layout.root?.contains(windowID: id) != true else { return }
         layout.floatingWindowIDs.insert(id)
     }
 

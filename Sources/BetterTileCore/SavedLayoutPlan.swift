@@ -181,7 +181,7 @@ public enum SavedLayoutPlanner {
                             proposed = BentoPlanner().plan(state: .init(layout: base),
                                 observation: .init(bounds: workArea, windows: snapshots, focusedWindowID: focus), intent: .insert(window.id)).state.layout
                         }
-                        if proposed.root?.windowIDs.contains(window.id) == true,
+                        if proposed.root?.contains(windowID: window.id) == true,
                            let fitted = BentoConstraintSolver().solve(state: proposed, in: workArea, constraints: constraints) {
                             base = fitted; extras[window.id] = .addedAsPane
                         }

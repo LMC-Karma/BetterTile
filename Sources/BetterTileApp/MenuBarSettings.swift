@@ -41,19 +41,12 @@ enum MenuActionOrder {
 /// The Menu Bar page's action catalogue: which actions each group lists for a search, and how a
 /// checkbox changes the menu. The catalogue keeps group order; the menu keeps its own order.
 enum MenuActionCatalogue {
-    static func matches(_ action: WindowAction, in group: WindowActionGroup, search: String) -> Bool {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty || action.title.localizedStandardContains(query) || group.title.localizedStandardContains(query)
-    }
-
-    static func actions(in group: WindowActionGroup, search: String) -> [WindowAction] {
-        group.actions.filter { matches($0, in: group, search: search) }
-    }
-
     /// The groups shown for a search, in catalogue order, with no empty group.
     static func groups(search: String) -> [(group: WindowActionGroup, actions: [WindowAction])] {
-        WindowActionGroup.allCases.compactMap { group in
-            let actions = actions(in: group, search: search)
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return WindowActionGroup.allCases.compactMap { group in
+            let actions = query.isEmpty || group.title.localizedStandardContains(query)
+                ? group.actions : group.actions.filter { $0.title.localizedStandardContains(query) }
             return actions.isEmpty ? nil : (group, actions)
         }
     }
@@ -128,7 +121,8 @@ struct MenuBarSettings: View {
     }
 
     private var actionCatalog: some View {
-        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+        let groups = MenuActionCatalogue.groups(search: search)
+        return VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             columnHeader("Available actions",
                          aside: "\(WindowActionGroup.flattenedActions.count) actions in \(WindowActionGroup.allCases.count) groups")
             SettingsSearchField("Search actions", text: $search)
@@ -136,31 +130,28 @@ struct MenuBarSettings: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: SettingsSpacing.s4) {
-                    ForEach(WindowActionGroup.allCases) { group in
-                        let actions = MenuActionCatalogue.actions(in: group, search: search)
-                        if !actions.isEmpty {
-                            SettingsGroup(group.title, aside: "\(actions.filter { selectedActions.contains($0) }.count) of \(actions.count)") {
-                                ForEach(actions) { action in
-                                    Toggle(isOn: actionBinding(action)) {
-                                        HStack(spacing: 10) {
-                                            WindowActionGlyph(action: action)
-                                            Text(action.title)
-                                                .foregroundStyle(SettingsColor.text1)
-                                            Spacer(minLength: 0)
-                                            ShortcutLabel(shortcut: shortcut(for: action), emptyLabel: "")
-                                                .foregroundStyle(SettingsColor.text2)
-                                        }
-                                        .font(SettingsFont.control)
+                    ForEach(groups, id: \.group) { group, actions in
+                        SettingsGroup(group.title, aside: "\(actions.filter { selectedActions.contains($0) }.count) of \(actions.count)") {
+                            ForEach(actions) { action in
+                                Toggle(isOn: actionBinding(action)) {
+                                    HStack(spacing: 10) {
+                                        WindowActionGlyph(action: action)
+                                        Text(action.title)
+                                            .foregroundStyle(SettingsColor.text1)
+                                        Spacer(minLength: 0)
+                                        ShortcutLabel(shortcut: shortcut(for: action), emptyLabel: "")
+                                            .foregroundStyle(SettingsColor.text2)
                                     }
-                                    .toggleStyle(.checkbox)
-                                    .padding(.horizontal, SettingsMetrics.rowInset)
-                                    .frame(minHeight: SettingsMetrics.listRowMinHeight)
-                                    .catalogueRowTestHook(action)
+                                    .font(SettingsFont.control)
                                 }
+                                .toggleStyle(.checkbox)
+                                .padding(.horizontal, SettingsMetrics.rowInset)
+                                .frame(minHeight: SettingsMetrics.listRowMinHeight)
+                                .catalogueRowTestHook(action)
                             }
                         }
                     }
-                    if MenuActionCatalogue.groups(search: search).isEmpty {
+                    if groups.isEmpty {
                         HelpText("No actions match “\(search)”. Try a shorter word, such as “third” or “display”.")
                             .padding(.vertical, SettingsSpacing.s4)
                     }
