@@ -17,13 +17,19 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
     case layoutWheel = "Layout Wheel"
     case applicationRules = "Per-App Rules"
     case savedLayouts = "Saved Layouts"
+    case workspaces = "Workspaces"
+    case windowSwitcher = "Window Switcher"
+    case windowPreviews = "Window Previews"
+    case desktopBar = "Desktop Bar"
 
     var id: Self { self }
 
     /// The Window Management sidebar section, top to bottom.
     static let windowManagementDestinations: [Self] = [
-        .windowLayout, .savedLayouts, .shortcuts, .snapZones, .menuBar, .layoutWheel,
+        .windowLayout, .workspaces, .savedLayouts, .shortcuts, .snapZones, .menuBar, .layoutWheel,
     ]
+
+    static let switchingDestinations: [Self] = [.windowSwitcher, .windowPreviews, .desktopBar]
 
     var icon: SidebarGlyph.Icon {
         switch self {
@@ -35,6 +41,10 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .layoutWheel: .wheel
         case .applicationRules: .symbol("app.badge.checkmark")
         case .savedLayouts: .symbol("rectangle.stack")
+        case .workspaces: .symbol("rectangle.3.group")
+        case .windowSwitcher: .symbol("macwindow.on.rectangle")
+        case .windowPreviews: .symbol("photo.on.rectangle")
+        case .desktopBar: .symbol("dock.rectangle")
         }
     }
 
@@ -47,6 +57,10 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .layoutWheel: SettingsColor.purple
         case .applicationRules: SettingsColor.green
         case .savedLayouts: SettingsColor.indigo
+        case .workspaces: SettingsColor.purple
+        case .windowSwitcher: SettingsColor.blue
+        case .windowPreviews: SettingsColor.pink
+        case .desktopBar: SettingsColor.teal
         }
     }
 
@@ -60,6 +74,10 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .layoutWheel: "A radial menu for placing the focused window."
         case .applicationRules: "Choose apps BetterTile leaves alone, in whole or in part."
         case .savedLayouts: "Bring your apps back into place."
+        case .workspaces: "Name a desktop and choose what to remember."
+        case .windowSwitcher: "Switch between individual windows, even in the same app."
+        case .windowPreviews: "See an app’s windows when you hover over it in the Dock."
+        case .desktopBar: "See and switch desktops beside the Dock."
         }
     }
 
@@ -75,7 +93,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
     private var searchCorpus: String {
         switch self {
         case .general:
-            "permission accessibility dock icon classic ice blue appearance light dark system drag snapping application update automatic check macos tiling move resize edge advanced enhanced user interface chromium electron voiceover request access open accessibility settings check again open setup assistant bettertile drag snapping automatically check for updates version view update check for updates update available show dock icon app icon license third-party notices legal restore after moving leave disabled enhanced accessibility start & personalize enable window controls keep bettertile ready about bettertile bettertile at a glance default mode adaptive compatibility development details macos window tiling launch at login startup login items privacy window previews thumbnails dock companion desktop bar miniatures switching & dock window switcher command-tab option-tab command tab option tab screen recording switch windows what bettertile can see bettertile appearance bettertile updates keyboard show overlays in screen recordings screenshots snap previews drop cues capture screen capture layout previews result pills result pill notification message toast overlay layout applied only problems icon & widget style clear tinted"
+            "permission accessibility dock icon classic ice blue appearance light dark system drag snapping application update automatic check macos tiling move resize edge advanced enhanced user interface chromium electron voiceover request access open accessibility settings check again open setup assistant bettertile drag snapping automatically check for updates version view update check for updates update available show dock icon app icon license third-party notices legal restore after moving leave disabled enhanced accessibility start & personalize enable window controls keep bettertile ready about bettertile bettertile at a glance default mode adaptive compatibility development details macos window tiling launch at login startup login items privacy what bettertile can see bettertile appearance bettertile updates keyboard show overlays in screen recordings screenshots snap previews drop cues capture screen capture layout previews result pills result pill notification message toast overlay layout applied only problems icon & widget style clear tinted"
         case .windowLayout:
             "default mode manual native bento adaptive tabbed tabs pane preset linked divider ghost resize preview appearance liquid glass transparency opaque transparent new window side automatic dock space hide auto-hide compact always visible tab bar presentation pane gap balance thin standard wide balanced starting layout single pane columns rows main grid show settings for window mode when a desktop has one window balance on new window apply starting layout restore pane size when switching tabs leave space for dock resize adjacent windows together window feedback divider width use liquid glass swap delay instant short long keep desktop modes when displays change dock undock screen place windows all in one pane one per pane keep adaptive panes " + Self.tabbedPresetTerms
         case .shortcuts:
@@ -89,7 +107,15 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .applicationRules:
             "app application rule exclude ignore bento adaptive manage per-app exception skip leave alone enabled participation matching live windows"
         case .savedLayouts:
-            "workspace continuity name this desktop keep arrangement updated reconnect at sign-in saved layout canvas desktop display app slot geometry pane group tab import export json file reload rename delete"
+            "saved layout canvas desktop display app slot geometry pane group tab import export json file reload rename delete use as default"
+        case .workspaces:
+            "desktop workspaces workspace continuity spaces mission control workspace name name this desktop default layout remember arrangement keep arrangement updated keep workspaces on this mac at sign-in sign in reconnect remind me do nothing login desktop number"
+        case .windowSwitcher:
+            "switching & dock switch windows command-tab option-tab command tab option tab ⌘tab ⌥tab alt tab shortcut keyboard grid list view switcher size small medium large type to search include windows on other desktops hover close minimize"
+        case .windowPreviews:
+            "switching & dock pictures thumbnails screen recording access enable window previews icons only dock hover side by side horizontal stacked vertical picture size small medium large labels regular compact"
+        case .desktopBar:
+            "switching & dock show desktop bar dock companion dock widget match dock size bar size small medium large desktop style miniatures thumbnails numbers buttons appearance clear regular solid liquid glass dock hover"
         }
     }
 
@@ -263,6 +289,7 @@ struct SettingsView: View {
     @State private var lookupPhrase: String
     /// One editor for the whole life of the window, so an unsaved draft survives page changes.
     @State private var layoutEditor: SavedLayoutEditor
+    @State private var workspaceEditor = WorkspaceSettingsEditor()
     @FocusState private var finderHasFocus: Bool
 
 #if DEBUG
@@ -335,6 +362,9 @@ struct SettingsView: View {
         }
         .onChange(of: model.requestedSettingsDestination, initial: true) { _, request in
             guard let request else { return }
+            if request == .workspaces, let draft = model.workspaceRuntime?.takeContinuityRequest() {
+                workspaceEditor.open(draft)
+            }
             show(request)
             model.requestedSettingsDestination = nil
         }
@@ -515,6 +545,17 @@ struct SettingsView: View {
         case .menuBar: MenuBarSettings(model: model)
         case .layoutWheel: LayoutWheelSettings(model: model)
         case .applicationRules: ApplicationRuleSettings(model: model)
+        case .workspaces, .windowSwitcher, .windowPreviews, .desktopBar:
+            if let runtime = model.workspaceRuntime {
+                if page == .workspaces {
+                    WorkspaceSettingsPage(runtime: runtime, editor: workspaceEditor)
+                } else {
+                    SwitchingSettings(runtime: runtime, page: page, show: show)
+                        .id(page)
+                }
+            } else {
+                ContentUnavailableView("Settings unavailable", systemImage: "macwindow")
+            }
         case .savedLayouts:
             SavedLayoutSettings(editor: layoutEditor, model: model, displayTriggers: model.displayTriggerStore)
         }
@@ -536,10 +577,11 @@ private struct SidebarGroup: Identifiable {
 
     var id: String { heading }
 
-    /// Top to bottom: Essentials, Window Management, Advanced.
+    /// Keep the group order stable as the search narrows the sidebar.
     static let all: [SidebarGroup] = [
         SidebarGroup(heading: "Essentials", members: [.general]),
         SidebarGroup(heading: "Window Management", members: SettingsDestination.windowManagementDestinations),
+        SidebarGroup(heading: "Switching & Dock", members: SettingsDestination.switchingDestinations),
         SidebarGroup(heading: "Advanced", members: [.applicationRules]),
     ]
 

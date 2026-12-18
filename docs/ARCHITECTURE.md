@@ -3215,9 +3215,16 @@ unchanged files created by that import. The optional `remindAtSignIn` key
 requests a reminder. A setup file can use the older `prepareAtLogin` spelling
 instead. Supplying both keys is an error. Neither reserves a desktop.
 
-Setup and the Switching & Dock window share a guide for Window Switcher,
-Window Previews and Desktop Bar. The glass extends behind the native window
-buttons. Only the background ignores the safe area. Workspace dialogs,
+Workspaces, Window Switcher, Window Previews and Desktop Bar are destinations
+in the main Settings window. Requests from the menu or Saved Layouts use
+the same navigator, clear the sidebar search and preserve Back and Forward.
+The Settings window retains a workspace draft across page changes. A request
+from Saved Layouts supplies a desktop and a proposed layout. Only Save
+Workspace commits the draft, after checking the desktop and catalog again.
+
+The three Switching & Dock pages and Setup share the same preferences,
+sample artwork and permission controls. Setup keeps its own guided flow.
+Only its glass background ignores the safe area. Workspace dialogs,
 the switcher and Desktop Bar use a single outer glass surface per panel.
 The appearance setting controls the picker backing tint. Desktop Bar
 uses Clear or Regular glass without the picker backing, or a Solid finish.

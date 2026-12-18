@@ -245,11 +245,6 @@ struct GeneralSettings: View {
 
     private var keyboard: some View {
         SettingsGroup("Keyboard") {
-            if let configure = model.showSwitchingOptions {
-                SettingsRow("Switching & Dock", caption: "Window Switcher, Window Previews and Desktop Bar.") {
-                    Button("Switching & Dock…") { configure(.switcher) }
-                }
-            }
             SettingsRow("Setup Assistant", caption: "Review permissions and window controls.") {
                 Button("Open Setup Assistant…", action: openSetup)
             }
@@ -332,9 +327,7 @@ struct GeneralSettings: View {
             SettingsRow("Window Previews", caption: model.windowPreviews.enabled
                         ? "On. Pictures stay in memory while you browse."
                         : "Optional. App icons and window titles work without Screen Recording.") {
-                if let configure = model.showSwitchingOptions {
-                    Button("Window Previews…") { configure(.previews) }
-                }
+                Button("Window Previews") { model.requestedSettingsDestination = .windowPreviews }
             }
             .onAppear { model.windowPreviews.refresh() }
             DisclosureGroup(isExpanded: $privacyExpanded) {

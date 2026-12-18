@@ -770,7 +770,6 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var renderedMenuBarUpdateMark: MenuBarUpdateMark = .defaultMark
     private var menuBarIconStyleObserver: (any NSObjectProtocol)?
     private var settingsWindow: NSWindow?
-    private var switchingWindow: NSWindow?
     private var setupWindow: NSWindow?
     private var globalDismissMonitor: Any?
     private var localDismissMonitor: Any?
@@ -793,10 +792,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         guard quitRunningSiblingIfNeeded() else { return }
         modelStarted = true
         model.openSettings = { [weak self] in self?.showSettings() }
-        model.showSwitchingOptions = { [weak self] page in self?.showSwitchingOptions(page) }
         model.ownWindowFrames = { [weak self] in
             guard let self, let screen = NSScreen.screens.first else { return nil }
-            return [settingsWindow, switchingWindow, setupWindow].compactMap { window in
+            return [settingsWindow, setupWindow].compactMap { window in
                 guard let window, window.isVisible, !window.isMiniaturized, window.isOnActiveSpace else { return nil }
                 return CoordinateConverter.toTopLeft(window.frame, mainScreenFrame: screen.frame)
             }
@@ -1136,7 +1134,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                     eventWindow: event.window,
                     isKeyDown: event.type == .keyDown,
                     keyWindow: NSApp.keyWindow,
-                    excludedWindows: [self.settingsWindow, self.switchingWindow, self.setupWindow].compactMap { $0 })
+                    excludedWindows: [self.settingsWindow, self.setupWindow].compactMap { $0 })
                 let overStatusItem = event.type != .keyDown && self.pointerIsOverStatusItem()
                 routed = panel.route(event, isExcludedWindow: excluded, isOverStatusItem: overStatusItem)
             }
@@ -1213,21 +1211,6 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
     }
 
-    private func showSwitchingOptions(_ page: SwitchingPage) {
-        closePopover(reason: .settings)
-        workspaces.switching.page = page
-        workspaces.switching.problem = nil
-        if switchingWindow == nil {
-            let window = SwitchingSettings.makeWindow(runtime: workspaces)
-            window.delegate = self
-            window.center()
-            switchingWindow = window
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        if switchingWindow?.isMiniaturized == true { switchingWindow?.deminiaturize(nil) }
-        switchingWindow?.makeKeyAndOrderFront(nil)
-    }
-
     @objc private func showSettings() {
         let interval = Self.signposter.beginInterval("showSettings")
         defer { Self.signposter.endInterval("showSettings", interval) }
@@ -1235,6 +1218,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let created = settingsWindow == nil
         if settingsWindow == nil {
             let creation = Self.signposter.beginInterval("createSettings")
+            _ = workspaces // A diagnostic launch may go straight to Settings.
 #if DEBUG
             let settingsView = SettingsView(
                 model: model,
@@ -1301,14 +1285,13 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
-              window === settingsWindow || window === setupWindow || window === switchingWindow
+              window === settingsWindow || window === setupWindow
         else { return }
         let interval = Self.signposter.beginInterval("closeWindow")
         defer { Self.signposter.endInterval("closeWindow", interval) }
         model.flushConfiguration()
         // Read visibility after AppKit has finished closing the window.
         Task { @MainActor [weak self] in self?.model.ownWindowGeometryChanged() }
-        if window === switchingWindow { switchingWindow = nil }
         if window === setupWindow {
             // A new request starts at its requested page. Retaining the closed
             // hosting controller would retain the previous SwiftUI page state.

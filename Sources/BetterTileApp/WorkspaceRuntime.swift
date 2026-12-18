@@ -830,7 +830,8 @@ import SwiftUI
         let following = entry.map { automatic.contains($0.id) } ?? false
         return WorkspaceContinuitySettings(desktop: desktop, entry: entry, navigation: proof,
             position: position(for: desktop, in: proof), originalPosition: entry.flatMap { reservations[$0.id] },
-            saved: keepsWorkspaces, following: following, paused: following && entry.flatMap { tracking[$0.id] } == nil)
+            saved: keepsWorkspaces, following: following, paused: following && entry.flatMap { tracking[$0.id] } == nil,
+            otherNames: bindings.catalog.entries.filter { $0.id != entry?.id }.map(\.name))
     }
 
     func showContinuity(on display: DisplayID?, suggestedFile: String? = nil, requiring target: SavedLayoutDesktop? = nil) {
@@ -843,21 +844,27 @@ import SwiftUI
             explain("Save the layout and try again.")
             return
         }
-        let prompt = settings.prompt(
-            names: bindings.catalog.entries.filter { $0.id != settings.entry?.id }.map(\.name),
-            layouts: layouts, suggestedFile: suggestedFile, storageAvailable: store != nil,
-            login: SystemLaunchAtLogin.shared.state, displayName: displayName(settings.desktop.displayID))
-        guard present(prompt) == .alertFirstButtonReturn, prompt.isValid else { return }
-        if let problem = saveContinuity(settings, name: prompt.trimmedName, defaultFile: prompt.defaultFile) {
-            explain(problem)
-        }
+        if let suggestedFile { settings.defaultFile = suggestedFile }
+        continuityRequest = settings
+        model.requestedSettingsDestination = .workspaces
+        model.openSettings()
     }
+
+    /// An explicit menu or Saved Layout request owns a particular desktop.
+    /// The Settings window consumes it once, even if the page is already open.
+    private var continuityRequest: WorkspaceContinuitySettings?
+    func takeContinuityRequest() -> WorkspaceContinuitySettings? {
+        defer { continuityRequest = nil }
+        return continuityRequest
+    }
+
+    var hasWorkspaceStore: Bool { store != nil }
 
     /// Revalidate the form before touching the catalog. Saving an arrangement,
     /// a name, and a sign-in preference must succeed or fail together.
     func saveContinuity(_ settings: WorkspaceContinuitySettings, name: String, defaultFile: String?) -> String? {
         let desktop = settings.desktop
-        let changed = "The desktop or its settings changed. Open Workspace Continuity again."
+        let changed = "The desktop or its settings changed. Reload this desktop and try again."
         guard !suspended, navigation == nil, opening == nil,
               let (fresh, observation) = model.workspaceDesktop(on: desktop.displayID), fresh == desktop,
               bindings.entry(for: desktop) == settings.entry, settings.alreadySaved == keepsWorkspaces,
@@ -999,7 +1006,14 @@ import SwiftUI
         menu.addItem(.sectionHeader(title: "Windows"))
         action("Window Switcher…") { $0.beginPicker() }
         action("Show Desktop Bar", checked: switching.dock) { $0.setDesktopBarEnabled(!$0.switching.dock) }
-        action("Switching & Dock Settings…") { $0.model.showSwitchingOptions?(.switcher) }
+        let settings = NSMenu(title: "Switching & Dock")
+        for page in SettingsDestination.switchingDestinations {
+            settings.addItem(WorkspaceMenuItem(title: page.rawValue + "…") { [weak model] in
+                model?.requestedSettingsDestination = page
+                model?.openSettings()
+            })
+        }
+        menu.addItem(withTitle: "Switching & Dock", action: nil, keyEquivalent: "").submenu = settings
         let context = model.workspaceDesktop()
         if let context { bindings.reconcile(context.1) }
         let current = context.flatMap { bindings.entry(for: $0.0) }

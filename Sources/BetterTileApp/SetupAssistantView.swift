@@ -319,7 +319,7 @@ struct SetupAssistantView: View {
         VStack(spacing: 16) {
             Text("Make switching your own").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             SwitchingGuide(runtime: model?.workspaceRuntime, page: $switchingPage)
-            Text("All three features are optional. Change them later in Settings → General → Switching & Dock.")
+            Text("All three are optional. Find each one under Switching & Dock in Settings.")
                 .font(.callout).foregroundStyle(.primary.opacity(0.86))
         }
     }

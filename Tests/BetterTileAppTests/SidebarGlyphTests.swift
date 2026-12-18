@@ -63,6 +63,8 @@ import Testing
         .savedLayouts: SettingsColor.indigo, .shortcuts: SettingsColor.gray,
         .snapZones: SettingsColor.teal, .menuBar: SettingsColor.orange,
         .layoutWheel: SettingsColor.purple, .applicationRules: SettingsColor.green,
+        .workspaces: SettingsColor.purple, .windowSwitcher: SettingsColor.blue,
+        .windowPreviews: SettingsColor.pink, .desktopBar: SettingsColor.teal,
     ]
     #expect(expected.count == SettingsDestination.allCases.count)
     for destination in SettingsDestination.allCases {
@@ -74,6 +76,8 @@ import Testing
         .savedLayouts: .symbol("rectangle.stack"), .shortcuts: .symbol("keyboard"),
         .snapZones: .symbol("square.grid.3x3.fill"), .menuBar: .symbol("menubar.rectangle"),
         .layoutWheel: .wheel, .applicationRules: .symbol("app.badge.checkmark"),
+        .workspaces: .symbol("rectangle.3.group"), .windowSwitcher: .symbol("macwindow.on.rectangle"),
+        .windowPreviews: .symbol("photo.on.rectangle"), .desktopBar: .symbol("dock.rectangle"),
     ]
     for destination in SettingsDestination.allCases {
         #expect(destination.icon == icons[destination])

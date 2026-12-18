@@ -172,12 +172,15 @@ extension SettingsWindowChrome {
     var layouts: [SavedLayoutActionEntry] = []
     var defaultFile: String?
     var trimmedName: String { name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-    var nameTaken: Bool {
-        existingNames.contains { $0.compare(trimmedName, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-    }
     var nameProblem: String? {
-        guard let name else { return nil }
-        if nameTaken { return "That name is already in use." }
+        name.flatMap { Self.nameProblem($0, existingNames: existingNames) }
+    }
+
+    static func nameProblem(_ name: String, existingNames: [String]) -> String? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if existingNames.contains(where: { $0.compare(trimmedName, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) {
+            return "That name is already in use."
+        }
         if name.utf8.count > 256 { return "Choose a shorter name." }
         if name.rangeOfCharacter(from: .controlCharacters) != nil { return "Remove control characters." }
         return nil

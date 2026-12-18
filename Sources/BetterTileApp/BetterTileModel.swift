@@ -690,7 +690,6 @@ final class BetterTileModel {
     private var configurationSaveTask: Task<Void, Never>?
     private var configurationNeedsSave = false
     private(set) var isShortcutCaptureActive = false
-    @ObservationIgnored var showSwitchingOptions: ((SwitchingPage) -> Void)?
     @ObservationIgnored weak var workspaceRuntime: WorkspaceRuntime?
     @ObservationIgnored var workspaceInterrupted: ((Bool) -> Void)?
     @ObservationIgnored var workspaceGeometryChanged: ((WindowID) -> Void)?

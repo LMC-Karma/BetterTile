@@ -213,8 +213,9 @@ a title bar maximizes the window.
 - An Apple silicon Mac with macOS 26 or later. Intel Macs are not supported by current releases.
 - Accessibility permission to manage windows.
 - Optional Screen Recording access for **Window Previews**. Window Switcher
-  and Desktop Bar also work with icons and titles. Choose your shortcut,
-  previews and Dock controls in **Settings → General → Switching & Dock…**.
+  and Desktop Bar also work with icons and titles. In **Settings**, find
+  their pages under **Switching & Dock**. Choose **Workspaces** beside
+  **Saved Layouts** to name a desktop and set its default layout.
 - To build from source: Xcode 26 with the Swift 6.3 toolchain or later. The package declares Swift tools 6.2, and the app builds in Swift 6 language mode. See [Development setup](docs/DEVELOPMENT.md).
 
 ## Install

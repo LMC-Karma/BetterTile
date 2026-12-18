@@ -36,7 +36,6 @@ enum SwitchingSize: String, CaseIterable {
 /// Reflect registration separately from the saved choice. A suspended event tap
 /// or a collision must never look like an active shortcut in Settings.
 @MainActor @Observable final class SwitchingPreferences {
-    var page = SwitchingPage.switcher
     var activeTrigger = WorkspaceRuntime.Trigger.off
     var shortcut = WorkspaceRuntime.Trigger.off
     var switcherStyle: WindowSwitcherStyle = .list
@@ -55,37 +54,217 @@ enum SwitchingSize: String, CaseIterable {
     var problem: String?
 }
 
+/// The examples use local artwork. Opening Settings must not register a
+/// shortcut, start Dock observation or enumerate any windows.
 struct SwitchingSettings: View {
     let runtime: WorkspaceRuntime
+    let page: SettingsDestination
+    let show: (SettingsDestination) -> Void
+    @State private var icons: [NSImage?] = []
 
-    static func makeWindow(runtime: WorkspaceRuntime) -> NSWindow {
-        SettingsWindowChrome.makeGuidedWindow(
-            host: NSHostingController(rootView: Self(runtime: runtime)), title: "Switching & Dock",
-            minimum: .init(width: 680, height: 452), size: .init(width: 758, height: 496))
-    }
+    private var options: SwitchingPreferences { runtime.switching }
 
     var body: some View {
-        @Bindable var options = runtime.switching
         ScrollView {
-            SwitchingGuide(runtime: runtime, page: $options.page, customize: true)
-                .padding(.horizontal, 26)
-                .padding(.top, 10)
-                .padding(.bottom, 26)
-                .frame(maxWidth: 860)
-                .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
+                switch page {
+                case .windowSwitcher: switcher
+                case .windowPreviews: previews
+                case .desktopBar: desktopBar
+                default: EmptyView()
+                }
+            }
+            .padding(SettingsSpacing.s6)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(minWidth: 680, minHeight: 420)
-        .guidedWindowBackground(runtime.model.configuration.overlayAppearance)
+        .font(SettingsFont.body)
+        .onAppear {
+            if icons.isEmpty { icons = switchingSampleIcons() }
+        }
+        .onDisappear { options.problem = nil }
+    }
+
+    @ViewBuilder private var switcher: some View {
+        SettingsGroup("Shortcut") {
+            SettingsRow("Switch windows", caption: "Command-Tab replaces the macOS app switcher.") {
+                SwitcherShortcutPicker(runtime: runtime).fixedSize()
+            }
+            if options.shortcut != .off && options.activeTrigger == .off {
+                SettingsRow("Shortcut paused", caption: options.problem) {
+                    Button("Try Again") { runtime.chooseShortcut(options.shortcut) }
+                }
+            } else {
+                problem
+            }
+            SettingsRow("Include windows on other desktops", caption: "Also shows them in Desktop Bar and Dock previews.") {
+                Toggle("Include windows on other desktops",
+                       isOn: Binding(get: { options.remote }, set: { runtime.setIncludeOtherDesktops($0) }))
+                    .labelsHidden().toggleStyle(.switch)
+            }
+        }
+        SettingsGroup("View") {
+            HStack(spacing: SettingsSpacing.s2) {
+                ForEach(WindowSwitcherStyle.allCases, id: \.self) { style in
+                    PictureChoice(style == .list ? "List" : "Grid",
+                                  detail: style == .list ? "Scan names and window titles." : "Browse windows in cards.",
+                                  isSelected: options.switcherStyle == style, thumbnailHeight: 130,
+                                  action: { runtime.setSwitcherStyle(style) }) {
+                        sample(.switcher, style: style)
+                    }
+                }
+            }
+            .padding(SettingsRadius.group - SettingsRadius.tile)
+            sizePicker("Switcher size", value: options.switcherSize) { runtime.setSwitcherSize($0) }
+        } footer: {
+            tips("Tap to switch back. Hold the shortcut to browse, then release to choose. Type to search and press Return to switch. Esc cancels.")
+        }
+        SettingsGroup {
+            SettingsRow("Window pictures", caption: "Add pictures to the switcher and Dock previews.") {
+                Button("Window Previews") { show(.windowPreviews) }
+            }
+        }
+    }
+
+    @ViewBuilder private var previews: some View {
+        SettingsGroup("Dock hover") {
+            SettingsRow("Show windows on hover", caption: options.dock
+                ? "Point to a Dock app to see its windows. Click a window to switch to it."
+                : "Turn on Desktop Bar to see windows when you hover over a Dock app.") {
+                if options.dock {
+                    Toggle("Show windows on hover", isOn: Binding(get: { options.hoverApps }, set: { runtime.setDockHover($0) }))
+                        .labelsHidden().toggleStyle(.switch)
+                } else {
+                    Button("Desktop Bar") { show(.desktopBar) }
+                }
+            }
+            HStack(spacing: SettingsSpacing.s2) {
+                ForEach([DockWindowPreviewLayout.Axis.horizontal, .vertical], id: \.self) { axis in
+                    PictureChoice(axis == .horizontal ? "Side by Side" : "Stacked",
+                                  isSelected: options.previewAxis == axis, thumbnailHeight: 130,
+                                  action: { runtime.setDockPreviewAxis(axis) }) {
+                        sample(.previews, axis: axis)
+                    }
+                }
+            }
+            .padding(SettingsRadius.group - SettingsRadius.tile)
+            SettingsRow("Style", caption: "Regular shows the app icon and name under each picture. Compact hides the label.") {
+                Picker("Style", selection: Binding(get: { options.previewStyle }, set: { runtime.setPreviewStyle($0) })) {
+                    Text("Regular").tag(DockWindowPreviewLayout.Style.regular)
+                    Text("Compact").tag(DockWindowPreviewLayout.Style.compact)
+                }
+                .settingsSegmented()
+            }
+            sizePicker("Picture size", value: options.previewSize) { runtime.setPreviewSize($0) }
+        }
+        SettingsGroup("Window pictures") {
+            WindowPreviewControls(access: runtime.model.windowPreviews, inSettings: true)
+        }
+    }
+
+    @ViewBuilder private var desktopBar: some View {
+        SettingsGroup {
+            SettingsRow("Show Desktop Bar", caption: "Hover to preview a desktop. Click to switch to it.") {
+                Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: { runtime.setDesktopBarEnabled($0) }))
+                    .labelsHidden().toggleStyle(.switch)
+            }
+            problem
+        }
+        SettingsGroup("Desktop style") {
+            HStack(alignment: .top, spacing: SettingsSpacing.s2) {
+                barChoice(.numbers, title: "Numbers")
+                barChoice(.thumbnails, title: "Miniatures")
+                barChoice(.compact, title: "Buttons")
+            }
+            .padding(SettingsRadius.group - SettingsRadius.tile)
+            SettingsRow("Appearance", caption: "Clear and Regular follow your Liquid Glass settings.") {
+                Picker("Appearance", selection: Binding(get: { options.barFinish }, set: { runtime.setBarFinish($0) })) {
+                    Text("Clear").tag(DesktopBarFinish.clear)
+                    Text("Regular").tag(DesktopBarFinish.regular)
+                    Text("Solid").tag(DesktopBarFinish.solid)
+                }
+                .settingsSegmented()
+            }
+            SettingsRow("Match Dock size", caption: "Follow the height or width of the Dock as it changes.") {
+                Toggle("Match Dock size", isOn: Binding(get: { options.matchDockSize }, set: { runtime.setMatchDockSize($0) }))
+                    .labelsHidden().toggleStyle(.switch)
+            }
+            if !options.matchDockSize {
+                sizePicker("Bar size", value: options.barSize) { runtime.setBarSize($0) }
+            }
+        } footer: {
+            tips("Use the list and grid buttons to open windows, workspaces and Saved Layouts. When space is tight, only the buttons appear.")
+        }
+        SettingsGroup {
+            SettingsRow("Dock app windows", caption: "Choose how windows appear when you hover over an app.") {
+                Button("Window Previews") { show(.windowPreviews) }
+            }
+        }
+    }
+
+    private func barChoice(_ style: DesktopBarStyle, title: String) -> some View {
+        PictureChoice(title, isSelected: options.style == style, thumbnailHeight: 100,
+                      action: { runtime.setDesktopBarStyle(style) }) {
+            sample(.desktopBar, bar: style)
+        }
+    }
+
+    private func sample(_ page: SwitchingPage, style: WindowSwitcherStyle = .list,
+                        axis: DockWindowPreviewLayout.Axis = .horizontal, bar: DesktopBarStyle = .numbers) -> some View {
+        SwitchingExample(page: page, style: bar, switcher: style, axis: axis, options: options,
+                         appearance: runtime.model.configuration.overlayAppearance, sampleIcons: icons)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func sizePicker(_ label: String, value: SwitchingSize, set: @escaping (SwitchingSize) -> Void) -> some View {
+        SettingsRow(label) {
+            Picker(label, selection: Binding(get: { value }, set: { set($0) })) {
+                Text("Small").tag(SwitchingSize.small)
+                Text("Medium").tag(SwitchingSize.medium)
+                Text("Large").tag(SwitchingSize.large)
+            }
+            .settingsSegmented()
+        }
+    }
+
+    @ViewBuilder private var problem: some View {
+        if let message = options.problem {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(SettingsColor.text1)
+                .padding(SettingsMetrics.rowInset)
+        }
+    }
+
+    private func tips(_ text: String) -> some View {
+        Text(text).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
     }
 }
 
-/// Both entry points use the same actions. The example never observes the
-/// desktop or asks for Screen Recording, including in the setup preview.
+private struct SwitcherShortcutPicker: View {
+    let runtime: WorkspaceRuntime
+    var body: some View {
+        Picker("Shortcut", selection: Binding(get: { runtime.switching.shortcut }, set: { runtime.chooseShortcut($0) })) {
+            Text("Off").tag(WorkspaceRuntime.Trigger.off)
+            Text("Option-Tab").tag(WorkspaceRuntime.Trigger.option)
+            Text("Command-Tab").tag(WorkspaceRuntime.Trigger.command)
+        }
+        .pickerStyle(.segmented).labelsHidden()
+    }
+}
+
+@MainActor private func switchingSampleIcons() -> [NSImage?] {
+    ["com.apple.Safari", "com.apple.Notes", "com.apple.iCal"].map { bundle in
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle).map {
+            NSWorkspace.shared.icon(forFile: $0.path)
+        }
+    }
+}
+
+/// Setup shares the preferences and actions with the Settings pages.
+/// The example never reads the desktop or asks for Screen Recording.
 struct SwitchingGuide: View {
     let runtime: WorkspaceRuntime?
     @Binding var page: SwitchingPage
-    var customize = false
     @State private var exampleStyle = WindowSwitcherStyle.list
     @State private var exampleAxis = DockWindowPreviewLayout.Axis.horizontal
 
@@ -115,9 +294,6 @@ struct SwitchingGuide: View {
                             choice("Grid", symbol: "square.grid.2x2", selected: style == .grid) { setStyle(.grid) }
                         }
                         .accessibilityElement(children: .contain).accessibilityLabel("Window Switcher view")
-                        if customize, let runtime {
-                            sizePicker("Switcher size", value: runtime.switching.switcherSize) { runtime.setSwitcherSize($0) }
-                        }
                         Text("Hold Shift to go back. Type to search, then press Return. Esc cancels. Hover to close (×) or minimize (−).")
                             .font(.callout).foregroundStyle(.primary.opacity(0.86))
                     case .previews:
@@ -137,16 +313,6 @@ struct SwitchingGuide: View {
                         }
                         .accessibilityElement(children: .contain).accessibilityLabel("Dock preview layout")
                         if let runtime {
-                            if customize {
-                                Picker("Style", selection: Binding(get: { runtime.switching.previewStyle },
-                                                                    set: { runtime.setPreviewStyle($0) })) {
-                                    Text("Regular").tag(DockWindowPreviewLayout.Style.regular)
-                                    Text("Compact").tag(DockWindowPreviewLayout.Style.compact)
-                                }
-                                .pickerStyle(.segmented)
-                                .help("Regular shows the app icon and name below each picture. Compact shows just the picture.")
-                                sizePicker("Picture size", value: runtime.switching.previewSize) { runtime.setPreviewSize($0) }
-                            }
                             WindowPreviewControls(access: runtime.model.windowPreviews)
                         } else {
                             Text("Pictures are optional. macOS requires Screen Recording to show them. This example uses sample windows and never asks for access.")
@@ -157,10 +323,8 @@ struct SwitchingGuide: View {
                         if let runtime {
                             desktopBar(runtime)
                         }
-                        if !customize {
-                            Text("When space is tight, the bar shrinks to buttons.")
-                                .foregroundStyle(.primary.opacity(0.86))
-                        }
+                        Text("When space is tight, the bar shrinks to buttons.")
+                            .foregroundStyle(.primary.opacity(0.86))
                     }
                     if let problem = runtime?.switching.problem, page != .previews {
                         Label(problem, systemImage: "exclamationmark.triangle")
@@ -215,12 +379,7 @@ struct SwitchingGuide: View {
     @ViewBuilder private func switcher(_ runtime: WorkspaceRuntime) -> some View {
         let options = runtime.switching
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Shortcut", selection: Binding(get: { options.shortcut }, set: { runtime.chooseShortcut($0) })) {
-                Text("Off").tag(WorkspaceRuntime.Trigger.off)
-                Text("Option-Tab").tag(WorkspaceRuntime.Trigger.option)
-                Text("Command-Tab").tag(WorkspaceRuntime.Trigger.command)
-            }
-            .pickerStyle(.segmented).labelsHidden().controlSize(.large)
+            SwitcherShortcutPicker(runtime: runtime).controlSize(.large)
             Text("Command-Tab replaces the macOS app switcher.")
                 .font(.callout).foregroundStyle(.primary.opacity(0.86))
             if options.shortcut != .off && options.activeTrigger == .off {
@@ -235,15 +394,6 @@ struct SwitchingGuide: View {
         }
     }
 
-    private func sizePicker(_ label: String, value: SwitchingSize, set: @escaping (SwitchingSize) -> Void) -> some View {
-        Picker(label, selection: Binding(get: { value }, set: { set($0) })) {
-            Text("Small").tag(SwitchingSize.small)
-            Text("Medium").tag(SwitchingSize.medium)
-            Text("Large").tag(SwitchingSize.large)
-        }
-        .pickerStyle(.segmented)
-    }
-
     private func desktopBar(_ runtime: WorkspaceRuntime) -> some View {
         let options = runtime.switching
         return VStack(alignment: .leading, spacing: 12) {
@@ -255,20 +405,6 @@ struct SwitchingGuide: View {
                 Text("Buttons").tag(DesktopBarStyle.compact)
             }
             .labelsHidden().pickerStyle(.segmented).controlSize(.large)
-            if customize {
-                Toggle("Match Dock size", isOn: Binding(get: { options.matchDockSize }, set: { runtime.setMatchDockSize($0) }))
-                    .help("Follow the height or width of the Dock as it changes.")
-                if !options.matchDockSize {
-                    sizePicker("Bar size", value: options.barSize) { runtime.setBarSize($0) }
-                }
-                Picker("Appearance", selection: Binding(get: { options.barFinish }, set: { runtime.setBarFinish($0) })) {
-                    Text("Clear").tag(DesktopBarFinish.clear)
-                    Text("Regular").tag(DesktopBarFinish.regular)
-                    Text("Solid").tag(DesktopBarFinish.solid)
-                }
-                .pickerStyle(.segmented)
-                .help("Clear and Regular follow your Liquid Glass and accessibility settings.")
-            }
             Toggle("Show windows when I hover over a Dock app",
                    isOn: Binding(get: { options.hoverApps }, set: { runtime.setDockHover($0) }))
         }
@@ -284,14 +420,50 @@ private struct SwitchingExample: View {
     let axis: DockWindowPreviewLayout.Axis
     let options: SwitchingPreferences?
     let appearance: OverlayAppearance
-    @State private var icons: [NSImage?] = []
+    var sampleIcons: [NSImage?]?
+    @State private var setupIcons: [NSImage?] = []
+    private var icons: [NSImage?] { sampleIcons ?? setupIcons }
     @State private var selected = 1
     @State private var grid: Bool?
     private let titles = ["Research", "Writing", "Planning"]
     private let apps = ["Safari", "Notes", "Calendar"]
     private let screen = BTRect(x: 0, y: 0, width: 1200, height: 800)
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if sampleIcons == nil {
+            setup
+        } else {
+            Color.clear
+                .background { backdrop }
+                .overlay { thumbnail }
+                .environment(\.colorScheme, .dark)
+        }
+    }
+
+    /// Fixed sample content prevents thumbnail buttons from competing with
+    /// the enclosing picture choice. Setup alone shows the interactive bar.
+    @ViewBuilder private var thumbnail: some View {
+        switch page {
+        case .switcher:
+            exampleList(grid: switcher == .grid, search: true)
+                .scaleEffect((switcher == .grid ? 0.76 : 0.61) * sizeScale(options?.switcherSize))
+        case .previews:
+            WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular)
+                .scaleEffect((axis == .horizontal ? 0.87 : 0.46) * sizeScale(options?.previewSize))
+        case .desktopBar:
+            exampleBar.scaleEffect(0.78)
+        }
+    }
+
+    private func sizeScale(_ size: SwitchingSize?) -> CGFloat {
+        switch size ?? .medium {
+        case .small: 0.85
+        case .medium: 1
+        case .large: 1.06
+        }
+    }
+
+    private var setup: some View {
         ZStack {
             backdrop
             switch page {
@@ -324,11 +496,7 @@ private struct SwitchingExample: View {
         .accessibilityLabel("Example of \(page.rawValue)")
         .onAppear {
             guard icons.isEmpty else { return }
-            icons = ["com.apple.Safari", "com.apple.Notes", "com.apple.iCal"].map { bundle in
-                NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle).map {
-                    NSWorkspace.shared.icon(forFile: $0.path)
-                }
-            }
+            setupIcons = switchingSampleIcons()
         }
     }
 
@@ -343,7 +511,8 @@ private struct SwitchingExample: View {
             Ellipse().fill(.white.opacity(0.20))
                 .frame(width: 500, height: 90).rotationEffect(.degrees(-42)).offset(x: 42, y: 64)
         }
-        .frame(width: 288, height: 322)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .accessibilityHidden(true)
     }
 

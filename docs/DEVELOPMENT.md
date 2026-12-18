@@ -188,7 +188,7 @@ Use a normal Debug build with test windows. These commands affect real apps.
   A ↗ marks a window on another desktop. macOS can omit windows on
   other Spaces. Try two windows of the same app on separate desktops.
   Verify the chosen window again after a desktop visit.
-- Open **Switching & Dock Settings…**. Choose Option-Tab or Command-Tab.
+- Open **Settings → Window Switcher**. Choose Option-Tab or Command-Tab.
   Tap to go back or hold to browse. Shift reverses direction. Release to
   select. Try List and Grid. Open the switcher under a parked pointer.
   Press Tab twice. Check that the pointer does not steal the selection.
@@ -257,10 +257,16 @@ Use a normal Debug build with test windows. These commands affect real apps.
 - Enable **Keep arrangement updated**. Resize, settle and quit a test
   app. Check **Reopen & Restore** and interrupt it with a click on a second
   run. A replaced window must not overwrite the remembered arrangement.
-- Open **Switching & Dock…** from Settings and the menu. Check that both
-  entrances reuse one window. Choices take effect immediately. Cancel a
-  Workspace Continuity edit and verify it leaves the workspace intact. Compare
-  the switcher, Dock, Setup and creation panels over light and dark
+- Open Window Switcher, Window Previews and Desktop Bar from Settings and
+  **Desktop Workspaces → Switching & Dock**. Check that all three share the
+  main Settings window and history. Try a search with no results, then open
+  a page from the menu. The search should clear.
+- In Saved Layouts choose **Use as Default**. Verify the Workspaces page
+  keeps the chosen desktop and file. Edit the name, leave the page, go
+  back and choose **Revert**. Verify that no window moved or layout changed.
+- Test Quit with an empty Other Windows panel. Repeat with a minimized
+  window. Check that neither case requires dismissing the panel first.
+- Compare the switcher, Dock, Setup and creation panels over light and dark
   backgrounds. Repeat with Reduce Motion, Reduce Transparency, Increase
   Contrast and the glass setting off.
 - Choose **Add a Desktop…**, select the second display, then cancel.

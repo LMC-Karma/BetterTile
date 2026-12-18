@@ -87,44 +87,70 @@ import SwiftUI
 
 struct WindowPreviewControls: View {
     let access: WindowPreviewAccess
+    var inSettings = false
+
+    private let reason = "Screen Recording lets BetterTile show pictures in Window Switcher and Dock previews. Pictures stay in memory only while you browse. BetterTile never saves or shares them or records video or audio."
+    private var waiting: String {
+        "In Privacy & Security → Screen & System Audio Recording, turn on \(BetterTileVariant.displayName). Reopen the app if asked. Until then, icons and titles still work."
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Use icons and titles, or add pictures to Window Switcher and Dock previews.")
-            Text("Pictures need Screen Recording access. They stay in memory only while you browse. BetterTile never saves or shares them or records video or audio.")
-                .foregroundStyle(.primary.opacity(0.86))
-            if access.enabled {
-                Label("Window previews are on", systemImage: "checkmark.circle.fill")
-                    .fontWeight(.medium)
-                Button("Turn Off Previews") { access.disable() }
-                    .modifier(PreviewButtonStyle())
-                    .help("Clear previews now. Manage Screen Recording access separately in System Settings.")
-            } else if access.requested {
-                Label("Waiting for access", systemImage: "lock.fill")
-                    .fontWeight(.medium)
-                Text("In Privacy & Security → Screen & System Audio Recording, turn on \(BetterTileVariant.displayName). Reopen the app if asked. Until then, icons and titles still work.")
-                    .foregroundStyle(.primary.opacity(0.86))
-                Button("Open System Settings…", systemImage: "arrow.up.forward.app") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                        NSWorkspace.shared.open(url)
+        Group {
+            if inSettings {
+                VStack(spacing: 0) {
+                    SettingsRow(access.enabled ? "Window previews are on" : "Screen Recording",
+                                caption: reason) { action }
+                    if access.requested && !access.enabled {
+                        SettingsSeparator()
+                        SettingsRow("Waiting for access", caption: waiting) { retry }
                     }
                 }
-                .modifier(PreviewButtonStyle(prominent: true))
-                HStack {
-                    Button("Check Again") { access.refresh() }
-                    Button("Use Icons Only") { access.disable() }
-                }
-                .modifier(PreviewButtonStyle())
             } else {
-                Button("Enable Window Previews…", systemImage: "macwindow") { access.enable() }
-                    .modifier(PreviewButtonStyle(prominent: true))
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Use icons and titles, or add pictures to Window Switcher and Dock previews.")
+                    Text(reason).foregroundStyle(.primary.opacity(0.86))
+                    if access.enabled {
+                        Label("Window previews are on", systemImage: "checkmark.circle.fill").fontWeight(.medium)
+                    } else if access.requested {
+                        Label("Waiting for access", systemImage: "lock.fill").fontWeight(.medium)
+                        Text(waiting).foregroundStyle(.primary.opacity(0.86))
+                    }
+                    action
+                    if access.requested && !access.enabled { retry }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear { access.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             access.refresh()
         }
+    }
+
+    @ViewBuilder private var action: some View {
+        if access.enabled {
+            Button("Turn Off Previews") { access.disable() }
+                .modifier(PreviewButtonStyle())
+                .help("Clear previews now. Manage Screen Recording access separately in System Settings.")
+        } else if access.requested {
+            Button("Open System Settings…", systemImage: "arrow.up.forward.app") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .modifier(PreviewButtonStyle(prominent: true))
+        } else {
+            Button("Enable Window Previews…", systemImage: "macwindow") { access.enable() }
+                .modifier(PreviewButtonStyle(prominent: true))
+        }
+    }
+
+    private var retry: some View {
+        HStack {
+            Button("Check Again") { access.refresh() }
+            Button("Use Icons Only") { access.disable() }
+        }
+        .modifier(PreviewButtonStyle())
     }
 }
 

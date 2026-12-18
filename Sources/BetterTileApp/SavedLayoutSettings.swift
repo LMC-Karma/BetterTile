@@ -253,10 +253,10 @@ struct SavedLayoutSettings: View {
                     }
                     if !isEditing, let runtime = model?.workspaceRuntime {
                         let file = editor.isDirty || editor.hasInvalidSource ? nil : editor.url?.lastPathComponent
-                        SettingsGroup("Workspace Continuity") {
+                        SettingsGroup("Workspaces") {
                             SettingsRow("Current desktop on " + targetName,
-                                        caption: "Name this desktop, choose a default layout and decide what to remember.") {
-                                Button(file == nil ? "Set Up…" : "Use as Default…") {
+                                        caption: "Choose a default layout in Workspaces. You decide when to apply it.") {
+                                Button(file == nil ? "Workspaces" : "Use as Default") {
                                     guard let displayID else { return }
                                     runtime.showContinuity(on: displayID, suggestedFile: file, requiring: targetDesktop)
                                 }

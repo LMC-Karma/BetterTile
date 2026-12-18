@@ -18,12 +18,15 @@ to the wider editor. Applying Two Columns starts again from the template.
 
 ### Start with one desktop
 
-1. Right-click the BetterTile menu bar icon. Open **Desktop Workspaces →
-   Name This Desktop…**. Enter Writing and pick a default layout if you want one.
-   Saving leaves the windows in place.
+1. Open **Settings → Workspaces**. If you use several displays, choose
+   the display with the desktop you want. Enter Writing, choose a default
+   layout if you want one, then click **Save Workspace**. Saving leaves
+   the windows in place. **Desktop Workspaces → Name This Desktop…**
+   in the menu bar opens the same page.
 2. In **Desktop Workspaces**, choose **Apply “Two Columns”** to arrange the
-   open windows. To change the default later, open **Workspace Continuity…**
-   or choose **Use as Default…** for a saved file in Saved Layouts settings.
+   open windows. To change the default later, open **Workspaces** or
+   choose **Use as Default** in **Saved Layouts**. Review the selected
+   desktop and layout, then click **Save Workspace**.
 3. Move a divider. Choose **Remember Arrangement**. Use **Restore Arrangement**
    whenever you want to return to those positions.
 4. On another desktop, repeat the first step for Research. To create a desktop
@@ -32,9 +35,10 @@ to the wider editor. Applying Two Columns starts again from the template.
 
 ### Switch windows and desktops
 
-Open **Settings → General → Switching & Dock…** or **Desktop Workspaces →
-Switching & Dock Settings…**. Setup offers the main choices. Use Settings
-to adjust size and appearance.
+Open **Settings**. Under **Switching & Dock**, choose **Window Switcher**,
+**Window Previews** or **Desktop Bar**. The menu bar shortcuts in
+**Desktop Workspaces → Switching & Dock** open the same pages. Changes
+to these three pages take effect immediately.
 
 - **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
   shortcut. Choose Command-Tab to replace the macOS app switcher.
@@ -49,7 +53,8 @@ to adjust size and appearance.
   You can also open **Desktop Workspaces → Window Switcher…** directly.
   **Switcher size** changes both List and Grid. The switcher always shows
   app names and icons. In Grid they sit below each picture.
-- **Window Previews**. Choose **Side by Side** or **Stacked** for the
+- **Window Previews**. For Dock previews, turn on **Desktop Bar** and
+  **Show windows on hover**. Choose **Side by Side** or **Stacked** for the
   windows of one Dock app. Use **Picture size** to adjust the previews.
   **Regular** shows the app icon, name and window title under each picture.
   **Compact** hides the label when a picture is available. Windows without
@@ -91,6 +96,7 @@ desktop that owns a minimized window and checks it again before restoring.
 **Show App** unhides the whole app. For a full-screen window, choose
 **Mission Control**. These choices
 stay out of quick switching. No window is restored on hover.
+Click outside Other Windows or press Escape to dismiss it.
 
 Choose the list or grid button beside the Dock for windows, workspaces and
 Saved Layouts. Long lists have shortcuts to each section. When space is tight,
@@ -111,7 +117,9 @@ an app.
 
 ### Workspace Continuity
 
-Open **Desktop Workspaces → Workspace Continuity…** on a named desktop.
+Open **Settings → Workspaces** or **Desktop Workspaces → Workspace
+Continuity…** on a named desktop. Choose **Save Workspace** to keep your
+changes. **Revert** reloads the current desktop.
 **Keep workspaces on this Mac** saves names, defaults and remembered positions
 for all workspaces. Otherwise they last until you quit. Window titles and
 pictures are never saved.

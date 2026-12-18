@@ -33,6 +33,94 @@ struct WorkspaceContinuitySettingsTests {
         return id
     }
 
+    @Test func identicalDisplayNamesHaveDistinctChoicesWithOneLookupEach() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        var reads: [DisplayID] = []
+        runtime.displayName = { id in reads.append(id); return "Studio Display" }
+        let choices = WorkspaceSettingsEditor.displayChoices(in: runtime)
+        #expect(choices.map(\.id) == f.system.availableDisplays.map(\.id))
+        #expect(choices.map(\.name) == ["Studio Display 1", "Studio Display 2"])
+        #expect(reads == choices.map(\.id))
+        runtime.displayName = { _ in nil }
+        #expect(WorkspaceSettingsEditor.displayChoices(in: runtime).map(\.name) == ["Display 1", "Display 2"])
+    }
+
+    @Test func savedLayoutLinkOpensTheMainWindowWithoutApplyingOrSaving() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        _ = try display(f)
+        let defaults = MemoryDefaults()
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        let runtime = WorkspaceRuntime(model: f.model, defaults: defaults, store: WorkspaceStore(url: url))
+        let target = try #require(runtime.continuitySettings(on: f.other.id)?.desktop)
+        var opens = 0
+        f.model.openSettings = { opens += 1 }
+        let file = f.url.lastPathComponent
+        let reads = f.system.completeSweepCount
+        runtime.showContinuity(on: f.other.id, suggestedFile: file, requiring: target)
+        #expect(opens == 1 && f.model.requestedSettingsDestination == .workspaces)
+        let draft = try #require(runtime.takeContinuityRequest())
+        #expect(runtime.takeContinuityRequest() == nil)
+        #expect(draft.desktop == target && draft.defaultFile == file)
+        #expect(runtime.bindings.catalog.entries.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let editor = WorkspaceSettingsEditor()
+        editor.open(draft)
+        editor.save(in: runtime)
+        #expect(runtime.bindings.catalog.entries.isEmpty)
+        draft.name = "  Writing  "
+        draft.keep = true
+        editor.save(in: runtime)
+        #expect(editor.saved && editor.error == nil)
+        #expect(editor.draft?.hasChanges == false)
+        let saved = try #require(WorkspaceStore(url: url).load().first)
+        #expect(saved.name == "Writing" && saved.defaultLayoutFile == file)
+        #expect(f.system.frameWriteCounts.isEmpty && f.system.raiseRequests.isEmpty)
+        #expect(f.system.completeSweepCount == reads)
+    }
+
+    @Test func requestsPreserveDraftNamesAndNeverTransferThemToAnotherDesktop() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        _ = try display(f)
+        let runtime = WorkspaceRuntime(model: f.model)
+        let editor = WorkspaceSettingsEditor()
+        let draft = try #require(runtime.continuitySettings(on: f.other.id))
+        editor.open(draft)
+        draft.name = "In progress"
+        let suggestion = try #require(runtime.continuitySettings(on: f.other.id))
+        suggestion.defaultFile = f.url.lastPathComponent
+        editor.open(suggestion)
+        #expect(editor.draft === draft && draft.defaultFile == suggestion.defaultFile)
+        let other = try #require(runtime.continuitySettings(on: f.system.mainDisplay.id))
+        editor.open(other)
+        #expect(editor.pending === other && editor.draft === draft)
+        editor.save(in: runtime)
+        #expect(runtime.bindings.catalog.entries.isEmpty)
+        editor.replace(with: other)
+        #expect(editor.pending == nil && editor.draft?.name == "")
+        #expect(editor.draft?.defaultFile == nil)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func stalePageRefusesToSaveAfterTheDesktopChanges() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        _ = try display(f)
+        let runtime = WorkspaceRuntime(model: f.model)
+        let editor = WorkspaceSettingsEditor()
+        let draft = try #require(runtime.continuitySettings(on: f.other.id))
+        editor.open(draft)
+        draft.name = "Writing"
+        f.system.desktopObservation?.currentSpaceByDisplay[f.other.id] = .init(rawValue: 99)
+        editor.save(in: runtime)
+        #expect(!editor.saved && editor.error != nil)
+        #expect(editor.draft === draft && runtime.bindings.catalog.entries.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
     @Test func signInChoicesAreExclusiveAndNeverIssueApplyOrOpenCommands() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

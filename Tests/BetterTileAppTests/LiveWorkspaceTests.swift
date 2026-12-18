@@ -1030,23 +1030,16 @@ extension LiveWorkspaceTests {
         let runtime = WorkspaceRuntime(model: f.model, defaults: defaults)
         let menu = runtime.makeMenu()
         runtime.menuNeedsUpdate(menu)
-        #expect(menu.item(withTitle: "Switching & Dock Settings…")?.isEnabled == true)
+        let links = try #require(menu.item(withTitle: "Switching & Dock")?.submenu)
         let before = f.system.completeSweepCount
-        let window = SwitchingSettings.makeWindow(runtime: runtime)
-        defer { window.close() }
-        #expect(window.canBecomeKey)
-        // A hidden AppKit window reports canBecomeMain == false until ordered in.
-        #expect(window.styleMask.contains([.titled, .closable, .resizable, .fullSizeContentView]))
-        #expect(window.titlebarAppearsTransparent)
-        #expect(window.titleVisibility == .hidden)
-        #expect(!window.isOpaque)
-        #expect(!(window is NSPanel))
-        #expect(window.level == .normal)
-        #expect(!window.isVisible)
-        for page in SwitchingPage.allCases {
-            runtime.switching.page = page
-            window.contentView?.layoutSubtreeIfNeeded()
+        var visits = 0
+        f.model.openSettings = { visits += 1 }
+        #expect(links.items.map(\.title) == ["Window Switcher…", "Window Previews…", "Desktop Bar…"])
+        for (index, page) in SettingsDestination.switchingDestinations.enumerated() {
+            links.performActionForItem(at: index)
+            #expect(f.model.requestedSettingsDestination == page)
         }
+        #expect(visits == 3)
         #expect(f.system.completeSweepCount == before)
         #expect(runtime.trigger == .off)
         #expect(!f.model.windowPreviews.requested)

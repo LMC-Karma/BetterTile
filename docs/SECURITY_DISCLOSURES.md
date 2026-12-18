@@ -75,10 +75,10 @@ can use its app icon and title without capturing the desktop.
 ### Optional window previews
 
 A still picture helps distinguish windows with similar titles. Setup and
-**Settings → General → Switching & Dock… → Window Previews** explain
+**Settings → Window Previews** explain
 Screen Recording before the **Enable Window Previews…** button can
 request it. Opening the settings window or changing pages never requests
-access. The guide uses sample data.
+access. Setup and the Settings examples use sample data.
 Skipping, denying or revoking access leaves icons and titles available.
 The local preference is separate from the system grant. **Turn Off
 Previews** clears the preference and displayed pictures. Revoke the
