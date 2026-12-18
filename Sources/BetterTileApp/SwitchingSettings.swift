@@ -107,10 +107,12 @@ struct SwitchingGuide: View {
         .onChange(of: page) { runtime?.switching.problem = nil }
     }
 
+    // Swift 6.3.3 can crash compiling a bound actor method as a Binding setter.
+    // Keep the setter closures explicit in both sections.
     @ViewBuilder private func switcher(_ runtime: WorkspaceRuntime) -> some View {
         let options = runtime.switching
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Shortcut", selection: Binding(get: { options.shortcut }, set: runtime.chooseShortcut)) {
+            Picker("Shortcut", selection: Binding(get: { options.shortcut }, set: { runtime.chooseShortcut($0) })) {
                 Text("Off").tag(WorkspaceRuntime.Trigger.off)
                 Text("Option-Tab").tag(WorkspaceRuntime.Trigger.option)
                 Text("Command-Tab").tag(WorkspaceRuntime.Trigger.command)
@@ -125,7 +127,7 @@ struct SwitchingGuide: View {
                 }
             }
             Toggle("Include windows on other desktops",
-                   isOn: Binding(get: { options.remote }, set: runtime.setIncludeOtherDesktops))
+                   isOn: Binding(get: { options.remote }, set: { runtime.setIncludeOtherDesktops($0) }))
                 .help("Applies to Window Switcher and the window list in Desktop Bar.")
         }
     }
@@ -133,16 +135,16 @@ struct SwitchingGuide: View {
     private func desktopBar(_ runtime: WorkspaceRuntime) -> some View {
         let options = runtime.switching
         return VStack(alignment: .leading, spacing: 12) {
-            Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: runtime.setDesktopBarEnabled))
+            Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: { runtime.setDesktopBarEnabled($0) }))
                 .toggleStyle(.switch)
-            Picker("Desktop style", selection: Binding(get: { options.style }, set: runtime.setDesktopBarStyle)) {
+            Picker("Desktop style", selection: Binding(get: { options.style }, set: { runtime.setDesktopBarStyle($0) })) {
                 Text("Numbers").tag(DesktopBarStyle.numbers)
                 Text("Miniatures").tag(DesktopBarStyle.thumbnails)
                 Text("Buttons").tag(DesktopBarStyle.compact)
             }
             .labelsHidden().pickerStyle(.segmented).controlSize(.large)
             Toggle("Show windows when I hover over a Dock app",
-                   isOn: Binding(get: { options.hoverApps }, set: runtime.setDockHover))
+                   isOn: Binding(get: { options.hoverApps }, set: { runtime.setDockHover($0) }))
         }
     }
 }
