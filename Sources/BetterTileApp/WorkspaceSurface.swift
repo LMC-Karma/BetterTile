@@ -8,8 +8,8 @@ import SwiftUI
 
 enum DesktopBarFinish: String, CaseIterable { case clear, regular, solid }
 
-/// Use one native material per window. Keep content inside the effect so the
-/// system can adapt foreground contrast when the window crosses a backdrop.
+/// Each panel uses one native glass surface. Keep its controls and pictures
+/// at full opacity even when the user turns up transparency.
 private struct WorkspaceGlass: ViewModifier {
     let appearance: OverlayAppearance
     let radius: CGFloat
@@ -24,25 +24,22 @@ private struct WorkspaceGlass: ViewModifier {
             content.background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.65 : 0.2)).allowsHitTesting(false))
         } else if let bar {
-            // Keep the native refraction visible through the lower edge. The
-            // dark top gives the white controls contrast on bright wallpaper.
-            let rim = LinearGradient(colors: [
-                .white.opacity(0.58), .white.opacity(0.18), .white.opacity(0.08), .white.opacity(0.20), .white.opacity(0.62)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing)
             if bar == .clear {
-                let backing = appearance.glassBackingOpacity
-                let shade = LinearGradient(stops: [
-                    .init(color: .black.opacity(0.61 + backing), location: 0),
-                    .init(color: .black.opacity(0.23 + backing), location: 0.38),
-                    .init(color: .black.opacity(0.04 + backing), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
+                // Keep the center transparent. The glint follows only the rim,
+                // strongest on the upper and lower edges of the Dock.
+                let rim = LinearGradient(colors: [.white, .white.opacity(0.10), .clear, .white.opacity(0.10), .white],
+                                         startPoint: .top, endPoint: .bottom)
+                let shadow = scheme == .dark ? Color.black : .white
                 content
-                    .environment(\.colorScheme, .dark)
+                    .shadow(color: shadow.opacity(0.48), radius: 0.8, y: 0.4)
                     .background {
-                        Color.clear.glassEffect(.clear, in: shape).opacity(0.52 + backing)
-                        shape.fill(shade)
+                        Color.clear.glassEffect(.clear, in: shape).opacity(0.34 + appearance.glassBackingOpacity)
+                        // Adjust brightness and saturation without tinting the wallpaper.
+                        shape.fill(Color(nsColor: .windowBackgroundColor).opacity(0.17)).blendMode(.luminosity)
+                        shape.fill(.tint.opacity(0.12)).blendMode(.saturation)
+                        shape.strokeBorder(rim.opacity(0.36), lineWidth: 0.75)
+                            .shadow(color: .white.opacity(0.85), radius: 1.8).clipShape(shape)
                     }
-                    .overlay(shape.strokeBorder(rim, lineWidth: 0.95).allowsHitTesting(false))
             } else {
                 content.glassEffect(.regular, in: shape)
             }

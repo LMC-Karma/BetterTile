@@ -40,7 +40,7 @@ struct DockCompanionControl: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(DockButtonStyle(radius: 16))
+        .buttonStyle(DockButtonStyle.tool(in: placement.bar))
         .accessibilityLabel(label)
         .help(placement.isCollapsed ? "Windows and workspaces. Control-click for icon view." : label)
     }
@@ -100,6 +100,13 @@ struct DockCompanionDrawer: View {
     private static let columns = 4
     private static let iconHeight: CGFloat = 60
     private static let tileHeight: CGFloat = 48
+    private static let numberSize = CGSize(width: 34, height: 30)
+    private static let numberRadius: CGFloat = 9
+
+    private static func numberStyle(alignment: Alignment, current: Bool = false) -> DockButtonStyle {
+        DockButtonStyle(radius: numberRadius, highlightSize: numberSize, alignment: alignment, current: current)
+    }
+
     private var showsAdd: Bool { grid && addDesktop != nil && !workspaces.isEmpty }
     private var windowHeight: CGFloat { thumbnails == nil ? Self.actionHeight : 66 }
     private var desktopTitle: String {
@@ -250,13 +257,13 @@ struct DockCompanionDrawer: View {
                 if destination == .workspaces, let addDesktop {
                     Button(action: addDesktop) {
                         Image(systemName: "plus").font(.title3.weight(.medium))
-                            .frame(width: 34, height: 30)
-                            .overlay(RoundedRectangle(cornerRadius: 9)
+                            .frame(width: Self.numberSize.width, height: Self.numberSize.height)
+                            .overlay(RoundedRectangle(cornerRadius: Self.numberRadius)
                                 .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
                             .frame(maxWidth: .infinity).frame(height: Self.tileHeight, alignment: alignment)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(DockButtonStyle(radius: 13))
+                    .buttonStyle(Self.numberStyle(alignment: alignment))
                     .accessibilityLabel("Add a Desktop…")
                     .help("Add a Desktop…")
                 }
@@ -275,10 +282,10 @@ struct DockCompanionDrawer: View {
                             Text(number, format: .number)
                                 .font(.system(size: 18, weight: .semibold, design: .rounded))
                                 .foregroundStyle(item.current ? Color.white : Color.primary)
-                                .frame(width: 34, height: 30)
-                                .background(item.current ? Color.accentColor : Color.primary.opacity(0.08),
-                                            in: .rect(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.45), lineWidth: 1))
+                                .frame(width: Self.numberSize.width, height: Self.numberSize.height)
+                                .background(.primary.opacity(item.current ? 0 : 0.08), in: .rect(cornerRadius: Self.numberRadius))
+                                .overlay(RoundedRectangle(cornerRadius: Self.numberRadius)
+                                    .strokeBorder(.primary.opacity(0.45), lineWidth: 1))
                         } else {
                             symbolView(item, symbol: symbol).frame(width: 33, height: 26)
                                 .overlay(alignment: .bottomTrailing) {
@@ -309,7 +316,9 @@ struct DockCompanionDrawer: View {
                     .contentShape(Rectangle())
                 }
             }
-            .buttonStyle(DockButtonStyle(radius: grid ? 13 : 8))
+            .buttonStyle(grid && item.number != nil
+                         ? Self.numberStyle(alignment: alignment, current: item.current)
+                         : DockButtonStyle(radius: grid ? 13 : 8))
             .accessibilityLabel("\(item.verb ?? verb) \(item.title)")
             .accessibilityAddTraits(item.current ? .isSelected : [])
             .help("\(item.verb ?? verb) \(item.title)")
@@ -334,7 +343,7 @@ struct DockCompanionDrawer: View {
 
     private func windowButton(_ window: Window, @ViewBuilder content: () -> some View) -> some View {
         Button { focus(window.id) } label: { content().contentShape(Rectangle()) }
-            .buttonStyle(DockButtonStyle())
+            .buttonStyle(grid ? DockButtonStyle(radius: 14, highlightSize: CGSize(width: 52, height: 52)) : DockButtonStyle())
             .accessibilityLabel("Focus \(window.label)")
             .help("Focus \(window.label)")
     }
@@ -372,31 +381,50 @@ struct DockCompanionDrawer: View {
     }
 }
 
-/// Leave the shared glass visible between interactions.
+/// Only the background changes on hover. The button keeps its full hit area.
 struct DockButtonStyle: ButtonStyle {
     var radius: CGFloat = 8
+    var highlightSize: CGSize?
+    var alignment: Alignment = .center
+    var current = false
+
+    static func tool(in bar: DesktopBarMetrics) -> Self {
+        let side = min(30, bar.lineThickness - 2, bar.toolsLength - 4)
+        return Self(radius: side / 2, highlightSize: CGSize(width: side, height: side))
+    }
 
     func makeBody(configuration: Configuration) -> some View {
-        Feedback(configuration: configuration, radius: radius)
+        Feedback(configuration: configuration, style: self)
     }
 
     private struct Feedback: View {
         let configuration: Configuration
-        let radius: CGFloat
+        let style: DockButtonStyle
         @State private var hovered = false
+        @Environment(\.isEnabled) private var enabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: style.radius, style: .continuous)
+            let ink = style.current ? Color.white : .primary
+            let pressed = configuration.isPressed
+            let increased = contrast == .increased
             configuration.label
-                .background(ChromeButtonFeedback.tint(pressed: configuration.isPressed, hovered: hovered), in: shape)
-                .overlay {
-                    if contrast == .increased && hovered { shape.strokeBorder(.primary, lineWidth: 1) }
+                .background(alignment: style.alignment) {
+                    ZStack {
+                        if style.current { shape.fill(Color.accentColor) }
+                        if enabled && (hovered || pressed) {
+                            shape.fill(ink.opacity(pressed ? 0.21 : 0.12))
+                            shape.strokeBorder(increased ? ink : ink.opacity(0.18), lineWidth: increased ? 1.5 : 0.5)
+                        }
+                    }
+                    .frame(width: style.highlightSize?.width, height: style.highlightSize?.height)
+                    .allowsHitTesting(false)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+                    .animation(ChromeButtonFeedback.pressAnimation(reduceMotion: reduceMotion), value: pressed)
                 }
                 .onHover { hovered = $0 }
-                .animation(ChromeButtonFeedback.hoverAnimation(reduceMotion: reduceMotion), value: hovered)
-                .animation(ChromeButtonFeedback.pressAnimation(reduceMotion: reduceMotion), value: configuration.isPressed)
         }
     }
 }

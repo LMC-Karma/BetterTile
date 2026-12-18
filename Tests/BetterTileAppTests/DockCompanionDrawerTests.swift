@@ -9,6 +9,50 @@ import Testing
 
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI)
 struct DockCompanionDrawerTests {
+    @Test func clearDockGlassLeavesTheBackdropToTheSystem() throws {
+        let panel = Color.clear.frame(width: 100, height: 72)
+        let sample = HStack(spacing: 0) {
+            panel.dockGlass(radius: 20)
+            panel.glassEffect(.clear, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .background(.white)
+        let host = try SettingsSnapshotHost(sample, dark: false, width: 200, height: 72, fitHeight: false)
+        defer { host.close() }
+        let image = try host.render()
+        func shade(at x: Int) throws -> CGFloat {
+            func brightness(_ y: Int) throws -> CGFloat {
+                try #require(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).brightnessComponent
+            }
+            return try brightness(image.pixelsHigh / 4) - brightness(3 * image.pixelsHigh / 4)
+        }
+        let dock = try shade(at: image.pixelsWide / 4)
+        let native = try shade(at: 3 * image.pixelsWide / 4)
+        #expect(abs(dock - native) < 0.04)
+    }
+
+    @Test(arguments: [false, true])
+    func reducedTransparencyUsesTheSolidDockSurface(dark: Bool) throws {
+        let panel = Color.clear.frame(width: 80, height: 64)
+        let sample = HStack(spacing: 0) {
+            panel.dockGlass(finish: .solid)
+            panel.dockGlass().environment(\._accessibilityReduceTransparency, true)
+            panel.dockGlass(.init(useLiquidGlass: false))
+            panel
+        }
+        .background(.pink)
+        let host = try SettingsSnapshotHost(sample, dark: dark, width: 320, height: 64, fitHeight: false)
+        defer { host.close() }
+        let image = try host.render()
+        func color(_ index: Int) throws -> NSColor {
+            let x = (2 * index + 1) * image.pixelsWide / 8
+            return try #require(image.colorAt(x: x, y: image.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        }
+        let solid = try color(0)
+        #expect(try color(1) == solid)
+        #expect(try color(2) == solid)
+        #expect(try color(3) != solid)
+    }
+
     @Test(arguments: [false, true])
     func buttonsKeepWindowIdentityAndSeparateWorkspaceFromApply(grid: Bool) async throws {
         let first = WindowID(rawValue: "one")
@@ -89,6 +133,25 @@ extension DockCompanionDrawerTests {
             .padding(10).frame(width: 288))
         #expect(host.fittingSize.height == drawer.contentHeight)
         #expect((drawer.contentHeight > 320) == (count > 16))
+    }
+
+    @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right])
+    func toolHoverFitsThinWrappedAndCollapsedBars(edge: DockCompanionPlacement.Edge) throws {
+        let frame = BTRect(x: 0, y: 0, width: 1200, height: 800)
+        let display = DisplaySnapshot(id: .init(rawValue: "test"), frame: frame, visibleFrame: frame, scaleFactor: 2)
+        for (gap, thickness) in [(60.0, 72.0), (140, 16), (140, 72), (320, 96)] {
+            let dock = edge == .bottom
+                ? BTRect(x: gap, y: 800 - thickness, width: 1200 - 2 * gap, height: thickness)
+                : BTRect(x: edge == .left ? 0 : 1200 - thickness, y: gap, width: thickness, height: 800 - 2 * gap)
+            let bar = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: display, desktopCount: 6)).bar
+            let size = try #require(DockButtonStyle.tool(in: bar).highlightSize)
+            #expect(size.width == size.height)
+            #expect(size.width > 0 && size.width <= 30)
+            #expect(size.width < bar.lineThickness)
+            let toolLength = bar.isCollapsed ? bar.length : bar.toolsLength
+            let along = bar.isCollapsed || bar.wraps ? toolLength : toolLength / 2
+            #expect(size.width < along)
+        }
     }
 
     @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right], [false, true])

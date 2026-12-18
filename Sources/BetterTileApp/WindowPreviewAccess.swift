@@ -232,6 +232,7 @@ struct WindowPreviewExample: View {
     var icon: NSImage?
     var style = DockWindowPreviewLayout.Style.regular
     var finish = DesktopBarFinish.clear
+    var appearance = OverlayAppearance()
 
     var body: some View {
         let stack = axis == .horizontal ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 10))
@@ -240,7 +241,7 @@ struct WindowPreviewExample: View {
             picture("Trip planner", symbol: "map.fill", color: .teal)
         }
         .padding(7)
-        .dockGlass(radius: 18, finish: finish)
+        .dockGlass(appearance, radius: 18, finish: finish)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Two sample Safari windows, " + (axis == .horizontal ? "side by side" : "stacked")
             + (style == .regular ? ", with app labels" : ", without labels"))

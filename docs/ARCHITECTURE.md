@@ -3437,9 +3437,15 @@ and exact Space membership before capture and before accepting the image.
 Changing the scope cancels outstanding pictures. The same session supplies
 the Dock preview, desktop diagram or switcher currently on screen.
 
-Desktop Bar, its drawer and Dock preview cards share a native glass style.
-Clear adds a dark upper edge and a thin reflection. Solid, Reduce
-Transparency and Increase Contrast use opaque system colors.
+Desktop Bar, its drawer and Dock previews share a native glass style.
+Clear uses one even layer of Liquid Glass with a thin rim. The system
+window color adjusts brightness while the backdrop supplies the color.
+Solid, Reduce Transparency, Increase Contrast and turning off Liquid Glass
+use opaque system colors.
+
+Hover lights the control under the pointer. Its label, icon and hit area
+stay in place. The accent color marks the current desktop. Reduce Motion
+turns off the hover and press animations.
 
 The Dock drawer fits the number and type of rows up to 320 points.
 It scrolls beyond that limit. The bottom edge

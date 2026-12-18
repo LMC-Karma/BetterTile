@@ -6,8 +6,8 @@ public enum DesktopBarStyle: String, CaseIterable, Sendable {
     case numbers, thumbnails, compact
 }
 
-/// All measurements are logical points. Keep hit regions fixed during hover
-/// magnification. The drawer has its own hit region, outside the Dock.
+/// All measurements are logical points. Hover feedback stays inside each
+/// fixed hit region. The drawer has its own hit region outside the Dock.
 public struct DesktopBarMetrics: Equatable, Sendable {
     public let style: DesktopBarStyle
     public let thickness: Double

@@ -64,8 +64,6 @@ struct DesktopBar: View {
     let items: [DesktopBarItem]
     let visit: (NativeSpaceID) -> Void
     let open: (Bool) -> Void
-    @State private var hovered: NativeSpaceID?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let metrics = placement.bar
@@ -79,9 +77,9 @@ struct DesktopBar: View {
             let cells = Array(items.enumerated())
             axis {
                 lines {
-                    line(cells.prefix(metrics.cellsPerLine), along: axis, horizontal: horizontal)
+                    line(cells.prefix(metrics.cellsPerLine), along: axis)
                     if metrics.wraps {
-                        line(cells.dropFirst(metrics.cellsPerLine), along: axis, horizontal: horizontal)
+                        line(cells.dropFirst(metrics.cellsPerLine), along: axis)
                     }
                 }
                 Rectangle().fill(.primary.opacity(0.22))
@@ -98,32 +96,19 @@ struct DesktopBar: View {
         }
     }
 
-    private func line(_ cells: ArraySlice<(offset: Int, element: DesktopBarItem)>, along axis: AnyLayout,
-                      horizontal: Bool) -> some View {
-        let metrics = placement.bar
-        return axis {
+    private func line(_ cells: ArraySlice<(offset: Int, element: DesktopBarItem)>, along axis: AnyLayout) -> some View {
+        axis {
             ForEach(cells, id: \.element.id) { index, item in
-                let length = metrics.cellLengths[index]
-                let selected = hovered == item.id
-                Button { visit(item.id) } label: {
-                    cell(item, metrics: metrics, selected: selected, length: length)
-                        .frame(width: horizontal ? length : metrics.lineThickness,
-                               height: horizontal ? metrics.lineThickness : length)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { over in
-                    if over { hovered = item.id }
-                    else if selected { hovered = nil }
-                }
-                .accessibilityLabel(item.label)
-                .accessibilityHint(item.current ? "Current desktop" : "Switch to this desktop")
-                .accessibilityAddTraits(item.current ? .isSelected : [])
+                cell(item, length: placement.bar.cellLengths[index])
+                    .accessibilityLabel(item.label)
+                    .accessibilityHint(item.current ? "Current desktop" : "Switch to this desktop")
+                    .accessibilityAddTraits(item.current ? .isSelected : [])
             }
         }
     }
 
-    private func cell(_ item: DesktopBarItem, metrics: DesktopBarMetrics, selected: Bool, length: Double) -> some View {
+    private func cell(_ item: DesktopBarItem, length: Double) -> some View {
+        let metrics = placement.bar
         let miniature = metrics.style == .thumbnails
         let horizontal = placement.edge == .bottom
         let width = horizontal ? length : metrics.lineThickness
@@ -132,31 +117,27 @@ struct DesktopBar: View {
         let maximum = miniature ? 36 : min(36, along)
         let across = min(metrics.lineThickness - 2, maximum, max(24, (metrics.lineThickness * 0.78).rounded()))
         let radius = min(along, across) * (miniature ? 0.28 : 0.5)
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return HStack(spacing: 5) {
-            if miniature {
-                DesktopDiagram(screen: item.screen, frames: item.frames, small: true)
-                    .frame(width: min(46, width - 8), height: min(32, height - 6))
-            } else {
-                Text("\(item.number)").font(.system(size: min(16, max(12, across * 0.52)), weight: .semibold, design: .rounded))
-                    .lineLimit(1).minimumScaleFactor(0.85)
-                if item.current && metrics.showsName, let name = item.name {
-                    Text(name).font(SettingsFont.control.weight(.medium)).lineLimit(1).truncationMode(.middle)
+        let size = CGSize(width: horizontal ? along : across, height: horizontal ? across : along)
+        return Button { visit(item.id) } label: {
+            HStack(spacing: 5) {
+                if miniature {
+                    DesktopDiagram(screen: item.screen, frames: item.frames, small: true)
+                        .frame(width: min(46, width - 8), height: min(32, height - 6))
+                } else {
+                    Text("\(item.number)").font(.system(size: min(16, max(12, across * 0.52)), weight: .semibold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                    if item.current && metrics.showsName, let name = item.name {
+                        Text(name).font(SettingsFont.control.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    }
                 }
             }
+            .padding(.horizontal, miniature || metrics.wraps ? 2 : horizontal ? 5 : 1)
+            .frame(width: size.width, height: size.height)
+            .foregroundStyle(item.current ? Color.white : .primary)
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, miniature || metrics.wraps ? 2 : horizontal ? 5 : 1)
-        .frame(width: horizontal ? along : across, height: horizontal ? across : along)
-        .background {
-            if item.current {
-                shape.fill(Color.accentColor)
-            } else if selected {
-                shape.fill(.primary.opacity(0.12))
-            }
-        }
-        .foregroundStyle(item.current ? Color.white : .primary)
-        .scaleEffect(selected && !reduceMotion ? 1.08 : 1)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
+        .buttonStyle(DockButtonStyle(radius: radius, highlightSize: size, current: item.current))
     }
 }
 

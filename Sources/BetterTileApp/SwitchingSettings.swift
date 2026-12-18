@@ -464,8 +464,7 @@ private struct SwitchingExample: View {
             exampleList(grid: switcher == .grid, search: true)
                 .scaleEffect((switcher == .grid ? 0.76 : 0.61) * sizeScale(options?.switcherSize))
         case .previews:
-            WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular,
-                                     finish: options?.barFinish ?? .clear)
+            examplePreviews
                 .scaleEffect((axis == .horizontal ? 0.87 : 0.46) * sizeScale(options?.previewSize))
         case .desktopBar:
             exampleBar.scaleEffect(0.78)
@@ -488,8 +487,7 @@ private struct SwitchingExample: View {
                 exampleList(grid: switcher == .grid, search: true)
                     .scaleEffect(min(1.1, options?.switcherSize.scale ?? 1))
             case .previews:
-                WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular,
-                                     finish: options?.barFinish ?? .clear)
+                examplePreviews
                     .scaleEffect(min(1.1, options?.previewSize.scale ?? 1))
             case .desktopBar:
                 VStack(spacing: 14) {
@@ -534,9 +532,14 @@ private struct SwitchingExample: View {
         .accessibilityHidden(true)
     }
 
-    private func exampleList(grid: Bool, search: Bool = false) -> some View {
+    private var examplePreviews: some View {
+        WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular,
+                             finish: options?.barFinish ?? .clear, appearance: appearance)
+    }
+
+    @ViewBuilder private func exampleList(grid: Bool, search: Bool = false) -> some View {
         let layout = grid ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 1))
-        return VStack(spacing: 8) {
+        let list = VStack(spacing: 8) {
             if search {
                 Label("Search windows", systemImage: "magnifyingglass")
                     .font(.callout).foregroundStyle(.primary.opacity(0.80))
@@ -568,14 +571,18 @@ private struct SwitchingExample: View {
                     }
                     .lineLimit(1).padding(.vertical, 8).padding(.horizontal, grid ? 2 : 8)
                     .frame(maxWidth: .infinity)
-                    .background((search || !grid) && index == selected ? Color.accentColor : .clear,
+                    .background(search && index == selected ? Color.accentColor : .clear,
                                 in: .rect(cornerRadius: 11))
                 }
             }
         }
         .padding(10)
         .frame(width: 244)
-        .workspaceGlass(radius: 20)
+        if search {
+            list.workspaceGlass(radius: 20)
+        } else {
+            list.dockGlass(appearance, radius: 20, finish: options?.barFinish ?? .clear)
+        }
     }
 
     private var exampleActions: some View {
