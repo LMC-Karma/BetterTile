@@ -404,6 +404,15 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         metadata.knownSnapshots.values.filter { identities.records[$0.id] != nil }
     }
 
+    /// A window can be announced without an ID. Confirm its owner's
+    /// launch before treating that missing window as hidden.
+    public func isKnownApplicationHidden(_ processIdentifier: Int32) -> Bool {
+        guard let token = launchRecords[processIdentifier]?.launchToken,
+              let application = runningApplicationLookup(processIdentifier),
+              !application.isTerminated, application.isHidden else { return false }
+        return application.launchDate?.timeIntervalSinceReferenceDate.bitPattern == token
+    }
+
     /// Hidden applications are skipped by AX inventory, but their known
     /// windows still exist. This uses public application state without AX reads.
     public var hiddenApplicationWindowIDs: Set<WindowID> {
@@ -2662,8 +2671,9 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
         }
     }
 
-    public var frontmostProcessIdentifier: Int32? {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier
+    public var frontmostProcessIdentifier: Int32? { frontmostApplication?.processIdentifier }
+    public var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? {
+        NSWorkspace.shared.frontmostApplication.map { ($0.processIdentifier, $0.bundleIdentifier) }
     }
 
     public func applicationFocus(of window: WindowSnapshot) -> ApplicationFocusMatch {
