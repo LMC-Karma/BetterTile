@@ -11517,7 +11517,7 @@ extension BetterTileModel {
         applier.feedback = { [weak self] in self?.presentSavedLayoutResult($0) }
         applier.currentDisplayID = { [weak self] in self?.actionDisplayID() }
         applier.displayName = { [weak self] id, displays in
-            self?.savedLayoutScreenName(id) ?? savedLayoutDisplayName(id, among: displays)
+            savedLayoutDisplayName(id, among: displays) { self?.savedLayoutScreenName($0) }
         }
         applier.reservesOtherOwnerWindow = { [weak self] window in self?.reservesPaneOwnerWindow(window) ?? true }
         applier.didFinish = { [weak self] in self?.schedulePendingWindowEvents() }

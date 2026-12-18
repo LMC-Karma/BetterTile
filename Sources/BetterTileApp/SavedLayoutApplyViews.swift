@@ -3,19 +3,13 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
 import SwiftUI
 
-/// A label for presentation only. Window and desktop ownership still use verified IDs.
-@MainActor func savedLayoutScreenLabel(_ id: DisplayID) -> String? {
-    guard let number = UInt32(id.rawValue) else { return nil }
-    return NSScreen.screens.first {
-        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == number
-    }?.localizedName
-}
-
-/// Names a display for the user. Falls back to its position when AppKit cannot match it.
-@MainActor func savedLayoutDisplayName(_ id: DisplayID, among displays: [DisplaySnapshot]) -> String {
-    if let name = savedLayoutScreenLabel(id) { return name }
+/// One eligible name per lookup. A missing name falls back to display order.
+@MainActor func savedLayoutDisplayName(_ id: DisplayID, among displays: [DisplaySnapshot],
+                                       lookup: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)) -> String {
+    if let name = lookup(id) { return name }
     let index = displays.firstIndex { $0.id == id }.map { $0 + 1 } ?? 1
     return "Display \(index)"
 }

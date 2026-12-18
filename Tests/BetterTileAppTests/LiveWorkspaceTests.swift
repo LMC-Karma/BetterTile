@@ -95,6 +95,35 @@ import Testing
         #expect(runtime.trigger == .off && taps.allSatisfy { !$0.isRunning })
     }
 
+    @Test func focusEventSharesOneDisplayReadAndKeepsThePreviousWindowAheadOfItsSiblings() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let first = f.system.windows[0]
+        for sequence in 2...3 {
+            var sibling = first
+            sibling.id = .init(rawValue: "42:1:\(sequence)")
+            f.system.windows.append(sibling)
+            f.system.desktopObservation?.windowMembership[sibling.id] = [.init(rawValue: 2)]
+        }
+        let previous = f.system.windows[2]
+        f.system.focusedID = previous.id
+        var displayReads = 0
+        f.system.onDisplays = { displayReads += 1 }
+        f.system.eventHandler?(.init(kind: .focused, windowID: previous.id, processIdentifier: previous.processIdentifier))
+        f.system.onDisplays = nil
+        #expect(displayReads == 1)
+        #expect(f.model.savedLayoutActionTargetName == "Studio")
+        f.system.focusedID = first.id
+        let observation = try #require(f.model.observeWorkspace())
+        #expect(observation.inventory.rows.map(\.id) == [first.id, previous.id, f.system.windows[1].id])
+        var labels: [DisplayID] = []
+        let name = savedLayoutDisplayName(f.other.id, among: f.system.availableDisplays) { id in
+            labels.append(id)
+            return nil
+        }
+        #expect(name == "Display 2" && labels == [f.other.id])
+    }
+
     @Test func openingReadsOnceAndOnlyCommitRaisesTheChosenWindow() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

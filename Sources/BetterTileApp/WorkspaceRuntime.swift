@@ -64,7 +64,7 @@ import SwiftUI
 @MainActor final class WorkspaceRuntime: NSObject, NSMenuDelegate {
     enum Trigger: String, CaseIterable { case off = "Off", option = "Option-Tab", command = "Replace Command-Tab" }
     let model: BetterTileModel
-    var displayName: @MainActor (DisplayID) -> String? = savedLayoutScreenLabel
+    var displayName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     let panels: WorkspacePanels
     var bindings = WorkspaceBindings()
     private var interruptedBindings: WorkspaceBindings?
