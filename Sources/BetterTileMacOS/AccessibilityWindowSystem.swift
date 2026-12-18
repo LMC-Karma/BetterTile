@@ -404,6 +404,15 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         metadata.knownSnapshots.values.filter { identities.records[$0.id] != nil }
     }
 
+    /// A window can be announced without an ID. Confirm its owner's
+    /// launch before treating that missing window as hidden.
+    public func isKnownApplicationHidden(_ processIdentifier: Int32) -> Bool {
+        guard let token = launchRecords[processIdentifier]?.launchToken,
+              let application = runningApplicationLookup(processIdentifier),
+              !application.isTerminated, application.isHidden else { return false }
+        return application.launchDate?.timeIntervalSinceReferenceDate.bitPattern == token
+    }
+
     /// Hidden applications are skipped by AX inventory, but their known
     /// windows still exist. This uses public application state without AX reads.
     public var hiddenApplicationWindowIDs: Set<WindowID> {
@@ -2371,8 +2380,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard let info = CGWindowListCopyWindowInfo(
             [.optionAll, .excludeDesktopElements],
             kCGNullWindowID
-        ) as? [[CFString: Any]] else { return nil }
-        return WindowServerIndex(records: windowServerRecords(from: info, defaultOnscreen: false))
+        ) as? [NSDictionary] else { return nil }
+        return WindowServerIndex(records: Self.windowServerRecords(from: info, defaultOnscreen: false))
     }
 
     private func targetedWindowServerIndex(ids: Set<CGWindowID>) -> WindowServerIndex? {
@@ -2383,16 +2392,16 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard !ids.isEmpty,
               let info = CGWindowListCreateDescriptionFromArray(
                   makeWindowServerIDArray(ids)
-              ) as? [[CFString: Any]]
+              ) as? [NSDictionary]
         else { return nil }
-        return windowServerRecords(from: info, defaultOnscreen: false)
+        return Self.windowServerRecords(from: info, defaultOnscreen: false)
     }
 
     private func frontToBackWindowIDs(in candidates: Set<CGWindowID>) -> [CGWindowID] {
         guard let info = CGWindowListCopyWindowInfo(
             [.optionAll, .excludeDesktopElements],
             kCGNullWindowID
-        ) as? [[CFString: Any]] else { return [] }
+        ) as? [NSDictionary] else { return [] }
         return info.compactMap { item in
             guard let number = item[kCGWindowNumber] as? NSNumber,
                   candidates.contains(number.uint32Value)
@@ -2401,15 +2410,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
     }
 
-    private func windowServerRecords(
-        from info: [[CFString: Any]],
+    // Read the Core Graphics dictionaries directly. Bridging the full
+    // list to Swift dictionaries copies even the fields we never use.
+    nonisolated static func windowServerRecords(
+        from info: [NSDictionary],
         defaultOnscreen: Bool
     ) -> [WindowServerRecord] {
         info.compactMap { item in
             guard let windowNumber = item[kCGWindowNumber] as? NSNumber,
                   let layer = item[kCGWindowLayer] as? NSNumber,
                   let owner = item[kCGWindowOwnerPID] as? NSNumber,
-                  let bounds = item[kCGWindowBounds] as? [String: Any],
+                  let bounds = item[kCGWindowBounds] as? NSDictionary,
                   let x = number(bounds["X"]), let y = number(bounds["Y"]),
                   let width = number(bounds["Width"]), let height = number(bounds["Height"])
             else { return nil }
@@ -2544,7 +2555,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
     }
 
-    private func number(_ value: Any?) -> CGFloat? {
+    private nonisolated static func number(_ value: Any?) -> CGFloat? {
         (value as? NSNumber).map(CGFloat.init(truncating:))
     }
 
@@ -2652,8 +2663,8 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
         }
         guard !managed.isEmpty,
               let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[CFString: Any]] else { return nil }
-        return windowServerRecords(from: info, defaultOnscreen: true).compactMap { record in
+                as? [NSDictionary] else { return nil }
+        return Self.windowServerRecords(from: info, defaultOnscreen: true).compactMap { record in
             guard record.layer == 0, record.isOnscreen, !windowNumbers.contains(Int(record.windowID)) else { return nil }
             // An identity whose process no longer matches is not addressable.
             let window = managed[record.windowID].flatMap { $0.processIdentifier == record.processIdentifier ? $0 : nil }
@@ -2661,8 +2672,9 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
         }
     }
 
-    public var frontmostProcessIdentifier: Int32? {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier
+    public var frontmostProcessIdentifier: Int32? { frontmostApplication?.processIdentifier }
+    public var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? {
+        NSWorkspace.shared.frontmostApplication.map { ($0.processIdentifier, $0.bundleIdentifier) }
     }
 
     public func applicationFocus(of window: WindowSnapshot) -> ApplicationFocusMatch {
@@ -2782,7 +2794,7 @@ extension AccessibilityWindowSystem: WindowStackReading {
 
     public func onScreenStack(labeling ids: Set<WindowID>) -> [SeamStackEntry]? {
         guard let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[CFString: Any]] else { return nil }
+            as? [NSDictionary] else { return nil }
         return SeamStackRecord.parseStack(records, identities: identities, labeling: ids)
     }
 }

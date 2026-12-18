@@ -73,47 +73,48 @@ public struct LinkedResizeEngine: Sendable {
         case .top: source.frame.minY
         case .bottom: source.frame.maxY
         }
-        let candidates = windows.filter { window in
-            window.displayID == source.displayID
-                && window.isEligible && !window.isFloating && !lockedWindowIDs.contains(window.id) && (vertical
-                ? verticalOverlap(window.frame, source.frame) > tolerance
-                : horizontalOverlap(window.frame, source.frame) > tolerance)
-        }
-        let before = candidates.filter {
-            vertical ? abs($0.frame.maxX - boundary) <= tolerance : abs($0.frame.maxY - boundary) <= tolerance
-        }
-        let after = candidates.filter {
-            vertical ? abs($0.frame.minX - boundary) <= tolerance : abs($0.frame.minY - boundary) <= tolerance
-        }
-        guard !before.isEmpty, !after.isEmpty else { return nil }
-
         var minimumDelta = vertical ? bounds.minX - boundary : bounds.minY - boundary
         var maximumDelta = vertical ? bounds.maxX - boundary : bounds.maxY - boundary
-        for window in before {
-            let available = (vertical ? window.frame.size.width : window.frame.size.height)
-                - (vertical ? window.constraints.minimumSize.width : window.constraints.minimumSize.height)
-            minimumDelta = max(minimumDelta, -available)
+        // Keep indices into the gesture snapshot instead of copying each
+        // candidate into multiple arrays on every pointer sample.
+        var before: [Int] = [], after: [Int] = []
+        for (index, window) in windows.enumerated() {
+            guard window.displayID == source.displayID, window.isEligible, !window.isFloating,
+                  !lockedWindowIDs.contains(window.id) else { continue }
+            let frame = window.frame
+            let overlap = vertical ? verticalOverlap(frame, source.frame) : horizontalOverlap(frame, source.frame)
+            guard overlap > tolerance else { continue }
+            let minimum = window.constraints.minimumSize
+            let available = vertical ? frame.size.width - minimum.width : frame.size.height - minimum.height
+            if abs((vertical ? frame.maxX : frame.maxY) - boundary) <= tolerance {
+                before.append(index)
+                minimumDelta = max(minimumDelta, -available)
+            }
+            if abs((vertical ? frame.minX : frame.minY) - boundary) <= tolerance {
+                after.append(index)
+                maximumDelta = min(maximumDelta, available)
+            }
         }
-        for window in after {
-            let available = (vertical ? window.frame.size.width : window.frame.size.height)
-                - (vertical ? window.constraints.minimumSize.width : window.constraints.minimumSize.height)
-            maximumDelta = min(maximumDelta, available)
-        }
+        guard !before.isEmpty, !after.isEmpty else { return nil }
         let delta = min(max(requestedDelta, minimumDelta), maximumDelta)
         var placements: [Placement] = []
-        for window in before {
+        placements.reserveCapacity(before.count + after.count)
+        for index in before {
+            let window = windows[index]
             let frame = vertical
                 ? BTRect(x: window.frame.minX, y: window.frame.minY, width: window.frame.size.width + delta, height: window.frame.size.height)
                 : BTRect(x: window.frame.minX, y: window.frame.minY, width: window.frame.size.width, height: window.frame.size.height + delta)
             placements.append(.init(windowID: window.id, frame: frame))
         }
-        for window in after {
+        for index in after {
+            let window = windows[index]
             let frame = vertical
                 ? BTRect(x: window.frame.minX + delta, y: window.frame.minY, width: window.frame.size.width - delta, height: window.frame.size.height)
                 : BTRect(x: window.frame.minX, y: window.frame.minY + delta, width: window.frame.size.width, height: window.frame.size.height - delta)
             placements.append(.init(windowID: window.id, frame: frame))
         }
-        return LinkedResizeResult(placements: placements.sorted { $0.windowID < $1.windowID }, appliedDelta: delta)
+        placements.sort { $0.windowID < $1.windowID }
+        return LinkedResizeResult(placements: placements, appliedDelta: delta)
     }
 
     private func verticalOverlap(_ lhs: BTRect, _ rhs: BTRect) -> Double { max(0, min(lhs.maxY, rhs.maxY) - max(lhs.minY, rhs.minY)) }
