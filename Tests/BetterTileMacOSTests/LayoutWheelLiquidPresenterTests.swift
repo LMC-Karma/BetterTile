@@ -209,10 +209,35 @@ import Testing
         func alpha(_ x: Int, _ y: Int) -> CGFloat { rep.colorAt(x: x, y: y)?.alphaComponent ?? -1 }
         let side = Int(grouped.diameter)
         #expect(alpha(2, 2) == 0)
+        // The ring ends before its shadow. Exterior fragments must still
+        // draw that shadow even when they skip the lighting calculations.
+        let shadow = alpha(side / 2, side / 2 + Int(grouped.layout.outerRadius) + 6)
+        #expect(shadow > 0 && shadow < 0.2)
         // Inside the outer ring, between two icons.
         let angle = grouped.layout.slotAngle(0) + .pi / 8
         let r = grouped.layout.iconRadii[1]
         #expect(alpha(side / 2 + Int(cos(angle) * r), side / 2 + Int(sin(angle) * r)) > 0.2)
+    }
+
+    @Test(.liquidPipeline) func outerClusterDropletKeepsItsOwnShadowBeyondTheWheel() throws {
+        let pipeline = try #require(LayoutWheelLiquidPipeline.prepare())
+        let encoder = try #require(LayoutWheelLiquidEncoder(pipeline: pipeline))
+        let content = LayoutWheelLiquidContent(configuration: .init(style: .grouped), levelCount: .two,
+                                               submenuStyle: .cluster)
+        var model = LayoutWheelLiquid(layout: content.layout)
+        model.open()
+        model.update(content.liquidInput(.init(selection: nil, openSector: .left)))
+        for _ in 0..<480 where !model.isAtRest { model.advance(1 / 120) }
+        let drop = try #require(model.droplets.min { $0.center.x < $1.center.x })
+        let size = CGSize(width: content.diameter, height: content.diameter)
+        let image = try #require(encoder.image(model, style: .make(dark: true, opaque: false), size: size, scale: 1))
+        let rep = NSBitmapImageRep(cgImage: image)
+        let x = content.diameter / 2 + drop.center.x
+        let y = Int(content.diameter / 2 + drop.center.y)
+        let center = try #require(rep.colorAt(x: Int(x), y: y))
+        let shadow = try #require(rep.colorAt(x: Int(x - drop.radius - 10), y: y))
+        #expect(center.alphaComponent > 0.2)
+        #expect(shadow.alphaComponent > 0 && shadow.alphaComponent < 0.1)
     }
 
     @Test func groupedIsTheCustomSizePlusChevronRoom() {

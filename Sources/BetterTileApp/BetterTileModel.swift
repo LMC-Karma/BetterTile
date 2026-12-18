@@ -14,6 +14,7 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
     var unresponsiveApplicationRecoveryDeadlines: [Int32: TimeInterval] { get }
     /// Known identities owned by currently hidden application launches.
     var hiddenApplicationWindowIDs: Set<WindowID> { get }
+    func isKnownApplicationHidden(_ processIdentifier: Int32) -> Bool
     /// Known windows of the applications that the last complete sweep did not read.
     var unreadableApplicationWindowIDs: Set<WindowID> { get }
     func visibleWindows(recoveringApplicationPIDs: inout Set<Int32>) throws -> [WindowSnapshot]
@@ -124,9 +125,7 @@ final class BetterTileModel {
     private var appGroupsLoadTask: Task<Void, Never>?
     let savedLayoutActions: SavedLayoutActions
     private let runsActionRegistration: Bool
-    var savedLayoutScreenNames: () -> [DisplayID: String] = {
-        Dictionary(uniqueKeysWithValues: DisplayFingerprintReader.current().map { ($0.id, $0.fingerprint.name) })
-    }
+    var savedLayoutScreenName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     private(set) var savedLayoutActionTargetName: String?
     private var userActionDisplayID: DisplayID?
     private(set) var savedLayoutShortcutFailures: Set<String> = []
@@ -195,6 +194,8 @@ final class BetterTileModel {
     /// Nil builds the production helper from the sources below.
     var paneApplicationRequestFocusFactory: (() -> ApplicationRequestFocus)?
     var applicationRequestFrontmost: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    /// Settings and Setup are absent from the managed window inventory.
+    var ownWindowFrames: () -> [BTRect]? = { nil }
     var menuPanelIsShown: () -> Bool = { false }
     private struct MenuPanelDeferredFocus {
         let windowID: WindowID
@@ -206,6 +207,31 @@ final class BetterTileModel {
         let focusEpoch: Int
     }
     private var menuPanelDeferredFocus: MenuPanelDeferredFocus?
+    private var menuForeground: (processIdentifier: Int32, bundleIdentifier: String?)? {
+        didSet {
+            if let pid = menuForeground?.processIdentifier,
+               observedRuleWindows.contains(where: { $0.processIdentifier == pid }) {
+                menuWindowVisibility = .listed
+            } else {
+                menuWindowVisibility = .unknown
+            }
+            menuRestoresAwaitingFrames.removeAll()
+        }
+    }
+    private enum MenuWindowVisibility {
+        case unknown, listed, minimized, applicationHidden
+
+        var knownAbsent: Bool { self == .minimized || self == .applicationHidden }
+    }
+    private var menuWindowVisibility = MenuWindowVisibility.unknown
+    private var menuRestoresAwaitingFrames: Set<WindowID> = []
+    private var checkMenuVisibilityOnObservation = false
+    private var menuProtectedProcess: Int32? {
+        guard let menuForeground,
+              !configuration.applicationRules.rule(for: menuForeground.bundleIdentifier).allowsBentoParticipation
+        else { return nil }
+        return menuForeground.processIdentifier
+    }
     /// Counts panel presentations, commands, and other focus choices. A placement that started
     /// under an earlier count must not replay its focus.
     private var menuPanelFocusEpoch = 0
@@ -218,6 +244,12 @@ final class BetterTileModel {
     private(set) var menuPanelLateFocusTask: Task<Void, Never>?
 
     func menuPanelWillOpen() {
+        // The menu activates BetterTile. Preserve the app that was in
+        // front so opening it cannot release a deferred automatic raise.
+        if let front = (system as? any TabbedWindowSystem)?.frontmostApplication,
+           front.processIdentifier != getpid() {
+            menuForeground = front
+        }
         invalidateMenuPanelFocusReplay()
         menuPanelDismissalAuthorization = { true }
     }
@@ -495,8 +527,8 @@ final class BetterTileModel {
         }
     }
     /// The display a keyboard or menu action acts on.
-    private func actionDisplayID(requiringUserAction: Bool = false) -> DisplayID? {
-        let connected = Set(system.displays().map(\.id))
+    private func actionDisplayID(requiringUserAction: Bool = false, displays: [DisplaySnapshot]? = nil) -> DisplayID? {
+        let connected = Set((displays ?? system.displays()).map(\.id))
         if let remembered = userActionDisplayID, !connected.contains(remembered) { userActionDisplayID = nil }
         if let focused = try? system.focusedWindow(), connected.contains(focused.displayID),
            !requiringUserAction || (focused.isEligible && rule(for: focused).allowsDirectPlacement) {
@@ -508,8 +540,8 @@ final class BetterTileModel {
 
     /// Only managed focus observations and explicit BetterTile actions grant session provenance.
     /// Initialization, topology refresh and reconciliation must never call this method.
-    private func rememberUserActionDisplay(_ id: DisplayID) {
-        guard system.displays().contains(where: { $0.id == id }) else { return }
+    private func rememberUserActionDisplay(_ id: DisplayID, displays: [DisplaySnapshot]? = nil) {
+        guard (displays ?? system.displays()).contains(where: { $0.id == id }) else { return }
         userActionDisplayID = id
         activeDisplayID = id
     }
@@ -3015,7 +3047,7 @@ final class BetterTileModel {
     @discardableResult
     private func restoreBentoDragIfNeeded(_ session: BentoDragSession) -> Bool {
         // A floating window has no slot; it stays where the drag left it.
-        guard session.originalState.root?.windowIDs.contains(session.sourceWindowID) == true else { return false }
+        guard session.originalState.root?.contains(windowID: session.sourceWindowID) == true else { return false }
         let restorePlacement = session.restorePlacement
         guard let source = try? observeVisibleWindows().first(where: { $0.id == session.sourceWindowID }),
               !source.frame.approximatelyEquals(restorePlacement.frame, tolerance: 1)
@@ -3572,6 +3604,7 @@ final class BetterTileModel {
     /// Retires only the quitting process's arrivals and discovery. Arrivals and
     /// discoveries of other applications keep their own deadlines.
     func handleApplicationTermination(processIdentifier: Int32?) {
+        if let processIdentifier, processIdentifier == menuForeground?.processIdentifier { menuForeground = nil }
         if let processIdentifier { forgetUnreturnedFocusPeers(ofProcess: processIdentifier) }
         refreshApplicationTopology(retiring: processIdentifier)
     }
@@ -3631,7 +3664,7 @@ final class BetterTileModel {
     var hasLaunchDiscovery: Bool { !launchDiscoveries.isEmpty }
 
     private var placesNewWindows: Bool {
-        sessionStore.sessions.values.contains { $0.mode == .bento || $0.mode == .tabbed }
+        sessionStore.containsActiveSession { $0.mode == .bento || $0.mode == .tabbed }
     }
 
     private nonisolated static func isOrdinary(_ window: WindowSnapshot) -> Bool { window.isEligible && !window.isFloating }
@@ -3860,9 +3893,11 @@ final class BetterTileModel {
         }
     }
 
-    private var displayChangeTime: TimeInterval {
+    private var displayChangeTime: TimeInterval { displayChangeTime(after: .zero) }
+
+    private func displayChangeTime(after delay: Duration) -> TimeInterval {
         if displayChangeTimeOrigin == nil { displayChangeTimeOrigin = clock.now }
-        let elapsed = (clock.now - displayChangeTimeOrigin!).components
+        let elapsed = (clock.now - displayChangeTimeOrigin! + delay).components
         return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
     }
 
@@ -3982,6 +4017,7 @@ final class BetterTileModel {
         cancelPendingFocusRestore(on: nil)
         applicationRecoveryTask?.cancel()
         applicationRecoveryTask = nil
+        applicationRecoveryDeadline = nil
         for (display, taskID) in tabbedTaskIDs {
             if let owner = sessionStore.session(for: display), !owner.automaticWritesSuspended {
                 displayHoldTabbedHandoffs[taskID] = owner
@@ -4000,8 +4036,8 @@ final class BetterTileModel {
         displayChangeHoldTask = Task { @MainActor [weak self, clock] in
             while !Task.isCancelled {
                 guard let self, !self.isShutDown, self.displayChangeHold.token == token else { return }
-                if self.sampleDisplayChangeHold(token: token) { return }
-                try? await clock.sleep(for: .milliseconds(250))
+                guard let delay = self.sampleDisplayChangeHold(token: token) else { return }
+                try? await clock.sleep(for: delay)
             }
         }
     }
@@ -4018,21 +4054,36 @@ final class BetterTileModel {
         pendingWindowEvents.recordTopologyChange()
     }
 
-    private func sampleDisplayChangeHold(token: UInt64) -> Bool {
-        if displayChangeHold.isWaitingForWakeOrUnlock {
-            // A lost activation notification must not strand a lock hold. This
-            // public frontmost-application check performs no window inventory.
-            if displayChangeScreenWasLocked, displayChangeWorkspaceIsActive,
-               displayChangeTime - displayChangeLastLockCheck >= 2 {
-                displayChangeLastLockCheck = displayChangeTime
-                if !displayChangeScreenIsLocked() {
-                    displayChangeScreenWasLocked = false
-                    startDisplayChangeHold(.sessionBecameActive)
-                    return true
-                }
-            }
-            return false
+    /// Returns the next sample delay, or nil when only a new event can restart sampling.
+    private func sampleDisplayChangeHold(token: UInt64) -> Duration? {
+        let tick = Duration.milliseconds(250)
+        guard displayChangeHold.isWaitingForWakeOrUnlock else {
+            return sampleActiveDisplayChangeHold(token: token) ? nil : tick
         }
+        // Only an active workspace can recover a missed unlock notification.
+        guard displayChangeScreenWasLocked, displayChangeWorkspaceIsActive else { return nil }
+        let lockInterval: TimeInterval = 2
+        func lockCheckIsDue(after delay: Duration) -> Bool {
+            displayChangeTime(after: delay) - displayChangeLastLockCheck >= lockInterval
+        }
+        if lockCheckIsDue(after: .zero) {
+            displayChangeLastLockCheck = displayChangeTime
+            if !displayChangeScreenIsLocked() {
+                displayChangeScreenWasLocked = false
+                startDisplayChangeHold(.sessionBecameActive)
+                return nil
+            }
+        }
+        // A display event can restart sampling between checks. Skip only ticks
+        // that would fail the same elapsed-time test on the restarted schedule.
+        var delay = Duration.seconds(lockInterval)
+        while delay > tick, lockCheckIsDue(after: delay - tick) {
+            delay -= tick
+        }
+        return delay
+    }
+
+    private func sampleActiveDisplayChangeHold(token: UInt64) -> Bool {
         guard isHoldingDisplayChange, displayChangeHold.token == token else { return true }
         // The limit is a time limit. Check it before the synchronous inventory,
         // which can take seconds when applications do not answer.
@@ -4282,6 +4333,7 @@ final class BetterTileModel {
         finishingArrivalCheck = false
         checkedSuppressedArrival = false
         invalidateMenuPanelFocusReplay()
+        menuRestoresAwaitingFrames.removeAll()
         savedLayoutApplier?.cancel()
         cancelPaneApplicationRequest()
         #if DEBUG
@@ -4420,10 +4472,15 @@ final class BetterTileModel {
             nativeFullscreenDisplayIDs.removeAll()
             return
         }
-        savedLayoutApplier?.updateUndoDesktops(observation, displays: system.displays())
-        sessionStore.observeDisplays(system.displays())
+        // Use one display list for this observation. Overlay selection and the
+        // refresh after stabilization each read the displays again.
+        let displays = system.displays()
+        savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
+        sessionStore.observeDisplays(displays)
         sessionStore.removeMissingNativeSpaces(observation.knownSpacesByDisplay, at: displayChangeTime)
-        forgetEndedTabbedSessions(displayIDs: system.displays().map(\.id))
+        // The first screen list can omit a connected display. Clean up
+        // confirmed Space removals now. The settled refresh retires displays.
+        forgetEndedTabbedSessions(displayIDs: sessionStore.storedDisplayIDs)
         for (displayID, nativeSpaceID) in observation.currentSpaceByDisplay {
             // Keep a recovering inferred owner until stable membership can establish overlap.
             if let inferred = sessionStore.session(for: displayID), inferred.nativeSpaceID == nil,
@@ -4444,6 +4501,12 @@ final class BetterTileModel {
     }
 
     func handleApplicationActivation(fromManagedApplication: Bool = true) {
+        // Dismissal starts the fade. BetterTile can remain active after it
+        // ends, so only a different foreground owner replaces this choice.
+        if menuForeground != nil,
+           let front = (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier, front != getpid() {
+            menuForeground = nil
+        }
         layoutWheel.cancel(reason: .applicationActivated)
         refreshFocusedDisplayWithoutLayout(recordsUserAction: fromManagedApplication)
         handleTabbedFocus()
@@ -4647,9 +4710,11 @@ final class BetterTileModel {
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
         if recordsUserAction, prepareDesktopArrival(focused, onFocus: true) { discoverDesktopArrival() }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
-            rememberUserActionDisplay(focused.displayID)
-        } else { activeDisplayID = focused.displayID }
-        refreshSavedLayoutActionTarget()
+            refreshSavedLayoutActionTarget(remembering: focused.displayID)
+        } else {
+            activeDisplayID = focused.displayID
+            refreshSavedLayoutActionTarget()
+        }
         refreshDividerBoundaries()
     }
 
@@ -4705,6 +4770,9 @@ final class BetterTileModel {
     /// reconcile arrivals. Frame-only and presentation reads still need to
     /// queue a topology pass when they release a hold.
     private func observeVisibleWindows(reconcilesRecovery: Bool = false) throws -> [WindowSnapshot] {
+        // Classification and placement can record the same inventory twice.
+        // A missing owner can hide even if the visible windows stay the same.
+        checkMenuVisibilityOnObservation = menuForeground != nil
         let heldBeforeRead = Set(system.unresponsiveApplicationRecoveryDeadlines.keys)
         var observed: [WindowSnapshot] = []
         #if DEBUG
@@ -4904,6 +4972,9 @@ final class BetterTileModel {
             }
             if !due.isEmpty {
                 self.pendingWindowEvents.recordTopologyChange()
+                // Apply schedules this pass when it releases the display.
+                // Until then, a new timer would retry the same expired deadline.
+                guard self.savedLayoutApplier?.ownedDisplayID == nil else { return }
                 self.applicationRecoveryGeneration = generation
                 self.applicationRecoveryProbePIDs = Set(due.keys)
                 defer {
@@ -4927,6 +4998,9 @@ final class BetterTileModel {
             windowID: event.windowID, reason: "window_destroyed") }
         #endif
         guard !isShutDown else { return }
+        if menuForeground?.processIdentifier == event.processIdentifier {
+            observeMenuWindowVisibility(event)
+        }
         switch event.kind {
         case .created, .destroyed, .minimized, .restored, .focused:
             savedLayoutInventoryRevision &+= 1
@@ -4981,12 +5055,12 @@ final class BetterTileModel {
                 coordinator.removeClosedWindow(windowID)
                 confirmedGoneWindowIDs.insert(windowID)
                 for id in bentoStateBeforeFocus.keys
-                    where bentoStateBeforeFocus[id]?.layout.root?.windowIDs.contains(windowID) == true {
+                    where bentoStateBeforeFocus[id]?.layout.root?.contains(windowID: windowID) == true {
                     bentoStateBeforeFocus[id]?.closedWindowIDs.insert(windowID)
                 }
                 for displayID in focusRestores.keys
                     where focusRestores[displayID]?.session.excludedFocusWindowIDs.contains(windowID) == true
-                        || focusRestores[displayID]?.session.bentoState.root?.windowIDs.contains(windowID) == true {
+                        || focusRestores[displayID]?.session.bentoState.root?.contains(windowID: windowID) == true {
                     focusRestores[displayID]?.closedWindowIDs.insert(windowID)
                 }
                 sessionStore.removeClosedTabbedWindow(windowID)
@@ -5026,7 +5100,7 @@ final class BetterTileModel {
             applicationRecoveryFrameEventPIDs[windowID] = event.processIdentifier
         }
         if event.kind == .created,
-           sessionStore.sessions.values.contains(where: { $0.mode == .bento || $0.mode == .tabbed }) {
+           placesNewWindows {
             if let index = pendingWindowArrivals.firstIndex(where: {
                 $0.processIdentifier == event.processIdentifier && $0.windowID == event.windowID
             }) {
@@ -5116,8 +5190,7 @@ final class BetterTileModel {
                focused.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == focused.id,
                rule(for: focused).allowsDirectPlacement {
-                rememberUserActionDisplay(focused.displayID)
-                refreshSavedLayoutActionTarget()
+                refreshSavedLayoutActionTarget(remembering: focused.displayID)
             }
             handleTabbedFocus()
             layoutWheel.handleFocusedWindowChanged()
@@ -6296,7 +6369,7 @@ final class BetterTileModel {
                         let observation = BentoObservation(bounds: display.visibleFrame, windows: windows.filter {
                             $0.displayID == display.id && members.contains($0.id) && $0.isEligible
                         })
-                        for id in unavailable.sorted() where runtime.layout.root?.windowIDs.contains(id) == true {
+                        for id in unavailable.sorted() where runtime.layout.root?.contains(windowID: id) == true {
                             runtime = BentoPlanner().plan(state: runtime, observation: observation,
                                                           intent: .remove(id, minimized: true)).state
                         }
@@ -6629,7 +6702,15 @@ final class BetterTileModel {
         }, uniquingKeysWith: { _, new in new })
         if let previous = savedLayoutWindowLocations, previous != next { savedLayoutInventoryRevision &+= 1 }
         savedLayoutWindowLocations = next
-        if observedRuleWindows != windows { observedRuleWindows = windows }
+        let inventoryChanged = observedRuleWindows != windows
+        let restoreChanged = updateMenuWindowVisibility(windows, inventoryChanged: inventoryChanged)
+        if inventoryChanged { observedRuleWindows = windows }
+        // Moving an excluded window changes no pane. A restore can also
+        // return to exactly the frame in the last inventory.
+        if inventoryChanged || restoreChanged, !tabbedOverlays.isEmpty, !isStabilizingSpace,
+           let front = protectedTabbedForeground, front != getpid() || menuProtectedProcess != nil {
+            updateProtectedOcclusion(front: front)
+        }
         endLaunchDiscoveries(satisfiedBy: windows)
     }
     /// Snapshots already read by normal reconciliation. Settings never polls AX.
@@ -7380,7 +7461,7 @@ final class BetterTileModel {
                 continue
             }
             hideTabbedOverlay(on: display.id)
-            let shouldLogHeldAbsences = activation.session.mode == .bento
+            let reconcilesBentoPresence = activation.session.mode == .bento
                 && !activation.session.automaticWritesSuspended
                 && !activation.wasCreated
                 && !desktopTransition
@@ -7404,7 +7485,7 @@ final class BetterTileModel {
                     requestsRelayout: relayoutPaneGap,
                     confirmedGone: consumedDestroyedWindowIDs,
                     confirmedMinimized: consumedMinimizedWindowIDs,
-                    hiddenApplicationWindowIDs: system.hiddenApplicationWindowIDs,
+                    hiddenApplicationWindowIDs: reconcilesBentoPresence ? system.hiddenApplicationWindowIDs : [],
                     knownSpaceWindowIDs: knownSpaceWindowIDs,
                     heldWindowIDs: heldWindowIDs(
                         among: knownSpaceWindowIDs, on: display.id, eligible: eligible, observation: nativeObservation),
@@ -7412,7 +7493,7 @@ final class BetterTileModel {
                     now: clock.now
                 )
             )
-            if shouldLogHeldAbsences {
+            if reconcilesBentoPresence {
                 logHeldAbsences(in: transition.session)
                 recordOnScreenProtection(
                     in: transition.session,
@@ -7842,7 +7923,7 @@ final class BetterTileModel {
         var managedWindowIDs: [DisplayID: Set<WindowID>] = [:]
         var tabbedObscuringFrames: [BTRect] = []
         let chrome = allTabbedOverlays.reduce(into: Set<Int>()) { $0.formUnion($1.windowNumbers) }
-        let order = sessionStore.sessions.values.contains(where: { $0.mode == .tabbed })
+        let order = sessionStore.containsActiveSession(where: { $0.mode == .tabbed })
             ? (system as? any TabbedWindowSystem)?.stackingOrder(for: windows, excluding: chrome) : nil
         var displaysWithVerifiedOrder: Set<DisplayID> = []
         for (displayID, session) in sessionStore.sessions {
@@ -8050,6 +8131,141 @@ private enum PendingTabbedIntent {
 
 // MARK: - Experimental Tabbed sessions
 extension BetterTileModel {
+    /// AX can report the last managed window while Settings or an excluded
+    /// application is in front. Check the actual owner when ordering windows.
+    private var protectedTabbedForeground: Int32? {
+        guard let front = (system as? any TabbedWindowSystem)?.frontmostApplication else { return nil }
+        // The menu defers focus until dismissal and keeps its own ordering rules.
+        if front.processIdentifier == getpid() {
+            if let frames = ownWindowFrames() { return frames.isEmpty ? menuProtectedProcess : front.processIdentifier }
+            if let menuProtectedProcess { return menuProtectedProcess }
+            return menuPanelIsShown() ? nil : front.processIdentifier
+        }
+        let rule = configuration.applicationRules.rule(for: front.bundleIdentifier)
+        return rule.allowsBentoParticipation ? nil : front.processIdentifier
+    }
+
+    private func allowsAutomaticTabbedRaise() -> Bool { protectedTabbedForeground == nil }
+
+    /// A restore can precede a readable frame. Neither a stale minimized
+    /// snapshot nor a different window of that app settles the restore.
+    private func observeMenuWindowVisibility(_ event: WindowSystemEvent) {
+        var changed = false
+        if let id = event.windowID {
+            if event.kind == .restored {
+                changed = menuRestoresAwaitingFrames.insert(id).inserted
+            } else if event.kind == .minimized || event.kind == .destroyed {
+                changed = menuRestoresAwaitingFrames.remove(id) != nil
+            }
+        }
+        if event.kind == .created || event.kind == .focused || (event.kind == .restored && event.windowID == nil) {
+            // A minimize can account for an already listed window. It cannot
+            // account for another window that has not appeared in a scan.
+            if menuWindowVisibility == .listed, let id = event.windowID,
+               observedRuleWindows.contains(where: { $0.id == id && $0.processIdentifier == event.processIdentifier }) {
+                return
+            }
+            changed = menuWindowVisibility.knownAbsent
+            menuWindowVisibility = .unknown
+        }
+        if changed, !tabbedOverlays.isEmpty, !isStabilizingSpace, let front = protectedTabbedForeground {
+            updateProtectedOcclusion(front: front)
+        }
+    }
+
+    private func updateMenuWindowVisibility(_ windows: [WindowSnapshot], inventoryChanged: Bool) -> Bool {
+        guard let pid = menuForeground?.processIdentifier else { return false }
+        let pending = menuRestoresAwaitingFrames.count
+        let previousVisibility = menuWindowVisibility
+        // An app can unhide without activating. Recheck only when a fresh
+        // inventory cannot distinguish that from an app that is still hidden.
+        if !inventoryChanged {
+            guard checkMenuVisibilityOnObservation, menuProtectedProcess == pid,
+                  pending > 0 || previousVisibility == .unknown || previousVisibility == .applicationHidden
+            else { return false }
+        }
+        checkMenuVisibilityOnObservation = false
+        var listed = false
+        for window in windows where window.processIdentifier == pid {
+            listed = true
+            if window.isHidden {
+                menuRestoresAwaitingFrames.removeAll()
+            } else if !window.isMinimized {
+                menuRestoresAwaitingFrames.remove(window.id)
+            }
+        }
+        if listed {
+            menuWindowVisibility = .listed
+        } else {
+            // A hide and unhide cannot restore a minimized window. An
+            // unrelated frame change must not erase that evidence.
+            if previousVisibility == .listed {
+                let minimized = observedRuleWindows.allSatisfy {
+                    $0.processIdentifier != pid || $0.isMinimized || confirmedMinimizedWindowIDs.contains($0.id)
+                }
+                menuWindowVisibility = minimized ? .minimized : .unknown
+            }
+            if pending > 0 || menuWindowVisibility != .minimized {
+                // A creation can precede its window ID. Check the owner.
+                if menuProtectedProcess == pid, system.isKnownApplicationHidden(pid) {
+                    menuRestoresAwaitingFrames.removeAll()
+                    menuWindowVisibility = .applicationHidden
+                } else if menuWindowVisibility == .applicationHidden {
+                    menuWindowVisibility = .unknown
+                }
+            }
+        }
+        return pending != menuRestoresAwaitingFrames.count || previousVisibility != menuWindowVisibility
+    }
+
+    func ownWindowGeometryChanged() {
+        guard !tabbedOverlays.isEmpty, !isStabilizingSpace,
+              (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier == getpid() else { return }
+        updateProtectedOcclusion(front: getpid())
+    }
+
+    // Settings can open over an excluded app from the menu. Retain both
+    // sets of frames, including when the last BetterTile window closes.
+    private func protectedFrames(front: Int32, windows: [WindowSnapshot] = [],
+                                 focused: WindowSnapshot? = nil) -> [BTRect]? {
+        let own = front == getpid()
+        let frames = own ? ownWindowFrames() : []
+        guard var frames else { return nil }
+        if let pid = own ? menuProtectedProcess : front {
+            if !menuRestoresAwaitingFrames.isEmpty, pid == menuProtectedProcess { return nil }
+            guard let foreign = foregroundFrames(for: pid, windows: windows, focused: focused) else {
+                return pid == menuProtectedProcess && menuWindowVisibility.knownAbsent ? frames : nil
+            }
+            frames.append(contentsOf: foreign)
+        }
+        return frames
+    }
+
+    private func updateProtectedOcclusion(front: Int32) {
+        let frames = protectedFrames(front: front)
+        for (display, overlay) in tabbedOverlays {
+            let fallback = settledDisplayFrames[display].map { [$0] } ?? []
+            overlay.updateFloatingOcclusion(frames ?? fallback)
+        }
+    }
+
+    /// Placement can supply just the participating windows. Include other
+    /// windows of the foreground app from the last unfiltered inventory.
+    /// Nil means no evidence. An empty array means all known windows are hidden.
+    func foregroundFrames(for pid: Int32, windows: [WindowSnapshot], focused: WindowSnapshot?) -> [BTRect]? {
+        var known = false
+        var byID: [WindowID: BTRect] = [:]
+        func include(_ window: WindowSnapshot) {
+            guard window.processIdentifier == pid else { return }
+            known = true
+            byID[window.id] = window.isMinimized || window.isHidden ? nil : window.frame
+        }
+        observedRuleWindows.forEach { include($0) }
+        windows.forEach { include($0) }
+        if let focused { include(focused) }
+        return known ? Array(byID.values) : nil
+    }
+
     private func refreshTabbedSession(
         _ original: LayoutSession, display: DisplaySnapshot, windows: [WindowSnapshot],
         closed: Set<WindowID>, away: Set<WindowID>, focused: WindowID?, force: Bool
@@ -8077,6 +8293,8 @@ extension BetterTileModel {
         let windows = ignoringOversizedSeeds(windows, in: display.visibleFrame)
         var session = original
         let wasUninitialized = session.tabbedState == nil
+        // An explicit mode change saves its baseline before the first sweep.
+        let requestedEntry = !session.tabbedHasEntryBaseline && tabbedEntryBaselines[session.id] != nil
         let entersFromAdaptive = tabbedEntryBaselines[session.id]?.mode == .bento
         var state = session.tabbedState ?? TabbedLayoutState(
             preset: configuration.defaultTabbedPreset, presentation: configuration.tabbedStripPresentation,
@@ -8204,7 +8422,12 @@ extension BetterTileModel {
                              focus: focus,
                              restorationFrames: restorationFrames,
                              arrivals: wasUninitialized ? [] : state.windowIDs.subtracting(before.windowIDs),
-                             appliedFeedback: floatedFeedback, focusedBeforePlacement: focused)
+                             appliedFeedback: floatedFeedback, focusedBeforePlacement: focused,
+                             allowingRaise: {
+                                 guard let front = self.protectedTabbedForeground else { return true }
+                                 // Entering Tabbed from Settings must leave Settings in front.
+                                 return requestedEntry && front != getpid()
+                             })
         } else {
             if let committed = sessionStore.commit(session, replacing: session.revision), !force {
                 completeApplicationRecoveryReconciliation(windows: windows, session: committed)
@@ -8219,7 +8442,7 @@ extension BetterTileModel {
         if let tabbed = session.tabbedState, tabbed.windowIDs.contains(id) || tabbed.floatingWindowIDs.contains(id) {
             return true
         }
-        return session.bentoState.root?.windowIDs.contains(id) == true || session.bentoState.floatingWindowIDs.contains(id)
+        return session.bentoState.root?.contains(windowID: id) == true || session.bentoState.floatingWindowIDs.contains(id)
     }
 
     private func hideTabbedOverlay(on displayID: DisplayID) {
@@ -8316,6 +8539,12 @@ extension BetterTileModel {
             window.displayID == display.id && !state.windowIDs.contains(window.id) ? window.frame : nil
         }
         let anchors = repairTabbedOrder(state: state, windows: windows, bounds: display.visibleFrame, displayID: display.id)
+        var obscuringFrames = obscuring.map { [$0] } ?? []
+        // Only unanchored strips use these frames. They can float even
+        // when the stack is unreadable and no repair can be scheduled.
+        if let front = protectedTabbedForeground {
+            obscuringFrames = protectedFrames(front: front, windows: windows, focused: focused) ?? [display.visibleFrame]
+        }
         let numbered = Set(state.selectedWindowIDs).union(anchors ?? [])
         let windowNumbers = (system as? any TabbedWindowSystem)?.windowNumbers(
             for: windows.filter { numbered.contains($0.id) }
@@ -8328,7 +8557,7 @@ extension BetterTileModel {
             return
         }
         overlay.refresh(state: state, bounds: display.visibleFrame, windows: windows,
-                        obscuringFrames: obscuring.map { [$0] } ?? [],
+                        obscuringFrames: obscuringFrames,
                         canUndo: !(tabbedUndo[session.id]?.isEmpty ?? true),
                         selectedWindowNumbers: windowNumbers,
                         // A window without a validated number falls back to the backmost selected tab.
@@ -8571,7 +8800,7 @@ extension BetterTileModel {
         arrivals: Set<WindowID> = [], appliedFeedback: ResultPillFeedback? = nil, rejection: String? = nil,
         reportsFailure: Bool = true, focusedBeforePlacement: WindowID? = nil,
         startsImmediately: Bool = false,
-        allowingRequestRaise: @escaping @MainActor () -> Bool = { true },
+        allowingRaise: @escaping @MainActor () -> Bool = { true },
         validating additionalValidation: @escaping @MainActor () -> Bool = { true }
     ) {
         let windows = ignoringOversizedSeeds(windows, in: display.visibleFrame)
@@ -8855,6 +9084,7 @@ extension BetterTileModel {
         // The menu panel's ownership of focus is decided for the whole request. A retry after
         // dismissal keeps the deferral, so only the authorized close path can replay focus.
         let requestDefersFocus = menuPanelIsShown()
+        let mayDeferFocus = !requestDefersFocus || allowingRaise()
         let requestFocusEpoch = menuPanelFocusEpoch
         transferProvisionalTabbedFloat(provisionalSourceID, sessionID: original.id, displayID: display.id, to: taskID)
         let placement = Self.startTabbedPlacement(immediately: startsNow) { @MainActor [weak self] in
@@ -8948,7 +9178,7 @@ extension BetterTileModel {
                     defersFocus = true
                     deferredFocusEpoch = self.menuPanelFocusEpoch
                 }
-                deferredFocus = defersFocus && allowingRequestRaise() ? requestedFocus : nil
+                deferredFocus = defersFocus && mayDeferFocus && allowingRaise() ? requestedFocus : nil
                 outcome = await self.coordinator.applyTabbed(
                     placements: proposal.placements,
                     rollbackFrames: rollbackFrames,
@@ -8961,7 +9191,7 @@ extension BetterTileModel {
                     previousSelected: previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [],
                     // Keep the menu key; replay successful focus requests after it closes.
                     focus: defersFocus ? nil : requestedFocus,
-                    allowingRaise: allowingRequestRaise,
+                    allowingRaise: allowingRaise,
                     focusAlreadyRequested: earlyRaise != nil && attempt == 0,
                     focusCheckpoint: earlyRaise?.previousFocus ?? focusBeforeHint,
                     // A drag drops on this display, whatever display the
@@ -9038,7 +9268,7 @@ extension BetterTileModel {
                         selected: [],
                         previousSelected: previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [],
                         focus: nil,
-                        allowingRaise: allowingRequestRaise,
+                        allowingRaise: allowingRaise,
                         focusCheckpoint: focusBefore,
                         destination: dropDestination,
                         onSizeMismatch: onSizeMismatch,
@@ -9068,9 +9298,8 @@ extension BetterTileModel {
                         checkpoint, required: Set(proposal.state.selectedWindowIDs).intersection(checkpoint.keys),
                         on: display.id, exempting: gestureSourceID, steppedWindowIDs: rollbackSteppedWindowIDs(),
                         onRollbackFailure: { rollbackFailed = true }, isCurrent: isCurrent)
-                    if allowingRequestRaise() {
-                        _ = self.coordinator.raiseTabbedWindows(previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [])
-                    }
+                    _ = self.coordinator.raiseTabbedWindows(previous?.selectedWindowIDs.filter(eligibleIDs.contains) ?? [],
+                                                            allowingRaise: allowingRaise)
                     outcome = restored.isApplied
                         ? .failed(reason: "A window did not accept its Tabbed size. Choose a larger pane or try Repair Layout.")
                         : restored
@@ -9550,7 +9779,8 @@ extension BetterTileModel {
         applyTabbedState(state, session: session, display: display, windows: windows, focus: focus,
                          rememberUndo: undo, consumeUndo: consumeUndo, selectionOnly: selectionOnly,
                          earlyRaise: earlyRaise,
-                         restorationFrames: restorationFrames, appliedFeedback: appliedFeedback)
+                         restorationFrames: restorationFrames, appliedFeedback: appliedFeedback,
+                         allowingRaise: { raisesEarly || self.allowsAutomaticTabbedRaise() })
     }
 
     /// Prepares automatic floats for Repair Tabbed. A proven minimum stays.
@@ -9660,7 +9890,8 @@ extension BetterTileModel {
         guard state != current else { return }
         // The user did not ask for this check: a failure leaves the window an
         // automatic float for Repair Tabbed and only logs.
-        applyTabbedState(state, session: session, display: display, windows: windows, focus: nil, reportsFailure: false)
+        applyTabbedState(state, session: session, display: display, windows: windows, focus: nil,
+                         reportsFailure: false, allowingRaise: allowsAutomaticTabbedRaise)
     }
 
     /// Records how each window joined, or why it floats, with the inputs of
@@ -9778,14 +10009,16 @@ extension BetterTileModel {
             tolerance: configuration.adjacencyTolerance
         ) else {
             applyTabbedState(state, session: session, display: display, windows: windows,
-                             focus: nil, rollbackFrames: session.lastObservedFrames)
+                             focus: nil, rollbackFrames: session.lastObservedFrames,
+                             allowingRaise: allowsAutomaticTabbedRaise)
             return
         }
         // Native resizing changed one real window already. Publish the new
         // tree only after all selected tabs settle, and restore the verified
         // layout rather than that externally changed frame on failure.
         applyTabbedState(adopted, session: session, display: display, windows: windows,
-                         focus: nil, rememberUndo: true, rollbackFrames: session.lastObservedFrames)
+                         focus: nil, rememberUndo: true, rollbackFrames: session.lastObservedFrames,
+                         allowingRaise: allowsAutomaticTabbedRaise)
     }
 
     /// The layout the tab strips currently show, for tests.
@@ -9843,7 +10076,8 @@ extension BetterTileModel {
         // the Undo step.
         if let undoBaseline, undoBaseline != state { rememberTabbedUndo(undoBaseline, sessionID: session.id) }
         let displayWindows = bentoEligible(windows.filter { $0.displayID == displayID && $0.isEligible && !$0.isFloating })
-        applyTabbedState(state, session: session, display: display, windows: displayWindows, focus: nil)
+        applyTabbedState(state, session: session, display: display, windows: displayWindows, focus: nil,
+                         allowingRaise: allowsAutomaticTabbedRaise)
     }
 
     private func drainTabbedQueuedIntent(on displayID: DisplayID, sessionID: DesktopSessionID,
@@ -9929,14 +10163,14 @@ extension BetterTileModel {
     }
 
     private func isTabbedMember(_ id: WindowID) -> Bool {
-        sessionStore.sessions.values.contains { $0.mode == .tabbed && $0.tabbedState?.windowIDs.contains(id) == true }
+        sessionStore.containsActiveSession { $0.mode == .tabbed && $0.tabbedState?.windowIDs.contains(id) == true }
     }
 
     /// Runs after focus changes and application activation. A focused tab
     /// whose application is really in front becomes selected. Otherwise the
     /// stacking repair puts hidden tabs back behind their selected tabs.
     private func handleTabbedFocus() {
-        guard !isHoldingDisplayChange, !isStabilizingSpace, sessionStore.sessions.values.contains(where: { $0.mode == .tabbed }) else { return }
+        guard !isHoldingDisplayChange, !isStabilizingSpace, sessionStore.containsActiveSession(where: { $0.mode == .tabbed }) else { return }
         tabbedNeedsFocusRefresh = true
         tabbedFocusTask?.cancel()
         let clock = tabbedClock
@@ -9991,7 +10225,7 @@ extension BetterTileModel {
         tabbedIntendedFocus = nil
         Self.tabbedLog.debug("focus correction: \(focused.id.rawValue, privacy: .public) took focus from selected tab \(intended.windowID.rawValue, privacy: .public)")
         tabbedFocusSuppressedUntil = tabbedClock.now.advanced(by: .milliseconds(300))
-        guard coordinator.focusTabbedWindow(intended.windowID).isApplied else {
+        guard allowsAutomaticTabbedRaise(), coordinator.focusTabbedWindow(intended.windowID).isApplied else {
             tabbedFocusSuppressedUntil = nil
             return false
         }
@@ -10035,8 +10269,7 @@ extension BetterTileModel {
         }
     }
 
-    /// The watchdog retries a repair that waited for a popup, in case the
-    /// popup closed without a focus notification.
+    /// Retry a deferred repair even if the foreground changed without a focus notification.
     func retryDeferredTabbedRepair() {
         // A display that left Tabbed has nothing left to repair.
         tabbedRepairDeferred = tabbedRepairDeferred.filter { activeMode(for: $0) == .tabbed }
@@ -10141,8 +10374,20 @@ extension BetterTileModel {
             guard !plan.isEmpty else { return nil }
             Self.tabbedLog.debug("stacking repair: raising \(plan.map(\.rawValue).joined(separator: ","), privacy: .public); floats kept in place: \(keptInPlace.map(\.rawValue).sorted().joined(separator: ","), privacy: .public)")
             // Focus changes caused by these raises are not user selections.
+            guard allowsAutomaticTabbedRaise() else {
+                if let displayID { tabbedRepairDeferred.insert(displayID) }
+                return nil
+            }
             tabbedFocusSuppressedUntil = max(tabbedFocusSuppressedUntil ?? tabbedClock.now, tabbedClock.now.advanced(by: .milliseconds(300)))
-            let outcome = coordinator.raiseTabbedWindows(plan)
+            var deferred = false
+            let outcome = coordinator.raiseTabbedWindows(plan, allowingRaise: {
+                deferred = !self.allowsAutomaticTabbedRaise()
+                return !deferred
+            })
+            if deferred {
+                if let displayID { tabbedRepairDeferred.insert(displayID) }
+                return nil
+            }
             guard outcome.isApplied else { statusMessage = outcome.failureReason; return nil }
             guard let readback = system.stackingOrder(for: windows, excluding: chrome) else { return nil }
             order = readback
@@ -11010,7 +11255,7 @@ extension BetterTileModel {
         applyTabbedState(state, session: session, display: display, windows: windows, focus: window.id,
             rememberUndo: true, gestureBaseline: undoSource, floatingUndoSourceID: id, expectedSpaceID: request.spaceID,
             startsImmediately: request.automaticPlacement,
-            allowingRequestRaise: {
+            allowingRaise: {
                 request.automaticPlacement
                     ? request.focusIntent?.allowsRaising == true
                     : request.focusIntent?.frontmost() == applicationID
@@ -11067,10 +11312,19 @@ extension BetterTileModel {
 
     /// A menu/shortcut target is refreshed on events and on the click, never while rendering.
     func refreshSavedLayoutActionTarget() {
-        savedLayoutApplier?.updateUndoDesktops(system.nativeDesktopObservation(), displays: system.displays())
-        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true)
+        refreshSavedLayoutActionTarget(remembering: nil)
+    }
+
+    private func refreshSavedLayoutActionTarget(remembering displayID: DisplayID?) {
+        // Share the display list for this refresh only. Focus can move between
+        // the original event and the menu update, so read the window again.
+        let observation = system.nativeDesktopObservation()
+        let displays = system.displays()
+        if let displayID { rememberUserActionDisplay(displayID, displays: displays) }
+        savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
+        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, displays: displays)
         savedLayoutActionTargetName = savedLayoutFollowingDisplayID.flatMap { id in
-            savedLayoutScreenNames()[id] ?? "Selected screen"
+            savedLayoutScreenName(id) ?? "Selected screen"
         }
     }
 
@@ -11211,7 +11465,7 @@ extension BetterTileModel {
         applier.feedback = { [weak self] in self?.presentSavedLayoutResult($0) }
         applier.currentDisplayID = { [weak self] in self?.actionDisplayID() }
         applier.displayName = { [weak self] id, displays in
-            self?.savedLayoutScreenNames()[id] ?? savedLayoutDisplayName(id, among: displays)
+            self?.savedLayoutScreenName(id) ?? savedLayoutDisplayName(id, among: displays)
         }
         applier.reservesOtherOwnerWindow = { [weak self] window in self?.reservesPaneOwnerWindow(window) ?? true }
         applier.didFinish = { [weak self] in self?.schedulePendingWindowEvents() }
@@ -11493,6 +11747,7 @@ extension BetterTileModel {
             outcome = placements.isEmpty ? .applied : await coordinator.applyTabbed(placements: placements,
                 required: required, selected: state.selectedWindowIDs,
                 previousSelected: session.tabbedState?.selectedWindowIDs ?? [], focus: nil,
+                allowingRaise: { !snapshot.isAutomatic || self.allowsAutomaticTabbedRaise() },
                 displayDestinations: displayDestinations, rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
                 onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) }, isCurrent: valid)
         case .bento, .manual:
@@ -11518,7 +11773,7 @@ extension BetterTileModel {
         if case let .bento(state) = plan.targetSession, !placements.isEmpty {
             let changed = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
             // Settle only validated participants: Undo restores a tree that can hold other windows.
-            let tiled = snapshot.windows.filter { ids.contains($0.id) && state.root?.windowIDs.contains($0.id) == true }.map {
+            let tiled = snapshot.windows.filter { ids.contains($0.id) && state.root?.contains(windowID: $0.id) == true }.map {
                 Placement(windowID: $0.id, frame: changed[$0.id] ?? $0.frame)
             }
             let settled = await coordinator.settleAuthoritativePlacements(tiled,
