@@ -239,6 +239,14 @@ off switch.
 
 ## Permissions and dependencies
 
+Live divider and linked resize can issue the existing Accessibility writes
+up to 120 times per second on faster displays. BetterTile measures the elapsed
+time of each active resize sample in memory to limit work for slow applications.
+Existing per-tick reads and writes can run twice as often. Linked resizing
+refreshes the full inventory at release. No new query types, permissions,
+stored measurements or data transfers are required.
+Each gesture resets the limit. Existing settings need no migration.
+
 Setup explains Accessibility before opening System Settings. A temporary
 BetterTile panel offers the running app’s file URL for a user-initiated drag.
 The drop destination receives that URL. The guide checks whether System

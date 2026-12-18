@@ -37,6 +37,7 @@ struct LayoutSessionOwnershipSetTests {
         desktops += [.init(displayID: .init(rawValue: "connected"), spaceID: .init(rawValue: 3)),
                      .init(displayID: .init(rawValue: "nowhere"), spaceID: .init(rawValue: 1))]
 
+        #expect(store.storedDisplayIDs == [.init(rawValue: "connected"), .init(rawValue: "absent")])
         let owners = store.retainedSessionIDs
         for id in ids {
             #expect(owners.contains(id) == (store.retainedSession(id) != nil), "\(id)")

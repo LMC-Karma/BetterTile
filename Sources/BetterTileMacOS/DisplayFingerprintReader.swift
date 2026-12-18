@@ -46,10 +46,25 @@ public enum DisplayFingerprintReader {
         }
     }
 
+    @MainActor private static func number(of screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    /// Read one Saved Layout label without collecting fingerprints for every
+    /// screen. A mirrored screen or one without a UUID is still ineligible.
+    @MainActor public static func currentName(for displayID: DisplayID) -> String? {
+        for screen in NSScreen.screens {
+            guard let id = number(of: screen), String(id) == displayID.rawValue,
+                  CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() != nil,
+                  CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay else { continue }
+            return screen.localizedName
+        }
+        return nil
+    }
+
     @MainActor public static func current() -> [LiveDisplay] {
         liveDisplays(from: NSScreen.screens.compactMap { screen in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
-            let id = number.uint32Value
+            guard let id = number(of: screen) else { return nil }
             guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
             let bounds = CGDisplayBounds(id)
             return Raw(id: id, uuid: CFUUIDCreateString(nil, uuid) as String,
