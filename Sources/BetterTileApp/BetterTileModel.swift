@@ -11981,7 +11981,9 @@ extension BetterTileModel {
     }
 
     func thumbnails(for source: WorkspaceObservation, rows: [WindowSwitcherRow]) -> WindowThumbnails? {
-        guard workspaceAvailable, windowPreviews.refresh(), let adapter = system as? AccessibilityWindowSystem,
+        // Reserve a stable icon slot immediately. The first visible rows check
+        // system access asynchronously before enumerating any capture sources.
+        guard workspaceAvailable, windowPreviews.requested, let adapter = system as? AccessibilityWindowSystem,
               source.generation == spaceStabilizationGeneration else { return nil }
         let ids = Set(rows.map(\.id))
         let eligible = source.inventory.rows.filter {

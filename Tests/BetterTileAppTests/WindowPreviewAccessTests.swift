@@ -23,6 +23,100 @@ import Testing
         })
     }
 
+    @Test func displayingPicturesDoesNotRunTheSettingsPermissionCheck() async throws {
+        var checks = 0
+        var captureChecks = 0
+        let access = WindowPreviewAccess(preflight: { checks += 1; return true },
+                                         captureCheck: { captureChecks += 1; return true })
+        access.enable()
+        checks = 0
+        let targets = rows(2)
+        let image = try pixel()
+        let session = WindowThumbnails(access: access, targets: targets, verify: { _, _ in true }) { batch, receive in
+            for target in batch { receive(target, image) }
+        }
+        defer { session.close() }
+        for id in targets.keys { session.show(id, visible: true) }
+        await session.finishRequests()
+        #expect(session.images.count == 2)
+        #expect(checks == 0)
+        #expect(captureChecks >= 1)
+    }
+
+    @MainActor private final class PermissionInterruption {
+        var run: () -> Void = {}
+    }
+
+    @Test(arguments: [false, true])
+    func anOldGrantCannotUndoOptOutOrRevocation(disable: Bool) async {
+        var grant = true
+        let interrupt = PermissionInterruption()
+        let access = WindowPreviewAccess(preflight: { grant }, captureCheck: {
+            let old = grant
+            interrupt.run()
+            await Task.yield()
+            return old
+        })
+        access.enable()
+        interrupt.run = { [weak access] in
+            grant = false
+            if disable { access?.disable() }
+            else { access?.refresh() }
+        }
+        #expect(!(await access.refreshForCapture()))
+        #expect(!access.enabled)
+        #expect(access.requested != disable)
+    }
+
+    @Test func cancellingAPermissionCheckDoesNotClearNewRows() async throws {
+        var checks = 0
+        let interrupt = PermissionInterruption()
+        let access = WindowPreviewAccess(preflight: { true }, captureCheck: {
+            checks += 1
+            if checks == 1 {
+                interrupt.run()
+                await Task.yield()
+                return false
+            }
+            return true
+        })
+        access.enable()
+        let targets = rows(2)
+        let ids = targets.keys.sorted()
+        let image = try pixel()
+        var requested: [Target] = []
+        let session = WindowThumbnails(access: access, targets: targets, verify: { _, _ in true }) { batch, receive in
+            requested += batch
+            for target in batch { receive(target, image) }
+        }
+        defer { session.close() }
+        interrupt.run = { [weak session] in
+            session?.show(ids[0], visible: false)
+            session?.show(ids[1], visible: true)
+        }
+        session.show(ids[0], visible: true)
+        await session.finishRequests()
+        #expect(access.enabled)
+        let expected = try #require(targets[ids[1]])
+        #expect(requested == [expected])
+        #expect(session.images[ids[1]] != nil)
+    }
+
+    @Test func aPendingGrantShowsNoPicturesAndNeverStartsCapture() async throws {
+        let access = WindowPreviewAccess(preflight: { false }, captureCheck: { false })
+        access.enable()
+        let targets = rows(1)
+        let session = WindowThumbnails(access: access, targets: targets, verify: { _, _ in
+            Issue.record("Denied capture should not reach window verification")
+            return false
+        }) { _, _ in Issue.record("Denied capture reached the provider") }
+        defer { session.close() }
+        for id in targets.keys { session.show(id, visible: true) }
+        await session.finishRequests()
+        #expect(access.requested && !access.enabled)
+        #expect(session.images.isEmpty)
+    }
+
     @Test func failedSnapshotsCannotStarveLaterVisibleRows() async throws {
         let access = WindowPreviewAccess(preflight: { true })
         access.enable()

@@ -3301,11 +3301,17 @@ Space change before pairing a workspace or revalidating a window. No
 automatic action retries a press or deletes an unconfirmed desktop.
 
 `WindowPreviewAccess` separates opt-in from the macOS grant. `WindowThumbnails`
-owns the visible rows and images for one panel. A generation change rejects
-late callbacks. The macOS adapter checks window identity and sharing state
-before and after a bounded ScreenCaptureKit request. The UI reserves the
-image area before results arrive. The Dock drawer fits the number and type
-of rows, up to 320 points. It scrolls beyond that limit. The bottom edge
+owns the visible rows and images for one panel. Opt-in reserves the space
+for each picture. Icons appear while visible rows wait for permission.
+The macOS adapter checks the grant off the main actor before enumerating
+windows, before capture and before delivering an image. These checks do
+not prompt. On return, cancellation and revocation take precedence over
+a pending result. The app checks that the same row is still visible.
+The macOS adapter checks window identity and sharing state before
+and after each ScreenCaptureKit request.
+
+The Dock drawer fits the number and type of rows up to 320 points.
+It scrolls beyond that limit. The bottom edge
 stays fixed above a horizontal Dock. Beside a vertical Dock, the drawer
 stays centered on the pointer or control within the available bounds.
 The panel and hover hit test share the same fitted frame. See [the privacy disclosure](SECURITY_DISCLOSURES.md#desktop-workspaces).

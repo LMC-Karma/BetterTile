@@ -15,20 +15,25 @@ import SwiftUI
     private let defaults: UserDefaults?
     private let preflight: () -> Bool
     private let request: () -> Bool
+    private let captureCheck: @MainActor () async -> Bool
+    @ObservationIgnored private var authorizationRevision: UInt = 0
     private let panels = NSHashTable<WindowThumbnails>.weakObjects()
     @ObservationIgnored var invalidate: () -> Void = {}
 
     init(defaults: UserDefaults? = nil, preflight: @escaping () -> Bool = { false },
-         request: @escaping () -> Bool = { false }) {
+         request: @escaping () -> Bool = { false },
+         captureCheck: (@MainActor () async -> Bool)? = nil) {
         self.defaults = defaults
         self.preflight = preflight
         self.request = request
+        self.captureCheck = captureCheck ?? { preflight() }
         requested = defaults?.bool(forKey: Self.key) == true
     }
 
     static func live() -> WindowPreviewAccess {
         .init(defaults: .standard, preflight: WindowThumbnailProvider.preflight,
-              request: WindowThumbnailProvider.requestAccess)
+              request: WindowThumbnailProvider.requestAccess,
+              captureCheck: { await WindowThumbnailProvider.preflightForCapture() })
     }
 
     /// Called only by the permission button, after explaining what the user will see.
@@ -41,7 +46,6 @@ import SwiftUI
 
     func disable() {
         requested = false
-        allowed = false
         defaults?.removeObject(forKey: Self.key)
         clearPreviews()
     }
@@ -51,6 +55,9 @@ import SwiftUI
     }
 
     private func clearPreviews() {
+        authorizationRevision &+= 1
+        guard allowed || !panels.allObjects.isEmpty else { return }
+        allowed = false
         // A retiring panel can still own pictures when another one opens.
         for panel in panels.allObjects { panel.close() }
         panels.removeAllObjects()
@@ -58,11 +65,21 @@ import SwiftUI
     }
 
     @discardableResult func refresh() -> Bool {
-        let granted = requested && preflight()
-        if allowed != granted {
-            allowed = granted
-            if !granted { clearPreviews() }
-        }
+        update(requested && preflight())
+    }
+
+    /// An old positive result cannot undo a denial or a local opt-out.
+    func refreshForCapture() async -> Bool {
+        guard requested, !Task.isCancelled else { return false }
+        let revision = authorizationRevision
+        let granted = await captureCheck()
+        guard !Task.isCancelled, requested, authorizationRevision == revision else { return false }
+        return update(granted)
+    }
+
+    private func update(_ granted: Bool) -> Bool {
+        if granted { allowed = true }
+        else { clearPreviews() }
         return enabled
     }
 }

@@ -20,8 +20,14 @@ public final class WindowThumbnailProvider {
         }
     }
 
-    public static func preflight() -> Bool {
+    nonisolated public static func preflight() -> Bool {
         CGPreflightScreenCaptureAccess()
+    }
+
+    /// The system check can take a whole display refresh. Keep this blocking
+    /// call off the UI executor without retaining a previous grant.
+    @concurrent public static func preflightForCapture() async -> Bool {
+        !Task.isCancelled && preflight()
     }
 
     /// Call only from a user action after explaining Screen Recording access.
@@ -37,19 +43,26 @@ public final class WindowThumbnailProvider {
         let capture: @MainActor (SCStreamConfiguration) async throws -> CGImage
     }
 
-    private let hasAccess: @MainActor () -> Bool
+    private let hasAccess: @MainActor () async -> Bool
     private let windows: @MainActor (Set<Target>) async throws -> [Window]
 
     public convenience init() {
-        self.init(hasAccess: Self.preflight, windows: Self.shareableWindows)
+        self.init(hasAccess: { await Self.preflightForCapture() }, windows: Self.shareableWindows)
     }
 
     init(
-        hasAccess: @escaping @MainActor () -> Bool,
+        hasAccess: @escaping @MainActor () async -> Bool,
         windows: @escaping @MainActor (Set<Target>) async throws -> [Window]
     ) {
         self.hasAccess = hasAccess
         self.windows = windows
+    }
+
+    /// The task can be cancelled while the system answers. A result from a
+    /// cancelled check cannot start a query, take a picture or publish one.
+    private func permitted() async -> Bool {
+        guard !Task.isCancelled, await hasAccess() else { return false }
+        return !Task.isCancelled
     }
 
     /// Considers the first 12 entries in order. Failed captures are skipped.
@@ -73,24 +86,23 @@ public final class WindowThumbnailProvider {
             $0.number != kCGNullWindowID && $0.pid > 0 && $0.pid != getpid()
                 && !$0.bundleID.isEmpty && wanted.insert($0).inserted
         }
-        guard !requests.isEmpty, !Task.isCancelled, hasAccess(),
-              let available = try? await windows(wanted),
-              !Task.isCancelled, hasAccess() else { return }
+        guard !requests.isEmpty, await permitted(),
+              let available = try? await windows(wanted), !Task.isCancelled else { return }
 
         var pending = requests.compactMap { target in
             available.first { $0.target == target && $0.layer == 0 && $0.isOnScreen }
         }.makeIterator()
         var stopped = false
-        let work: @MainActor @Sendable () async -> Void = { [hasAccess] in
+        let work: @MainActor @Sendable () async -> Void = { [self] in
             while !stopped, let window = pending.next() {
                 guard let configuration = Self.configuration(for: window.size) else { continue }
-                guard !Task.isCancelled, hasAccess() else {
+                guard await permitted(), !stopped else {
                     stopped = true
                     return
                 }
                 guard shouldCapture(window.target) else { continue }
                 let image = try? await window.capture(configuration)
-                guard !stopped, !Task.isCancelled, hasAccess() else {
+                guard !stopped, await permitted(), !stopped else {
                     stopped = true
                     return
                 }
@@ -98,8 +110,8 @@ public final class WindowThumbnailProvider {
             }
         }
 
-        // Both workers take windows on the main actor. Only the asynchronous
-        // screenshot calls overlap, with at most two in flight.
+        // Workers claim rows on the main actor. Two permission checks or
+        // screenshots can overlap. A denial stops both workers.
         async let first: Void = work()
         async let second: Void = work()
         _ = await (first, second)
@@ -107,7 +119,7 @@ public final class WindowThumbnailProvider {
 
     private static func shareableWindows(_ wanted: Set<Target>) async throws -> [Window] {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard !Task.isCancelled, preflight() else { return [] }
+        guard await preflightForCapture(), !Task.isCancelled else { return [] }
         return content.windows.compactMap { window in
             guard let owner = window.owningApplication else { return nil }
             let target = Target(number: window.windowID, pid: owner.processID, bundleID: owner.bundleIdentifier)

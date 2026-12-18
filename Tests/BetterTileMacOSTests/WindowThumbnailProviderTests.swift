@@ -43,6 +43,31 @@ struct WindowThumbnailProviderTests {
         }
     }
 
+    @Test(arguments: [1, 2, 3])
+    func cancellationDuringPermissionLookupStopsAtEachBoundary(cancelAt: Int) async {
+        let fake = Fake()
+        let candidate = target(1)
+        var checks = 0
+        let provider = WindowThumbnailProvider(hasAccess: {
+            checks += 1
+            if checks == cancelAt {
+                withUnsafeCurrentTask { $0?.cancel() }
+                await Task.yield()
+            }
+            return true
+        }) { _ in
+            fake.queries += 1
+            return [fake.window(candidate)]
+        }
+        await Task {
+            await provider.images(for: [candidate]) { target, _ in fake.received.append(target) }
+        }.value
+        #expect(checks == cancelAt)
+        #expect(fake.queries == (cancelAt > 1 ? 1 : 0))
+        #expect(fake.captures.count == (cancelAt > 2 ? 1 : 0))
+        #expect(fake.received.isEmpty)
+    }
+
     @Test func skipsEnumerationWithoutAccessOrValidTargets() async {
         let fake = Fake()
         await fake.run([], windows: [])

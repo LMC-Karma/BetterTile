@@ -73,13 +73,17 @@ import SwiftUI
 
     private func load() async {
         guard !Task.isCancelled, !waiting.isEmpty else { return }
-        guard access.refresh() else { close(); return }
+        let granted = await access.refreshForCapture()
+        guard !Task.isCancelled, !closed else { return }
+        guard granted else { close(); return }
         if watchdog == nil {
             watchdog = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
                     guard let self, !closed else { return }
-                    if !access.refresh() { close(); return }
+                    let granted = await access.refreshForCapture()
+                    guard !Task.isCancelled else { return }
+                    if !granted { close(); return }
                 }
             }
         }
@@ -101,7 +105,9 @@ import SwiftUI
                 return row.id
             }
             let receive: Receiver = { [weak self] target, image in
-                guard let self, !closed, access.refresh(), let id = current(target) else { return }
+                // The provider rechecks the system grant after capture. Recheck
+                // local opt-in and the exact visible target before publishing.
+                guard let self, !closed, let id = current(target) else { return }
                 images[id] = NSImage(cgImage: image, size: .zero)
             }
             if let capture {
@@ -110,7 +116,7 @@ import SwiftUI
                 await WindowThumbnailProvider().images(for: batch, shouldCapture: { current($0) != nil },
                                                        receive: receive)
             }
-            guard !Task.isCancelled, access.refresh() else { return }
+            guard !Task.isCancelled, await access.refreshForCapture() else { return }
         }
     }
 

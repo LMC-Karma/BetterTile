@@ -61,6 +61,9 @@ keeps the explicit request. **Use Icons Only** cancels it. The overlay
 visibility preference does not grant capture access.
 
 After opt-in, BetterTile checks authorization before using ScreenCaptureKit.
+While browsing, permission checks run off the main actor. They cannot prompt
+or authorize another request with an earlier result. Revocation and opt-out
+discard pending results. BetterTile checks again after each capture.
 It requests still images for visible rows and desktop hover cards with
 verified on-screen window numbers, processes and bundle IDs. It excludes its own process,
 nonshareable windows, hidden tabs and full-screen windows. If an identity
