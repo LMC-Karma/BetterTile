@@ -160,10 +160,17 @@ import Testing
         return page
     }
 
-    /// At 584 points, even an overlay scroll bar exercises the narrow layout
-    /// seen on a 600-point page with a persistent scroll bar. The five cards
-    /// first fit on one row at 956 points of usable width.
-    @Test(arguments: [584.0, 600, 850, 955, 956, 1070])
+    /// Measure the longest heading without a value or caption affecting its width.
+    @Test func screenRecordingHeadingFitsBeforeTheCardsShareOneRow() {
+        let card = StatusCard("Screen Recording", systemImage: "record.circle", value: "", tint: .pink)
+        let width = NSHostingView(rootView: card.fixedSize()).fittingSize.width
+        #expect(width > 0)
+        #expect(width <= GeneralSettings.statusCardIdealWidth, "The heading needs \(width) pt.")
+    }
+
+    /// A 584-point page reproduces the narrow layout even with overlay scroll bars.
+    /// Check both sides of the 996-point threshold for a single row.
+    @Test(arguments: [584.0, 600, 850, 995, 996, 1070])
     func statusCardsFillTheRowInEqualColumns(width window: Double) throws {
         let model = makeOffscreenModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }

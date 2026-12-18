@@ -126,9 +126,9 @@ struct GeneralSettings: View {
         statusCard(3) { shortcutsCard }
     }
 
-    /// ViewThatFits uses the ideal width to choose a row. Once wrapped,
-    /// cards can shrink to leave room for a persistent scroll bar.
-    static let statusCardIdealWidth: CGFloat = 172
+    /// Leave room for the full Screen Recording heading in a single row.
+    /// After wrapping, the shorter cards can shrink beside a persistent scroll bar.
+    static let statusCardIdealWidth: CGFloat = 180
 
     private func statusCard(_ index: Int, @ViewBuilder card: () -> some View) -> some View {
         card()
