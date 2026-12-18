@@ -161,6 +161,23 @@ Release identity. If one variant is already running, the other asks to quit it
 before registering shortcuts or observing windows. This permits both apps to
 remain on the Mac without letting them manage the desktop at the same time.
 
+### Preview Setup without changing permissions
+
+In Xcode, edit the BetterTile scheme. Under Run → Arguments, add
+`--preview-setup` to Arguments Passed On Launch. Run the Debug build.
+Disable the argument to return to normal startup.
+
+The preview runs in a separate window without starting the window manager.
+The installed release can keep running. Choose Missing, Listed, Checking,
+Denied, or Granted. In Missing, drag the app row into the sample list.
+The preview accepts only its own app URL. Use Replay to repeat the three
+bounces. Reduce Motion suppresses them. The system setting also takes
+precedence. Choose Simulate Grant to test mode selection and the tour.
+Starting a mode exits the preview without saving or moving windows.
+
+This checks the guide and its drag data. Test the actual System Settings
+drop, confirmation and floating panel placement separately.
+
 ---
 
 ## 4. Run the tests
@@ -462,6 +479,24 @@ Never stop the main run loop in tests. Test bodies and fixtures must not call
 `performNativeClick` under `.settingsUI` or `.macOSUI`; only the shared loop
 support may stop a loop that it owns. Stopping the outer loop can make SwiftPM's
 helper exit 0 before the test run finishes.
+
+### Measure Saved Layout planning
+
+Normal runs check all five Core workloads and the fake-window Apply, repeat
+and Undo flow once. To collect medians on a quiet machine, run the same
+fixtures serially with repeated measurements enabled.
+
+```sh
+BETTERTILE_PLAN_BENCH=1 Tools/test.sh /tmp/bettertile-plan-core.log --expected-runs 1 \
+  --filter BetterTileCoreTests.SavedLayoutFillTests --no-parallel
+BETTERTILE_PLAN_BENCH=1 Tools/test.sh /tmp/bettertile-plan-app.log --expected-runs 1 \
+  --filter 'BetterTileAppTests.*sixSlotTwelveWindowApplyRepeatAndUndo' --no-parallel
+```
+
+Use the same build configuration for both versions. Add `--release` after
+`--expected-runs 1` for optimized code. The App measurement covers the
+planning phase only. It excludes live Accessibility and window writes.
+Elapsed time is diagnostic and does not determine whether a test passes.
 
 ### Live desktop tests
 

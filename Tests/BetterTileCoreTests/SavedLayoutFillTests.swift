@@ -158,47 +158,64 @@ import Testing
         #expect(plan.slotReasons["L"] == .largestFreeSlot)
     }
 
-    @Test func sixSlotsTwelveWindowsTimingMedianTwentyRuns() throws {
+    // Exercise every workload in CI. Only collect repeated timings in a focused run.
+    private func checkPlan(_ document: SavedLayoutDocument, _ windows: [SavedLayoutEligibleWindow],
+                           runs: Int) throws -> SavedLayoutApplyPlan {
+        let plan = try F.plan(document, windows)
+        let matched = min(document.slots.count, windows.count)
+        #expect(plan.assignments.count == matched)
+        #expect(Set(plan.assignments.values).count == matched)
+        #expect(plan.extras.count == windows.count - matched)
+        guard ProcessInfo.processInfo.environment["BETTERTILE_PLAN_BENCH"] == "1" else { return plan }
+
+        var times: [Double] = []
+        for _ in 0..<runs {
+            let start = ContinuousClock.now // real-time: measures actual fill-planner duration
+            let repeatPlan = try F.plan(document, windows)
+            let elapsed = start.duration(to: .now).components // real-time: ends the fill-planner measurement
+            times.append(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
+            #expect(repeatPlan == plan)
+        }
+        times.sort()
+        let median = (times[(runs - 1) / 2] + times[runs / 2]) / 2
+        print("SavedLayoutFill \(document.slots.count)x\(windows.count) median_ms=\(median) runs=\(runs)")
+        return plan
+    }
+
+    @Test func sixSlotsPreferFirstChoiceAcrossTwelveWindows() throws {
         let ids = (0..<6).map { "s\($0)" }
         let document = SavedLayoutDocument(name: "Six", mode: .manual,
             slots: ids.map { .init(id: $0, prefer: [.app(App.safari), .app(App.chrome)]) },
             windows: ids.enumerated().map { .init(slot: $0.element,
                 rect: .init(x: Double($0.offset % 3) / 3, y: Double($0.offset / 3) / 2, width: 1.0 / 3, height: 0.5)) })
         let windows = F.windows((0..<12).map { ("w\($0)", $0 % 2 == 0 ? App.safari : App.chrome, F.anywhere) })
-        var durations: [Double] = []
-        for _ in 0..<20 {
-            let start = ContinuousClock.now // real-time: measures actual fill-planner duration; correctness uses plan assertions
-            let plan = try F.plan(document, windows)
-            let elapsed = start.duration(to: .now).components // real-time: ends the actual fill-planner measurement
-            durations.append(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
-            #expect(plan.assignments.count == 6)
-            #expect(plan.extras.count == 6)
-        }
-        durations.sort()
-        print("SavedLayoutFill 6 slots x 12 windows, 20 runs, median ms: \((durations[9] + durations[10]) / 2)")
+        let plan = try checkPlan(document, windows, runs: 20)
+        #expect(Set(plan.assignments.values) == Set(windows.filter { $0.bundleID == App.safari }.map(\.id)))
     }
-}
 
-extension SavedLayoutFillTests {
-    @Test func largeManualAndTabbedTimingMedians() throws {
-        func measure(_ document: SavedLayoutDocument, _ windows: [SavedLayoutEligibleWindow], _ label: String) throws {
-            var times: [Double] = []
-            for _ in 0..<5 {
-                let start = ContinuousClock.now // real-time: measures actual fill-planner duration; correctness uses plan assertions
-                let plan = try F.plan(document, windows)
-                let elapsed = start.duration(to: .now).components // real-time: ends the actual fill-planner measurement
-                times.append(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
-                #expect(plan.assignments.count == min(document.slots.count, windows.count))
-            }
-            print("SavedLayoutFill \(label), 5 runs, median ms: \(times.sorted()[2])")
-        }
+    @Test func largeManualAndTabbedPlansFillAvailableSlots() throws {
         let slots = (0..<64).map { SavedLayoutSlot(id: String(format: "s%02d", $0), prefer: [.group("Browser")]) }
         let manual = SavedLayoutDocument(name: "64", mode: .manual, slots: slots,
             windows: slots.enumerated().map { .init(slot: $0.element.id, rect: .init(
                 x: Double($0.offset % 8) / 8, y: Double($0.offset / 8) / 8, width: 0.125, height: 0.125)) })
         let smallWindows = F.windows((0..<16).map { ("w\($0)", App.safari,
             F.frame(0.8, 0.8, 0.125, 0.125)) })
-        try measure(manual, smallWindows, "64 Manual slots x 16 windows")
+        let partial = try checkPlan(manual, smallWindows, runs: 5)
+        #expect(partial.emptySlots.count == 48)
+
+        // Without preferences the first pass has no matches, but the distance
+        // pass must still place every window even if input order is reversed.
+        var shape = manual
+        shape.slots = slots.map { SavedLayoutSlot(id: $0.id) }
+        let exact = F.windows(shape.windows.enumerated().map { index, placement in
+            let r = placement.rect
+            return ("w\(index)", App.safari, F.frame(r.x, r.y, r.width, r.height))
+        })
+        let filled = try checkPlan(shape, exact.reversed(), runs: 5)
+        for (slot, window) in zip(shape.slots, exact) {
+            #expect(filled.assignments[slot.id] == window.id)
+        }
+
         let groups = (0..<12).map { SavedLayoutGroup(id: "g\($0)", slots: ["s\($0)"], selected: "s\($0)") }
         let tabbed = SavedLayoutDocument(name: "12", mode: .tabbed,
             layout: .split(axis: .vertical, ratios: Array(repeating: 0.25, count: 4), children: (0..<4).map { column in
@@ -207,7 +224,8 @@ extension SavedLayoutFillTests {
                 })
             }), slots: (0..<12).map { .init(id: "s\($0)", prefer: [.group("Browser")]) }, groups: groups)
         let manyWindows = F.windows((0..<20).map { ("w\($0)", App.safari, F.anywhere) })
-        try measure(tabbed, manyWindows, "12 Tabbed panes x 20 windows")
+        let full = try checkPlan(tabbed, manyWindows, runs: 5)
+        #expect(full.emptySlots.isEmpty)
     }
 }
 
@@ -289,7 +307,7 @@ extension SavedLayoutFillTests {
 }
 
 extension SavedLayoutFillTests {
-    @Test func sixteenManualRectanglesTimingMedianTwentyRuns() throws {
+    @Test func sixteenManualRectanglesKeepExactMatches() throws {
         let slots = (0..<16).map { SavedLayoutSlot(id: String(format: "s%02d", $0), prefer: [.group("Browser")]) }
         let document = SavedLayoutDocument(name: "Sixteen", mode: .manual, slots: slots,
             windows: slots.enumerated().map { .init(slot: $0.element.id,
@@ -300,16 +318,9 @@ extension SavedLayoutFillTests {
             return ("w\(index)", app, frame)
         }
         let windows = F.windows(specs)
-        var times: [Double] = []
-        for _ in 0..<20 {
-            let start = ContinuousClock.now // real-time: measures actual fill-planner duration; correctness uses plan assertions
-            let plan = try F.plan(document, windows)
-            let elapsed = start.duration(to: .now).components // real-time: ends the actual fill-planner measurement
-            times.append(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
-            #expect(plan.assignments.count == 16)
-            #expect(plan.extras.isEmpty)
+        let plan = try checkPlan(document, windows, runs: 20)
+        for (slot, window) in zip(slots, windows) {
+            #expect(plan.assignments[slot.id] == window.id)
         }
-        times.sort()
-        print("SavedLayoutFill 16 Manual rectangles x 16 windows, 20 runs, median ms: \((times[9] + times[10]) / 2)")
     }
 }

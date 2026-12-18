@@ -112,8 +112,10 @@ import Testing
 /// far offscreen. It uses presenter APIs shared by both geometries. Set
 /// `BT_WHEEL_TIMING_FILE`.
 @Suite(.macOSTestApplication, .serialized) struct LayoutWheelPresenterTimingTests {
-    @Test @MainActor func presenterOpenAndUpdateCost() throws {
-        guard let path = ProcessInfo.processInfo.environment["BT_WHEEL_TIMING_FILE"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_TIMING_FILE"] != nil,
+                   "Set BT_WHEEL_TIMING_FILE to run this diagnostic."))
+    @MainActor func presenterOpenAndUpdateCost() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_TIMING_FILE"])
         func millis(_ body: () -> Void) -> Double {
             let start = CACurrentMediaTime(); body(); return (CACurrentMediaTime() - start) * 1000
         }
