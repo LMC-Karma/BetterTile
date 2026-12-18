@@ -71,7 +71,9 @@ to adjust size and appearance.
   Dock open all windows, workspaces and Saved Layouts.
 
 Window Switcher and Desktop Bar share a window list. A ↗ marks a verified
-window on another desktop. Turn off **Include windows on other desktops**
+window on another desktop. Its card shows the app icon and the desktop
+name or number. With several displays, the display name appears below it.
+Turn off **Include windows on other desktops**
 in Window Switcher to limit both lists to the current desktops. You can
 still hover over a desktop to see its diagram. macOS can omit some windows.
 If BetterTile cannot verify the destination, use Mission Control.

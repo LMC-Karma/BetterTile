@@ -3249,6 +3249,10 @@ the shortcut within 140 ms can switch without building the panel or loading
 icons. Browsing and filtering use immutable rows and cached icons. A panel
 reads only the screen labels it needs. It reuses each result, including a
 missing label, until dismissal. Display names never determine ownership.
+For a window on another desktop, keep the desktop and display separate
+from the document title. List puts the display under the desktop name.
+Grid and the Dock keep the icon and document in place while buttons
+appear beside the destination. Search and VoiceOver use the full label.
 List and Grid share a session, recency order and search field. The panel
 sizes itself from the unfiltered inventory and the chosen switcher size.
 Each row keeps its height as pictures arrive. The panel records the

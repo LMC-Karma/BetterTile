@@ -106,7 +106,11 @@ private struct DockPreviewCard: View {
         let caption: CGFloat = layout.labelHeight > 0 ? layout.labelHeight : 34
         return Button { focus(window.id) } label: {
             VStack(spacing: 0) {
-                if let thumbnails {
+                if let destination = window.destination {
+                    RemoteWindowCard(image: window.image, app: window.app, title: window.name,
+                                     destination: destination, hovered: hovered, footer: caption, reservesMenu: true)
+                        .padding(.horizontal, 8)
+                } else if let thumbnails {
                     // Keep the request alive during loading or permission loss.
                     WindowThumbnail(id: window.id, session: thumbnails, fallback: window.image, cornerRadius: 12)
                         .frame(height: compact ? layout.cardHeight : layout.cardHeight - caption)
@@ -115,7 +119,7 @@ private struct DockPreviewCard: View {
                         .frame(width: 40, height: 40)
                         .frame(height: layout.cardHeight - caption)
                 }
-                if !compact {
+                if !compact, window.destination == nil {
                     WindowCardLabel(icon: picture ? window.image : nil, app: window.app, title: window.name,
                                     workspace: window.workspace, centered: !picture && !hovered)
                         .padding(.horizontal, 6)

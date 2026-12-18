@@ -9,11 +9,23 @@ enum WindowSwitcherAction: CaseIterable, Sendable {
     case close, minimize
 }
 
+/// Keep the desktop and display distinct even when a workspace name
+/// contains a separator. Search and VoiceOver still get the full label.
+struct WindowDestination: Equatable, Sendable {
+    let desktop: String
+    let display: String?
+
+    var label: String {
+        (display.map { desktop + " · " + $0 } ?? desktop) + " ↗"
+    }
+}
+
 struct WindowSwitcherRow: Identifiable, Equatable, Sendable {
     let id: WindowID
     let appName: String
     let title: String
     let workspaceLabel: String
+    var destination: WindowDestination?
     var canCloseOrMinimize = false
 
     var displayTitle: String {

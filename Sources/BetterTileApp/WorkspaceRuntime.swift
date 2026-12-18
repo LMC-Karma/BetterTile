@@ -34,28 +34,25 @@ import SwiftUI
                 SavedLayoutDesktop(displayID: row.displayID, spaceID: $0)
             } : nil
             let workspace = desktop.flatMap { bindings.entry(for: $0)?.name }
-            var label = workspace ?? ""
+            var destination: WindowDestination?
             if loadMetadata, row.location == .remote, let desktop, let observation = source.desktop {
                 if orders[row.displayID] == nil {
                     orders[row.displayID] = DesktopNavigation(observation, display: row.displayID)?.order ?? []
                 }
-                if label.isEmpty {
-                    label = orders[row.displayID]?.firstIndex(of: desktop.spaceID)
-                        .map { "Desktop \($0 + 1)" } ?? "Other desktop"
-                }
-                if observation.currentSpaceByDisplay.count > 1 {
-                    if let display = displayName(row.displayID), !display.isEmpty { label += " · " + display }
-                }
-                label += " ↗"
+                let name = workspace ?? orders[row.displayID]?.firstIndex(of: desktop.spaceID)
+                    .map { "Desktop \($0 + 1)" } ?? "Other desktop"
+                let display = observation.currentSpaceByDisplay.count > 1 ? displayName(row.displayID) : nil
+                destination = WindowDestination(desktop: name, display: display.flatMap { $0.isEmpty ? nil : $0 })
             }
-            rows.append(.init(id: row.id, appName: name, title: row.title, workspaceLabel: label,
+            rows.append(.init(id: row.id, appName: name, title: row.title,
+                              workspaceLabel: destination?.label ?? workspace ?? "", destination: destination,
                               canCloseOrMinimize: row.canCloseOrMinimize))
         }
     }
 
     var drawer: [DockCompanionDrawer.Window] {
         rows.map { row in
-            .init(id: row.id, appName: row.appName, title: row.title, workspace: row.workspaceLabel,
+            .init(id: row.id, appName: row.appName, title: row.title, workspace: row.workspaceLabel, destination: row.destination,
                   icon: icons[row.id].map { Image(nsImage: $0) }, canCloseOrMinimize: row.canCloseOrMinimize)
         }
     }

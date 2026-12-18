@@ -54,6 +54,7 @@ struct DockCompanionDrawer: View {
         let appName: String
         let title: String
         var workspace: String = ""
+        var destination: WindowDestination?
         var icon: Image? = nil
         var canCloseOrMinimize = false
 

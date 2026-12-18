@@ -198,7 +198,11 @@ private struct WindowSwitcherButton: View {
             session.choose(row.id)
         } label: {
             Group {
-                if grid { tile } else { listRow }
+                if grid, let destination = row.destination {
+                    RemoteWindowCard(image: appIcon, app: row.appName, title: row.detail,
+                                     destination: destination, hovered: hovered, footer: Self.footer)
+                        .padding(Self.inset)
+                } else if grid { tile } else { listRow }
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity)
@@ -259,7 +263,11 @@ private struct WindowSwitcherButton: View {
                 }
             }
             Spacer(minLength: 0)
-            if !row.workspaceLabel.isEmpty {
+            if let destination = row.destination {
+                WindowDestinationLabel(destination: destination, alignment: .trailing)
+                    .frame(maxWidth: 120, alignment: .trailing)
+                    .fixedSize(horizontal: true, vertical: false)
+            } else if !row.workspaceLabel.isEmpty {
                 Text(row.workspaceLabel)
                     .font(.callout)
                     .truncationMode(.middle)
@@ -269,6 +277,53 @@ private struct WindowSwitcherButton: View {
         }
         .padding(.horizontal, 12)
         .padding(.trailing, actionSpace)
+    }
+}
+
+/// A display name must not push the desktop number out of a short row.
+struct WindowDestinationLabel: View {
+    let destination: WindowDestination
+    var alignment: HorizontalAlignment = .leading
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: 1) {
+            ViewThatFits(in: .horizontal) {
+                Text(destination.desktop + " ↗").font(.callout.weight(.medium)).fixedSize()
+                Text(destination.desktop).font(.caption.weight(.medium)).truncationMode(.middle)
+            }
+            if let display = destination.display {
+                Text(display).font(.caption).opacity(0.78)
+            }
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
+}
+
+/// No screenshot is available on another desktop. Keep the icon, app
+/// and title together while the two actions appear beside the location.
+struct RemoteWindowCard: View {
+    let image: Image
+    let app: String
+    let title: String?
+    let destination: WindowDestination
+    let hovered: Bool
+    let footer: CGFloat
+    var reservesMenu = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            WindowCardLabel(icon: image, app: app, title: title, workspace: "")
+                .minimumScaleFactor(0.9)
+                .padding(.trailing, reservesMenu ? 24 : 0)
+                .frame(maxHeight: .infinity)
+            WindowDestinationLabel(destination: destination)
+                .minimumScaleFactor(0.75)
+                .opacity(0.86)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, hovered ? WindowHoverActions.width : 0)
+                .frame(height: footer)
+        }
     }
 }
 
