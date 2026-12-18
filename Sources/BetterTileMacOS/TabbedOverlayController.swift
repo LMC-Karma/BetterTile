@@ -185,6 +185,26 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private var bounds = BTRect(x: 0, y: 0, width: 1, height: 1) { didSet { layoutGeneration &+= 1 } }
     private var windows: [WindowID: WindowSnapshot] = [:]
     private var obscuringFrames: [BTRect] = []
+
+    /// Settings and Setup move without generating managed-window events.
+    /// Only change floating panels that cross an occlusion boundary. A hidden
+    /// or suspended overlay must never be brought back by a frame change.
+    public func updateFloatingOcclusion(_ frames: [BTRect]) {
+        guard !spaceChangeSuspended, frames != obscuringFrames else { return }
+        let previous = obscuringFrames
+        obscuringFrames = frames
+        let layout = state.frames(in: bounds)
+        for pane in state.panes {
+            guard let panel = panes[pane.id], panel.level == .floating,
+                  let frame = layout[pane.id] else { continue }
+            let chrome = chromeFrame(for: pane, frame: frame)
+            if frames.contains(where: { $0.intersection(chrome) != nil }) {
+                if panel.isVisible { panel.orderOut(nil) }
+            } else if !panel.isVisible, previous.contains(where: { $0.intersection(chrome) != nil }) {
+                panel.orderFrontRegardless()
+            }
+        }
+    }
     /// Includes failed lookups as nil so they are not repeated on refresh.
     private var applicationIcons: [String: NSImage?] = [:]
     private var panes: [UUID: NSPanel] = [:]
@@ -843,6 +863,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     }
 
     public func hide() {
+        spaceChangeSuspended = true
         pointerSamples.cancel()
         autoHidePointerMonitor = nil
         autoHidePointerCache = nil
