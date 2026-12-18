@@ -136,6 +136,22 @@ import Testing
         lookUp: { "com.example.Other" }) == "com.example.Other")
 }
 
+@Test(.macOSTestApplication) @MainActor
+func excludedOwnerNeedsAKnownLaunchBeforeCheckingWhetherItIsHidden() {
+    let system = AccessibilityWindowSystem()
+    let pid = pid_t(Int32.max - 8)
+    var requests: [pid_t] = []
+    system.runningApplicationLookup = { requests.append($0); return nil }
+    #expect(!system.isKnownApplicationHidden(pid))
+    system.recordLaunchForTesting(pid: pid, bundleIdentifier: "test.excluded")
+    #expect(!system.isKnownApplicationHidden(pid))
+    #expect(requests.isEmpty)
+
+    system.recordLaunchForTesting(pid: pid, bundleIdentifier: "test.excluded", launchToken: 77)
+    #expect(!system.isKnownApplicationHidden(pid))
+    #expect(requests == [pid])
+}
+
 /// The adapter's targeted-read entry point keeps the recorded name of a launch while
 /// the per-PID lookup answers nothing or something else. The PID has no process, so
 /// the launch comes from the seeded record, as during a nil LaunchServices answer.
