@@ -282,6 +282,537 @@ func failedTabbedEntryRestoresNative(failure: String, startsInTabbed: Bool) asyn
     #expect(model.lastActionFeedback?.kind == .failure)
 }
 
+@Test(.appTestApplication, arguments: ["deferred", "unreadable", "unidentified"]) @MainActor
+func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
+    let system = FakeAppWindowSystem()
+    addTabbedWindows(1, to: system)
+    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
+    defer { model.shutdown() }
+    var panels: [NSPanel] = []
+    model.tabbedOverlayFactory = {
+        TabbedOverlayController(panelFactory: {
+            let panel = OffscreenTestWindows.tabbedPanel()
+            panels.append(panel)
+            return panel
+        })
+    }
+    model.configuration.defaultTabbedPreset = .single
+    model.setActiveMode(.tabbed)
+    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 && !model.hasPendingTabbedPlacement })
+    let strip = try #require(panels.first { $0.level == .floating && $0.isVisible })
+    let selected = try #require(model.activeTabbedState?.activeWindowID)
+    system.stack = system.windows.sorted { $0.id != selected && $1.id == selected }.map(stackEntry)
+    if order == "unreadable" { system.stack = nil }
+    if order == "unidentified" {
+        system.stack?.insert(TabbedStackEntry(windowID: nil, frame: system.mainDisplay.visibleFrame), at: 0)
+    }
+    system.frontmostOverride = getpid()
+    model.handleApplicationActivation()
+    await model.tabbedFocusTask?.value
+    if order == "deferred" { #expect(model.tabbedRepairDeferred.contains(system.mainDisplay.id)) }
+    #expect(!strip.isVisible)
+    if order == "unreadable" {
+        let sweeps = system.completeSweepCount
+        let delegate = BetterTileAppDelegate(model: model, closeMenuPanel: { _ in })
+        model.ownWindowFrames = { [BTRect(x: 1400, y: 0, width: 400, height: 400)] }
+        delegate.windowDidMove(Notification(name: NSWindow.didMoveNotification))
+        #expect(strip.isVisible)
+        model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
+        delegate.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        #expect(!strip.isVisible)
+        #expect(system.completeSweepCount == sweeps)
+        var excluded = system.windows[0]
+        excluded.id = WindowID(rawValue: "excluded")
+        excluded.processIdentifier = 900_001
+        excluded.bundleIdentifier = "test.excluded"
+        model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+        system.frontmostOverride = excluded.processIdentifier
+        system.windows.append(excluded)
+        for overlaps in [false, true] {
+            var frame = system.mainDisplay.visibleFrame
+            if !overlaps { frame.origin.y += 250 }
+            try sendResize(excluded.id, to: frame, in: system)
+            model.processPendingWindowEvents()
+            #expect(strip.isVisible == !overlaps)
+        }
+        model.menuPanelWillOpen()
+        system.frontmostOverride = getpid()
+        model.menuPanelDidDismiss()
+        model.ownWindowFrames = { [BTRect(x: 1400, y: 0, width: 400, height: 400)] }
+        model.ownWindowGeometryChanged()
+        #expect(!strip.isVisible)
+        model.ownWindowFrames = { [] }
+        model.ownWindowGeometryChanged()
+        #expect(!strip.isVisible)
+        // A full inventory omits the last minimized window. Keep Settings
+        // clear without hiding strips outside its frame.
+        model.ownWindowFrames = { [BTRect(x: 1400, y: 0, width: 400, height: 400)] }
+        system.windows[system.windows.count - 1].isHidden = true
+        system.offscreenWindowIDs.insert(excluded.id)
+        model.watchdog()
+        model.ownWindowGeometryChanged()
+        #expect(strip.isVisible)
+        system.windows[system.windows.count - 1].isHidden = false
+        system.offscreenWindowIDs.remove(excluded.id)
+        model.watchdog()
+        model.ownWindowGeometryChanged()
+        #expect(!strip.isVisible)
+        system.offscreenWindowIDs.insert(excluded.id)
+        system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: excluded.processIdentifier))
+        model.processPendingWindowEvents()
+        model.ownWindowGeometryChanged()
+        #expect(strip.isVisible)
+        // The restore notification can precede the first readable frame.
+        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: excluded.processIdentifier))
+        #expect(!strip.isVisible)
+        system.windows.removeLast()
+    }
+
+    system.frontmostOverride = nil
+    system.focusedID = selected
+    if order == "deferred" {
+        model.retryDeferredTabbedRepair()
+    } else {
+        model.handleApplicationActivation()
+        await model.tabbedFocusTask?.value
+    }
+    #expect(model.tabbedRepairDeferred.isEmpty)
+    #expect(strip.isVisible)
+}
+
+@MainActor private func makeExcludedAppStrip(_ model: BetterTileModel) async throws -> NSPanel {
+    var panels: [NSPanel] = []
+    model.tabbedOverlayFactory = {
+        TabbedOverlayController(panelFactory: {
+            let panel = OffscreenTestWindows.tabbedPanel()
+            panels.append(panel)
+            return panel
+        })
+    }
+    model.configuration.defaultTabbedPreset = .single
+    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+    model.setActiveMode(.tabbed)
+    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+    return try #require(panels.first { $0.level == .floating && $0.isVisible })
+}
+
+private enum ExcludedWindowIdentity: CaseIterable, Sendable {
+    case listed, arriving, unknown
+}
+
+@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.created, .focused, .restored], ExcludedWindowIdentity.allCases)
+@MainActor private func excludedWindowEventBeforeMinimizedWindowLeavesInventory(
+    signal: WindowSystemEvent.Kind,
+    identity: ExcludedWindowIdentity
+) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
+    defer { model.shutdown() }
+    let strip = try await makeExcludedAppStrip(model)
+    let pid: Int32 = 900_001
+    var outside = system.mainDisplay.visibleFrame
+    outside.origin.y += 250
+    let window = WindowSnapshot(id: .init(rawValue: "minimizing"), processIdentifier: pid,
+                                bundleIdentifier: "test.excluded", frame: outside, displayID: system.mainDisplay.id)
+    let index = system.windows.count
+    system.windows.append(window)
+    model.ownWindowFrames = { [outside] }
+    system.frontmostOverride = pid
+    model.menuPanelWillOpen()
+    system.frontmostOverride = getpid()
+    model.menuPanelDidDismiss()
+    model.watchdog()
+    try #require(strip.isVisible)
+
+    // Both notifications arrive before the next inventory. A minimize can
+    // account for a known window, but not for a different, unreadable one.
+    let reads = system.hiddenOwnerReads.count
+    let sameWindow = identity == .listed
+    let arrivalID = WindowID(rawValue: "arriving")
+    if sameWindow {
+        system.eventHandler?(.init(kind: signal, windowID: window.id, processIdentifier: pid))
+    }
+    system.offscreenWindowIDs.insert(window.id)
+    system.windows[index].isMinimized = true
+    system.eventHandler?(.init(kind: .minimized, windowID: window.id, processIdentifier: pid))
+    if !sameWindow {
+        let id = identity == .arriving ? arrivalID : nil
+        system.eventHandler?(.init(kind: signal, windowID: id, processIdentifier: pid))
+    }
+    system.windows[index].isHidden = true
+    model.processPendingWindowEvents()
+    #expect(strip.isVisible)
+    system.windows[index].isHidden = false
+    model.watchdog()
+    #expect(strip.isVisible == sameWindow)
+    if sameWindow {
+        #expect(system.hiddenOwnerReads.count == reads)
+        return
+    }
+    var arriving = window
+    arriving.id = arrivalID
+    system.windows.append(arriving)
+    model.watchdog()
+    #expect(strip.isVisible)
+}
+
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
+    defer { model.shutdown() }
+    let strip = try await makeExcludedAppStrip(model)
+    var outside = system.mainDisplay.visibleFrame
+    outside.origin.y += 250
+    let pid: Int32 = 900_001
+    var excluded = WindowSnapshot(id: .init(rawValue: "restoring"), processIdentifier: pid,
+                                  bundleIdentifier: "test.excluded", frame: outside, displayID: system.mainDisplay.id)
+    if anotherWindow {
+        var other = excluded
+        other.id = .init(rawValue: "still-visible")
+        system.windows.append(other)
+    }
+    excluded.isMinimized = true
+    let index = system.windows.count
+    system.windows.append(excluded)
+    model.ownWindowFrames = { [outside] }
+    system.frontmostOverride = pid
+    model.menuPanelWillOpen()
+    system.frontmostOverride = getpid()
+    model.menuPanelDidDismiss()
+    model.watchdog()
+    model.ownWindowGeometryChanged()
+    try #require(strip.isVisible)
+
+    // The restore can reach us while the last inventory still lists a
+    // minimized window. The next inventory cannot read its frame yet.
+    system.windows[index].isMinimized = false
+    system.offscreenWindowIDs.insert(excluded.id)
+    system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
+    #expect(!strip.isVisible)
+    let initialReads = system.hiddenOwnerReads.count
+    model.processPendingWindowEvents()
+    #expect(!strip.isVisible)
+    if !anotherWindow {
+        // Classification and placement share the same window inventory.
+        let readsOnRestore = system.hiddenOwnerReads.count - initialReads
+        #expect(readsOnRestore == 1)
+        #expect(system.hiddenOwnerReads.last == pid)
+        let beforeWatchdog = system.hiddenOwnerReads.count
+        model.watchdog()
+        #expect(system.hiddenOwnerReads.count - beforeWatchdog == 1)
+        #expect(!strip.isVisible)
+    }
+    if anotherWindow {
+        // Hiding the whole app settles even the unreadable window.
+        for i in system.windows.indices where system.windows[i].processIdentifier == pid {
+            system.windows[i].isHidden = true
+            system.offscreenWindowIDs.insert(system.windows[i].id)
+        }
+        model.watchdog()
+        #expect(strip.isVisible)
+        for i in system.windows.indices where system.windows[i].processIdentifier == pid {
+            system.windows[i].isHidden = false
+            system.offscreenWindowIDs.remove(system.windows[i].id)
+        }
+    }
+    system.offscreenWindowIDs.remove(excluded.id)
+    model.watchdog()
+    #expect(strip.isVisible)
+    // A second minimize or a close settles the restore without
+    // waiting for another frame, including when no window remains.
+    system.offscreenWindowIDs.insert(excluded.id)
+    system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: pid))
+    model.processPendingWindowEvents()
+    try #require(strip.isVisible)
+    if !anotherWindow {
+        // A new window can arrive before the restored one is readable.
+        // Ending the restore does not prove the new window is hidden.
+        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
+        system.eventHandler?(.init(kind: .created, windowID: nil, processIdentifier: pid))
+        system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: pid))
+        #expect(!strip.isVisible)
+        var created = excluded
+        created.id = .init(rawValue: "created")
+        created.isMinimized = false
+        system.windows.append(created)
+        // The app hides while the created window is still unreadable.
+        // This is a fresh inventory with exactly the same visible IDs.
+        system.offscreenWindowIDs.insert(created.id)
+        system.windows[index].isHidden = true
+        system.windows[system.windows.count - 1].isHidden = true
+        model.watchdog()
+        #expect(strip.isVisible)
+        system.windows[index].isHidden = false
+        system.windows[system.windows.count - 1].isHidden = false
+        // The app can unhide without activating. Its frame is still missing.
+        let beforeUnhide = system.hiddenOwnerReads.count
+        model.watchdog()
+        #expect(!strip.isVisible)
+        #expect(system.hiddenOwnerReads.count == beforeUnhide + 1)
+        system.offscreenWindowIDs.remove(created.id)
+        model.watchdog()
+        #expect(strip.isVisible)
+        system.offscreenWindowIDs.insert(created.id)
+        system.eventHandler?(.init(kind: .minimized, windowID: created.id, processIdentifier: pid))
+        model.processPendingWindowEvents()
+        try #require(strip.isVisible)
+        let whenMinimized = system.hiddenOwnerReads.count
+        model.watchdog()
+        #expect(strip.isVisible)
+        #expect(system.hiddenOwnerReads.count == whenMinimized)
+
+        // Hiding the app does not restore a minimized window. Force an
+        // inventory change on a different app while this owner is hidden.
+        let other = try #require(system.windows.firstIndex { $0.processIdentifier != pid })
+        for hidden in [true, false] {
+            for i in system.windows.indices where system.windows[i].processIdentifier == pid {
+                system.windows[i].isHidden = hidden
+            }
+            system.windows[other].frame.origin.x += 1
+            model.watchdog()
+            #expect(strip.isVisible)
+        }
+        model.watchdog()
+        #expect(strip.isVisible)
+        #expect(system.hiddenOwnerReads.count == whenMinimized)
+    }
+    for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
+        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
+        #expect(!strip.isVisible)
+        system.eventHandler?(.init(kind: end, windowID: excluded.id, processIdentifier: pid))
+        #expect(strip.isVisible)
+    }
+}
+
+@Test(.appTestApplication, arguments: ["termination", "activation", "ruleChange"]) @MainActor
+func protectedForegroundSurvivesMenuActivationAndDismissal(ending: String) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+    model.configuration.defaultLayoutMode = .tabbed
+    system.frontmostOverride = 900_001
+    system.frontmostBundleOverride = "test.excluded"
+    model.ownWindowFrames = { [] }
+    model.menuPanelWillOpen()
+    model.menuPanelIsShown = { true }
+    system.frontmostOverride = getpid()
+    system.frontmostBundleOverride = nil
+    model.watchdog()
+    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+    model.menuPanelIsShown = { false }
+    model.menuPanelDidDismiss()
+    // Dismissal and even reopening can leave BetterTile active.
+    for reopen in [false, true] {
+        if reopen { model.menuPanelWillOpen() }
+        system.availableDisplays[0].visibleFrame.size.height -= 50
+        model.watchdog()
+        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        if reopen { model.menuPanelDidDismiss() }
+        #expect(system.raiseRequests.isEmpty)
+        #expect(system.focusRequests.isEmpty)
+    }
+    if ending == "ruleChange" {
+        model.configuration.applicationRules.set(.manageNormally, for: "test.excluded")
+    } else if ending == "termination" {
+        model.handleApplicationTermination(processIdentifier: 900_001)
+    } else {
+        system.frontmostOverride = nil
+        model.handleApplicationActivation()
+        await model.tabbedFocusTask?.value
+        system.frontmostOverride = getpid()
+    }
+    system.availableDisplays[0].visibleFrame.size.height -= 50
+    model.watchdog()
+    #expect(await waitFor { !system.raiseRequests.isEmpty })
+}
+
+@Test(.appTestApplication) @MainActor
+func protectedForegroundIncludesUnfocusedExcludedWindows() throws {
+    let system = FakeAppWindowSystem()
+    addTabbedWindows(2, to: system)
+    for index in 1...2 {
+        system.windows[index].bundleIdentifier = "test.excluded"
+        system.windows[index].processIdentifier = 900_001
+    }
+    system.windows[2].frame.origin.x += 500
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
+    model.watchdog()
+    let frames = try #require(model.foregroundFrames(for: 900_001, windows: [system.windows[0]], focused: system.windows[1]))
+    #expect(frames.count == 2)
+    #expect(frames.contains(system.windows[2].frame))
+    system.windows[1].isHidden = true
+    system.windows[2].isMinimized = true
+    #expect(model.foregroundFrames(for: 900_001, windows: system.windows, focused: nil) == [])
+    #expect(model.foregroundFrames(for: 900_002, windows: system.windows, focused: nil) == nil)
+}
+
+@Test(.appTestApplication) @MainActor
+func protectedForegroundDuringEntryFromSettings() async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    system.frontmostOverride = getpid()
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
+    model.setActiveMode(.tabbed)
+    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+    #expect(system.raiseRequests.isEmpty)
+    #expect(system.focusRequests.isEmpty)
+    model.ownWindowFrames = { [] }
+    system.availableDisplays[0].visibleFrame.size.height -= 100
+    model.watchdog()
+    #expect(await waitFor { !system.raiseRequests.isEmpty })
+}
+
+@Test(.appTestApplication) @MainActor
+func protectedForegroundOnAdaptiveDisplayDuringTabbedArrival() async throws {
+    let system = FakeAppWindowSystem()
+    addTabbedWindows(2, to: system)
+    let bounds = BTRect(x: 1000, y: 0, width: 1000, height: 800)
+    let other = DisplayID(rawValue: "other")
+    system.availableDisplays.append(DisplaySnapshot(id: other, frame: bounds, visibleFrame: bounds))
+    system.windows[1].bundleIdentifier = "test.foreground"
+    system.windows[2].displayID = other
+    system.windows[2].frame.origin.x += 1000
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.configuration.applicationRules.set(.ignoreEverywhere, for: "test.foreground")
+    model.setActiveMode(.bento)
+    system.focusedID = system.windows[2].id
+    model.setActiveMode(.tabbed)
+    try #require(await waitFor { model.activeTabbedState?.windowIDs == [system.windows[2].id] })
+    try #require(model.activeMode(for: system.mainDisplay.id) == .bento)
+    let raises = system.raiseRequests.count
+    system.frontmostOverride = system.windows[1].processIdentifier
+    var arrival = system.windows[2]
+    arrival.id = WindowID(rawValue: "arrival")
+    arrival.frame.size.width = 320
+    system.windows.append(arrival)
+    model.watchdog()
+    try #require(await waitFor { model.activeTabbedState?.windowIDs.contains(arrival.id) == true })
+    #expect(system.windows.last?.frame == system.windows[2].frame)
+    #expect(system.raiseRequests.count == raises)
+    #expect(system.frameWriteCounts[system.windows[1].id] == nil)
+
+    // A direct selection can still bring the user's tab forward.
+    model.performTabbed(.select(system.windows[2].id))
+    #expect(await waitFor { system.focusRequests.last == system.windows[2].id && !model.hasPendingTabbedPlacement })
+    #expect(system.raiseRequests.count > raises)
+}
+
+@Test(.appTestApplication, arguments: ["placement", "rollback", "repair"]) @MainActor
+func protectedForegroundAppearingBetweenRaises(startsDuring: String) async throws {
+    let system = FakeAppWindowSystem()
+    let model = try await makeTwoTabbedColumns(system)
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
+    defer { model.shutdown() }
+    let state = try #require(model.activeTabbedState)
+    let raises = system.raiseRequests.count
+    system.onRaise = { [weak system] in
+        system?.onRaise = nil
+        system?.frontmostOverride = getpid()
+    }
+    if startsDuring == "repair" {
+        system.stack = [1, 2, 0, 3].map { stackEntry(system.windows[$0]) }
+        #expect(model.repairTabbedOrder(state: state, windows: system.windows,
+                                        bounds: system.mainDisplay.visibleFrame, displayID: system.mainDisplay.id) == nil)
+        #expect(model.tabbedRepairDeferred == [system.mainDisplay.id])
+    } else {
+        let id = system.windows[3].id
+        if startsDuring == "rollback" {
+            system.failedFrameWriteNumbers[id] = [system.frameWriteCounts[id, default: 0] + 1]
+        }
+        system.availableDisplays[0].visibleFrame.size.height -= 100
+        model.watchdog()
+        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        #expect((model.statusMessage != nil) == (startsDuring == "rollback"))
+    }
+    #expect(system.raiseRequests.count == raises + 1)
+}
+
+/// AX still reports the last managed window. The front app need not have
+/// any readable windows, even on another display.
+@Test(.appTestApplication, arguments: [ApplicationRule.excludeFromBento, .ignoreEverywhere],
+      [LayoutMode.bento, .tabbed]) @MainActor
+func protectedForegroundDuringAutomaticEntry(rule: ApplicationRule, mode: LayoutMode) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.configuration.defaultLayoutMode = mode
+    model.configuration.applicationRules.set(rule, for: "test.foreground")
+    system.frontmostOverride = 900_001
+    system.frontmostBundleOverride = "test.foreground"
+    let initial = system.windows[0].frame
+
+    model.watchdog()
+    try #require(await waitFor { !model.hasPendingTabbedPlacement && system.windows[0].frame != initial })
+    #expect(model.activeLayoutMode == mode)
+    #expect(system.raiseRequests.isEmpty)
+    #expect(system.focusRequests.isEmpty)
+}
+
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func protectedForegroundDuringPlacementAndRollback(fails: Bool) async throws {
+    let system = FakeAppWindowSystem()
+    let model = makeModel(system: system)
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
+    defer { model.shutdown() }
+    model.setActiveMode(.tabbed)
+    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+    let initial = system.windows[0].frame
+    let id = system.windows[0].id
+    let raises = system.raiseRequests.count
+    // A work area change keeps the selection and requests no focus.
+    system.availableDisplays[0].visibleFrame.size.height -= 100
+    system.onBeforeFrameWrite = { _ in
+        system.onBeforeFrameWrite = nil
+        system.frontmostOverride = getpid()
+    }
+    if fails { system.failedFrameWriteNumbers[id] = [system.frameWriteCounts[id, default: 0] + 1] }
+    model.watchdog()
+    try #require(await waitFor { system.frontmostOverride != nil && !model.hasPendingTabbedPlacement })
+    #expect((system.windows[0].frame == initial) == fails)
+    #expect((model.statusMessage != nil) == fails)
+    #expect(system.raiseRequests.count == raises)
+}
+
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func protectedForegroundDefersOnlyNecessaryStackingRepair(settings: Bool) async throws {
+    let system = FakeAppWindowSystem()
+    let model = try await makeOnePaneWithHiddenTabs(system)
+    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
+    defer { model.shutdown() }
+    let display = system.mainDisplay
+    let state = try #require(model.activeTabbedState)
+    let raises = system.raiseRequests.count
+    model.configuration.applicationRules.set(.excludeFromBento, for: "test.foreground")
+    system.frontmostOverride = settings ? getpid() : 900_001
+    system.frontmostBundleOverride = settings ? nil : "test.foreground"
+    system.focusedID = system.windows[1].id
+    system.stack = system.windows.map(stackEntry)
+    #expect(model.repairTabbedOrder(state: state, windows: system.windows, bounds: display.visibleFrame,
+                                    displayID: display.id) != nil)
+    system.stack?.swapAt(0, 1)
+    model.handleApplicationActivation()
+    await model.tabbedFocusTask?.value
+    #expect(model.activeTabbedState == state)
+    #expect(model.tabbedRepairDeferred == [display.id])
+    #expect(system.raiseRequests.count == raises)
+    #expect(model.repairTabbedOrder(state: state, windows: system.windows, bounds: display.visibleFrame,
+                                    displayID: display.id) == nil)
+
+    system.frontmostOverride = nil
+    system.frontmostBundleOverride = nil
+    system.focusedID = system.windows[0].id
+    model.retryDeferredTabbedRepair()
+    #expect(model.tabbedRepairDeferred.isEmpty)
+    #expect(system.stack?.first?.windowID == system.windows[0].id)
+    #expect(system.raiseRequests.dropFirst(raises).map(\.1) == [false])
+}
+
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func activationWithBetterTileInFrontNeverSelectsOrActivatesATab(staleFocusIsHidden: Bool) async throws {
     let system = FakeAppWindowSystem()
