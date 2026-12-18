@@ -3316,6 +3316,11 @@ to 50 ms when the button accepts a timeout. It neither retries the press
 nor treats a late reply as proof that the application stalled or the window
 closed. The reads before the press still respect the responsiveness check.
 
+Other Windows opens a nonactivating panel that borrows keyboard focus.
+The panel closes on a choice, Escape, focus loss or interruption. It never
+starts a modal event loop, including when no windows are available. Quit
+can finish while the panel is open.
+
 Other Windows uses minimized and full-screen windows read by the picker
 sweep. They cannot enter quick switching or thumbnail requests. Hidden apps
 come from the running app list only when the user opens Other Windows.

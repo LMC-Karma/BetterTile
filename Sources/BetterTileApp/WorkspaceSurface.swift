@@ -84,15 +84,29 @@ extension SettingsWindowChrome {
     }
 }
 
-/// Modal routing stays local to the app. An inactive desktop, lock or Escape
-/// must dismiss the panel before a command can be issued.
-@MainActor final class WorkspaceDialogPanel: NSPanel {
+/// Destructive confirmations are modal. Other Windows borrows focus only
+/// until the user chooses an action, clicks away or interrupts the session.
+@MainActor final class WorkspaceDialogPanel: NSPanel, NSWindowDelegate {
+    var onDismiss: ((NSApplication.ModalResponse) -> Void)?
+
+    func windowDidResignKey(_ notification: Notification) {
+        if onDismiss != nil { finish(.cancel) }
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { finish(.cancel) }
     func finish(_ response: NSApplication.ModalResponse) {
-        guard NSApp.modalWindow === self else { return }
-        NSApp.stopModal(withCode: response)
+        if let complete = onDismiss {
+            // Ordering out can itself resign key. Retire the action first.
+            onDismiss = nil
+            delegate = nil
+            orderOut(nil)
+            contentView = nil
+            complete(response)
+        } else if NSApp.modalWindow === self {
+            NSApp.stopModal(withCode: response)
+        }
     }
 
     private weak var prompt: WorkspacePrompt?

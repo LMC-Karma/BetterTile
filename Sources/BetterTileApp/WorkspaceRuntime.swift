@@ -497,8 +497,8 @@ import SwiftUI
         } else { show() }
     }
 
-    private func showOtherWindows(from source: WorkspaceObservation, app: String? = nil) {
-        guard opening == nil, !suspended, !IsSecureEventInputEnabled(),
+    func showOtherWindows(from source: WorkspaceObservation, app: String? = nil) {
+        guard dialog == nil, opening == nil, !suspended, !IsSecureEventInputEnabled(),
               model.isWorkspaceCurrent(source.generation) else { return }
         // A panel that takes over a held shortcut owns the rest of the
         // interaction. A late modifier release must never focus a neighbor.
@@ -507,33 +507,49 @@ import SwiftUI
         command?.cancel()
         dismissDock()
         let choices = model.otherWindows(from: source, app: app, includeRemote: switching.remote)
-        guard !choices.isEmpty else {
-            explain("No minimized windows on this desktop, hidden apps or full-screen windows are available.")
-            return
+        let prompt: WorkspacePrompt
+        if choices.isEmpty {
+            prompt = WorkspacePrompt("Other Windows",
+                detail: "No minimized windows, hidden apps or full-screen windows are available.",
+                icon: "macwindow.on.rectangle", action: "Done")
+            prompt.dismissible = false
+        } else {
+            prompt = OtherWindow.prompt(choices, displayName: panelDisplayName())
         }
-        let prompt = OtherWindow.prompt(choices, displayName: panelDisplayName())
-        guard present(prompt) == .alertFirstButtonReturn, choices.indices.contains(prompt.selection),
-              !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
-        let choice = choices[prompt.selection]
+        let panel = prompt.makePanel(model.configuration.overlayAppearance)
+        dialog = panel
+        suspended = true
+        let generation = source.generation
+        panels.showOtherWindows(panel) { [weak self] response in
+            guard let self else { return }
+            dialog = nil
+            suspended = false
+            guard response == .alertFirstButtonReturn, choices.indices.contains(prompt.selection),
+                  !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(generation) else { return }
+            chooseOtherWindow(choices[prompt.selection], generation: generation)
+        }
+    }
+
+    private func chooseOtherWindow(_ choice: OtherWindow, generation: Int) {
         if case .fullScreen = choice {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
             return
         }
         if case let .minimized(window, target, .some) = choice {
-            guard let origin = model.restoreVisitOrigin(choice, generation: source.generation) else {
+            guard let origin = model.restoreVisitOrigin(choice, generation: generation) else {
                 model.statusMessage = "The window or desktop changed. Choose Other Windows again."
                 return
             }
-            let generation = source.generation + 1
+            let arrival = generation + 1
             navigate(from: origin, to: target.spaceID) { runtime, desktop, _ in
-                guard desktop == target, runtime.model.isWorkspaceCurrent(generation),
+                guard desktop == target, runtime.model.isWorkspaceCurrent(arrival),
                       let arrived = runtime.model.observeWorkspace(includeRemote: false),
                       arrived.windows.contains(where: { $0.id == window.id && $0.isMinimized }) else { return }
-                runtime.restore(.minimized(window, target), generation: generation)
+                runtime.restore(.minimized(window, target), generation: arrival)
             }
             return
         }
-        restore(choice, generation: source.generation)
+        restore(choice, generation: generation)
     }
 
     private func restore(_ choice: OtherWindow, generation: Int) {
@@ -647,7 +663,7 @@ import SwiftUI
         }
     }
 
-    private weak var dialog: WorkspaceDialogPanel?
+    private var dialog: WorkspaceDialogPanel?
 
     @discardableResult
     func present(_ prompt: WorkspacePrompt) -> NSApplication.ModalResponse {
