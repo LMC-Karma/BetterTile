@@ -125,7 +125,8 @@ func spacePanelUnknownSpaceKeepsLegacyHideBehavior() async throws {
     #expect(f.model.presentedTabbedState(on: f.system.mainDisplay.id) == overlay.state)
 }
 
-@Test(.appTestApplication) @MainActor func spacePanelKeepsExactPanelsAndCorrectsChangedMembership() async throws {
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func spacePanelKeepsExactPanelsAndCorrectsChangedMembership(omitDisplay: Bool) async throws {
     let f = SpacePanelFixture()
     defer { f.close() }
     try await f.enter()
@@ -135,6 +136,7 @@ func spacePanelUnknownSpaceKeepsLegacyHideBehavior() async throws {
     #expect(first.keepsPanelsOnSpace)
     #expect(firstPanels.allSatisfy { !$0.collectionBehavior.contains(.moveToActiveSpace)
         && $0.styleMask.contains(.nonactivatingPanel) })
+    if omitDisplay { f.system.omitDisplayForOneRead(f.system.mainDisplay.id) }
     f.switchTo(f.b)
     #expect(firstPanels.contains { $0.isVisible })
     #expect(firstPanels.map(\.orders) == orders)

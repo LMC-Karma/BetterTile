@@ -109,6 +109,10 @@ public struct WindowFrameTransaction: Sendable {
     /// with what the window reported, not with the last request.
     fileprivate var measuredLiveFrames: [WindowID: BTRect] = [:]
 
+    /// Only the latest writes count, including any intentional growth delay.
+    fileprivate(set) var hasLaggingReadback: Bool?
+    fileprivate(set) var liveWriteCount = 0
+
     fileprivate init(baselineFrames: [WindowID: BTRect]) {
         id = UUID()
         self.baselineFrames = baselineFrames
@@ -708,6 +712,7 @@ public final class WindowCoordinator {
         placements: [Placement],
         validateParticipants: Bool = true
     ) -> WindowMutationOutcome {
+        transaction.hasLaggingReadback = nil
         let previousProposal = transaction.previousLiveProposal
         if case let .failed(reason) = preview(transaction: &transaction, placements: placements) {
             return .failed(reason: reason)
@@ -775,8 +780,13 @@ public final class WindowCoordinator {
                     currentFrames: previous.merging(transaction.measuredLiveFrames) { _, measured in measured },
                     intermediate: true
                 )
+                transaction.liveWriteCount += writes.count
                 for placement in writes {
-                    transaction.measuredLiveFrames[placement.windowID] = system.measuredFrameAfterWrite(for: placement.windowID)
+                    let actual = system.measuredFrameAfterWrite(for: placement.windowID)
+                    transaction.measuredLiveFrames[placement.windowID] = actual
+                    if let actual, transaction.hasLaggingReadback != true {
+                        transaction.hasLaggingReadback = !actual.approximatelyEquals(placement.frame, tolerance: 2)
+                    }
                 }
             } else {
                 try applyAtomically(
@@ -1648,11 +1658,11 @@ extension WindowCoordinator {
             }
             let popupProcess = popupHoldingProcess(in: tabSystem)
             let heldByPopup = { (id: WindowID) in popupProcess != nil && participantProcesses[id] == popupProcess }
-            let permitsRaise = allowingRaise()
-            let focus = permitsRaise ? focus.flatMap { heldByPopup($0) ? nil : $0 } : nil
-            if let focus {
+            // An earlier raise or AX read can outlast an application switch.
+            // Only wait for focus if we actually requested it.
+            var raisedFocus: WindowID?
+            if let focus, !heldByPopup(focus) {
                 guard isCurrent(), !Task.isCancelled else { throw WindowSystemError.operationFailed("The desktop changed.") }
-                touched = true
                 // A selection may already have requested focus when it was
                 // pressed. Ask again only for the window order, so a slow
                 // application does not receive a second activation. When the
@@ -1660,18 +1670,23 @@ extension WindowCoordinator {
                 // only ordered.
                 let keepsFocus = Set(selected) == Set(previousSelected)
                     && tabbedWindowHasFocus(focus, process: participantProcesses[focus], in: tabSystem)
-                try tabSystem.raiseWindow(focus, activate: !focusAlreadyRequested && !keepsFocus)
+                if allowingRaise() {
+                    touched = true
+                    try tabSystem.raiseWindow(focus, activate: !focusAlreadyRequested && !keepsFocus)
+                    raisedFocus = focus
+                }
             }
-            for id in selected where permitsRaise && id != focus && !heldByPopup(id) {
+            for id in selected where id != focus && !heldByPopup(id) {
                 guard isCurrent(), !Task.isCancelled else { throw WindowSystemError.operationFailed("The desktop changed.") }
+                guard allowingRaise() else { break }
                 touched = true
                 try tabSystem.raiseWindow(id, activate: false)
             }
             // Activation already raised the focused tab. Raise it again only
             // when ordering another pane put a window in front of it.
-            if let focus, selected.contains(where: { $0 != focus }) {
+            if let raisedFocus, selected.contains(where: { $0 != raisedFocus }) {
                 guard isCurrent(), !Task.isCancelled else { throw WindowSystemError.operationFailed("The desktop changed.") }
-                try tabSystem.raiseWindow(focus, activate: false)
+                if allowingRaise() { try tabSystem.raiseWindow(raisedFocus, activate: false) }
             }
             var previousFrames: [WindowID: BTRect] = [:]
             var previousSamples: [WindowID: BTRect] = [:]
@@ -1716,7 +1731,7 @@ extension WindowCoordinator {
                     }
                 }
                 previousSamples = actual
-                let focusMatches = try focus == nil || system.focusedWindow()?.id == focus
+                let focusMatches = try raisedFocus == nil || system.focusedWindow()?.id == raisedFocus
                 if framesMatch && focusMatches {
                     // Hidden writes are best effort, but a transient partial
                     // resize is not evidence of a minimum. Only mismatches
@@ -1790,15 +1805,18 @@ extension WindowCoordinator {
             }
             var failed = !restoration.isApplied
             if touched {
-                for id in previousSelected where allowingRaise() {
+                for id in previousSelected {
                     guard canRestore?() ?? isCurrent(), (canRestore != nil || !Task.isCancelled) else { failed = true; break }
+                    guard allowingRaise() else { break }
                     do { try tabSystem.raiseWindow(id, activate: false) } catch { failed = true }
                 }
                 if (canRestore?() ?? isCurrent()), (canRestore != nil || !Task.isCancelled), allowingRaise(), let oldFocus, ids.contains(oldFocus) || previousSelected.contains(oldFocus) {
                     // Reactivate only if focus moved, so a rollback never takes
                     // focus from BetterTile or an app it cannot read.
                     let needsFocus = (try? system.focusedWindow()?.id) != oldFocus
-                    do { try tabSystem.raiseWindow(oldFocus, activate: needsFocus) } catch { failed = true }
+                    if allowingRaise() {
+                        do { try tabSystem.raiseWindow(oldFocus, activate: needsFocus) } catch { failed = true }
+                    }
                 }
             }
             let restored = (try? snapshots(ids: ids)) ?? []
@@ -1841,12 +1859,14 @@ extension WindowCoordinator {
 
     /// Restores Tabbed stacking without moving a window, activating an app,
     /// or changing keyboard focus. Raises in the given order, back to front.
-    public func raiseTabbedWindows(_ ids: [WindowID]) -> WindowMutationOutcome {
+    /// A denied raise leaves the remaining order for a later repair.
+    public func raiseTabbedWindows(_ ids: [WindowID], allowingRaise: @MainActor () -> Bool = { true }) -> WindowMutationOutcome {
         guard let tabSystem = system as? any TabbedWindowSystem else {
             return .failed(reason: "This window system does not support Tabbed actions.")
         }
         var failed = false
         for id in ids {
+            guard allowingRaise() else { break }
             do { try tabSystem.raiseWindow(id, activate: false) } catch { failed = true }
         }
         return failed ? .failed(reason: "Tabbed could not restore window order. Select the tab again or use Repair Layout.") : .applied

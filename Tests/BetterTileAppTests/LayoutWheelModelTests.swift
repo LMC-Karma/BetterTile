@@ -58,6 +58,11 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
         hiddenApplicationReads += 1
         return Set(windows.filter { $0.isHidden }.map(\.id))
     }
+    private(set) var hiddenOwnerReads: [Int32] = []
+    func isKnownApplicationHidden(_ processIdentifier: Int32) -> Bool {
+        hiddenOwnerReads.append(processIdentifier)
+        return windows.contains { $0.processIdentifier == processIdentifier && $0.isHidden }
+    }
     var permission = true
     var ignoredFrameWriteWindowIDs: Set<WindowID> = []
     var enforcedMinimumWidths: [WindowID: Double] = [:]
@@ -252,6 +257,7 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     var focusedID: WindowID?
     var focusRequests: [WindowID] = []
     var acceptsFocusRequests = true
+    var onRaise: (() -> Void)?
     var raiseRequests: [(WindowID, Bool)] = []
     var failingNextRaiseWindowID: WindowID?
     /// Raises of these windows always fail.
@@ -280,11 +286,15 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     /// Simulates BetterTile or an unreadable app in front; otherwise the
     /// focused window's app is frontmost.
     var frontmostOverride: Int32?
+    var frontmostBundleOverride: String?
     /// Simulates macOS reporting no frontmost application.
     var frontmostIsUnknown = false
-    var frontmostProcessIdentifier: Int32? {
-        if frontmostIsUnknown { return nil }
-        return frontmostOverride ?? (windows.first { $0.id == focusedID } ?? windows.first)?.processIdentifier
+    var frontmostProcessIdentifier: Int32? { frontmostApplication?.processIdentifier }
+    var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String?)? {
+        guard !frontmostIsUnknown,
+              let pid = frontmostOverride ?? (windows.first { $0.id == focusedID } ?? windows.first)?.processIdentifier
+        else { return nil }
+        return (pid, frontmostBundleOverride ?? windows.first { $0.processIdentifier == pid }?.bundleIdentifier)
     }
     /// Simulates an application whose focused window, such as a small
     /// popup, `focusedWindow()` cannot report, so it reports another window.
@@ -309,6 +319,7 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
             throw WindowSystemError.operationFailed("Injected window ordering failure.")
         }
         raiseRequests.append((id, activate))
+        onRaise?()
         if activate {
             if let other = activationFocusesInstead {
                 activationFocusesInstead = nil
