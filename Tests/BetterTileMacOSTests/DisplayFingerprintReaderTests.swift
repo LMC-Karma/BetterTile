@@ -24,6 +24,17 @@ import Testing
         #expect(live.fingerprint.frame == BTRect(x: 400, y: 0, width: 100, height: 50))
     }
 
+    @MainActor @Test func aSingleLabelMatchesTheFullReadingWhileDisplaysAreStable() {
+        let before = DisplayFingerprintReader.current()
+        let labels = before.map { DisplayFingerprintReader.currentName(for: $0.id) }
+        if before == DisplayFingerprintReader.current() {
+            // Keep display names out of failure logs.
+            let matches = labels == before.map { $0.fingerprint.name }
+            #expect(matches)
+        }
+        #expect(DisplayFingerprintReader.currentName(for: .init(rawValue: "unconnected")) == nil)
+    }
+
     @MainActor @Test func theLiveReadingNeverCrashesAndHasUniqueIDs() {
         let live = DisplayFingerprintReader.current()
         #expect(Set(live.map(\.id)).count == live.count)

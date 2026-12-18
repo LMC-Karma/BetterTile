@@ -164,7 +164,14 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             }
         }
     }
-    public private(set) var isInteracting = false
+    public private(set) var isInteracting = false {
+        didSet {
+            // The outline changes even if a lost mouse-up ends the drag
+            // while the tab preview stays in place until the drop commits.
+            guard isInteracting != oldValue else { return }
+            (panes[state.activePaneID]?.contentView as? TabbedPaneView)?.content.needsDisplay = true
+        }
+    }
     public private(set) var isDropPending = false
     public var acceptsTabDrags = true {
         didSet {
@@ -185,6 +192,26 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private var bounds = BTRect(x: 0, y: 0, width: 1, height: 1) { didSet { layoutGeneration &+= 1 } }
     private var windows: [WindowID: WindowSnapshot] = [:]
     private var obscuringFrames: [BTRect] = []
+
+    /// Settings and Setup move without generating managed-window events.
+    /// Only change floating panels that cross an occlusion boundary. A hidden
+    /// or suspended overlay must never be brought back by a frame change.
+    public func updateFloatingOcclusion(_ frames: [BTRect]) {
+        guard !spaceChangeSuspended, frames != obscuringFrames else { return }
+        let previous = obscuringFrames
+        obscuringFrames = frames
+        let layout = state.frames(in: bounds)
+        for pane in state.panes {
+            guard let panel = panes[pane.id], panel.level == .floating,
+                  let frame = layout[pane.id] else { continue }
+            let chrome = chromeFrame(for: pane, frame: frame)
+            if frames.contains(where: { $0.intersection(chrome) != nil }) {
+                if panel.isVisible { panel.orderOut(nil) }
+            } else if !panel.isVisible, previous.contains(where: { $0.intersection(chrome) != nil }) {
+                panel.orderFrontRegardless()
+            }
+        }
+    }
     /// Includes failed lookups as nil so they are not repeated on refresh.
     private var applicationIcons: [String: NSImage?] = [:]
     private var panes: [UUID: NSPanel] = [:]
@@ -207,6 +234,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private let addLocalKeyMonitor: (@escaping @MainActor (UInt16) -> Bool) -> Any?
     private let removeMonitor: (Any) -> Void
     private let orderPanel: (NSPanel, NSWindow.OrderingMode, Int) -> Void
+    private let loadApplicationIcon: (String) -> NSImage?
     private let panelFactory: () -> NSPanel
     private let mainScreenFrame: () -> NSRect
     var chooserPresenterFactory: ((NSView, NSSize) -> TabbedChooserPresenter)?
@@ -237,7 +265,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private(set) var previewedGalleryState: TabbedLayoutState?
     private var barVisibility: [UUID: TabbedBarVisibility] = [:]
     private var selectionPanes: Set<UUID> = []
-    private(set) var visibilityTask: Task<Void, Never>?
+    private var visibilityTimer: (deadline: TimeInterval, task: Task<Void, Never>)?
+    var visibilityTask: Task<Void, Never>? { visibilityTimer?.task }
     private var visibilityGlobalMonitor: Any?
     private var visibilityLocalMonitor: Any?
     public var dividerIsDragging: () -> Bool = { false }
@@ -417,19 +446,28 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private func scheduleVisibility() {
         guard !spaceChangeSuspended else { return }
         syncVisibilityEscape()
-        visibilityTask?.cancel()
         var deadlines = barVisibility.values.compactMap(\.nextDeadline)
         deadlines += panes.values.compactMap { ($0.contentView as? TabbedPaneView)?.autoHideAnimationDeadline }
         // Poll only while a press hold can outlive its lost mouse-up.
         if !selectionPanes.isEmpty { deadlines.append(now + 0.050) }
-        guard automaticallyAdvanceVisibility, let deadline = deadlines.min() else { return }
-        let delay = max(0, deadline - now)
+        guard automaticallyAdvanceVisibility, let deadline = deadlines.min() else {
+            visibilityTask?.cancel()
+            visibilityTimer = nil
+            return
+        }
+        // A refresh or display-options change can leave the same reveal
+        // pending. Its timer advances the current pane state when it fires.
+        if let timer = visibilityTimer, timer.deadline == deadline, !timer.task.isCancelled { return }
+        visibilityTask?.cancel()
         let clock = timerClock
-        visibilityTask = Task { @MainActor [weak self] in
-            try? await clock.sleep(for: .seconds(delay))
+        let wake = clock.now.advanced(by: .seconds(max(0, deadline - now)))
+        let task = Task { @MainActor [weak self] in
+            try? await clock.sleep(until: wake)
             guard let self, !Task.isCancelled else { return }
+            self.visibilityTimer = nil
             self.advanceBarVisibility()
         }
+        visibilityTimer = (deadline, task)
     }
 
     /// Uses the injected monotonic clock; tests advance without wall-clock sleeps.
@@ -620,6 +658,10 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     }
 
     init(
+        loadApplicationIcon: @escaping (String) -> NSImage? = { bundleID in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        },
         dragTicks: ResizeDisplayLink = ResizeDisplayLink(),
         pointerTicks: ResizeDisplayLink = ResizeDisplayLink(),
         panelFactory: @escaping () -> NSPanel = {
@@ -648,6 +690,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         pointerLocation: @escaping () -> BTPoint? = { nil },
         mainScreenFrame: @escaping () -> NSRect = { NSScreen.screens.first?.frame ?? .zero }
     ) {
+        self.loadApplicationIcon = loadApplicationIcon
         self.panelFactory = panelFactory
         self.mainScreenFrame = mainScreenFrame
         self.observesAutoHidePointer = observesAutoHidePointer
@@ -739,8 +782,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             view.icons = pane.tabs.map { id in
                 guard let bundleID = self.windows[id]?.bundleIdentifier else { return nil }
                 if let cached = applicationIcons[bundleID] { return cached }
-                let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-                    .map { NSWorkspace.shared.icon(forFile: $0.path) }
+                let icon = loadApplicationIcon(bundleID)
                 applicationIcons[bundleID] = .some(icon)
                 return icon
             }
@@ -749,7 +791,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             let chromeFrame = appKit(chrome)
             view.setChromeSize(chromeFrame.size)
             if panel.frame != chromeFrame { panel.setFrame(chromeFrame, display: true) }
-            view.needsDisplay = true
+            // The content invalidates its own drawing when a visual input changes.
+            // Ordering, tooltips and accessibility can still change independently.
             view.updateAccessibility()
             view.updateToolTips()
             view.setAccessibilityLabel("Pane \(index + 1)\(pane.tabs.isEmpty ? ", empty" : "")")
@@ -766,6 +809,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             if panel.frame != chromeFrame { panel.setFrame(chromeFrame, display: false) }
             panes[pane.id] = panel
         }
+        discardUnusedApplicationIcons()
         let hasSelectedIdentities = !state.selectedWindowIDs.isEmpty
             && state.selectedWindowIDs.allSatisfy { numbers[$0] != nil }
         let anchor = curtainAnchorWindowNumber.flatMap { number in
@@ -777,6 +821,21 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         refreshDividerControls()
         syncAutoHidePointer()
         scheduleVisibility()
+    }
+
+    // An overlay can outlive many applications. Only the tabs on this
+    // desktop and their menu entries need the cached icons.
+    private func discardUnusedApplicationIcons() {
+        guard !applicationIcons.isEmpty else { return }
+        var used = Set<String>()
+        for pane in state.panes {
+            for id in pane.tabs {
+                if let bundle = windows[id]?.bundleIdentifier { used.insert(bundle) }
+            }
+        }
+        for bundle in applicationIcons.keys where !used.contains(bundle) {
+            applicationIcons.removeValue(forKey: bundle)
+        }
     }
 
     /// Confirmed lifecycle evidence can update a retained desktop without ordering
@@ -809,6 +868,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             }
             updateBar(pane.id, ordering: false)
         }
+        discardUnusedApplicationIcons()
         // The replacement selected tab has not had its stacking order verified.
         if selectedWasRemoved {
             curtain?.orderOut(nil)
@@ -833,6 +893,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     }
 
     public func hide() {
+        spaceChangeSuspended = true
         pointerSamples.cancel()
         autoHidePointerMonitor = nil
         autoHidePointerCache = nil
@@ -1958,6 +2019,9 @@ struct TabbedAutoHideAnimation {
     /// Counts actual backing-layer draws, including AppKit-driven invalidation.
     private(set) var drawCount = 0
     private(set) var tabDrawCounts: [WindowID: Int] = [:]
+    func renderedTabFrame(_ id: WindowID) -> NSRect? {
+        tabViews[id].map { convert($0.bounds, from: $0) }
+    }
     #endif
     // AppKit does not retain tooltip owners; delayed callbacks still use them.
     private var toolTipOwners: [NSView.ToolTipTag: NSString] = [:]
@@ -2018,16 +2082,27 @@ struct TabbedAutoHideAnimation {
     }
     weak var owner: TabbedOverlayController?
     var presentation: TabbedStripPresentation = .alwaysVisible {
-        didSet { if presentation != oldValue { layoutTabs(animated: false); needsDisplay = true } }
+        didSet {
+            guard presentation != oldValue else { return }
+            // An empty pane keeps its frame when the strip height changes.
+            needsLayout = true
+            layoutTabs(animated: false)
+            needsDisplay = true
+        }
     }
     var keyboardTab: WindowID? { didSet { if keyboardTab != oldValue { layoutTabs(animated: false); needsDisplay = true } } }
     private var barHeight: Double { presentation.barHeight }
     var pane = TabbedPane() {
         didSet {
+            if let pressed = pressedSelection, pane.selected == pressed || !pane.tabs.contains(pressed) { pressedSelection = nil }
+            // A preview can include a tab from another pane. Its title
+            // affects the slot widths even when our own tabs are unchanged.
+            if previewOrder != nil { needsLayout = true }
+            guard pane != oldValue else { return }
             galleryButton.isHidden = requestStatus != nil || !pane.tabs.isEmpty || bounds.height < 90
             needsLayout = true
-            if let pressed = pressedSelection, pane.selected == pressed || !pane.tabs.contains(pressed) { pressedSelection = nil }
-            if pane != oldValue { layoutTabs(animated: false); needsDisplay = true }
+            layoutTabs(animated: false)
+            needsDisplay = true
         }
     }
     /// A pressed tab draws as selected at once, until the layout confirms
@@ -2050,13 +2125,24 @@ struct TabbedAutoHideAnimation {
     }
     var displayedSelection: WindowID? { pressedSelection ?? pane.selected }
     func dropPressedSelection() { pressedSelection = nil }
-    var number = 1 { didSet { if number != oldValue { needsDisplay = true } } }
+    var number = 1 { didSet { if number != oldValue { needsLayout = true; needsDisplay = true } } }
     /// The icon of the display's current layout, shown in an empty pane. The Layouts icon
     /// stands for a layout that is not one of the five presets.
     var layoutGlyph = LayoutGlyph.layouts { didSet { if layoutGlyph != oldValue, pane.tabs.isEmpty { needsDisplay = true } } }
     var active = false { didSet { if active != oldValue { needsDisplay = true } } }
-    var titles: [String] = [] { didSet { if titles != oldValue { layoutTabs(animated: false) }; redrawTabs() } }
-    var icons: [NSImage?] = [] { didSet { redrawTabs() } }
+    var titles: [String] = [] {
+        didSet {
+            guard titles != oldValue else { return }
+            // Title widths affect the tab views. The pane controls and
+            // hidden count depend on the strip size and tab count.
+            layoutTabs(animated: false)
+        }
+    }
+    var icons: [NSImage?] = [] {
+        didSet {
+            if !icons.elementsEqual(oldValue, by: { $0 === $1 }) { redrawTabs() }
+        }
+    }
     private static let titleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     private var titleWidths: [String: Double] = [:]
     private let tabArea = TabbedTabView()
@@ -2230,6 +2316,7 @@ struct TabbedAutoHideAnimation {
 
     func updateToolTips() {
         removeAllToolTips()
+        let strip = self.strip
         addToolTip(NSRect(x: 0, y: 0, width: 32, height: barHeight), owner: "Use this pane for new windows" as NSString, userData: nil)
         let menuHelp = strip.hiddenCount > 0
             ? "\(strip.hiddenCount) more tabs. Show all tabs and layout actions"

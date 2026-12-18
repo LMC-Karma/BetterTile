@@ -10,6 +10,9 @@ import Testing
     private final class Presenter: LayoutWheelPresenting {
         var usesLiquidGeometry = true
         var events: [String] = []
+        var presentationFailureHandler: (@MainActor () -> Void)?
+        var showsInRecordings: Bool?
+        func setCaptureVisibility(showsInRecordings: Bool) { self.showsInRecordings = showsInRecordings }
         var failOpenToPanel = false
         var last: LayoutWheelPresentation?
         func prewarm(configuration: LayoutWheelConfiguration, appearance: OverlayAppearance) { events.append("prewarm") }
@@ -23,6 +26,68 @@ import Testing
         func showPlacements(_ placements: [Placement]) {}
         func hidePlacements() {}
         func close() {}
+    }
+
+    @Test func disabledLaunchWaitsForEnablementAndPrewarmsBeforeMonitoring() {
+        let presenter = Presenter()
+        let controller = LayoutWheelController(
+            configuration: .init(layoutWheel: .init(isEnabled: false)), presenter: nil,
+            makePresenter: { presenter.events.append("make"); return presenter },
+            addGlobalMonitor: { mask, _ in
+                if mask.contains(.flagsChanged) { presenter.events.append("monitor") }
+                return NSObject()
+            },
+            addLocalMonitor: { _, _ in NSObject() }, removeMonitor: { _ in })
+        controller.start()
+        defer { controller.stop() }
+        controller.configuration.showsOverlaysInScreenRecordings = true
+        controller.configuration.layoutWheel.levelCount = .two
+        #expect(presenter.events.isEmpty)
+
+        controller.configuration.layoutWheel.isEnabled = true
+        #expect(presenter.showsInRecordings == true)
+        #expect(presenter.events == ["make", "prewarm", "monitor"])
+        controller.handleModifiers([.control, .option, .shift])
+        #expect(presenter.events.last == "prepare")
+        presenter.presentationFailureHandler?()
+        #expect(!controller.isPendingActivation)
+        #expect(presenter.events.last == "discard")
+
+        controller.configuration.layoutWheel.isEnabled = false
+        controller.configuration.showsOverlaysInScreenRecordings = false
+        #expect(presenter.showsInRecordings == false)
+        controller.configuration.layoutWheel.isEnabled = true
+        #expect(presenter.events.filter { $0 == "make" }.count == 1)
+    }
+
+    @Test func triggerlessLaunchWaitsForMouseTriggerEvenBeforeStart() {
+        let presenter = Presenter()
+        let controller = LayoutWheelController(
+            configuration: .init(layoutWheel: .init(keyboardTriggerEnabled: false)), presenter: nil,
+            makePresenter: { presenter.events.append("make"); return presenter })
+        #expect(presenter.events.isEmpty)
+        controller.configuration.layoutWheel.triggers.mouse = .optionMiddleClick
+        #expect(presenter.events == ["make", "prewarm"])
+    }
+
+    @Test func enabledLaunchCreatesPresenterImmediatelyAndPrewarmsOnStart() {
+        let presenter = Presenter()
+        let controller = LayoutWheelController(configuration: .init(), presenter: nil,
+            makePresenter: { presenter.events.append("make"); return presenter },
+            addGlobalMonitor: { _, _ in NSObject() }, addLocalMonitor: { _, _ in NSObject() }, removeMonitor: { _ in })
+        #expect(presenter.events == ["make"])
+        controller.start()
+        #expect(presenter.events == ["make", "prewarm"])
+        controller.stop()
+    }
+
+    @Test func injectedPresenterStillReceivesDisabledConfiguration() {
+        let presenter = Presenter()
+        let controller = LayoutWheelController(
+            configuration: .init(layoutWheel: .init(isEnabled: false)), presenter: presenter)
+        controller.start()
+        #expect(presenter.events == ["prewarm"])
+        controller.stop()
     }
 
     @Test func preparationFollowsLaunchConfigurationHoldAndCancellation() {
