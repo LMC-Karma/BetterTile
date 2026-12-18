@@ -19,7 +19,7 @@ public struct WindowInventory: Sendable {
         public let isHiddenTab: Bool
         fileprivate let isOnScreen: Bool
 
-        public var canClose: Bool {
+        public var canCloseOrMinimize: Bool {
             location == .visible && isOnScreen && !isHiddenTab && !requiresManualSelection
         }
         public let isMinimized: Bool

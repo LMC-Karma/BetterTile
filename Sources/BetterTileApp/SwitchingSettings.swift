@@ -117,7 +117,7 @@ struct SwitchingGuide: View {
                         if customize, let runtime {
                             sizePicker("Switcher size", value: runtime.switching.switcherSize) { runtime.setSwitcherSize($0) }
                         }
-                        Text("Type to search. Shift goes back. Esc cancels. Hover over a window and click the red × to close it.")
+                        Text("Type to search. Shift goes back. Esc cancels. Hover to close (×) or minimize (−) a window.")
                             .font(.callout).foregroundStyle(.primary.opacity(0.86))
                     case .previews:
                         Text("Window previews").font(.title.bold()).accessibilityAddTraits(.isHeader)
@@ -350,28 +350,38 @@ private struct SwitchingExample: View {
                             Image(systemName: "app").frame(width: 26, height: 26)
                         }
                         if grid {
-                            if search { Text(titles[index]).font(.caption.weight(.medium)) }
+                            if search {
+                                HStack(spacing: 3) {
+                                    Text(titles[index]).font(.caption.weight(.medium)).minimumScaleFactor(0.8)
+                                    if index == selected { exampleActions }
+                                }
+                            }
                         } else {
                             Text(apps[index]).fontWeight(.medium)
                             Text(titles[index]).foregroundStyle(.primary.opacity(0.86))
                             Spacer(minLength: 0)
+                            if search, index == selected { exampleActions }
                         }
                     }
                     .lineLimit(1).padding(.vertical, 8).padding(.horizontal, grid ? 2 : 8)
                     .frame(maxWidth: .infinity)
                     .background((search || !grid) && index == selected ? Color.accentColor : .clear,
                                 in: .rect(cornerRadius: 11))
-                    .overlay(alignment: .topLeading) {
-                        if search, index == selected {
-                            SwitcherCloseMark().scaleEffect(0.8).accessibilityHidden(true)
-                        }
-                    }
                 }
             }
         }
         .padding(10)
         .frame(width: 244)
         .workspaceGlass(radius: 20)
+    }
+
+    private var exampleActions: some View {
+        HStack(spacing: 3) {
+            ForEach(WindowSwitcherAction.allCases, id: \.self) { action in
+                SwitcherActionMark(action: action).scaleEffect(0.74).frame(width: 11, height: 11)
+            }
+        }
+        .fixedSize()
     }
 
     private var items: [DesktopBarItem] {

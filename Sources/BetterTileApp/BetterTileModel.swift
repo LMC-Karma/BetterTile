@@ -12203,8 +12203,8 @@ extension BetterTileModel {
         }
     }
 
-    /// Recheck only the exact clicked window. Neither focus nor close may
-    /// substitute another window from its application after a refresh.
+    /// Recheck only the exact clicked window. Focus, close and minimize
+    /// must never substitute another window from the same application.
     private func verifiedWorkspaceTarget(_ id: WindowID, from source: WorkspaceObservation)
         -> (WindowInventory.Row, NativeDesktopObservation?, WindowInventory.Decision)? {
         guard workspaceAvailable, source.generation == spaceStabilizationGeneration,
@@ -12224,12 +12224,15 @@ extension BetterTileModel {
         return (checked, desktop, source.inventory.resolve(id, in: fresh))
     }
 
-    func closeWorkspaceWindow(_ id: WindowID, from source: WorkspaceObservation) -> Bool {
-        guard source.inventory.rows.contains(where: { $0.id == id && $0.canClose }),
+    func performSwitcherAction(_ action: WindowSwitcherAction, on id: WindowID, from source: WorkspaceObservation) -> Bool {
+        guard source.inventory.rows.contains(where: { $0.id == id && $0.canCloseOrMinimize }),
               let (row, _, decision) = verifiedWorkspaceTarget(id, from: source),
-              row.canClose, decision == .focus(id) else { return false }
+              row.canCloseOrMinimize, decision == .focus(id) else { return false }
         invalidateMenuPanelFocusReplay()
-        return coordinator.closeWindow(id).isApplied
+        switch action {
+        case .close: return coordinator.closeWindow(id).isApplied
+        case .minimize: return coordinator.minimizeWindow(id).isApplied
+        }
     }
 
     @discardableResult

@@ -170,17 +170,17 @@ struct WorkspacePanelsTests {
             timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "",
             charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58))
         var closes = 0
-        panels.closeAfterOptionRelease(flags: .option) { closes += 1 }
+        panels.afterOptionRelease(flags: .option) { closes += 1 }
         #expect(closes == 0)
         panel.sendEvent(up)
         panel.sendEvent(up)
         #expect(closes == 1)
-        panels.closeAfterOptionRelease(flags: .option) { closes += 1 }
+        panels.afterOptionRelease(flags: .option) { closes += 1 }
         panels.hideSwitcher()
         panel.sendEvent(up)
         #expect(closes == 1)
         panels.showSwitcher(content: content) {}
-        panels.closeAfterOptionRelease(flags: .command) { closes += 1 }
+        panels.afterOptionRelease(flags: .command) { closes += 1 }
         #expect(closes == 2)
     }
 

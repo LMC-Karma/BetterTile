@@ -1895,6 +1895,17 @@ extension WindowCoordinator {
         }
     }
 
+    /// Explicit switcher action. Do not focus a replacement or change
+    /// desktop membership. The window's normal minimize event handles that.
+    public func minimizeWindow(_ id: WindowID) -> WindowMutationOutcome {
+        do {
+            try system.setMinimized(true, for: id)
+            return .applied
+        } catch {
+            return .failed(reason: error.localizedDescription)
+        }
+    }
+
     public func closeWindow(_ id: WindowID) -> WindowMutationOutcome {
         guard let tabSystem = system as? any TabbedWindowSystem else { return .failed(reason: "Window closure is unavailable.") }
         do { try tabSystem.requestCloseWindow(id); return .applied }

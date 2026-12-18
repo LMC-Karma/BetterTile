@@ -3268,14 +3268,16 @@ request activation for a remote window. An ambiguous destination uses
 the same fresh observation to plan a visit. Wait for a single Space
 transition, settlement and a matching target. Never retry with another window.
 
-Close is separate from selection. Hover exposes a sibling button for an
-on-screen row. The switcher also offers a named accessibility action.
-A held Option can make applications close all windows. The panel waits
-for its release and drops the pending action on dismissal or other input.
-The session checks the exact row against the filtered results and ends
-without a selection before the close request. The same targeted read
-as focus must still resolve to that window on screen. WindowCoordinator
-presses the window's own close button. The application handles any save sheet.
+Hover exposes Close and Minimize beside the title of an on-screen window.
+The buttons are siblings of the selection button. Both actions are available
+to accessibility clients. The app icon sits on the lower left of the picture.
+It also serves as the fallback when the picture is missing.
+A held Option can make applications act on all windows. The panel waits for
+its release and drops the pending action on dismissal or other input.
+The session checks the clicked row against the filtered results and ends
+without a selection. The same targeted read as focus must still resolve to
+that window on screen. WindowCoordinator sets that window's minimized
+attribute or presses its own close button. The app handles any save sheet.
 A Save dialog can delay the reply to the press. BetterTile limits that wait
 to 50 ms when the button accepts a timeout. It neither retries the press
 nor treats a late reply as proof that the application stalled or the window

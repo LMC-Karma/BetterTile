@@ -47,8 +47,9 @@ pointer stops away from the Dock, a temporary listener lets the bar sleep.
 It reads no event fields. It releases both local and global listeners on
 movement, a drag, dismissal or shutdown.
 
-The red × in Window Switcher requests a close on one visible window.
-It uses the same Accessibility close button as Tabbed. BetterTile checks the
+Window Switcher acts on one visible window at a time. Close uses the same
+Accessibility close button as Tabbed. Minimize sets that window's minimized
+attribute. Neither action sends a keyboard shortcut. BetterTile checks the
 window identity, desktop and foreground application again before sending
 the request through WindowCoordinator. It skips hidden tabs, other desktops,
 minimized windows and full-screen windows. The switcher dismisses so the

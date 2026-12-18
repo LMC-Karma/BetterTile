@@ -157,11 +157,20 @@ struct WindowThumbnail: View {
     let session: WindowThumbnails
     let fallback: Image
     var cornerRadius: CGFloat = 5
+    var badgeSize: CGFloat? = nil
     var body: some View {
         ZStack {
             if let image = session.images[id] {
                 Image(nsImage: image).resizable().scaledToFit()
                     .clipShape(.rect(cornerRadius: cornerRadius))
+                    .overlay(alignment: .bottomLeading) {
+                        if let badgeSize {
+                            fallback.resizable().scaledToFit()
+                                .frame(width: badgeSize, height: badgeSize)
+                                .shadow(color: .black.opacity(0.32), radius: 1.5, y: 0.5)
+                                .padding(badgeSize < 20 ? 1 : 3)
+                        }
+                    }
             } else {
                 fallback.resizable().scaledToFit().frame(width: 28, height: 28)
             }

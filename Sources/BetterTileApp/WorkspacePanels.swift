@@ -71,10 +71,10 @@ import SwiftUI
         panel?.dismiss()
     }
 
-    /// A few apps treat an Option-click on their close button as Close All.
+    /// Option-click can close or minimize every window in an application.
     /// Keep the request scoped to this panel until Option is up. A different
     /// action, dismissal or loss of focus cancels it.
-    func closeAfterOptionRelease(flags: NSEvent.ModifierFlags = NSEvent.modifierFlags, _ action: @escaping () -> Void) {
+    func afterOptionRelease(flags: NSEvent.ModifierFlags = NSEvent.modifierFlags, _ action: @escaping () -> Void) {
         guard let switcher else { return }
         if flags.contains(.option) { switcher.onOptionRelease = action }
         else { action() }

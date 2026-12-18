@@ -49,7 +49,7 @@ import SwiftUI
                 label += " ↗"
             }
             rows.append(.init(id: row.id, appName: name, title: row.title, workspaceLabel: label,
-                              canClose: row.canClose))
+                              canCloseOrMinimize: row.canCloseOrMinimize))
         }
     }
 
@@ -457,19 +457,19 @@ import SwiftUI
             let content = WindowSwitcherView(session: session, style: switching.switcherStyle, sizing: switching.switcherSize,
                 availableWidth: panels.availableWidth, thumbnails: thumbnails, otherWindows: { [weak self] in
                     self?.showOtherWindows(from: source)
-                }, closeWindow: { [weak self, weak session] id in
+                }, windowAction: { [weak self, weak session] action, id in
                     guard let self, let session, picker === session else { return }
-                    panels.closeAfterOptionRelease { [weak self, weak session] in
+                    panels.afterOptionRelease { [weak self, weak session] in
                         guard let self, let session, picker === session else { return }
                         guard !suspended, !IsSecureEventInputEnabled() else { cancelPicker(); return }
-                        guard !NSEvent.modifierFlags.contains(.option), session.dismissForClose(id) else {
+                        guard !NSEvent.modifierFlags.contains(.option), session.dismissForWindowAction(id) else {
                             NSSound.beep()
                             return
                         }
                         option?.cancel()
                         command?.cancel()
-                        // Dismiss before the press so the app can show its save sheet.
-                        if !model.closeWorkspaceWindow(id, from: source) { NSSound.beep() }
+                        // Leave the application free to show a save sheet or minimize.
+                        if !model.performSwitcherAction(action, on: id, from: source) { NSSound.beep() }
                     }
                 }, icon: { data.icons[$0] })
             let view = content.workspaceGlass(model.configuration.overlayAppearance)

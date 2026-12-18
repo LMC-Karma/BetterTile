@@ -150,7 +150,8 @@ import Testing
         #expect(f.system.frameWriteCounts.isEmpty)
     }
 
-    @Test func closeRequestsOnlyTheClickedWindowAndNeverChoosesItsSibling() throws {
+    @Test(arguments: WindowSwitcherAction.allCases)
+    func windowActionTargetsOnlyTheClickedWindow(_ action: WindowSwitcherAction) throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
         var second = f.system.windows[0]
@@ -160,9 +161,10 @@ import Testing
         let source = try #require(f.model.observeWorkspace())
         let count = f.system.completeSweepCount
         let rows = WorkspaceRows(source, bindings: .init(), loadMetadata: false).rows
-        #expect(rows.first(where: { $0.id == second.id })?.canClose == true)
-        #expect(f.model.closeWorkspaceWindow(second.id, from: source))
-        #expect(f.system.closeRequests == [second.id])
+        #expect(rows.first(where: { $0.id == second.id })?.canCloseOrMinimize == true)
+        #expect(f.model.performSwitcherAction(action, on: second.id, from: source))
+        #expect(f.system.closeRequests == (action == .close ? [second.id] : []))
+        #expect(f.system.windows.filter(\.isMinimized).map(\.id) == (action == .minimize ? [second.id] : []))
         #expect(f.system.completeSweepCount == count)
         #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
         // The app may still be asking about unsaved changes.
@@ -170,7 +172,7 @@ import Testing
     }
 
     @Test(arguments: ["missing", "popup", "foreground", "owner", "hidden", "permission", "desktop", "remote"])
-    func closeRefusesAnUnverifiedTarget(_ reason: String) throws {
+    func windowActionsRefuseAnUnverifiedTarget(_ reason: String) throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
         let target = f.system.windows[0]
@@ -190,10 +192,14 @@ import Testing
         case "desktop": f.system.desktopObservation?.currentSpaceByDisplay[target.displayID] = away
         case "remote":
             let rows = WorkspaceRows(source, bindings: .init(), loadMetadata: false).rows
-            #expect(rows.first?.canClose == false)
+            #expect(rows.first?.canCloseOrMinimize == false)
         default: Issue.record("Unknown case")
         }
-        #expect(!f.model.closeWorkspaceWindow(target.id, from: source))
+        let before = f.system.windows
+        for action in WindowSwitcherAction.allCases {
+            #expect(!f.model.performSwitcherAction(action, on: target.id, from: source))
+        }
+        #expect(f.system.windows == before)
         #expect(f.system.closeRequests.isEmpty && f.system.raiseRequests.isEmpty)
         #expect(f.system.applicationActivations.isEmpty && f.system.frameWriteCounts.isEmpty)
     }

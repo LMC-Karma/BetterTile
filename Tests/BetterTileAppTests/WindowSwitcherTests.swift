@@ -15,24 +15,24 @@ struct WindowSwitcherTests {
                                            title: "Draft", workspaceLabel: "Desktop 1")
     private var rows: [WindowSwitcherRow] { [current, previous, oldest] }
 
-    @Test func closeRequiresAnOfferedRowAndCancelsReleaseWithoutSelectingANeighbor() {
+    @Test func windowActionsRequireAnOfferedRowAndCancelReleaseWithoutSelectingANeighbor() {
         var finishes: [WindowID?] = []
         var target = oldest
-        target.canClose = true
+        target.canCloseOrMinimize = true
         let session = WindowSwitcherSession(rows: [current, previous, target], focusedID: current.id) { finishes.append($0) }
-        #expect(!session.dismissForClose(target.id))
+        #expect(!session.dismissForWindowAction(target.id))
         session.beginBrowsing()
-        #expect(!session.dismissForClose(previous.id))
+        #expect(!session.dismissForWindowAction(previous.id))
         session.search("Inbox")
-        #expect(!session.dismissForClose(target.id))
+        #expect(!session.dismissForWindowAction(target.id))
         session.search("")
         session.updateRows([current, previous])
-        #expect(!session.dismissForClose(target.id))
+        #expect(!session.dismissForWindowAction(target.id))
         session.updateRows([current, previous, target])
         #expect(session.selectedID != target.id)
-        #expect(session.dismissForClose(target.id))
+        #expect(session.dismissForWindowAction(target.id))
         session.commit()
-        #expect(!session.dismissForClose(target.id))
+        #expect(!session.dismissForWindowAction(target.id))
         #expect(finishes == [nil])
     }
 

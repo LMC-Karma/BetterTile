@@ -136,6 +136,22 @@ func tabbedSelectionRaisesOnceUnlessOtherSelectionsNeedOrdering(orderOtherPane: 
     guard case .degraded = result else { Issue.record("Expected incomplete rollback"); return }
 }
 
+@Test(.macOSTestApplication) @MainActor func minimizingFromTheSwitcherNeverRaisesOrMovesASibling() {
+    let system = FakeWindowSystem()
+    system.addSecondWindow()
+    let coordinator = WindowCoordinator(system: system)
+    let target = system.windows[1].id
+    system.failingMinimizeWindowID = target
+    #expect(!coordinator.minimizeWindow(target).isApplied)
+    #expect(!system.windows.contains { $0.isMinimized })
+    system.failingMinimizeWindowID = nil
+    #expect(coordinator.minimizeWindow(target).isApplied)
+    #expect(system.windows.filter(\.isMinimized).map(\.id) == [target])
+    #expect(system.minimizeWriteCounts == [target: 2])
+    #expect(system.closedWindowRequests.isEmpty)
+    #expect(system.frameWriteCounts.isEmpty)
+}
+
 @Test(.macOSTestApplication) @MainActor func windowCloseNeverRetriesWhileAnAppMayBeAskingToSave() throws {
     var presses = 0
     try AccessibilityWindowSystem.requestClose(enabled: (.success, true)) {

@@ -48,7 +48,7 @@ struct WindowSwitcherView: View {
     var availableWidth: CGFloat = .infinity
     var thumbnails: WindowThumbnails? = nil
     var otherWindows: (() -> Void)? = nil
-    var closeWindow: ((WindowID) -> Void)? = nil
+    var windowAction: ((WindowSwitcherAction, WindowID) -> Void)? = nil
     var icon: (WindowID) -> NSImage? = { _ in nil }
 
     var layout: WindowSwitcherLayout {
@@ -116,7 +116,7 @@ struct WindowSwitcherView: View {
         ForEach(session.results) { row in
             WindowSwitcherButton(session: session, row: row, image: icon(row.id), thumbnails: thumbnails,
                                  grid: style == .grid, height: layout.rowHeight, scale: sizing.scale,
-                                 closeWindow: row.canClose ? closeWindow : nil)
+                                 windowAction: row.canCloseOrMinimize ? windowAction : nil)
         }
     }
 }
@@ -174,33 +174,56 @@ private struct WindowSwitcherButton: View {
     let grid: Bool
     let height: CGFloat
     let scale: CGFloat
-    let closeWindow: ((WindowID) -> Void)?
+    let windowAction: ((WindowSwitcherAction, WindowID) -> Void)?
     @State private var hovered = false
 
+    private static let inset: CGFloat = 9
+    private static let footer: CGFloat = 32
+    private static let target: CGFloat = 24
+    private var subtitle: String {
+        [row.detail == nil ? "" : row.appName, row.workspaceLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     var body: some View {
-        if let closeWindow {
+        if let windowAction {
             windowButton
-                .accessibilityAction(named: "Close window") { closeWindow(row.id) }
-                .overlay(alignment: .topLeading) {
+                .accessibilityAction(named: "Close window") { windowAction(.close, row.id) }
+                .accessibilityAction(named: "Minimize window") { windowAction(.minimize, row.id) }
+                .overlay(alignment: grid ? .bottomTrailing : .trailing) {
                     if hovered {
-                        Button {
-                            closeWindow(row.id)
-                        } label: {
-                            SwitcherCloseMark()
-                                .frame(width: 24, height: 24)
-                                .contentShape(Circle())
+                        HStack(spacing: 0) {
+                            actionButton(.close, label: "Close", perform: windowAction)
+                            actionButton(.minimize, label: "Minimize", perform: windowAction)
                         }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                        .accessibilityLabel("Close \(row.accessibilityText)")
-                        .help("Close \(row.detail ?? row.appName)")
-                        .padding(grid ? 3 : 0)
+                        .padding(.trailing, grid ? 6 : 8)
+                        .padding(.bottom, grid ? actionInset : 0)
                     }
                 }
                 .onHover { hovered = $0 }
         } else {
             windowButton
         }
+    }
+
+    // Reserve the end of the title only while hovering. The actions are
+    // siblings of the window button, so a press cannot also select the row.
+    private var actionSpace: CGFloat { hovered ? 2 * Self.target : 0 }
+    private var actionInset: CGFloat {
+        let center = subtitle.isEmpty ? Self.footer / 2 : 3 * Self.footer / 4
+        return Self.inset + center - Self.target / 2
+    }
+
+    private func actionButton(_ action: WindowSwitcherAction, label: String,
+                              perform: @escaping (WindowSwitcherAction, WindowID) -> Void) -> some View {
+        Button { perform(action, row.id) } label: {
+            SwitcherActionMark(action: action)
+                .frame(width: Self.target, height: Self.target)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .accessibilityLabel("\(label) \(row.accessibilityText)")
+        .help("\(label) \(row.detail ?? row.appName)")
     }
 
     private var windowButton: some View {
@@ -224,36 +247,38 @@ private struct WindowSwitcherButton: View {
     private var appIcon: Image { image.map { Image(nsImage: $0) } ?? Image(systemName: "macwindow") }
 
     private var tile: some View {
-        VStack(spacing: 5) {
-            if let thumbnails {
-                WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon)
-                    .frame(height: height - 56)
-            } else {
-                appIcon.resizable().scaledToFit().frame(width: 52 * scale, height: 52 * scale)
-            }
-            HStack(spacing: 6) {
-                if thumbnails != nil {
-                    appIcon.resizable().scaledToFit().frame(width: 22, height: 22)
-                }
-                VStack(alignment: thumbnails == nil ? .center : .leading, spacing: 1) {
-                    Text(row.detail ?? row.appName).font(.callout.weight(.medium)).truncationMode(.middle)
-                    let detail = [row.detail == nil ? "" : row.appName, row.workspaceLabel]
-                        .filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !detail.isEmpty {
-                        Text(detail).font(.caption).opacity(0.84).truncationMode(.middle)
-                    }
+        VStack(spacing: 6) {
+            Group {
+                if let thumbnails {
+                    WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon,
+                                    cornerRadius: 8, badgeSize: (26 * scale).rounded())
+                } else {
+                    appIcon.resizable().scaledToFit().frame(width: 52 * scale, height: 52 * scale)
                 }
             }
-            .frame(height: 32)
+            .frame(height: height - Self.footer - 2 * Self.inset - 6)
+
+            let align: HorizontalAlignment = thumbnails == nil && !hovered ? .center : .leading
+            let detail = subtitle
+            VStack(alignment: align, spacing: 1) {
+                Text(row.detail ?? row.appName)
+                    .font(.callout.weight(.semibold)).truncationMode(.middle)
+                    .padding(.trailing, actionSpace)
+                if !detail.isEmpty {
+                    Text(detail).font(.caption).opacity(0.84).truncationMode(.middle)
+                }
+            }
+            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity, alignment: align == .center ? .center : .leading)
+            .frame(height: Self.footer)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, Self.inset)
     }
 
     private var listRow: some View {
         HStack(spacing: 10) {
             if let thumbnails {
-                WindowThumbnail(id: row.id, session: thumbnails,
-                                fallback: image.map { Image(nsImage: $0) } ?? Image(systemName: "macwindow"))
+                WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon, badgeSize: 16)
                     .frame(width: 66 * scale, height: height - 10)
             } else if let image {
                 Image(nsImage: image).resizable().scaledToFit().frame(width: 32 * scale, height: 32 * scale)
@@ -277,18 +302,21 @@ private struct WindowSwitcherButton: View {
             }
         }
         .padding(.horizontal, 12)
+        .padding(.trailing, actionSpace)
     }
 }
 
-struct SwitcherCloseMark: View {
+struct SwitcherActionMark: View {
+    let action: WindowSwitcherAction
+
     var body: some View {
-        Image(systemName: "xmark")
-            .font(.system(size: 9, weight: .bold))
+        Image(systemName: action == .close ? "xmark" : "minus")
+            .font(.system(size: 8, weight: .heavy))
             .foregroundStyle(.white)
-            .frame(width: 17, height: 17)
-            .background(Color.red, in: Circle())
-            .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 0.7))
-            .shadow(color: .black.opacity(0.20), radius: 1.5, y: 1)
+            .frame(width: 15, height: 15)
+            .background(action == .close ? Color(red: 0.97, green: 0.10, blue: 0.12) : Color(white: 0.16),
+                        in: Circle())
+            .accessibilityHidden(true)
     }
 }
 

@@ -45,10 +45,11 @@ to adjust size and appearance.
   Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
   macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
   You can also open **Desktop Workspaces → Window Switcher…** directly.
-  **Switcher size** changes both List and Grid. Hover over a visible window
-  and click the red × to close it. If you hold Option, release it to finish.
-  The app can still ask you to save. Windows on another desktop and hidden
-  tabs have no close button.
+  **Switcher size** changes both List and Grid. Hover over a window to see
+  **×** (close) and **−** (minimize) beside its title. If you hold Option,
+  release it to finish. The app can still ask you to save. Only windows
+  visible on the current desktop have these controls. Use **Other Windows**
+  to bring a minimized window back.
 - **Window Previews**. Choose **Side by Side** or **Stacked** for the
   windows of one Dock app. Use **Picture size** to adjust the previews.
   Dock previews show the window content without a separate title row.

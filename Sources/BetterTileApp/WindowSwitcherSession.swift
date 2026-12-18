@@ -5,12 +5,16 @@ import BetterTileCore
 import Foundation
 import Observation
 
+enum WindowSwitcherAction: CaseIterable, Sendable {
+    case close, minimize
+}
+
 struct WindowSwitcherRow: Identifiable, Equatable, Sendable {
     let id: WindowID
     let appName: String
     let title: String
     let workspaceLabel: String
-    var canClose = false
+    var canCloseOrMinimize = false
 
     var displayTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled window" : title
@@ -132,10 +136,10 @@ final class WindowSwitcherSession {
         }
     }
 
-    /// A close belongs to the clicked window, even when another row has
-    /// the keyboard highlight. Never let a later modifier release choose it.
-    func dismissForClose(_ id: WindowID) -> Bool {
-        guard isBrowsing, !isFinished, results.contains(where: { $0.id == id && $0.canClose }) else { return false }
+    /// Both actions belong to the clicked window, even when the keyboard
+    /// highlight is elsewhere. Releasing the modifier must not select a row.
+    func dismissForWindowAction(_ id: WindowID) -> Bool {
+        guard isBrowsing, !isFinished, results.contains(where: { $0.id == id && $0.canCloseOrMinimize }) else { return false }
         finish(nil)
         return true
     }
