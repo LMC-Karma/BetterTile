@@ -7862,7 +7862,8 @@ final class BetterTileModel {
             case .tabbed:
                 // Pane boundaries stay usable when an app clamps or displaces
                 // its selected window. Inactive tabs are layout members too.
-                managedWindowIDs[displayID, default: []].formUnion(session.tabbedState?.windowIDs ?? [])
+                let members = session.tabbedState?.windowIDs ?? []
+                managedWindowIDs[displayID] = members
                 boundaries += session.bentoState.boundaries(in: display.visibleFrame, displayID: displayID)
                 if let state = session.tabbedState, let order {
                     let selected = Set(state.selectedWindowIDs)
@@ -7870,7 +7871,7 @@ final class BetterTileModel {
                     if selectedIndices.count == selected.count, let backmost = selectedIndices.max() {
                         displaysWithVerifiedOrder.insert(displayID)
                         tabbedObscuringFrames += order.prefix(backmost).filter {
-                            $0.windowID.map { !state.windowIDs.contains($0) } ?? true
+                            $0.windowID.map { !members.contains($0) } ?? true
                         }.map(\.frame).filter { $0.intersection(display.visibleFrame) != nil }
                     }
                 }
@@ -10082,8 +10083,9 @@ extension BetterTileModel {
         let chrome = allTabbedOverlays.reduce(into: Set<Int>()) { $0.formUnion($1.windowNumbers) }
         // Floating windows and other windows outside the panes must stay
         // visible above the curtain.
+        let members = state.windowIDs
         let aboveCurtain = Set(windows.filter { window in
-            window.isEligible && !state.windowIDs.contains(window.id) && window.frame.intersection(bounds) != nil
+            window.isEligible && !members.contains(window.id) && window.frame.intersection(bounds) != nil
         }.map(\.id)).union(state.floatingWindowIDs)
         // Floating windows keep their place in the order; the curtain goes
         // behind them. A window of a background application often ignores

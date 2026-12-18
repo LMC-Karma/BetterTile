@@ -1917,6 +1917,34 @@ func tabbedDividerPresentationSurvivesDisplacedWindowsAndExcludesInactiveTabs() 
     #expect(presentation.managedWindowIDs[system.mainDisplay.id]?.contains(hidden) == true)
 }
 
+@Test(.appTestApplication) @MainActor
+func tabbedDividerIgnoresInactiveTabsAheadOfASelectedTab() async throws {
+    let system = FakeAppWindowSystem()
+    let model = try await makeTwoTabbedColumns(system)
+    defer { model.shutdown() }
+    let members = Set(system.windows.map(\.id))
+    let tabs = system.windows.map(stackEntry)
+    var floating = system.windows[0]
+    floating.id = .init(rawValue: "above-tabs")
+    floating.frame = .init(x: 480, y: 40, width: 150, height: 90)
+    floating.isFloating = true
+    system.windows.append(floating)
+    let unknown = TabbedStackEntry(windowID: nil, frame: .init(x: 400, y: 200, width: 125, height: 70))
+
+    // The two inactive tabs (1 and 2) can precede a selection while the stack settles.
+    system.stack = [tabs[1], stackEntry(floating), tabs[0], unknown, tabs[2], tabs[3]]
+    let pending = model.dividerPresentation(windows: system.windows)
+    #expect(pending.managedWindowIDs == [system.mainDisplay.id: members])
+    #expect(pending.obscuringFrames == [floating.frame, unknown.frame])
+
+    // Read the current order again even when membership has not changed.
+    system.stack = [tabs[0], tabs[3], stackEntry(floating), unknown, tabs[1], tabs[2]]
+    let settled = model.dividerPresentation(windows: system.windows)
+    #expect(settled.managedWindowIDs == pending.managedWindowIDs)
+    #expect(settled.boundaries == pending.boundaries)
+    #expect(settled.obscuringFrames.isEmpty)
+}
+
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func tabbedDividerUsesVerifiedFloatingOrderAcrossApps(floatingInFront: Bool) async throws {
     let system = FakeAppWindowSystem()
