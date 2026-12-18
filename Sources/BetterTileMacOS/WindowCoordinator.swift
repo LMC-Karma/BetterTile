@@ -1193,7 +1193,7 @@ public final class WindowCoordinator {
                     expect(placement.frame, for: placement.windowID, generation: generation)
                 }
                 var passes = [ordered]
-                if let transfer, let display = system.displays().first(where: { $0.id == transfer.displayID }) {
+                if let transfer, let display = system.display(id: transfer.displayID) {
                     // Make room before crossing, then close the source gap.
                     // A transfer can shrink too, so shrink-first alone cannot
                     // order it safely against destination applications.

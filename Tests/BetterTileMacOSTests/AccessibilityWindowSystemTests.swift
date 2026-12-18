@@ -47,6 +47,54 @@ import Testing
     #expect(System.display(containing: BTPoint(x: 0, y: 0), in: []) == nil)
 }
 
+@Test(.macOSTestApplication) @MainActor
+func targetedDisplayLookupsFollowChangesAndDisconnection() {
+    let fake = FakeWindowSystem()
+    let system: any WindowSystem = fake
+    let first = fake.availableDisplays[0]
+    let frame = BTRect(x: -900, y: -50, width: 900, height: 700)
+    let left = DisplaySnapshot(
+        id: DisplayID(rawValue: "left"), frame: frame, visibleFrame: frame,
+        scaleFactor: 2, isMain: false, persistentIdentifier: "left-screen"
+    )
+    fake.availableDisplays = [first, left]
+    #expect(system.display(id: left.id) == left)
+    #expect(system.workArea(for: left.id) == frame)
+
+    var changed = left
+    changed.visibleFrame.size.height -= 80
+    fake.availableDisplays = [changed, first]
+    #expect(system.display(id: left.id) == changed)
+    #expect(system.workArea(for: left.id) == changed.visibleFrame)
+    fake.availableDisplays = [first]
+    #expect(system.display(id: left.id) == nil)
+    #expect(system.workArea(for: left.id) == nil)
+}
+
+@Test(.macOSTestApplication) @MainActor
+func measuredWorkAreasUseTheSameDockAndCoordinatesAsDisplaySnapshots() throws {
+    let screen = try #require(NSScreen.screens.first)
+    let main = screen.frame
+    let frame = CoordinateConverter.toTopLeft(screen.frame, mainScreenFrame: main)
+    let visible = CoordinateConverter.toTopLeft(screen.visibleFrame, mainScreenFrame: main)
+    let id = DisplayID(rawValue: "primary")
+    let measured = AccessibilityWindowSystem.MeasuredScreen(bounds: (id, frame), screen: screen, number: nil)
+    let other = DockFootprint(displayID: DisplayID(rawValue: "other"), edge: .bottom, thickness: 120)
+    #expect(measured.workArea(mainFrame: main, dock: nil) == visible)
+    #expect(measured.workArea(mainFrame: main, dock: other) == visible)
+    for edge in [DockEdge.left, .right, .bottom] {
+        let dock = DockFootprint(displayID: id, edge: edge, thickness: 120)
+        let expected = dock.workArea(fullFrame: frame, appKitVisibleFrame: visible)
+        let display = measured.snapshot(mainFrame: main, dock: dock)
+        #expect(measured.workArea(mainFrame: main, dock: dock) == expected)
+        #expect(display.visibleFrame == expected)
+        #expect(display.id == id)
+        #expect(display.frame == frame)
+        #expect(display.scaleFactor == Double(screen.backingScaleFactor))
+        #expect(display.persistentIdentifier == nil)
+    }
+}
+
 @Test(.macOSTestApplication) func windowSystemNeverManagesItsOwnApplicationWindows() {
     #expect(!AccessibilityWindowSystem.shouldManageApplication(
         processIdentifier: 42,

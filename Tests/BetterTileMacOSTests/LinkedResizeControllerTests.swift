@@ -168,8 +168,11 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
     // One read refreshes minimums when resizing starts; one validates the tick.
     #expect(system.targetedSnapshotRequests == 2)
     #expect(system.windows[1].frame == BTRect(x: 620, y: 0, width: 380, height: 800))
+    let reads = system.workAreaReadCount
+    #expect(reads > 0)
 
     displayTicks.fire()
+    #expect(system.workAreaReadCount == reads)
     #expect(displayTicks.cadence?.preferred == 120)
     if duplicateSample {
         system.roundsSizesAndReportsReadback = true
@@ -178,6 +181,7 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
     system.windows[0].frame.size.width = 630
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 680))
     displayTicks.fire()
+    #expect(system.workAreaReadCount == reads + 1)
     if duplicateSample {
         #expect(displayTicks.cadence?.preferred == 120)
         controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 681))

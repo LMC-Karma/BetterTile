@@ -818,7 +818,7 @@ public final class DividerOverlayController {
         releaseVerificationTask?.cancel()
         releaseVerificationTask = nil
         guard let mainFrame = NSScreen.screens.first?.frame,
-              let display = coordinator.system.displays().first(where: { $0.id == interaction.displayID }),
+              let display = coordinator.system.display(id: interaction.displayID),
               let windows = try? coordinator.system.visibleWindows()
         else {
             handlePanel?.setActive(false, animated: false)

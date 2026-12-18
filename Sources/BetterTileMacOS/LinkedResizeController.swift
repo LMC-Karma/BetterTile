@@ -342,13 +342,13 @@ public final class LinkedResizeController {
               isEnabledForDisplay?(baseline.displayID) == true,
               let current = try? coordinator.system.focusedWindow(), current.id == sourceID,
               let change = dominantResizeChange(from: baseline.frame, to: current.frame), abs(change.delta) >= 1,
-              let display = coordinator.system.displays().first(where: { $0.id == baseline.displayID }),
+              let workArea = coordinator.system.workArea(for: baseline.displayID),
               let result = LinkedResizeEngine(tolerance: configuration.adjacencyTolerance).resize(
                 windowID: sourceID,
                 edge: change.edge,
                 delta: change.delta,
                 windows: baselineWindows,
-                bounds: display.visibleFrame
+                bounds: workArea
               )
         else { return false }
 
@@ -395,7 +395,7 @@ public final class LinkedResizeController {
         for index in baselineWindows.indices {
             if let frame = frames[baselineWindows[index].id] { baselineWindows[index].frame = frame }
         }
-        layoutChangedHandler?(display.id, frames)
+        layoutChangedHandler?(baseline.displayID, frames)
         return true
     }
 
