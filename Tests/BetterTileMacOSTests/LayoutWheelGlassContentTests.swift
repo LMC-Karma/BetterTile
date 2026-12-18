@@ -230,8 +230,10 @@ import Testing
         #expect(renderer.labelPresentation?.label == input.centreLabel)
     }
 
-    @Test func symbolMeasurementStartupCost() throws {
-        guard let directory = ProcessInfo.processInfo.environment["BT_WHEEL_SYMBOL_COST_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_SYMBOL_COST_DIR"] != nil,
+                   "Set BT_WHEEL_SYMBOL_COST_DIR to run this diagnostic."))
+    func symbolMeasurementStartupCost() throws {
+        let directory = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_SYMBOL_COST_DIR"])
         let folder = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var records: [[String: Any]] = []
@@ -254,8 +256,10 @@ import Testing
     /// Opt-in capability probe. Hidden windows are never ordered onto a display.
     /// It records both paths rather than assuming cacheDisplay includes native
     /// WindowServer glass. The mandatory structure test above checks ownership.
-    @Test func offscreenNativeGlassCaptureCapability() throws {
-        guard let directory = ProcessInfo.processInfo.environment["BT_WHEEL_NATIVE_PROBE_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_NATIVE_PROBE_DIR"] != nil,
+                   "Set BT_WHEEL_NATIVE_PROBE_DIR to run this diagnostic."))
+    func offscreenNativeGlassCaptureCapability() throws {
+        let directory = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_NATIVE_PROBE_DIR"])
         let folder = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var records: [[String: Any]] = []
@@ -302,8 +306,10 @@ import Testing
     }
 
     /// CPU preparation only: no raster capture, display link, sleep or GPU claim.
-    @Test func labelPreparationCosts() throws {
-        guard let directory = ProcessInfo.processInfo.environment["BT_WHEEL_LABEL_COST_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_LABEL_COST_DIR"] != nil,
+                   "Set BT_WHEEL_LABEL_COST_DIR to run this diagnostic."))
+    func labelPreparationCosts() throws {
+        let directory = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_LABEL_COST_DIR"])
         let folder = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var records: [[String: Any]] = []

@@ -681,44 +681,56 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
         return value
     }
 
+    private mutating func addBump(center: Double, height: Double, width: Double) {
+        for index in profile.indices {
+            let offset = LayoutWheelLiquidRim.angle(ofSample: index) - center
+            profile[index] += height * LayoutWheelLiquidRim.bump(
+                offset: LayoutWheelLiquidRim.wrapped(offset), halfWidth: width)
+        }
+    }
+
+    /// Check each magnet once. Add the active slots to every sample in
+    /// slot order. An untouched circle needs no area correction or projection.
+    private mutating func buildBulges(ring: Int, height: Double) -> Bool {
+        for index in profile.indices { profile[index] = 0 }
+        var active = false
+        for slot in 0..<layout.slotCount {
+            let m = magnets[ring * layout.slotCount + slot].value
+            guard abs(m) > 1e-5 else { continue }
+            addBump(center: layout.slotAngle(slot), height: height * m, width: layout.slotWidth * 0.75)
+            active = true
+        }
+        return active
+    }
+
     private mutating func rebuildTargets() {
         guard !reduceMotion else { return } // The rims stay perfect circles.
-        let count = LayoutWheelLiquidRim.sampleCount
-        var necks: [(angle: Double, height: Double, width: Double)] = []
+        var active = buildBulges(ring: layout.outermostRing, height: tuning.bulge * layout.scale)
+        if reach.value > 1e-4 {
+            for index in profile.indices { profile[index] += lobe(at: LayoutWheelLiquidRim.angle(ofSample: index)) }
+            active = true
+        }
         for drop in droplets where drop.isAttached && drop.size.value > 0.05 {
             let gap = gap(of: drop)
             let height = min(max(0, gap), tuning.detachGap * layout.scale) * drop.connection
-            if height > 0 {
-                necks.append((atan2(drop.y.value, drop.x.value), height, neckHalfWidth(drop)))
-            }
+            guard height > 0 else { continue }
+            addBump(center: atan2(drop.y.value, drop.x.value), height: height, width: neckHalfWidth(drop))
+            active = true
         }
-        for index in 0..<count {
-            let angle = LayoutWheelLiquidRim.angle(ofSample: index)
-            var value = baseDisplacement(at: angle)
-            for neck in necks {
-                value += neck.height * LayoutWheelLiquidRim.bump(
-                    offset: LayoutWheelLiquidRim.wrapped(angle - neck.angle), halfWidth: neck.width)
-            }
-            profile[index] = value
+        if active {
+            Self.preserveArea(&profile, restRadius: layout.outerRadius)
+            outer.setTarget(profile)
+        } else {
+            outer.targetCircle()
         }
-        Self.preserveArea(&profile, restRadius: layout.outerRadius)
-        outer.setTarget(profile)
 
         guard step != nil, let stepRadius = layout.stepRadius else { return }
-        for index in 0..<count {
-            let angle = LayoutWheelLiquidRim.angle(ofSample: index)
-            var value = 0.0
-            for slot in 0..<layout.slotCount {
-                let m = magnets[slot].value
-                guard abs(m) > 1e-5 else { continue }
-                value += 0.6 * tuning.bulge * layout.scale * m * LayoutWheelLiquidRim.bump(
-                    offset: LayoutWheelLiquidRim.wrapped(angle - layout.slotAngle(slot)),
-                    halfWidth: layout.slotWidth * 0.75)
-            }
-            profile[index] = value
+        if buildBulges(ring: 0, height: 0.6 * tuning.bulge * layout.scale) {
+            Self.preserveArea(&profile, restRadius: stepRadius)
+            step?.setTarget(profile)
+        } else {
+            step?.targetCircle()
         }
-        Self.preserveArea(&profile, restRadius: stepRadius)
-        step?.setTarget(profile)
     }
 
     /// Lowers the whole outline by the one constant that keeps the mean
