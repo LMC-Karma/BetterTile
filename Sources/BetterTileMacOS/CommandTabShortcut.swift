@@ -9,7 +9,7 @@ public final class CommandTabShortcut {
     public enum Event: Equatable, Sendable {
         case step(reverse: Bool)
         case release
-        case find
+        case keyEquivalent
         case cancel
     }
 
@@ -79,6 +79,11 @@ public final class CommandTabShortcut {
         cancel()
     }
 
+    /// Only the visible picker can interpret the active keyboard layout.
+    public func beginBrowsing() {
+        if isSwitching { tap?.browsing.store(true, ordering: .releasing) }
+    }
+
     /// Drop pending events too, including a release queued before cancellation.
     public func cancel() {
         tap?.cancel()
@@ -96,6 +101,7 @@ final class CommandTabTap: @unchecked Sendable {
     private let canBegin: @MainActor @Sendable () -> Bool
     private let deliver: @Sendable (CommandTabTap, UInt, Event) -> Void
     private let epoch = Atomic<UInt>(1)
+    fileprivate let browsing = Atomic<Bool>(false)
     var generation: UInt { epoch.load(ordering: .acquiring) }
     var isRunning: Bool { generation != 0 }
 
@@ -271,22 +277,23 @@ final class CommandTabTap: @unchecked Sendable {
                     active = nil
                     return false
                 }
+                if active != current { browsing.store(false, ordering: .releasing) }
                 tabDown = true
                 active = current
                 deliver(self, current, .step(reverse: flags.contains(.maskShift)))
                 return true
-            case Int64(kVK_ANSI_F) where active == current && !flags.contains(.maskShift):
-                // AppKit receives Find. End the chord before a release or
-                // queued cancellation can dismiss the search editor.
-                active = nil
-                deliver(self, current, .find)
-                return false
             case Int64(kVK_Escape) where active == current || escapeDown:
                 if repeating() { return escapeDown }
                 escapeDown = true
                 if active == current { deliver(self, current, .cancel) }
                 active = nil
                 return true
+            case _ where active == current && !flags.contains(.maskShift) && browsing.load(ordering: .acquiring):
+                // Let the picker decide whether this is Find. The tap never
+                // reads characters or assumes a particular physical F key.
+                active = nil
+                deliver(self, current, .keyEquivalent)
+                return false
             default: break
             }
         }

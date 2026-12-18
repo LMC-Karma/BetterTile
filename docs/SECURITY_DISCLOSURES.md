@@ -42,9 +42,9 @@ under the pointer. Its panel is separate from the Dock. It installs no
 Dock plug-in. The numbered controls and miniature diagrams use the existing
 desktop order, window positions and app icons. They need no capture access.
 Desktop hover cards discard window identities when dismissed. When the
-pointer stops away from the Dock, a temporary mouse movement listener lets
-the bar sleep. It reads no event fields. It releases both local and global
-listeners on movement, dismissal or shutdown.
+pointer stops away from the Dock, a temporary listener lets the bar sleep.
+It reads no event fields. It releases both local and global listeners on
+movement, a drag, dismissal or shutdown.
 
 ### Optional window previews
 
@@ -77,8 +77,8 @@ They never enter files, diagnostics, traces or network requests.
   It can suppress the native switcher. It records no keystrokes. Choose
   **Off** to release it. A failed event tap returns control to macOS.
   Busy periods, permission loss and workspace dialogs leave a new
-  Command-Tab sequence with macOS. During a held gesture the tap lets
-  Find pass to the switcher's editor. Shortcut, desktop inclusion,
+  Command-Tab sequence with macOS. The visible switcher checks Find
+  in its own window. The event tap reads no characters. Shortcut, desktop inclusion,
   bar style and Dock hover preferences use local defaults.
 - Workspace names and checkpoints start in memory. **Keep Workspaces on
   This Mac** saves a versioned, owner-only (0600) `Workspaces.json` beside

@@ -194,13 +194,23 @@ import SwiftUI
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if keyboard, event.type == .keyDown, event.modifierFlags.contains(.command),
-           event.modifierFlags.isDisjoint(with: [.control, .shift]),
-           event.charactersIgnoringModifiers == "f", let field = initialFirstResponder as? PickerSearchField,
-           (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
-            takeOverGesture()
-            field.selectText(nil)
-            return true
+        if keyboard, event.type == .keyDown, event.modifierFlags.contains(.command) {
+            let optionHeld = event.modifierFlags.contains(.option)
+                && event.modifierFlags.isDisjoint(with: [.control, .shift])
+                && event.charactersIgnoringModifiers?.lowercased() == "f"
+            if FindShortcutCatcher.isFindShortcut(event) || optionHeld {
+                if let field = initialFirstResponder as? PickerSearchField,
+                   (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+                    takeOverGesture()
+                    field.selectText(nil)
+                    return true
+                }
+            } else if onTakeover != nil {
+                // An unrelated command leaves the held picker without a
+                // selection. Keep ordinary editing commands once searching.
+                onCancel?()
+                return false
+            }
         }
         return super.performKeyEquivalent(with: event)
     }

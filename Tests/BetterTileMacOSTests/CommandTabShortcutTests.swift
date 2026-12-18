@@ -1,6 +1,7 @@
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import os
 import Testing
 @testable import BetterTileMacOS
 
@@ -29,6 +30,35 @@ struct CommandTabShortcutTests {
 
     private let tab = Int64(kVK_Tab)
     private let escape = Int64(kVK_Escape)
+
+    @Test func busyMainActorLeavesTheChordWithMacOSWithoutALateStep() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        #expect(!pressWhileMainActorIsOccupied(tap))
+        await drain()
+        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await drain()
+        #expect(fixture.events.isEmpty)
+    }
+
+    // Hold the main actor until the real tap path returns. The only deadline
+    // is the production readiness budget. A late reply runs during drain().
+    private func pressWhileMainActorIsOccupied(_ tap: CommandTabTap) -> Bool {
+        let result = OSAllocatedUnfairLock(initialState: false)
+        let finished = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            let consumed = tap.consume(.keyDown, flags: .maskCommand, keyCode: Int64(kVK_Tab))
+            result.withLock { $0 = consumed }
+            finished.signal()
+        }
+        finished.wait()
+        return result.withLock { $0 }
+    }
 
     @Test func onlyNewChordsAskForReadinessAndRefusalsSendNoEvents() async throws {
         let fixture = Fixture()
@@ -71,7 +101,8 @@ struct CommandTabShortcutTests {
         #expect(fixture.events == [.step(reverse: false)])
     }
 
-    @Test func findHandsOffToTheEditorBeforeAppKitReceivesTheKey() async throws {
+    @Test(arguments: [Int64(kVK_ANSI_F), Int64(kVK_ANSI_Y)])
+    func findHandsOffToTheEditorBeforeAppKitReceivesTheKey(_ code: Int64) async throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()
         defer { shortcut.stop() }
@@ -79,10 +110,12 @@ struct CommandTabShortcutTests {
         let tap = try #require(fixture.taps.last)
         #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
         #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
-        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: Int64(kVK_ANSI_F)))
+        await drain()
+        shortcut.beginBrowsing()
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: code))
         #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         await drain()
-        #expect(fixture.events == [.step(reverse: false), .find])
+        #expect(fixture.events == [.step(reverse: false), .keyEquivalent])
     }
 
     @Test func trustAndInstallationGateCapture() throws {

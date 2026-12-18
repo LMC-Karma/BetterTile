@@ -265,10 +265,15 @@ import SwiftUI
         captureTask = nil
         opening?.cancel()
         opening = nil
+        cancelPicker()
+        dismissDock()
+    }
+
+    /// Retire the held gesture without also closing an unrelated dialog.
+    private func cancelPicker() {
         picker?.cancel()
         option?.cancel()
         command?.cancel()
-        dismissDock()
     }
 
     private func disableShortcuts() {
@@ -323,10 +328,7 @@ import SwiftUI
                 switch event {
                 case let .step(reverse): step(reverse: reverse)
                 case .release: release()
-                case .find:
-                    guard gesture else { return }
-                    if picker?.isBrowsing == true { gesture = false }
-                    else { picker?.cancel() }
+                case .keyEquivalent: gesture = false
                 case .cancel: if gesture { picker?.cancel() }
                 }
             }
@@ -347,7 +349,7 @@ import SwiftUI
     private func step(reverse: Bool) {
         // Changes to shortcuts or layout bindings already invalidate a held gesture.
         if !gesture, shortcutConflict(trigger) { disableShortcuts(); return }
-        guard model.workspaceAvailable, !suspended, !IsSecureEventInputEnabled() else { picker?.cancel(); return }
+        guard model.workspaceAvailable, !suspended, !IsSecureEventInputEnabled() else { cancelPicker(); return }
         if let picker, gesture {
             picker.move(reverse ? .reverse : .forward)
         } else {
@@ -356,7 +358,7 @@ import SwiftUI
     }
 
     private func release() {
-        guard !suspended, !IsSecureEventInputEnabled(), model.workspaceAvailable else { picker?.cancel(); return }
+        guard !suspended, !IsSecureEventInputEnabled(), model.workspaceAvailable else { cancelPicker(); return }
         if gesture { picker?.commit() }
     }
 
@@ -406,13 +408,16 @@ import SwiftUI
             }, icon: { data.icons[$0] })
                 .frame(width: 440, height: 396)
                 .workspaceGlass(model.configuration.overlayAppearance)
-            panels.showSwitcher(content: AnyView(view), onTakeover: { [weak self, weak session] in
+            let takeOver = { [weak self, weak session] in
                 guard let self, gesture, picker === session else { return }
                 // Keep the picker open when a click or Find takes over.
                 gesture = false
                 option?.cancel()
                 command?.cancel()
-            }, onCancel: { [weak session] in session?.cancel() })
+            }
+            panels.showSwitcher(content: AnyView(view), onTakeover: held ? takeOver : nil,
+                                onCancel: { [weak session] in session?.cancel() })
+            if gesture, picker === session { command?.beginBrowsing() }
         }
         if held {
             hold = Task {

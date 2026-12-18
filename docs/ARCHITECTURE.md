@@ -3217,7 +3217,9 @@ Command-Tab checks readiness before taking the first Tab. The tap allows
 up to 6 ms for the main actor to check workspace availability and trust.
 This check reads no windows. A timeout or refusal leaves the whole sequence
 with macOS until Command lifts. A late reply cannot start a picker. Repeats
-and ordinary keys bypass the check. Recording a shortcut pauses switching.
+and ordinary keys bypass the check. Once the picker is visible, AppKit
+matches Find using the active keyboard layout. The tap passes the key on
+without reading any characters. Recording a shortcut pauses switching.
 Finishing recording or enabling shortcuts rechecks registration and conflicts.
 
 Window Switcher uses one sweep and its native desktop observation. Releasing
@@ -3258,8 +3260,8 @@ app icons and request optional snapshots only for eligible visible windows.
 An idle Desktop Bar checks Dock geometry and desktop order every three
 seconds. The topology read omits per-window membership. For 650 ms after
 a geometry change it follows the Dock as it hides or appears. After 650 ms
-of stillness away from the Dock, a one-shot mouse movement listener wakes
-the bar. The next check is at most one second away. If the listener is
+of stillness away from the Dock, a one-shot mouse listener wakes the bar
+on movement or a drag. The next check is at most one second away. If the listener is
 unavailable the bar keeps checking every 115 ms. An app or desktop
 preview opens after 230 ms of hover. A 200 ms grace period
 lets the pointer move into the preview. The list and grid share one window

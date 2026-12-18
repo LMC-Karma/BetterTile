@@ -9,6 +9,29 @@ import Testing
 @testable import BetterTileMacOS
 
 @MainActor @Suite(.appTestApplication) struct LiveWorkspaceTests {
+    @Test func readinessLostAfterTheFirstTabReleasesTheGesture() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        defer { runtime.stop() }
+        var installed: CommandTabTap?
+        runtime.makeCommandShortcut = { notify in
+            CommandTabShortcut(onEvent: notify, isTrusted: { true }, install: { installed = $0; return true })
+        }
+        runtime.chooseShortcut(.command)
+        let tap = try #require(installed)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: 48))
+        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: 48))
+        // The UI can become unavailable between acceptance and delivery.
+        f.model.hasAccessibilityPermission = false
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: 48))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        #expect(f.system.raiseRequests.isEmpty)
+    }
+
     @Test func applyingALayoutLeavesTheEntireCommandChordToMacOSAndKeepsRegistration() async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

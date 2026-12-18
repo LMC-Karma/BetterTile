@@ -27,10 +27,11 @@ public final class DockCompanionObserver {
     // Install only after the pointer settles away from the Dock. The first
     // movement removes both monitors. Neither listener reads the event.
     var observeMovement: (@escaping @MainActor () -> Void) -> (() -> Void)? = { moved in
-        guard let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in
+        let motion: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        guard let global = NSEvent.addGlobalMonitorForEvents(matching: motion, handler: { _ in
             MainActor.assumeIsolated { moved() }
         }) else { return nil }
-        guard let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { event in
+        guard let local = NSEvent.addLocalMonitorForEvents(matching: motion, handler: { event in
             MainActor.assumeIsolated { moved() }
             return event
         }) else { NSEvent.removeMonitor(global); return nil }

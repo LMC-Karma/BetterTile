@@ -42,18 +42,35 @@ struct WorkspacePanelsTests {
         let panel = try #require(fixture.presented.last)
         let field = PickerSearchField(text: "", prompt: "Search windows")
         panel.contentView?.addSubview(field)
-        func key(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+        func key(_ flags: NSEvent.ModifierFlags, ignoring: String = "f") throws -> NSEvent {
             try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                 timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "f",
-                charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
+                charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: 3))
         }
         _ = try panel.performKeyEquivalent(with: key([]))
         #expect(searches == 0)
+        #expect(try panel.performKeyEquivalent(with: key(.command, ignoring: "φ")))
+        #expect(searches == 1 && !cancelled)
         for flags: NSEvent.ModifierFlags in [.command, [.command, .option]] {
             let handled = try panel.performKeyEquivalent(with: key(flags))
             #expect(handled && searches == 1 && !cancelled)
         }
         panel.cancelOperation(nil)
+        #expect(cancelled)
+    }
+
+    @Test func aDifferentCommandCharacterCancelsOnlyAHeldPicker() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        var cancelled = false
+        panels.showSwitcher(content: content, onTakeover: {
+            Issue.record("An unrelated shortcut entered search.")
+        }, onCancel: { cancelled = true })
+        let panel = try #require(fixture.presented.last)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "u",
+            charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
+        #expect(!panel.performKeyEquivalent(with: event))
         #expect(cancelled)
     }
 
