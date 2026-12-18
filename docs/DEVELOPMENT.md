@@ -584,6 +584,24 @@ Never stop the main run loop in tests. Test bodies and fixtures must not call
 support may stop a loop that it owns. Stopping the outer loop can make SwiftPM's
 helper exit 0 before the test run finishes.
 
+### Measure Saved Layout planning
+
+Normal runs check all five Core workloads and the fake-window Apply, repeat
+and Undo flow once. To collect medians on a quiet machine, run the same
+fixtures serially with repeated measurements enabled.
+
+```sh
+BETTERTILE_PLAN_BENCH=1 Tools/test.sh /tmp/bettertile-plan-core.log --expected-runs 1 \
+  --filter BetterTileCoreTests.SavedLayoutFillTests --no-parallel
+BETTERTILE_PLAN_BENCH=1 Tools/test.sh /tmp/bettertile-plan-app.log --expected-runs 1 \
+  --filter 'BetterTileAppTests.*sixSlotTwelveWindowApplyRepeatAndUndo' --no-parallel
+```
+
+Use the same build configuration for both versions. Add `--release` after
+`--expected-runs 1` for optimized code. The App measurement covers the
+planning phase only. It excludes live Accessibility and window writes.
+Elapsed time is diagnostic and does not determine whether a test passes.
+
 ### Live desktop tests
 
 Some tests need a live desktop session that GitHub's hosted macOS runner does not
