@@ -475,6 +475,99 @@ private func committedOutcome(_ end: LayoutDragEnd?) -> BentoDragOutcome? {
     #expect(!controller.hasPendingDragSample)
 }
 
+@MainActor private final class DragPacingPanel: NSPanel {
+    override func orderFrontRegardless() {}
+}
+
+@MainActor private func beginPacedDrag(_ system: FakeWindowSystem, ticks: ResizeDisplayLink) -> DragSnapController {
+    let controller = DragSnapController(
+        coordinator: WindowCoordinator(system: system), configuration: .init(), displayTicks: ticks,
+        previewPanelFactory: {
+            DragPacingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        }
+    )
+    controller.primaryButtonIsPressed = { true }
+    controller.addGlobalMonitor = { _, _ in nil }
+    controller.setUsesSharedGestureEvents(true)
+    send(controller, .leftMouseDown, x: 300, y: 220)
+    system.windows[0].frame.origin.x += 3
+    send(controller, .leftMouseDragged, x: 400)
+    return controller
+}
+
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func dragPacingReadsDisplaysOncePerEvaluation(crossesEdge: Bool) {
+    let (system, first, second) = sideBySideDisplays()
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = beginPacedDrag(system, ticks: ticks)
+    defer { controller.cancel() }
+    #expect(controller.pacingDisplayID == first)
+    for i in 0..<100 {
+        let onSecond = crossesEdge && i % 2 == 1
+        send(controller, .leftMouseDragged, x: onSecond ? 1000 : 999.5)
+        #expect(controller.pacingDisplayID == (onSecond ? second : first))
+    }
+    #expect(system.displayReads == 1)
+    #expect(controller.dropTarget == nil)
+    ticks.fire()
+    #expect(system.displayReads == 2)
+    #expect(controller.dropTarget?.displayID == (crossesEdge ? second : first))
+    #expect(!controller.hasPendingDragSample)
+}
+
+@Test(.macOSTestApplication) @MainActor func dragPacingRefreshesDisplayOwnershipAtPreview() {
+    let (system, first, second) = sideBySideDisplays()
+    let added = system.availableDisplays.removeLast()
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = beginPacedDrag(system, ticks: ticks)
+    system.availableDisplays.append(added)
+    // Moving outside the previous bounds finds the new display immediately.
+    send(controller, .leftMouseDragged, x: 1500)
+    #expect(controller.pacingDisplayID == second)
+    send(controller, .leftMouseDragged, x: 1000)
+    #expect(controller.pacingDisplayID == second)
+    system.availableDisplays.removeLast()
+    ticks.fire()
+    #expect(controller.pacingDisplayID == first)
+    #expect(controller.dropTarget?.displayID == first)
+    send(controller, .leftMouseUp, x: 400)
+    #expect(controller.pacingDisplayID == nil)
+    #expect(system.windows[0].frame == BTRect(x: 500, y: 0, width: 500, height: 800))
+}
+
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func dragPacingDiscardsDisplaysOnSuspensionOrCancellation(suspend: Bool) {
+    let (system, first, _) = sideBySideDisplays()
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = beginPacedDrag(system, ticks: ticks)
+    defer { controller.cancel() }
+    send(controller, .leftMouseDragged, x: 1000, modifiers: .option)
+    if suspend { controller.suspendForDesktopChange() } else { controller.cancel() }
+    ticks.fire()
+    #expect(controller.pacingDisplayID == nil)
+    #expect(!controller.hasPendingDragSample)
+    system.availableDisplays.removeLast()
+    // Neither a suppressed sample nor an exposed drag evaluates a preview yet.
+    if suspend {
+        controller.resumeAfterDesktopChange()
+    } else {
+        controller.beginExposedWindowDrag(with: system.windows[0])
+        send(controller, .leftMouseDragged, x: 1000)
+    }
+    #expect(controller.pacingDisplayID == first)
+    #expect(system.frameWriteCounts.isEmpty)
+}
+
+@Test(.macOSTestApplication) @MainActor func dragPacingDoesNotSupplyTheWorkAreaForAFlick() {
+    let system = FakeWindowSystem()
+    let controller = beginPacedDrag(system, ticks: ResizeDisplayLink(automatic: false))
+    send(controller, .leftMouseDragged, x: 1)
+    system.availableDisplays[0].visibleFrame = BTRect(x: 0, y: 20, width: 1000, height: 780)
+    send(controller, .leftMouseUp, x: 1)
+    #expect(system.windows[0].frame == BTRect(x: 0, y: 20, width: 500, height: 780))
+    #expect(controller.pacingDisplayID == nil)
+}
+
 @Test(.macOSTestApplication) @MainActor func dragPacingFollowsTheDisplayUnderThePointer() {
     let system = FakeWindowSystem()
     let secondaryID = DisplayID(rawValue: "secondary")
@@ -641,6 +734,63 @@ func tabbedSnapGestureUsesMouseDownFrameAndPlansItsFixedZonePreview(available: B
     guard case .snap(action: .leftHalf, frame: _) = committedOutcome(dropped) else {
         Issue.record("Expected the same fixed-zone command on release"); return
     }
+}
+
+@MainActor private final class CountingSnapPanel: NSPanel {
+    var currentFrame = CGRect.zero
+    var frameWrites = 0
+    var frontOrders = 0
+    var shown = false
+    var displayedInvalid: Bool?
+
+    override var frame: CGRect { currentFrame }
+    override var isVisible: Bool { shown }
+    override func setFrame(_ frameRect: NSRect, display flag: Bool, animate: Bool) {
+        frameWrites += 1
+        currentFrame = frameRect
+        if flag { displayIfNeeded() }
+    }
+    override func displayIfNeeded() {
+        displayedInvalid = (contentView as? PlacementWireframeView)?.isInvalid
+    }
+    override func orderFrontRegardless() { frontOrders += 1; shown = true }
+    override func orderOut(_ sender: Any?) { shown = false }
+}
+
+@Test(.macOSTestApplication) @MainActor func snapPreviewSkipsOnlySettledFrameWrites() {
+    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: true)
+    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
+    let target = BTRect(x: 12000, y: 100, width: 600, height: 400)
+    var screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func show(invalid: Bool = false) {
+        preview.show(frame: target, invalid: invalid, mainScreenFrame: screen)
+    }
+
+    show()
+    let settled = panel.frame
+    for _ in 0..<5 { show() }
+    #expect(panel.frameWrites == 1)
+    #expect(panel.frontOrders == 6)
+    show(invalid: true)
+    #expect(panel.displayedInvalid == true)
+    show()
+    #expect(panel.displayedInvalid == false)
+    #expect(panel.frameWrites == 1)
+
+    // A repeated target still needs a write if the panel hasn't reached it.
+    panel.currentFrame.origin.x += 1
+    show()
+    #expect(panel.frame == settled)
+    #expect(panel.frameWrites == 2)
+    screen.size.height += 100
+    show()
+    #expect(panel.frame == settled.offsetBy(dx: 0, dy: 100))
+    preview.hide()
+    #expect(!panel.isVisible)
+    show()
+    #expect(panel.isVisible)
+    #expect(panel.frontOrders == 11)
 }
 
 @Test(.macOSTestApplication) @MainActor func tabbedSnapRepeatedTicksRetainPreviewPanelsAndClearTransitions() async throws {

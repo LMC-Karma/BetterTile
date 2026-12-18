@@ -1331,3 +1331,51 @@ func slotOnlyRefreshKeepsPendingTabDrag(resizing: Bool) throws {
     view.mouseUp(with: try event(.leftMouseUp, x: 650))
     #expect(moved && overlay.isDropPending)
 }
+
+@Test(.macOSTestApplication, arguments: [false, true])
+@MainActor func tabIconsFollowTheLastTabForEachApplication(retainedDesktop: Bool) throws {
+    _ = NSApplication.shared
+    let bounds = BTRect(x: 12000, y: 0, width: 800, height: 600)
+    let windows = ["shared", "shared", "missing", "survivor"].enumerated().map { index, bundle in
+        WindowSnapshot(id: WindowID(rawValue: "tab-\(index)"), processIdentifier: 1,
+                       bundleIdentifier: bundle, frame: bounds, displayID: DisplayID(rawValue: "fixture"))
+    }
+    weak var shared: NSImage?
+    var loads: [String: Int] = [:]
+    let overlay = TabbedOverlayController(loadApplicationIcon: { bundle in
+        loads[bundle, default: 0] += 1
+        if bundle == "missing", loads[bundle] == 1 { return nil }
+        let icon = NSImage(size: NSSize(width: 32, height: 32))
+        if bundle == "shared" { shared = icon }
+        return icon
+    }, panelFactory: {
+        UnconstrainedTabbedTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
+    })
+    defer { overlay.hide() }
+    @discardableResult func refresh(_ remaining: [WindowSnapshot]) -> TabbedLayoutState {
+        var state = TabbedLayoutState()
+        state.reconcile(windowIDs: remaining.map(\.id), removed: [], focused: remaining.first?.id)
+        overlay.refresh(state: state, bounds: bounds, windows: windows)
+        return state
+    }
+    autoreleasepool {
+        refresh(windows)
+        _ = refresh(Array(windows.dropFirst()))
+    }
+    #expect(shared != nil)
+    #expect(loads == ["shared": 1, "missing": 1, "survivor": 1])
+    autoreleasepool {
+        if retainedDesktop {
+            overlay.removeUnavailableWindows([windows[1].id, windows[2].id])
+        } else {
+            refresh([windows[3]])
+        }
+    }
+    #expect(shared == nil)
+    let restored = refresh(windows)
+    #expect(loads == ["shared": 2, "missing": 2, "survivor": 1])
+    let pane = try #require(restored.panes.first)
+    let menu = overlay.menu(pane: pane, windowID: nil)
+    #expect(menu.item(withTitle: "missing")?.image?.size == NSSize(width: 16, height: 16))
+}

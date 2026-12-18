@@ -604,9 +604,10 @@ extension SavedLayoutV2ApplyTests {
         #expect(!preview.rows[0].appName.contains(missing))
     }
 
-    @Test func sixSlotTwelveWindowPlannerMedianOfTwentyRuns() async throws {
+    @Test func sixSlotTwelveWindowApplyRepeatAndUndo() async throws {
+        let benchmark = ProcessInfo.processInfo.environment["BETTERTILE_PLAN_BENCH"] == "1"
         var samples: [Double] = []
-        for _ in 0..<20 {
+        for _ in 0..<(benchmark ? 20 : 1) {
             let h = ApplyHarness(); defer { h.close() }
             for index in 0..<12 { h.addWindow("com.example.App\(index % 6)", id: "window\(index)", pid: Int32(40 + index)) }
             ordered(h)
@@ -621,9 +622,13 @@ extension SavedLayoutV2ApplyTests {
             #expect(h.applier.lastPlan?.assignments.count == 6 && h.applier.lastPlan?.extras.count == 6)
             try await repeatAndUndo(h, document, before: before)
         }
-        #expect(samples.count == 20)
+        guard benchmark else {
+            #expect(samples.count == 1)
+            return
+        }
+        try #require(samples.count == 20)
         let sorted = samples.sorted()
-        print("SavedLayoutPlanner_6x12 median_ms=\((sorted[9] + sorted[10]) / 2) runs=20 mode=Debug fakeWindowSystem")
+        print("SavedLayoutPlanner_6x12 median_ms=\((sorted[9] + sorted[10]) / 2) runs=20 fakeWindowSystem")
     }
 }
 
@@ -633,6 +638,22 @@ extension SavedLayoutV2ApplyTests {
             layout: .split(axis: .vertical, ratios: [0.7, 0.3], children: [.group("left"), .group("right")]),
             slots: [.init(id: "one", prefer: preferences), .init(id: "two", prefer: preferences)],
             groups: [.init(id: "left", slots: ["one"], selected: "one"), .init(id: "right", slots: ["two"], selected: "two")])
+    }
+
+    @Test(arguments: [false, true]) func protectedForegroundDuringSavedLayoutApply(automatic: Bool) async throws {
+        let h = ApplyHarness(); defer { h.close() }
+        h.addWindow("com.example.Editor", id: "editor")
+        h.addWindow("com.example.Music", id: "music", pid: 43)
+        let model = h.model(); defer { model.shutdown() }
+        let applier = try #require(model.savedLayoutApplier)
+        applier.observesKeyboard = false
+        h.system.frontmostOverride = ProcessInfo.processInfo.processIdentifier
+        model.ownWindowFrames = { [h.system.mainDisplay.visibleFrame] }
+        let before = h.system.windows.map(\.frame)
+        let result = await applier.apply(tabbedPair(), automatic: automatic)
+        #expect(result.issues.isEmpty)
+        #expect(h.system.windows.map(\.frame) != before)
+        #expect(h.system.raiseRequests.isEmpty == automatic)
     }
 
     @Test(arguments: [false, true]) func tabbedSettledRepeatWithRealRaiseOrder(automatic: Bool) async throws {
