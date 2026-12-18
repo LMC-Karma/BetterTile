@@ -84,9 +84,22 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
     /// True when the phrase is blank, or when its trimmed, lower-cased form occurs anywhere in the
     /// page title or in the page's search terms. Inner whitespace is compared as typed.
     func matchesSearch(_ phrase: String) -> Bool {
-        let needle = phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return true }
-        return rawValue.lowercased().contains(needle) || searchCorpus.contains(needle)
+        matches(normalized: Self.normalized(phrase))
+    }
+
+    /// Keep catalogue order for automatic selection, even when the sidebar orders pages differently.
+    static func matchingPages(for phrase: String) -> [Self] {
+        guard !phrase.isEmpty else { return allCases }
+        let needle = normalized(phrase)
+        return needle.isEmpty ? allCases : allCases.filter { $0.matches(normalized: needle) }
+    }
+
+    private static func normalized(_ phrase: String) -> String {
+        phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func matches(normalized needle: String) -> Bool {
+        needle.isEmpty || rawValue.lowercased().contains(needle) || searchCorpus.contains(needle)
     }
 
     /// Lower-case words a person might type to find this page, as one space-separated string.
@@ -334,10 +347,11 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        let matches = SettingsDestination.matchingPages(for: lookupPhrase)
         NavigationSplitView(columnVisibility: $columns) {
-            sidebarColumn
+            sidebarColumn(matches: matches)
         } detail: {
-            detailColumn
+            detailColumn(nothingMatches: matches.isEmpty)
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of: columns) { _, shown in
@@ -353,8 +367,11 @@ struct SettingsView: View {
         .font(.system(size: 13))
         .controlSize(.regular)
         .background(FindShortcutCatcher { finderHasFocus = true })
-        .onChange(of: lookupPhrase) { _, typed in
-            keepAMatchingPageSelected(for: typed)
+        .onChange(of: lookupPhrase) { _, _ in
+            // A move made by the search is not a visit, so Back skips it.
+            if !matches.contains(page), let first = matches.first {
+                navigator.replacePage(with: first)
+            }
         }
         .onChange(of: navigator.page) { _, shown in
             // Back and forward can return to a page the current search hides.
@@ -370,24 +387,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Search state
-
-    private var matchingPages: [SettingsDestination] {
-        SettingsDestination.allCases.filter { $0.matchesSearch(lookupPhrase) }
-    }
-
-    private var nothingMatches: Bool { matchingPages.isEmpty }
-
-    /// Keeps the current page when it still matches; otherwise moves to the first match in
-    /// catalogue order. With no match at all the page stays, ready for when the phrase clears.
-    private func keepAMatchingPageSelected(for typed: String) {
-        guard !page.matchesSearch(typed),
-              let first = SettingsDestination.allCases.first(where: { $0.matchesSearch(typed) })
-        else { return }
-        // A move made by the search is not a visit, so Back skips it.
-        navigator.replacePage(with: first)
-    }
-
     /// Empties the search and selects `destination` in the same update.
     private func show(_ destination: SettingsDestination) {
         lookupPhrase = ""
@@ -396,13 +395,10 @@ struct SettingsView: View {
 
     // MARK: Sidebar
 
-    /// The sidebar groups that still hold a page matching the phrase, each trimmed to its matches.
-    private var shownGroups: [SidebarGroup] {
-        SidebarGroup.all.compactMap { $0.narrowed(to: lookupPhrase) }
-    }
-
-    private var sidebarColumn: some View {
-        VStack(spacing: 0) {
+    private func sidebarColumn(matches: [SettingsDestination]) -> some View {
+        let shownGroups = matches.count == SettingsDestination.allCases.count
+            ? SidebarGroup.all : SidebarGroup.all.compactMap { $0.narrowed(to: matches) }
+        return VStack(spacing: 0) {
             SettingsSidebarBrand()
             SettingsFinderBox(focus: $finderHasFocus, phrase: $lookupPhrase)
             List(selection: $navigator.page) {
@@ -425,7 +421,7 @@ struct SettingsView: View {
             .background(SidebarHighlightRemover())
             .background(SidebarSplitLock())
             .overlay {
-                if nothingMatches {
+                if matches.isEmpty {
                     ContentUnavailableView.search(text: lookupPhrase)
                         .padding(.horizontal, 8)
                 }
@@ -461,7 +457,7 @@ struct SettingsView: View {
 
     // MARK: Detail
 
-    @ViewBuilder private var detailColumn: some View {
+    @ViewBuilder private func detailColumn(nothingMatches: Bool) -> some View {
         Group {
             if nothingMatches {
                 VStack(spacing: 0) {
@@ -585,10 +581,9 @@ private struct SidebarGroup: Identifiable {
         SidebarGroup(heading: "Advanced", members: [.applicationRules]),
     ]
 
-    /// This group with only the pages that match `phrase`, or nil when none match, so the
-    /// sidebar never shows a heading without rows.
-    func narrowed(to phrase: String) -> SidebarGroup? {
-        let kept = members.filter { $0.matchesSearch(phrase) }
+    /// Keep sidebar order and omit headings without rows.
+    func narrowed(to matches: [SettingsDestination]) -> SidebarGroup? {
+        let kept = members.filter(matches.contains)
         return kept.isEmpty ? nil : SidebarGroup(heading: heading, members: kept)
     }
 }
