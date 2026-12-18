@@ -53,7 +53,11 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
         newWindowRequests.append((processIdentifier, bundleIdentifier))
         return newWindowRequestResult
     }
-    var hiddenApplicationWindowIDs: Set<WindowID> { Set(windows.filter { $0.isHidden }.map(\.id)) }
+    private(set) var hiddenApplicationReads = 0
+    var hiddenApplicationWindowIDs: Set<WindowID> {
+        hiddenApplicationReads += 1
+        return Set(windows.filter { $0.isHidden }.map(\.id))
+    }
     private(set) var hiddenOwnerReads: [Int32] = []
     func isKnownApplicationHidden(_ processIdentifier: Int32) -> Bool {
         hiddenOwnerReads.append(processIdentifier)

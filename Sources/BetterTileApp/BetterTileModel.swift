@@ -7462,7 +7462,7 @@ final class BetterTileModel {
                 continue
             }
             hideTabbedOverlay(on: display.id)
-            let shouldLogHeldAbsences = activation.session.mode == .bento
+            let reconcilesBentoPresence = activation.session.mode == .bento
                 && !activation.session.automaticWritesSuspended
                 && !activation.wasCreated
                 && !desktopTransition
@@ -7486,7 +7486,7 @@ final class BetterTileModel {
                     requestsRelayout: relayoutPaneGap,
                     confirmedGone: consumedDestroyedWindowIDs,
                     confirmedMinimized: consumedMinimizedWindowIDs,
-                    hiddenApplicationWindowIDs: system.hiddenApplicationWindowIDs,
+                    hiddenApplicationWindowIDs: reconcilesBentoPresence ? system.hiddenApplicationWindowIDs : [],
                     knownSpaceWindowIDs: knownSpaceWindowIDs,
                     heldWindowIDs: heldWindowIDs(
                         among: knownSpaceWindowIDs, on: display.id, eligible: eligible, observation: nativeObservation),
@@ -7494,7 +7494,7 @@ final class BetterTileModel {
                     now: clock.now
                 )
             )
-            if shouldLogHeldAbsences {
+            if reconcilesBentoPresence {
                 logHeldAbsences(in: transition.session)
                 recordOnScreenProtection(
                     in: transition.session,
