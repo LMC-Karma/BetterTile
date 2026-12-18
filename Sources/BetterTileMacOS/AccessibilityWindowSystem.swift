@@ -337,7 +337,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 if !result.contains(pid) { result.append(pid) }
             }
 
-        let availableDisplays = displays()
+        let availableDisplays = snapshotDisplays()
         for pid in candidates {
             guard let application = NSWorkspace.shared.runningApplications.first(where: {
                 $0.processIdentifier == pid
@@ -456,7 +456,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let windowServer = windowServerIndex()
         // Enumerated once per sweep. Resolving the containing display per
         // window used to re-read every NSScreen for every window.
-        let availableDisplays = displays()
+        let availableDisplays = snapshotDisplays()
         var snapshots: [WindowSnapshot] = []
         var refreshedElements: [WindowID: AXUIElement] = [:]
         var observedApplications: [ApplicationLaunchInstance: Set<CFHashCode>] = [:]
@@ -675,7 +675,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             element,
             application: application.instance,
             bundleIdentifier: application.bundleIdentifier,
-            displays: displays()
+            displays: snapshotDisplays()
         ) else {
             var role: CFTypeRef?
             let status = Self.gatedCall(element) {
@@ -729,7 +729,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard let elements: [AXUIElement] = value(kAXWindowsAttribute, from: appElement) else {
             return Self.isUnresponsive(pid) ? .unavailable : .notReady
         }
-        let availableDisplays = displays()
+        let availableDisplays = snapshotDisplays()
         let snapshots = elements.compactMap {
             snapshot($0, application: application.instance, bundleIdentifier: application.bundleIdentifier,
                      displays: availableDisplays)
@@ -787,7 +787,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             element,
             application: application.instance,
             bundleIdentifier: application.bundleIdentifier,
-            displays: displays()
+            displays: snapshotDisplays()
         ).flatMap(classifyByNativeMembership)
     }
 
@@ -910,28 +910,54 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }))
     }
 
-    public func displays() -> [DisplaySnapshot] {
+    typealias SnapshotDisplay = (id: DisplayID, frame: BTRect)
+
+    nonisolated static func precedes(_ lhs: SnapshotDisplay, _ rhs: SnapshotDisplay) -> Bool {
+        let a = lhs.frame, b = rhs.frame
+        return a.minX == b.minX ? a.minY < b.minY : a.minX < b.minX
+    }
+
+    private struct MeasuredScreen {
+        let bounds: SnapshotDisplay
+        let screen: NSScreen
+        let number: NSNumber?
+    }
+
+    /// Keep the Dock measurement in AppKit order, with the primary screen
+    /// first. Both callers then use the same ordering for shared edges.
+    private func measureScreens() -> (screens: [MeasuredScreen], mainFrame: CGRect, dock: DockFootprint?) {
         let screens = NSScreen.screens
-        guard let mainFrame = screens.first?.frame else { return [] }
-        let measured = screens.map { screen in
+        guard let mainFrame = screens.first?.frame else { return ([], .zero, nil) }
+        var measured = screens.map { screen in
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            return (
-                id: DisplayID(rawValue: number?.stringValue ?? String(screen.hash)),
-                frame: CoordinateConverter.toTopLeft(screen.frame, mainScreenFrame: mainFrame),
-                screen: screen
-            )
+            let id = DisplayID(rawValue: number?.stringValue ?? String(screen.hash))
+            let frame = CoordinateConverter.toTopLeft(screen.frame, mainScreenFrame: mainFrame)
+            return MeasuredScreen(bounds: (id, frame), screen: screen, number: number)
         }
         let dock = dockSpaceReader.footprint(
-            displays: measured.map { ($0.id, $0.frame) },
+            displays: measured.map(\.bounds),
             whileHidden: leavesSpaceForDock
         )
-        return measured.map { id, frame, screen in
+        measured.sort { Self.precedes($0.bounds, $1.bounds) }
+        return (measured, mainFrame, dock)
+    }
+
+    /// AX snapshots only use the screen ID and full frame for ownership
+    /// and minimum-size validation. Read them afresh on each snapshot pass.
+    private func snapshotDisplays() -> [SnapshotDisplay] {
+        measureScreens().screens.map(\.bounds)
+    }
+
+    public func displays() -> [DisplaySnapshot] {
+        let (screens, mainFrame, dock) = measureScreens()
+        return screens.map { measured in
+            let (id, frame) = measured.bounds
+            let screen = measured.screen
             var visibleFrame = CoordinateConverter.toTopLeft(screen.visibleFrame, mainScreenFrame: mainFrame)
             if let dock, dock.displayID == id {
                 visibleFrame = dock.workArea(fullFrame: frame, appKitVisibleFrame: visibleFrame)
             }
-            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            let identifier = number.flatMap { number -> String? in
+            let identifier = measured.number.flatMap { number -> String? in
                 guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
                 return CFUUIDCreateString(nil, uuid) as String
             }
@@ -943,8 +969,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 isMain: screen == NSScreen.main,
                 persistentIdentifier: identifier
             )
-        }.sorted { lhs, rhs in
-            lhs.frame.minX == rhs.frame.minX ? lhs.frame.minY < rhs.frame.minY : lhs.frame.minX < rhs.frame.minX
         }
     }
 
@@ -1923,7 +1947,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         _ element: AXUIElement,
         application: ApplicationLaunchInstance,
         bundleIdentifier: String?,
-        displays availableDisplays: [DisplaySnapshot]
+        displays availableDisplays: [SnapshotDisplay]
     ) -> WindowSnapshot? {
         #if DEBUG
         var traceID: WindowID?
@@ -1949,7 +1973,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             width: attributes.size.width,
             height: attributes.size.height
         )
-        guard let display = display(containing: frame.center, in: availableDisplays) else { return nil }
+        guard let display = Self.display(containing: frame.center, in: availableDisplays) else { return nil }
         let id = identities.resolve(
             application: application,
             accessibilityHash: CFHash(element),
@@ -2163,7 +2187,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         )
     }
 
-    private func display(containing point: BTPoint, in available: [DisplaySnapshot]) -> DisplaySnapshot? {
+    nonisolated static func display(containing point: BTPoint, in available: [SnapshotDisplay]) -> SnapshotDisplay? {
         return available.first(where: { $0.frame.contains(point) })
             ?? available.max(by: { ($0.frame.intersection(BTRect(x: point.x, y: point.y, width: 1, height: 1))?.area ?? 0) < ($1.frame.intersection(BTRect(x: point.x, y: point.y, width: 1, height: 1))?.area ?? 0) })
     }
@@ -2202,7 +2226,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                   window,
                   application: applicationInstance(for: runningApplication),
                   bundleIdentifier: runningApplication.bundleIdentifier,
-                  displays: displays()
+                  displays: snapshotDisplays()
               )
         else { return nil }
 
