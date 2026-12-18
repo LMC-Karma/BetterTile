@@ -337,7 +337,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 if !result.contains(pid) { result.append(pid) }
             }
 
-        let availableDisplays = displays()
+        let availableDisplays = snapshotDisplays()
         for pid in candidates {
             guard let application = NSWorkspace.shared.runningApplications.first(where: {
                 $0.processIdentifier == pid
@@ -368,14 +368,16 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 }
             }
             let windows: [AXUIElement] = value(kAXWindowsAttribute, from: appElement) ?? []
-            if let snapshot = windows.lazy.compactMap({
+            if let snapshot = Self.firstFocusFallback(in: windows, needsConfirmation: {
+                self.minimumSizeLearner.needsSizeConfirmation(for: $0)
+            }, read: {
                 self.snapshot(
                     $0,
                     application: applicationInstance,
                     bundleIdentifier: application.bundleIdentifier,
                     displays: availableDisplays
                 ).flatMap(self.classifyByNativeMembership)
-            }).first {
+            }) {
                 retainRecent(snapshot.id)
                 if let element = elements[snapshot.id] {
                     registerWindowNotifications(element, snapshot: snapshot)
@@ -388,6 +390,20 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             if pid == frontmostPID, Self.isUnresponsive(pid) {
                 throw WindowSystemError.operationFailed(Self.unresponsiveApplicationMessage)
             }
+        }
+        return nil
+    }
+
+    /// A lazy compactMap followed by first can read the matching window
+    /// twice. Each read queries Accessibility and updates window metadata.
+    nonisolated static func firstFocusFallback<Element>(
+        in windows: [Element], needsConfirmation: (WindowID) -> Bool,
+        read: (Element) -> WindowSnapshot?
+    ) -> WindowSnapshot? {
+        for window in windows {
+            guard let snapshot = read(window) else { continue }
+            // Keep the second independent sample when it can change a size bound.
+            return needsConfirmation(snapshot.id) ? read(window) : snapshot
         }
         return nil
     }
@@ -416,24 +432,27 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// Hidden applications are skipped by AX inventory, but their known
     /// windows still exist. This uses public application state without AX reads.
     public var hiddenApplicationWindowIDs: Set<WindowID> {
+        guard !identities.records.isEmpty, !launchRecords.isEmpty else { return [] }
         let applications = Set(NSWorkspace.shared.runningApplications.compactMap { application -> ApplicationLaunchInstance? in
             Self.hiddenApplicationLaunch(
-                isHidden: application.isHidden,
-                launchToken: application.launchDate?.timeIntervalSinceReferenceDate.bitPattern,
+                isHidden: { application.isHidden },
+                launchToken: { application.launchDate?.timeIntervalSinceReferenceDate.bitPattern },
                 recordedLaunch: launchRecords[application.processIdentifier].map { ($0.launchToken, $0.instance) }
             )
         })
+        guard !applications.isEmpty else { return [] }
         return identities.windowIDs(belongingTo: applications)
     }
 
-    /// Unknown launch dates and records cannot establish hidden-application evidence.
+    /// Ask AppKit for a launch date only when a hidden application has a
+    /// recorded date to compare. A PID alone cannot identify a launch.
     nonisolated static func hiddenApplicationLaunch(
-        isHidden: Bool,
-        launchToken: UInt64?,
+        isHidden: () -> Bool,
+        launchToken: () -> UInt64?,
         recordedLaunch: (launchToken: UInt64?, instance: ApplicationLaunchInstance)?
     ) -> ApplicationLaunchInstance? {
-        guard isHidden, let launchToken, let recordedLaunch,
-              recordedLaunch.launchToken == launchToken else { return nil }
+        guard let recordedLaunch, let expected = recordedLaunch.launchToken,
+              isHidden(), launchToken() == expected else { return nil }
         return recordedLaunch.instance
     }
 
@@ -456,7 +475,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let windowServer = windowServerIndex()
         // Enumerated once per sweep. Resolving the containing display per
         // window used to re-read every NSScreen for every window.
-        let availableDisplays = displays()
+        let availableDisplays = snapshotDisplays()
         var snapshots: [WindowSnapshot] = []
         var refreshedElements: [WindowID: AXUIElement] = [:]
         var observedApplications: [ApplicationLaunchInstance: Set<CFHashCode>] = [:]
@@ -582,7 +601,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         removeCachedState(for: closedWhileUnread.sorted().compactMap { identities.remove($0) }, notifyClosure: true)
         metadata.knownSnapshots = metadata.knownSnapshots.filter { identities.records[$0.key] != nil }
         let sorted = snapshots.sorted { $0.id < $1.id }
-        snapshotCache.recordFullSweep(sorted)
         snapshotGeneration &+= 1
         nativeObservationGeneration = nil
         let classified = nativeDesktopObservation()?.windowsOnCurrentSpaces(sorted) ?? sorted
@@ -676,7 +694,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             element,
             application: application.instance,
             bundleIdentifier: application.bundleIdentifier,
-            displays: displays()
+            displays: snapshotDisplays()
         ) else {
             var role: CFTypeRef?
             let status = Self.gatedCall(element) {
@@ -730,7 +748,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard let elements: [AXUIElement] = value(kAXWindowsAttribute, from: appElement) else {
             return Self.isUnresponsive(pid) ? .unavailable : .notReady
         }
-        let availableDisplays = displays()
+        let availableDisplays = snapshotDisplays()
         let snapshots = elements.compactMap {
             snapshot($0, application: application.instance, bundleIdentifier: application.bundleIdentifier,
                      displays: availableDisplays)
@@ -767,7 +785,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     public func cachedVisibleWindows(adding windows: [WindowSnapshot]) -> [WindowSnapshot]? {
         // A peer that closed, hid, or left the Space without an event must not join the layout.
-        let peers = snapshotCache.snapshots?.values.filter { $0.isEligible && !$0.isFloating } ?? []
+        let peers = snapshotCache.snapshots?.filter { $0.isEligible && !$0.isFloating } ?? []
         let exactIDs = Dictionary(uniqueKeysWithValues: peers.compactMap { peer in
             identities.exactWindowID(for: peer.id).map { (peer.id, $0) }
         })
@@ -788,7 +806,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             element,
             application: application.instance,
             bundleIdentifier: application.bundleIdentifier,
-            displays: displays()
+            displays: snapshotDisplays()
         ).flatMap(classifyByNativeMembership)
     }
 
@@ -911,28 +929,54 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }))
     }
 
-    public func displays() -> [DisplaySnapshot] {
+    typealias SnapshotDisplay = (id: DisplayID, frame: BTRect)
+
+    nonisolated static func precedes(_ lhs: SnapshotDisplay, _ rhs: SnapshotDisplay) -> Bool {
+        let a = lhs.frame, b = rhs.frame
+        return a.minX == b.minX ? a.minY < b.minY : a.minX < b.minX
+    }
+
+    private struct MeasuredScreen {
+        let bounds: SnapshotDisplay
+        let screen: NSScreen
+        let number: NSNumber?
+    }
+
+    /// Keep the Dock measurement in AppKit order, with the primary screen
+    /// first. Both callers then use the same ordering for shared edges.
+    private func measureScreens() -> (screens: [MeasuredScreen], mainFrame: CGRect, dock: DockFootprint?) {
         let screens = NSScreen.screens
-        guard let mainFrame = screens.first?.frame else { return [] }
-        let measured = screens.map { screen in
+        guard let mainFrame = screens.first?.frame else { return ([], .zero, nil) }
+        var measured = screens.map { screen in
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            return (
-                id: DisplayID(rawValue: number?.stringValue ?? String(screen.hash)),
-                frame: CoordinateConverter.toTopLeft(screen.frame, mainScreenFrame: mainFrame),
-                screen: screen
-            )
+            let id = DisplayID(rawValue: number?.stringValue ?? String(screen.hash))
+            let frame = CoordinateConverter.toTopLeft(screen.frame, mainScreenFrame: mainFrame)
+            return MeasuredScreen(bounds: (id, frame), screen: screen, number: number)
         }
         let dock = dockSpaceReader.footprint(
-            displays: measured.map { ($0.id, $0.frame) },
+            displays: measured.map(\.bounds),
             whileHidden: leavesSpaceForDock
         )
-        return measured.map { id, frame, screen in
+        measured.sort { Self.precedes($0.bounds, $1.bounds) }
+        return (measured, mainFrame, dock)
+    }
+
+    /// AX snapshots only use the screen ID and full frame for ownership
+    /// and minimum-size validation. Read them afresh on each snapshot pass.
+    private func snapshotDisplays() -> [SnapshotDisplay] {
+        measureScreens().screens.map(\.bounds)
+    }
+
+    public func displays() -> [DisplaySnapshot] {
+        let (screens, mainFrame, dock) = measureScreens()
+        return screens.map { measured in
+            let (id, frame) = measured.bounds
+            let screen = measured.screen
             var visibleFrame = CoordinateConverter.toTopLeft(screen.visibleFrame, mainScreenFrame: mainFrame)
             if let dock, dock.displayID == id {
                 visibleFrame = dock.workArea(fullFrame: frame, appKitVisibleFrame: visibleFrame)
             }
-            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            let identifier = number.flatMap { number -> String? in
+            let identifier = measured.number.flatMap { number -> String? in
                 guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
                 return CFUUIDCreateString(nil, uuid) as String
             }
@@ -944,8 +988,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 isMain: screen == NSScreen.main,
                 persistentIdentifier: identifier
             )
-        }.sorted { lhs, rhs in
-            lhs.frame.minX == rhs.frame.minX ? lhs.frame.minY < rhs.frame.minY : lhs.frame.minX < rhs.frame.minX
         }
     }
 
@@ -1076,10 +1118,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         // as settled. A kept size waits for a later observation.
         let learnedMinimum = minimumSizeLearner.learnedSizes[windowID]
         if plan.writesInitialSize || plan.writesFinalSize,
-           let actualPosition: CGPoint = axValue(kAXPositionAttribute, from: element, type: .cgPoint),
-           let actualSize: CGSize = axValue(kAXSizeAttribute, from: element, type: .cgSize) {
-            let actual = BTRect(x: actualPosition.x, y: actualPosition.y,
-                                width: actualSize.width, height: actualSize.height)
+           let actual = Self.frameAfterWrite(element) {
             #if DEBUG
             ArrivalTrace.shared.readback(windowID: windowID, frame: actual)
             #endif
@@ -1092,7 +1131,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 snapshotGeneration &+= 1
             } else if WriteReadbackPolicy.needsClampConfirmation(
                 requested: frame, previous: knownCurrentFrame, actual: actual, learnedMinimum: learnedMinimum
-            ), Self.confirmsSynchronousWrites(element, at: actualPosition) {
+            ), Self.confirmsSynchronousWrites(element, at: CGPoint(x: actual.minX, y: actual.minY)) {
                 // The window kept its size at the same origin, which an
                 // ignored write would also do. A 1 pt position nudge that the
                 // application follows proves it processes writes, but not
@@ -1163,6 +1202,44 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
         if continuousWriteDepth > 0 { metadata.continuousSizeSettable[windowID] = settable }
         return settable
+    }
+
+    private nonisolated static let frameAttributes = [kAXPositionAttribute, kAXSizeAttribute]
+
+    private nonisolated static func frameAfterWrite(_ element: AXUIElement) -> BTRect? {
+        frameAfterWrite(batch: { values in
+            gatedCall(element) {
+                AXUIElementCopyMultipleAttributeValues(element, frameAttributes as CFArray, [.stopOnError], &values)
+            }
+        }, read: { name in
+            var value: CFTypeRef?
+            return gatedCall(element, {
+                AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            }) == .success ? value : nil
+        })
+    }
+
+    /// Read both coordinates in one request. An unsupported or malformed
+    /// batch needs a fresh pair, never half of an old frame. Do not wait
+    /// on a busy application twice or treat a missing answer as a refusal.
+    nonisolated static func frameAfterWrite(
+        batch: (inout CFArray?) -> AXError,
+        read: (String) -> CFTypeRef?
+    ) -> BTRect? {
+        var values: CFArray?
+        let status = batch(&values)
+        if status == .success, let pair = values as? [Any], pair.count == 2,
+           let point: CGPoint = decodedAXValue(pair[0], type: .cgPoint),
+           let size: CGSize = decodedAXValue(pair[1], type: .cgSize) {
+            return BTRect(x: point.x, y: point.y, width: size.width, height: size.height)
+        }
+        guard status != .cannotComplete, status != .invalidUIElement, status != .apiDisabled,
+              let position = read(kAXPositionAttribute),
+              let point: CGPoint = decodedAXValue(position, type: .cgPoint),
+              let extent = read(kAXSizeAttribute),
+              let size: CGSize = decodedAXValue(extent, type: .cgSize)
+        else { return nil }
+        return BTRect(x: point.x, y: point.y, width: size.width, height: size.height)
     }
 
     /// Reads one live tick back. The readback of a gesture often trails its
@@ -1467,17 +1544,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard proceeds(), job.plan.writesInitialSize || job.plan.writesFinalSize else {
             return CommittedResult(windowID: job.windowID, errors: errors, actual: nil, confirmedClamp: false)
         }
-        func read() -> BTRect? {
-            var p: CFTypeRef?, s: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(job.element, kAXPositionAttribute as CFString, &p) == .success,
-                  AXUIElementCopyAttributeValue(job.element, kAXSizeAttribute as CFString, &s) == .success,
-                  let p, let s,
-                  // A value of another type is no measurement, not a zero frame.
-                  let point: CGPoint = decodedAXValue(p, type: .cgPoint),
-                  let extent: CGSize = decodedAXValue(s, type: .cgSize) else { return nil }
-            return BTRect(x: point.x, y: point.y, width: extent.width, height: extent.height)
-        }
-        guard let actual = read() else {
+        guard let actual = frameAfterWrite(job.element) else {
             return CommittedResult(windowID: job.windowID, errors: errors, actual: nil, confirmedClamp: false)
         }
         let confirmed = WriteReadbackPolicy.needsClampConfirmation(
@@ -1503,16 +1570,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         if job.plan.writesPosition, proceeds() {
             errors.append(Self.setFrameAttribute(job.element, kAXPositionAttribute, positionValue))
         }
-        var actual: BTRect?
-        var p: CFTypeRef?, s: CFTypeRef?
-        if proceeds(), AXUIElementCopyAttributeValue(job.element, kAXPositionAttribute as CFString, &p) == .success,
-           AXUIElementCopyAttributeValue(job.element, kAXSizeAttribute as CFString, &s) == .success,
-           let p, let s,
-           // A value of another type is no measurement, not a zero frame.
-           let point: CGPoint = decodedAXValue(p, type: .cgPoint),
-           let extent: CGSize = decodedAXValue(s, type: .cgSize) {
-            actual = BTRect(x: point.x, y: point.y, width: extent.width, height: extent.height)
-        }
+        let actual = proceeds() ? frameAfterWrite(job.element) : nil
         return IntermediateResult(windowID: job.windowID, errors: errors, actual: actual)
     }
 
@@ -1924,7 +1982,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         _ element: AXUIElement,
         application: ApplicationLaunchInstance,
         bundleIdentifier: String?,
-        displays availableDisplays: [DisplaySnapshot]
+        displays availableDisplays: [SnapshotDisplay]
     ) -> WindowSnapshot? {
         #if DEBUG
         var traceID: WindowID?
@@ -1950,7 +2008,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             width: attributes.size.width,
             height: attributes.size.height
         )
-        guard let display = display(containing: frame.center, in: availableDisplays) else { return nil }
+        guard let display = Self.display(containing: frame.center, in: availableDisplays) else { return nil }
         let id = identities.resolve(
             application: application,
             accessibilityHash: CFHash(element),
@@ -2164,7 +2222,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         )
     }
 
-    private func display(containing point: BTPoint, in available: [DisplaySnapshot]) -> DisplaySnapshot? {
+    nonisolated static func display(containing point: BTPoint, in available: [SnapshotDisplay]) -> SnapshotDisplay? {
         return available.first(where: { $0.frame.contains(point) })
             ?? available.max(by: { ($0.frame.intersection(BTRect(x: point.x, y: point.y, width: 1, height: 1))?.area ?? 0) < ($1.frame.intersection(BTRect(x: point.x, y: point.y, width: 1, height: 1))?.area ?? 0) })
     }
@@ -2203,7 +2261,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                   window,
                   application: applicationInstance(for: runningApplication),
                   bundleIdentifier: runningApplication.bundleIdentifier,
-                  displays: displays()
+                  displays: snapshotDisplays()
               )
         else { return nil }
 
@@ -2381,8 +2439,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard let info = CGWindowListCopyWindowInfo(
             [.optionAll, .excludeDesktopElements],
             kCGNullWindowID
-        ) as? [[CFString: Any]] else { return nil }
-        return WindowServerIndex(records: windowServerRecords(from: info, defaultOnscreen: false))
+        ) as? [NSDictionary] else { return nil }
+        return WindowServerIndex(records: Self.windowServerRecords(from: info, defaultOnscreen: false))
     }
 
     private func targetedWindowServerIndex(ids: Set<CGWindowID>) -> WindowServerIndex? {
@@ -2393,16 +2451,16 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard !ids.isEmpty,
               let info = CGWindowListCreateDescriptionFromArray(
                   makeWindowServerIDArray(ids)
-              ) as? [[CFString: Any]]
+              ) as? [NSDictionary]
         else { return nil }
-        return windowServerRecords(from: info, defaultOnscreen: false)
+        return Self.windowServerRecords(from: info, defaultOnscreen: false)
     }
 
     private func frontToBackWindowIDs(in candidates: Set<CGWindowID>) -> [CGWindowID] {
         guard let info = CGWindowListCopyWindowInfo(
             [.optionAll, .excludeDesktopElements],
             kCGNullWindowID
-        ) as? [[CFString: Any]] else { return [] }
+        ) as? [NSDictionary] else { return [] }
         return info.compactMap { item in
             guard let number = item[kCGWindowNumber] as? NSNumber,
                   candidates.contains(number.uint32Value)
@@ -2411,15 +2469,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
     }
 
-    private func windowServerRecords(
-        from info: [[CFString: Any]],
+    // Read the Core Graphics dictionaries directly. Bridging the full
+    // list to Swift dictionaries copies even the fields we never use.
+    nonisolated static func windowServerRecords(
+        from info: [NSDictionary],
         defaultOnscreen: Bool
     ) -> [WindowServerRecord] {
         info.compactMap { item in
             guard let windowNumber = item[kCGWindowNumber] as? NSNumber,
                   let layer = item[kCGWindowLayer] as? NSNumber,
                   let owner = item[kCGWindowOwnerPID] as? NSNumber,
-                  let bounds = item[kCGWindowBounds] as? [String: Any],
+                  let bounds = item[kCGWindowBounds] as? NSDictionary,
                   let x = number(bounds["X"]), let y = number(bounds["Y"]),
                   let width = number(bounds["Width"]), let height = number(bounds["Height"])
             else { return nil }
@@ -2554,7 +2614,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
     }
 
-    private func number(_ value: Any?) -> CGFloat? {
+    private nonisolated static func number(_ value: Any?) -> CGFloat? {
         (value as? NSNumber).map(CGFloat.init(truncating:))
     }
 
@@ -2662,8 +2722,8 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
         }
         guard !managed.isEmpty,
               let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[CFString: Any]] else { return nil }
-        return windowServerRecords(from: info, defaultOnscreen: true).compactMap { record in
+                as? [NSDictionary] else { return nil }
+        return Self.windowServerRecords(from: info, defaultOnscreen: true).compactMap { record in
             guard record.layer == 0, record.isOnscreen, !windowNumbers.contains(Int(record.windowID)) else { return nil }
             // An identity whose process no longer matches is not addressable.
             let window = managed[record.windowID].flatMap { $0.processIdentifier == record.processIdentifier ? $0 : nil }
@@ -2793,7 +2853,7 @@ extension AccessibilityWindowSystem: WindowStackReading {
 
     public func onScreenStack(labeling ids: Set<WindowID>) -> [SeamStackEntry]? {
         guard let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[CFString: Any]] else { return nil }
+            as? [NSDictionary] else { return nil }
         return SeamStackRecord.parseStack(records, identities: identities, labeling: ids)
     }
 }

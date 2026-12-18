@@ -150,11 +150,28 @@ public indirect enum BentoNode: Hashable, Sendable {
     case vacant(UUID)
     case partition(BentoPartition)
 
-    public var windowIDs: [WindowID] {
+    /// Stop at the first matching leaf without collecting every ID.
+    public func contains(windowID: WindowID) -> Bool {
         switch self {
-        case let .leaf(id): [id]
-        case .vacant: []
-        case let .partition(partition): partition.children.flatMap(\.windowIDs)
+        case let .leaf(id): id == windowID
+        case .vacant: false
+        case let .partition(partition): partition.children.contains { $0.contains(windowID: windowID) }
+        }
+    }
+
+    public var windowIDs: [WindowID] {
+        if case let .leaf(id) = self { return [id] }
+        var result: [WindowID] = []
+        appendWindowIDs(to: &result)
+        return result
+    }
+
+    private func appendWindowIDs(to result: inout [WindowID]) {
+        switch self {
+        case let .leaf(id): result.append(id)
+        case .vacant: break
+        case let .partition(partition):
+            for child in partition.children { child.appendWindowIDs(to: &result) }
         }
     }
 }
@@ -199,7 +216,7 @@ public struct BentoLayoutState: Hashable, Sendable {
     }
 
     public mutating func insert(_ windowID: WindowID, in bounds: BTRect, currentFrames: [WindowID: BTRect] = [:]) {
-        guard !floatingWindowIDs.contains(windowID), root?.windowIDs.contains(windowID) != true else { return }
+        guard !floatingWindowIDs.contains(windowID), root?.contains(windowID: windowID) != true else { return }
         guard let root else {
             self.root = .leaf(windowID)
             return
@@ -237,7 +254,7 @@ public struct BentoLayoutState: Hashable, Sendable {
     /// Leaves the leaf's region empty. Repeated proposals produce the same UUID.
     @discardableResult
     public mutating func vacate(_ windowID: WindowID) -> UUID? {
-        guard let root, root.windowIDs.contains(windowID) else { return nil }
+        guard let root, root.contains(windowID: windowID) else { return nil }
         let existing = Set(Self.vacancyIDs(in: root))
         let seed = "followed-vacancy:" + windowID.rawValue
         var id = stableUUID(seed)
@@ -263,7 +280,7 @@ public struct BentoLayoutState: Hashable, Sendable {
     /// not exist or the window is already in the tree.
     @discardableResult
     public mutating func fillVacancy(_ vacancyID: UUID, with windowID: WindowID) -> Bool {
-        guard let root, !root.windowIDs.contains(windowID),
+        guard let root, !root.contains(windowID: windowID),
               Self.vacancyIDs(in: root).contains(vacancyID) else { return false }
         self.root = replacingVacant(vacancyID, in: root, with: .leaf(windowID))
         floatingWindowIDs.remove(windowID)
@@ -344,8 +361,8 @@ public struct BentoLayoutState: Hashable, Sendable {
     public mutating func replace(_ targetWindowID: WindowID, with windowID: WindowID) -> Bool {
         guard targetWindowID != windowID,
               let root,
-              root.windowIDs.contains(targetWindowID),
-              !root.windowIDs.contains(windowID)
+              root.contains(windowID: targetWindowID),
+              !root.contains(windowID: windowID)
         else { return false }
 
         func replacing(_ node: BentoNode) -> BentoNode {
@@ -379,7 +396,7 @@ public struct BentoLayoutState: Hashable, Sendable {
     ) -> Bool {
         guard floatingWindowID != paneWindowID,
               floatingWindowIDs.contains(floatingWindowID),
-              root?.windowIDs.contains(paneWindowID) == true,
+              root?.contains(windowID: paneWindowID) == true,
               replace(paneWindowID, with: floatingWindowID)
         else { return false }
         setFloating(true, windowID: paneWindowID)
@@ -402,8 +419,8 @@ public struct BentoLayoutState: Hashable, Sendable {
         in bounds: BTRect
     ) {
         guard let root, targetWindowID != windowID,
-              root.windowIDs.contains(targetWindowID),
-              !root.windowIDs.contains(windowID)
+              root.contains(windowID: targetWindowID),
+              !root.contains(windowID: windowID)
         else { return }
         self.root = Self.normalized(replacingLeaf(targetWindowID, in: root, transform: { _ in
             let id = stableBranchID(first: targetWindowID, second: windowID)
@@ -425,7 +442,7 @@ public struct BentoLayoutState: Hashable, Sendable {
         ratio: Double = 0.5
     ) -> Bool {
         guard let root, let axis = edge.axis,
-              !root.windowIDs.contains(windowID)
+              !root.contains(windowID: windowID)
         else { return false }
         let source = BentoNode.leaf(windowID)
         let children = edge.sourceComesFirst ? [source, root] : [root, source]
@@ -458,7 +475,7 @@ public struct BentoLayoutState: Hashable, Sendable {
     ) -> Bool {
         guard sourceWindowID != targetWindowID,
               let axis = edge.axis,
-              root?.windowIDs.contains(targetWindowID) == true
+              root?.contains(windowID: targetWindowID) == true
         else { return false }
 
         func directLeafIndex(_ id: WindowID, in children: [BentoNode]) -> Int? {
@@ -568,7 +585,7 @@ public struct BentoLayoutState: Hashable, Sendable {
                     )), true)
                 }
                 for index in partition.children.indices where
-                    partition.children[index].windowIDs.contains(targetWindowID) {
+                    partition.children[index].contains(windowID: targetWindowID) {
                     let result = insertBesideTarget(in: partition.children[index])
                     if result.changed {
                         partition.children[index] = result.node
@@ -589,7 +606,7 @@ public struct BentoLayoutState: Hashable, Sendable {
         }
 
         remove(sourceWindowID)
-        guard let root, root.windowIDs.contains(targetWindowID) else { return false }
+        guard let root, root.contains(windowID: targetWindowID) else { return false }
         let inserted = insertBesideTarget(in: root)
         guard inserted.changed else { return false }
         self.root = inserted.node

@@ -4,8 +4,10 @@ import Testing
 @testable import BetterTileMacOS
 
 @MainActor @Suite(.serialized) struct LayoutWheelGlowPrototypeTests {
-    @Test func captureLightIconTintOptionsForUserJudgment() throws {
-        guard let path = ProcessInfo.processInfo.environment["WH_GLOW_DIAGNOSTICS"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WH_GLOW_DIAGNOSTICS"] != nil,
+                   "Set WH_GLOW_DIAGNOSTICS to run this diagnostic."))
+    func captureLightIconTintOptionsForUserJudgment() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["WH_GLOW_DIAGNOSTICS"])
         let folder = URL(filePath: path)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var rows: [[String: Any]] = []

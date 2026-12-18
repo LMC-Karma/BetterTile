@@ -94,6 +94,46 @@ func sharedGlassHonorsToggleAndAccessibility(enabled: Bool, options: (Bool, Bool
     #expect(view.hitTest(NSPoint(x: 10, y: 10)) == nil)
 }
 
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func sharedGlassAddsDecorationsOnlyWhenNeeded(popupFirst: Bool) throws {
+    let view = OverlayGlassView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    view.displayOptions = { (false, false) }
+    view.layoutSubtreeIfNeeded()
+    func gradients() -> [CAGradientLayer] {
+        view.plate.layer?.sublayers?.compactMap { $0 as? CAGradientLayer } ?? []
+    }
+    #expect(gradients().isEmpty)
+    if popupFirst { view.isPopup = true } else { view.highlightsTop = true }
+    #expect(gradients().count == 1)
+    if popupFirst { view.highlightsTop = true } else { view.isPopup = true }
+    let layers = gradients()
+    try #require(layers.count == 2)
+    let highlight = layers[0], rim = layers[1]
+    let stroke = try #require(rim.mask as? CAShapeLayer)
+    #expect(highlight.mask == nil)
+    #expect(highlight.frame == view.plate.bounds.insetBy(dx: 1, dy: 1))
+    #expect(!highlight.isHidden && !rim.isHidden)
+    #expect(stroke.path != nil)
+
+    view.showsBorder = false
+    #expect(!highlight.isHidden && rim.isHidden)
+    view.showsBorder = true
+    view.displayOptions = { (false, true) }
+    view.refreshAppearance()
+    #expect(highlight.isHidden && rim.isHidden)
+    view.isPopup = false
+    view.highlightsTop = false
+    view.frame.size = NSSize(width: 420, height: 96)
+    view.layoutSubtreeIfNeeded()
+    view.displayOptions = { (false, false) }
+    view.isPopup = true
+    view.highlightsTop = true
+    #expect(gradients() == layers)
+    #expect(!highlight.isHidden && !rim.isHidden)
+    #expect(highlight.frame == view.plate.bounds.insetBy(dx: 1, dy: 1))
+    #expect(stroke.path?.boundingBoxOfPath == view.plate.bounds.insetBy(dx: 1.5, dy: 1.5))
+}
+
 @Test(.macOSTestApplication) @MainActor func glassStrengthKeepsEmptyPanesLight() {
     let ordinary = OverlayGlassView()
     let empty = OverlayGlassView()
