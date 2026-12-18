@@ -1354,13 +1354,12 @@ final class BentoDropPreviewController {
         defer { Self.signposter.endInterval("showBentoCue", interval) }
         if phase != .armed || showsSnapWireframes { hideMotionPreviews() }
         cueView.update(position: position, phase: phase, targetFrame: targetFrame, sourceFrame: seam, label: label)
-        cuePanel.setFrame(
-            CoordinateConverter.toAppKit(targetFrame, mainScreenFrame: mainScreenFrame).insetBy(
-                dx: BentoPreviewMetrics.cuePanelInset,
-                dy: BentoPreviewMetrics.cuePanelInset
-            ),
-            display: true
+        let frame = CoordinateConverter.toAppKit(targetFrame, mainScreenFrame: mainScreenFrame).insetBy(
+            dx: BentoPreviewMetrics.cuePanelInset,
+            dy: BentoPreviewMetrics.cuePanelInset
         )
+        if cuePanel.frame == frame { cuePanel.displayIfNeeded() }
+        else { cuePanel.setFrame(frame, display: true) }
         cuePanel.orderFrontRegardless()
         if let insertion {
             let panel = insertionPanel ?? makePanel()
@@ -1469,8 +1468,102 @@ final class BentoDropPreviewController {
     }
 }
 
+/// Keep the window at its real size. Only the edge and badge views need
+/// pixels. The middle of the wireframe is a uniform translucent color.
 @MainActor
-final class BentoDropCueView: NSView {
+class DragPreviewSurface: NSView {
+    /// Each detail view clips the original path without changing its coordinates.
+    /// This keeps dash phase, rounded corners and shadows continuous.
+    private final class Detail: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            guard let owner = superview as? DragPreviewSurface else { return }
+            let context = NSGraphicsContext.current?.cgContext
+            context?.saveGState()
+            context?.translateBy(x: -frame.minX, y: -frame.minY)
+            owner.drawPreview()
+            context?.restoreGState()
+        }
+    }
+
+    private final class Fill: NSView {
+        override var wantsUpdateLayer: Bool { true }
+        private var color: NSColor? { (superview as? DragPreviewSurface)?.interiorColor }
+        override func updateLayer() { layer?.backgroundColor = color?.cgColor }
+
+        // Bitmap capture and printing can also request a direct draw.
+        override func draw(_ dirtyRect: NSRect) {
+            color?.setFill()
+            bounds.fill(using: .sourceOver)
+        }
+    }
+
+    private static let edge: CGFloat = 20
+    private var details: [Detail] = []
+    private var fill: Fill?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func drawPreview() {}
+    func detailFrames() -> [NSRect] { [bounds] }
+    var interiorColor: NSColor? { nil }
+
+    func refreshDrawing() {
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let rects = detailFrames()
+        while details.count > rects.count { details.removeLast().removeFromSuperview() }
+        while details.count < rects.count {
+            let detail = Detail()
+            detail.wantsLayer = true
+            detail.clipsToBounds = true
+            details.append(detail)
+            addSubview(detail)
+        }
+        for (detail, rect) in zip(details, rects) {
+            if detail.frame != rect { detail.frame = rect }
+            // Even a stationary edge can move along the dashed path.
+            detail.needsDisplay = true
+        }
+        if interiorColor != nil, rects.count > 1 {
+            let center = fill ?? Fill()
+            if fill == nil {
+                center.wantsLayer = true
+                addSubview(center)
+                fill = center
+            }
+            center.frame = bounds.insetBy(dx: Self.edge, dy: Self.edge)
+            center.needsDisplay = true
+        } else {
+            fill?.removeFromSuperview()
+            fill = nil
+        }
+    }
+
+    /// The corners fit in 20 points, including inset, stroke and antialiasing.
+    /// Draw small or fractional bounds in one piece to avoid a partial pixel.
+    func outlineRegions(top: CGFloat = 20) -> [CGRect] {
+        let edge = Self.edge
+        guard bounds.width > edge * 2, bounds.height > top + edge, bounds.integral == bounds else {
+            return [bounds]
+        }
+        let (bottom, above) = bounds.divided(atDistance: edge, from: .minYEdge)
+        let (upper, middle) = above.divided(atDistance: top, from: .maxYEdge)
+        let left = middle.divided(atDistance: edge, from: .minXEdge).slice
+        let right = middle.divided(atDistance: edge, from: .maxXEdge).slice
+        return [bottom, upper, left, right]
+    }
+}
+
+@MainActor
+final class BentoDropCueView: DragPreviewSurface {
     enum Phase: Equatable {
         case tracking
         case armed
@@ -1483,6 +1576,7 @@ final class BentoDropCueView: NSView {
     /// Replaces the swap badge, for example with "Add as tab" or the reason
     /// a tab drop is invalid.
     private var label: String?
+    private var lastTint: CGColor?
 
     override var isOpaque: Bool { false }
 
@@ -1493,9 +1587,6 @@ final class BentoDropCueView: NSView {
         sourceFrame: BTRect?,
         label: String? = nil
     ) {
-        self.position = position
-        self.phase = phase
-        self.label = label
         let rawSeamFraction: Double? = sourceFrame.flatMap { sourceFrame in
             switch position {
             case .left:
@@ -1510,12 +1601,54 @@ final class BentoDropCueView: NSView {
                 nil
             }
         }
-        seamFraction = rawSeamFraction.map { CGFloat(min(1, max(0, $0))) }
-        needsDisplay = true
+        let fraction = rawSeamFraction.map { CGFloat(min(1, max(0, $0))) }
+        // Resolve the dynamic color again so a change of appearance or
+        // accent is reflected even if the pointer stays in the same pane.
+        var tint: CGColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            tint = (phase == .invalid ? NSColor.systemRed : NSColor.controlAccentColor).cgColor
+        }
+        guard self.position != position || self.phase != phase || self.label != label
+                || seamFraction != fraction || lastTint != tint || window?.isVisible != true else { return }
+        self.position = position
+        self.phase = phase
+        self.label = label
+        seamFraction = fraction
+        lastTint = tint
+        refreshDrawing()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
+    override func detailFrames() -> [NSRect] {
+        let w = bounds.width, h = bounds.height
+        // For a small pane, switching between rail and badge layers costs
+        // more than redrawing once. Keep larger panes on the narrow paths.
+        guard w * h > 384 * 384, w > 128, h > 160, bounds.integral == bounds else { return [bounds] }
+        if position == .center {
+            // The swap badge sits at the top. A label sits at the center.
+            // Include the shadow and keep the bands disjoint.
+            guard label != nil else { return outlineRegions(top: 128) }
+            return outlineRegions() + [CGRect(x: 20, y: floor(bounds.midY) - 56, width: w - 40, height: 112)]
+        }
+        // An armed rail and its ticks extend 37 points from the edge.
+        // Only the seam can extend into the remaining transparent area.
+        let vertical = position == .left || position == .right
+        let length = vertical ? w : h
+        let start = position == .left || position == .bottom
+        func band(_ from: CGFloat, _ to: CGFloat) -> CGRect {
+            vertical ? CGRect(x: from, y: 0, width: to - from, height: h)
+                : CGRect(x: 0, y: from, width: w, height: to - from)
+        }
+        var regions = [start ? band(0, 40) : band(length - 40, length)]
+        if phase == .armed, let seamFraction {
+            let loc = length * seamFraction
+            let lower = max(start ? 40 : 0, floor(loc) - 2)
+            let upper = min(start ? length : length - 40, ceil(loc) + 2)
+            if upper > lower { regions.append(band(lower, upper)) }
+        }
+        return regions
+    }
+
+    override func drawPreview() {
         let color = phase == .invalid ? NSColor.systemRed : NSColor.controlAccentColor
         if position == .center {
             drawSwapCue(color: color)
@@ -1925,16 +2058,22 @@ final class PlacementWireframeController {
 }
 
 @MainActor
-final class PlacementWireframeView: NSView {
+final class PlacementWireframeView: DragPreviewSurface {
     /// Invalid feedback: a frame the drop cannot take.
     var isInvalid = false {
-        didSet { if isInvalid != oldValue { needsDisplay = true } }
+        didSet { if isInvalid != oldValue { refreshDrawing() } }
     }
 
     override var isOpaque: Bool { false }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
+    override func detailFrames() -> [NSRect] { outlineRegions() }
+
+    override var interiorColor: NSColor? {
+        let color = isInvalid ? NSColor.systemRed : NSColor.controlAccentColor
+        return color.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.16 : 0.10)
+    }
+
+    override func drawPreview() {
         let innerInset = BentoPreviewMetrics.screenInset - BentoPreviewMetrics.motionPanelInset
         let rect = bounds.insetBy(dx: innerInset, dy: innerInset)
         let radius = min(
