@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import Testing
 @testable import BetterTileCore
@@ -133,6 +134,36 @@ func tabbedSelectionRaisesOnceUnlessOtherSelectionsNeedOrdering(orderOtherPane: 
         placements: [Placement(windowID: id, frame: BTRect(x: 0, y: 34, width: 600, height: 600))],
         selected: [id], previousSelected: [id], focus: id, isCurrent: { true })
     guard case .degraded = result else { Issue.record("Expected incomplete rollback"); return }
+}
+
+@Test(.macOSTestApplication) @MainActor func windowCloseNeverRetriesWhileAnAppMayBeAskingToSave() throws {
+    var presses = 0
+    try AccessibilityWindowSystem.requestClose(enabled: (.success, true)) {
+        presses += 1
+        return .cannotComplete
+    }
+    #expect(presses == 1)
+    try AccessibilityWindowSystem.requestClose(enabled: (.attributeUnsupported, nil)) {
+        presses += 1
+        return .success
+    }
+    #expect(presses == 2)
+    for state: (AXError, Bool?) in [(.success, false), (.success, nil), (.cannotComplete, nil), (.noValue, nil)] {
+        #expect(throws: WindowSystemError.self) {
+            try AccessibilityWindowSystem.requestClose(enabled: state) {
+                presses += 1
+                return .success
+            }
+        }
+    }
+    #expect(presses == 2)
+    #expect(throws: WindowSystemError.self) {
+        try AccessibilityWindowSystem.requestClose(enabled: (.success, true)) {
+            presses += 1
+            return .invalidUIElement
+        }
+    }
+    #expect(presses == 3)
 }
 
 @Test(.macOSTestApplication) @MainActor func tabbedCloseRequestsClosureWithoutRemovingAnUnconfirmedWindow() {

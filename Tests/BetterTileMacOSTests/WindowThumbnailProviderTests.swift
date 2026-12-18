@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -41,6 +42,17 @@ struct WindowThumbnailProviderTests {
             }
             await provider.images(for: targets) { target, _ in self.received.append(target) }
         }
+    }
+
+    @Test func fullSizeContentWithHiddenTitleKeepsTheTopOfThePicture() {
+        // Stand-in AX references only. No access to live applications.
+        let close = AXUIElementCreateApplication(3)
+        let title = AXUIElementCreateApplication(4)
+        let absent = NSNull()
+        #expect(AccessibilityWindowSystem.titledCloseButton([close, title]) === close)
+        #expect(AccessibilityWindowSystem.titledCloseButton([close, absent]) == nil)
+        #expect(AccessibilityWindowSystem.titledCloseButton([absent, title]) == nil)
+        #expect(AccessibilityWindowSystem.titledCloseButton([close]) == nil)
     }
 
     @Test func onlyStandardTitleBarsAreRemovedFromDockPictures() throws {

@@ -460,9 +460,12 @@ import SwiftUI
                 }, closeWindow: { [weak self, weak session] id in
                     guard let self, let session, picker === session else { return }
                     panels.closeAfterOptionRelease { [weak self, weak session] in
-                        guard let self, let session, picker === session, !suspended,
-                              !IsSecureEventInputEnabled(), !NSEvent.modifierFlags.contains(.option),
-                              session.dismissForClose(id) else { return }
+                        guard let self, let session, picker === session else { return }
+                        guard !suspended, !IsSecureEventInputEnabled() else { cancelPicker(); return }
+                        guard !NSEvent.modifierFlags.contains(.option), session.dismissForClose(id) else {
+                            NSSound.beep()
+                            return
+                        }
                         option?.cancel()
                         command?.cancel()
                         // Dismiss before the press so the app can show its save sheet.

@@ -54,6 +54,8 @@ the request through WindowCoordinator. It skips hidden tabs, other desktops,
 minimized windows and full-screen windows. The switcher dismisses so the
 application can ask about unsaved work. BetterTile cannot answer that prompt.
 A click while holding Option waits for Option release or cancels with the panel.
+A delayed reply can mean the app is asking about unsaved work. BetterTile
+does not retry the press or assume that the window closed.
 
 ### Optional window previews
 
@@ -83,8 +85,10 @@ the panel closes or a permission check fails. Images stay in memory.
 They never enter files, diagnostics, traces or network requests.
 
 A Dock preview can omit a standard title bar. After capture, BetterTile
-reads the position and size of that window's Accessibility close button.
-If those bounds do not match a standard title bar, it keeps the whole image.
+checks for a title element and reads the position and size of that window's
+Accessibility close button. It does not read the title text for this check.
+If the title element is absent or the bounds do not match a standard title
+bar, it keeps the whole image.
 This read runs off the main actor. Permission and identity checks still
 guard image delivery. Size and appearance choices stay in local preferences.
 They do not start a capture or change permission.

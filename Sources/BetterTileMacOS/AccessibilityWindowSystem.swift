@@ -2843,16 +2843,39 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
     public func requestCloseWindow(_ id: WindowID) throws {
         try ensurePermission()
         guard let element = elements[id] ?? refreshElement(for: id) else { throw WindowSystemError.windowNotFound(id) }
+        try requireResponsive(element)
         var button: CFTypeRef?
         guard Self.gatedCall(element, {
             AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button)
         }) == .success, let button, CFGetTypeID(button) == AXUIElementGetTypeID() else {
+            try requireResponsive(element)
             throw WindowSystemError.operationFailed("The window has no close button.")
         }
         let close = unsafeDowncast(button, to: AXUIElement.self)
-        guard value(kAXEnabledAttribute, from: close) == true,
-              Self.gatedCall(close, { AXUIElementPerformAction(close, kAXPressAction as CFString) }) == .success else {
-            throw WindowSystemError.operationFailed("This window could not be closed. Use its application's close command.")
+        let pid = Self.processIdentifier(of: element)
+        guard pid > 0, Self.processIdentifier(of: close) == pid else { throw WindowSystemError.windowNotFound(id) }
+        var enabled: CFTypeRef?
+        let result = Self.gatedCall(close) {
+            AXUIElementCopyAttributeValue(close, kAXEnabledAttribute as CFString, &enabled)
+        }
+        try requireResponsive(close)
+        try Self.requestClose(enabled: (result, enabled as? Bool)) {
+            let changed = AXUIElementSetMessagingTimeout(close, 0.05) == .success
+            defer { if changed { AXUIElementSetMessagingTimeout(close, 0) } }
+            return AXUIElementPerformAction(close, kAXPressAction as CFString)
+        }
+    }
+
+    /// A document may run a modal Save dialog inside the press handler.
+    /// A missing reply to that press says nothing about responsiveness.
+    /// Never retry the press or infer that the window has disappeared.
+    static func requestClose(enabled: (error: AXError, value: Bool?), press: () -> AXError) throws {
+        guard enabled.error == .attributeUnsupported || (enabled.error == .success && enabled.value == true) else {
+            throw WindowSystemError.operationFailed("This window's close button is unavailable.")
+        }
+        switch press() {
+        case .success, .cannotComplete: return
+        default: throw WindowSystemError.operationFailed("This window could not be closed. Use its application's close command.")
         }
     }
 }
@@ -3054,17 +3077,27 @@ extension AccessibilityWindowSystem {
         return standard
     }
 
+    /// A hidden title bar can still have traffic lights in standard positions.
+    /// Require both references without asking for the text of the title.
+    nonisolated static func titledCloseButton(_ attributes: [AnyObject]) -> AXUIElement? {
+        guard attributes.count == 2, attributes.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) else {
+            return nil
+        }
+        return unsafeDowncast(attributes[0], to: AXUIElement.self)
+    }
+
     // AX references are immutable. The job holds the exact element for this
     // read only. It never changes its timeout or accesses the identity maps.
     private struct CloseButtonRead: @unchecked Sendable {
         let window: AXUIElement
 
         @concurrent func bounds() async -> CGRect? {
-            var raw: CFTypeRef?
+            var references: CFArray?
             guard !Task.isCancelled, gatedCall(window, {
-                AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &raw)
-            }) == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
-            let button = unsafeDowncast(raw, to: AXUIElement.self)
+                AXUIElementCopyMultipleAttributeValues(window, [kAXCloseButtonAttribute, kAXTitleUIElementAttribute] as CFArray,
+                                                       [], &references)
+            }) == .success, let attributes = references as? [AnyObject],
+               let button = titledCloseButton(attributes) else { return nil }
             var values: CFArray?
             guard !Task.isCancelled, gatedCall(button, {
                 AXUIElementCopyMultipleAttributeValues(button, [kAXPositionAttribute, kAXSizeAttribute] as CFArray,
