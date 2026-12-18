@@ -410,6 +410,23 @@ final class BetterTileModel {
     private var tabbedCurtainRecheckTask: Task<Void, Never>?
     private var absenceConfirmationTask: Task<Void, Never>?
     private var arrivalSweepTask: Task<Void, Never>?
+    private(set) var desktopArrivalTask: Task<Void, Never>?
+    private var awaitingFirstArrival: Set<DisplayID> = []
+    private var missingArrivalCheck: BetterTileClock.Instant?
+    private var finishingArrivalCheck = false
+    private struct PendingDisplayTransfer {
+        let source: DisplayID
+        let deadline: BetterTileClock.Instant
+        let retry: Task<Void, Never>
+    }
+    private var pendingDisplayTransfers: [WindowID: PendingDisplayTransfer] = [:]
+    // Only replayed transfer frames lack fresh notification evidence.
+    // Share the event buffer's deferred set until a new signal arrives.
+    private var replayedTransferFrames: Set<WindowID> = []
+    // A window may legitimately straddle displays. A stationary frame that
+    // exhausted its ownership checks must not rearm on every topology pass.
+    private var confirmedOverhangs: [WindowID: (pid: Int32, source: DisplayID, frame: BTRect)] = [:]
+    private var checkedSuppressedArrival = false
     private var lastTabbedNativeResizePreview: BetterTileClock.Instant?
     /// The Bento tree from before Focus mode, per desktop session, so ending
     /// Focus mode returns exactly the previous layout.
@@ -2327,8 +2344,13 @@ final class BetterTileModel {
         // These callbacks may already belong to the move that triggered the
         // drag monitor. Fitting them here would resize the tree before the
         // drag is frozen. The fresh visible-window snapshot above is the
-        // authoritative baseline for this gesture.
+        // authoritative baseline for this gesture. A different display
+        // still owns its pending transfer and any deferred peer snaps.
+        let pendingFrames = pendingDisplayTransfers.isEmpty ? [] : pendingWindowEvents.frameEventWindowIDs
         pendingWindowEvents.removeAll()
+        for source in Set(pendingDisplayTransfers.values.map(\.source)) where source != displayID {
+            pendingWindowEvents.recordFrameChanges(pendingFrames.intersection(transferMembers(on: source)))
+        }
         settlementTasks[displayID]?.cancel()
         settlementTasks.removeValue(forKey: displayID)
         bentoDragEventBuffer = WindowEventBuffer()
@@ -3025,6 +3047,12 @@ final class BetterTileModel {
     private func replayBufferedBentoDragEvents() {
         let buffered = bentoDragEventBuffer.drain()
         pendingWindowEvents.formUnion(buffered)
+        // A transfer retry may have fired before the drag cleared pending
+        // callbacks. Recheck ownership from a complete inventory on release.
+        if !pendingDisplayTransfers.isEmpty {
+            pendingWindowEvents.recordFrameChanges(Set(pendingDisplayTransfers.keys))
+            pendingWindowEvents.recordTopologyChange()
+        }
         // Drag startup discards callbacks, but an existing arrival still needs discovery.
         if !pendingWindowArrivals.isEmpty { pendingWindowEvents.recordTopologyChange() }
         schedulePendingWindowEvents()
@@ -3211,6 +3239,11 @@ final class BetterTileModel {
         paneGapRelayoutPending = false
         absenceConfirmationTask?.cancel()
         arrivalSweepTask?.cancel()
+        desktopArrivalTask?.cancel()
+        for transfer in pendingDisplayTransfers.values { transfer.retry.cancel() }
+        pendingDisplayTransfers.removeAll()
+        replayedTransferFrames.removeAll()
+        confirmedOverhangs.removeAll()
         tabbedCurtainRecheckTask?.cancel()
         // A held divider can roll back to pane frames. Finish that rollback
         // before restoring the windows' Native entry frames.
@@ -4238,6 +4271,16 @@ final class BetterTileModel {
     }
 
     func beginActiveSpaceStabilization() {
+        desktopArrivalTask?.cancel()
+        for transfer in pendingDisplayTransfers.values { transfer.retry.cancel() }
+        pendingDisplayTransfers.removeAll()
+        replayedTransferFrames.removeAll()
+        confirmedOverhangs.removeAll()
+        desktopArrivalTask = nil
+        awaitingFirstArrival.removeAll()
+        missingArrivalCheck = nil
+        finishingArrivalCheck = false
+        checkedSuppressedArrival = false
         invalidateMenuPanelFocusReplay()
         savedLayoutApplier?.cancel()
         cancelPaneApplicationRequest()
@@ -4406,9 +4449,203 @@ final class BetterTileModel {
         handleTabbedFocus()
     }
 
+    // Mission Control can finish the move after both stable samples, with
+    // neither a new window event nor updated Space membership. Share the
+    // checks across empty managed displays and stop when they fill up.
+    private func watchForFirstArrival(on displayID: DisplayID) {
+        guard !isShutDown, !isStabilizingSpace else { return }
+        awaitingFirstArrival.insert(displayID)
+        // A new notification during the optional final sleep deserves
+        // its own retry window. Keep all displays already awaiting a scan.
+        if finishingArrivalCheck {
+            desktopArrivalTask?.cancel()
+            desktopArrivalTask = nil
+            finishingArrivalCheck = false
+        }
+        guard desktopArrivalTask == nil else { return }
+        desktopArrivalTask = Task { @MainActor [weak self, clock] in
+            defer {
+                if !Task.isCancelled {
+                    self?.desktopArrivalTask = nil
+                    self?.awaitingFirstArrival.removeAll()
+                    self?.missingArrivalCheck = nil
+                    self?.finishingArrivalCheck = false
+                }
+            }
+            for delay in [100, 250, 500, nil] {
+                if let delay {
+                    try? await clock.sleep(for: .milliseconds(delay))
+                } else {
+                    // A late signal can land just before the final scan.
+                    // Allow one more check only if it has not had 100 ms.
+                    guard let deadline = self?.missingArrivalCheck, deadline > clock.now else { return }
+                    self?.finishingArrivalCheck = true
+                    try? await clock.sleep(until: deadline)
+                }
+                guard let self, !Task.isCancelled, !self.isShutDown else { return }
+                let observation = self.system.nativeDesktopObservation()
+                self.awaitingFirstArrival = self.awaitingFirstArrival.filter { displayID in
+                    guard let current = self.sessionStore.session(for: displayID),
+                          !current.automaticWritesSuspended else { return false }
+                    // A visible window can temporarily match its old session
+                    // before macOS reports which Space is now on screen.
+                    guard let space = observation?.currentSpace(on: displayID) else { return true }
+                    return self.acceptsFirstArrival(current) || current.nativeSpaceID != space
+                }
+                guard !self.awaitingFirstArrival.isEmpty else { return }
+                self.pendingWindowEvents.recordTopologyChange()
+                self.schedulePendingWindowEvents(expeditesArrival: true)
+            }
+        }
+    }
+
+    // The only indication of a move can be a late AX notification.
+    // A complete inventory can still miss the window, especially if a
+    // peer closure bypassed the targeted read. Reuse the shared checks
+    // without assuming a destination or placing from stale coordinates.
+    private func canWatchForMissingArrival(_ id: WindowID) -> Bool {
+        observedProcessIdentifiers[id] != nil && pendingDisplayTransfers[id] == nil
+            && !confirmedGoneWindowIDs.contains(id) && !confirmedMinimizedWindowIDs.contains(id)
+    }
+
+    private func watchForMissingArrival() {
+        for session in sessionStore.sessions.values where acceptsFirstArrival(session) {
+            missingArrivalCheck = clock.now.advanced(by: .milliseconds(100))
+            watchForFirstArrival(on: session.displayID)
+        }
+    }
+
+    private func discoverUnreadableFocus(_ event: WindowSystemEvent, hasFallback: Bool) {
+        guard sessionStore.sessions.values.contains(where: { acceptsFirstArrival($0) }) else { return }
+        // The adapter can return another recent application's window.
+        // Only trust a mismatch if the sender still owns the foreground.
+        let front = (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier
+        guard front == event.processIdentifier || (front == nil && !hasFallback) else { return }
+        // AX sends focus for the application. If its window is still
+        // unreadable, one missing member warrants a shared inventory check.
+        // Only the fresh inventory can identify and place the arrival.
+        func matches(_ id: WindowID) -> Bool {
+            observedProcessIdentifiers[id] == event.processIdentifier
+                && canWatchForMissingArrival(id) && !observedRuleWindows.contains(where: { $0.id == id })
+        }
+        guard event.windowID.map(matches) ?? observedProcessIdentifiers.keys.contains(where: matches) else { return }
+        // A burst of unreadable focus callbacks shares the immediate
+        // inventory. Keep the last signal's follow-up even across turns.
+        let covered = missingArrivalCheck.map { clock.now < $0 } ?? false
+        watchForMissingArrival()
+        if !covered { discoverDesktopArrival() }
+    }
+
+    private func transferMembers(on source: DisplayID) -> Set<WindowID> {
+        guard let session = sessionStore.session(for: source) else { return [] }
+        return session.windowIDs.union(session.bentoState.root?.windowIDs ?? [])
+            .union(session.tabbedState?.windowIDs ?? [])
+    }
+
+    private func targetedFrameInventory(_ changed: Set<WindowID>) -> [WindowSnapshot]? {
+        guard !pendingDisplayTransfers.values.contains(where: { clock.now >= $0.deadline }),
+              let targeted = try? system.cachedVisibleWindows(refreshing: changed) else { return nil }
+        var needsSweep = false
+        for window in targeted where changed.contains(window.id) {
+            if prepareDesktopArrival(window, onFocus: false) {
+                needsSweep = true
+            } else if pendingDisplayTransfers[window.id] != nil || confirmedOverhangs[window.id] != nil {
+                // Ownership can change even when the frame stays the same.
+                needsSweep = true
+            }
+        }
+        return needsSweep ? nil : targeted
+    }
+
+    // A monitor move can precede updated Space ownership. Keep its frame
+    // event until a full inventory resolves the conflict or the last check
+    // confirms the old owner. Unrelated desktops continue to reconcile.
+    private func deferDisplayTransfer(_ window: WindowSnapshot) {
+        let id = window.id
+        guard pendingDisplayTransfers[id] == nil else { return }
+        let retry = Task { @MainActor [weak self, clock] in
+            for delay in [100, 250, 500] {
+                try? await clock.sleep(for: .milliseconds(delay))
+                guard let self, !Task.isCancelled, !self.isShutDown else { return }
+                self.pendingWindowEvents.recordFrameChanges([id])
+                self.pendingWindowEvents.recordTopologyChange()
+                self.schedulePendingWindowEvents(expeditesArrival: true)
+            }
+        }
+        pendingDisplayTransfers[id] = PendingDisplayTransfer(
+            source: window.displayID, deadline: clock.now.advanced(by: .milliseconds(850)), retry: retry
+        )
+    }
+
+    private func discoverDesktopArrival() {
+        guard sessionStore.sessions.values.contains(where: { acceptsFirstArrival($0) }) else { return }
+        pendingWindowEvents.recordTopologyChange()
+        schedulePendingWindowEvents(expeditesArrival: true)
+    }
+
+    private func acceptsFirstArrival(_ session: LayoutSession) -> Bool {
+        session.windowIDs.isEmpty && managesArrivals(session)
+    }
+
+    private func managesArrivals(_ session: LayoutSession) -> Bool {
+        (session.mode == .bento || session.mode == .tabbed) && !session.automaticWritesSuspended
+    }
+
+    private func isConfirmedOverhang(_ window: WindowSnapshot) -> Bool {
+        guard let held = confirmedOverhangs[window.id] else { return false }
+        return held.pid == window.processIdentifier && held.source == window.displayID && held.frame == window.frame
+    }
+
+    private func conflictingDestination(_ window: WindowSnapshot) -> DisplayID? {
+        if isConfirmedOverhang(window) { return nil }
+        // A window can physically cross displays before its Space changes.
+        guard settledDisplayFrames[window.displayID]?.contains(window.frame.center) == false,
+              window.isEligible, !window.isFloating, rule(for: window).allowsBentoParticipation else { return nil }
+        return settledDisplayFrames.first { id, bounds in
+            guard bounds.contains(window.frame.center), let session = sessionStore.session(for: id) else { return false }
+            // Only an empty desktop starts a hold. A different arrival
+            // cannot settle an existing window's ownership conflict.
+            guard managesArrivals(session), session.windowIDs.isEmpty || pendingDisplayTransfers[window.id] != nil
+            else { return false }
+            // A fixed-size window can join Tabbed, but Adaptive floats it.
+            return session.mode == .tabbed
+                || (window.constraints.isResizable && window.constraints.isMovable)
+        }?.key
+    }
+
+    // AX can omit a window from the first sweep after a focused or
+    // targeted read. Preserve the same evidence for both signal types.
+    private func prepareDesktopArrival(_ window: WindowSnapshot, onFocus: Bool) -> Bool {
+        guard needsDesktopArrival(window, onFocus: onFocus) else { return false }
+        if conflictingDestination(window) != nil {
+            deferDisplayTransfer(window)
+            if onFocus { pendingWindowEvents.recordFrameChanges([window.id]) }
+        } else if !isConfirmedOverhang(window) {
+            watchForFirstArrival(on: window.displayID)
+        }
+        return true
+    }
+
+    private func needsDesktopArrival(_ window: WindowSnapshot, onFocus: Bool = false) -> Bool {
+        // A brand-new window belongs to the creation readiness path.
+        guard observedProcessIdentifiers[window.id] == window.processIdentifier else { return false }
+        // A focus notification can be the only signal. Its cached Space
+        // may still name the source even though the frame has crossed.
+        if onFocus, isConfirmedOverhang(window) {
+            // Revalidate on a new focus event without restarting the retry loop.
+            return true
+        }
+        if conflictingDestination(window) != nil { return pendingDisplayTransfers[window.id] == nil }
+        guard savedLayoutWindowLocations?[window.id]?.display != window.displayID,
+              let session = sessionStore.session(for: window.displayID),
+              acceptsFirstArrival(session) else { return false }
+        return window.isEligible && !window.isFloating && rule(for: window).allowsBentoParticipation
+    }
+
     private func refreshFocusedDisplayWithoutLayout(recordsUserAction: Bool) {
         dividerResize.hideAndCancel()
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
+        if recordsUserAction, prepareDesktopArrival(focused, onFocus: true) { discoverDesktopArrival() }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
             rememberUserActionDisplay(focused.displayID)
         } else { activeDisplayID = focused.displayID }
@@ -4711,6 +4948,10 @@ final class BetterTileModel {
         // Lifecycle evidence survives gesture buffering and Space stabilization.
         // A stale scan must not restore a pane before minimization is observed.
         if let windowID = event.windowID {
+            if !replayedTransferFrames.isEmpty,
+               event.kind == .moved || event.kind == .resized || event.kind == .destroyed {
+                replayedTransferFrames.remove(windowID)
+            }
             if event.kind == .minimized {
                 confirmedMinimizedWindowIDs.insert(windowID)
                 if displayChangeHold.isWaitingForWakeOrUnlock {
@@ -4823,7 +5064,15 @@ final class BetterTileModel {
         }
         switch event.kind {
         case .moved, .resized:
-            guard (suppressSpaceFrameEventsUntil.map { clock.now >= $0 } ?? true) else { return }
+            if let until = suppressSpaceFrameEventsUntil, clock.now < until {
+                // Ignore stale coordinates, but a previously tiled window
+                // absent from the stable sample may have just arrived.
+                if !checkedSuppressedArrival, let id = event.windowID, savedLayoutWindowLocations?[id] == nil {
+                    checkedSuppressedArrival = true
+                    discoverDesktopArrival()
+                }
+                return
+            }
             pendingWindowEvents.record(event)
             if let windowID = event.windowID { previewTabbedNativeResize(windowID) }
             // Do not leave a handle at a coordinate macOS has invalidated.
@@ -4856,7 +5105,14 @@ final class BetterTileModel {
         case .focused:
             // AX focus events already have their own coalesced visibility checks below.
             // Record the target without the activation path's divider inventory.
-            if !isStabilizingSpace, let focused = try? system.focusedWindow(), focused.isEligible,
+            let current = try? system.focusedWindow()
+            if let current, current.processIdentifier == event.processIdentifier,
+               event.windowID == nil || event.windowID == current.id, prepareDesktopArrival(current, onFocus: true) {
+                discoverDesktopArrival()
+            } else if current?.processIdentifier != event.processIdentifier {
+                discoverUnreadableFocus(event, hasFallback: current != nil)
+            }
+            if let focused = current, focused.isEligible,
                focused.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == focused.id,
                rule(for: focused).allowsDirectPlacement {
@@ -5016,7 +5272,7 @@ final class BetterTileModel {
         defer { applicationRecoveryGeneration = priorRecoveryGeneration }
         let pendingEvents = pendingWindowEvents
         var changedIDs = pendingEvents.frameEventWindowIDs
-        let refreshTopology = pendingEvents.topologyChanged
+        var refreshTopology = pendingEvents.topologyChanged
             || (pendingBentoFocusCheck && bentoPeersNeedTopologyRefresh())
         if !refreshTopology, changedIDs.isEmpty {
             pendingBentoFocusCheck = false
@@ -5025,11 +5281,12 @@ final class BetterTileModel {
         }
         let observationGeneration = spaceStabilizationGeneration
         let windows: [WindowSnapshot]
+        // A frame notification can be the only signal of a display transfer.
+        // Never admit a new participant from a partial inventory.
         if let suppliedWindows {
             windows = suppliedWindows
-        } else if !refreshTopology,
-           !changedIDs.isEmpty,
-           let targeted = try? system.cachedVisibleWindows(refreshing: changedIDs) {
+        } else if !refreshTopology, !changedIDs.isEmpty,
+                  let targeted = targetedFrameInventory(changedIDs) {
             windows = targeted
         } else {
             guard let completeSweep = try? observeVisibleWindows(reconcilesRecovery: refreshTopology) else {
@@ -5038,6 +5295,54 @@ final class BetterTileModel {
                 return
             }
             windows = completeSweep
+        }
+        if !refreshTopology {
+            refreshTopology = windows.contains { changedIDs.contains($0.id) && needsDesktopArrival($0) }
+        }
+        for window in windows {
+            // A peer closure can trigger source reconciliation before the
+            // moving window's frame notification, or without one at all.
+            if conflictingDestination(window) != nil,
+               changedIDs.contains(window.id) || (refreshTopology &&
+                   observedProcessIdentifiers[window.id] == window.processIdentifier) {
+                deferDisplayTransfer(window)
+            }
+        }
+        let visibleIDs = Set(windows.map(\.id))
+        // The moving window can return before a peer's pending snap is
+        // readable. Keep the original retry deadline for both events.
+        let missingFrames: Set<WindowID> = pendingDisplayTransfers.isEmpty ? [] :
+            changedIDs.subtracting(visibleIDs)
+                .subtracting(confirmedGoneWindowIDs).subtracting(confirmedMinimizedWindowIDs)
+        var missingBySource: [DisplayID: Set<WindowID>] = [:]
+        if !missingFrames.isEmpty {
+            for source in Set(pendingDisplayTransfers.values.map(\.source)) {
+                missingBySource[source] = transferMembers(on: source).intersection(missingFrames)
+            }
+        }
+        // Only a fresh peer move can start another check. It may arrive
+        // in the same pass that expires the original transfer.
+        if changedIDs.contains(where: {
+            !visibleIDs.contains($0) && !replayedTransferFrames.contains($0) && canWatchForMissingArrival($0)
+        }) {
+            watchForMissingArrival()
+        }
+        for (id, transfer) in pendingDisplayTransfers {
+            // A drag can discard a buffered frame. Always expire the hold,
+            // even if this pass belongs to a different window.
+            let expired = clock.now >= transfer.deadline
+            guard expired || changedIDs.contains(id) else { continue }
+            if !expired, missingFrames.contains(id) || missingBySource[transfer.source]?.isEmpty == false {
+                continue
+            }
+            if let window = windows.first(where: { $0.id == id }), window.displayID == transfer.source,
+               conflictingDestination(window) != nil {
+                guard expired else { continue }
+                confirmedOverhangs[id] = (window.processIdentifier, transfer.source, window.frame)
+            }
+            transfer.retry.cancel()
+            pendingDisplayTransfers.removeValue(forKey: id)
+            refreshTopology = true
         }
         // The adapter caches this by generation; ordinary frame merges do not advance it.
         let nativeObservation = system.nativeDesktopObservation()
@@ -5054,6 +5359,17 @@ final class BetterTileModel {
             }
         }
         changedIDs.formUnion(recoveredFrameIDs)
+        // A peer's resize can also write every window in the source tree.
+        // Retain the peer event until the transfer check releases the tree.
+        var deferredFrames: Set<WindowID> = []
+        if !pendingDisplayTransfers.isEmpty {
+            let sources = Set(pendingDisplayTransfers.values.map(\.source))
+            deferredFrames = Set(windows.filter { sources.contains($0.displayID) && changedIDs.contains($0.id) }.map(\.id))
+            for source in sources {
+                if let missing = missingBySource[source] { deferredFrames.formUnion(missing) }
+            }
+            changedIDs.subtract(deferredFrames)
+        }
         // Any sweep can read a held app before its recovery timer fires.
         let previousRecoveryGeneration = applicationRecoveryGeneration
         if applicationRecoveryGeneration == nil, !recoveredFrameIDs.isEmpty {
@@ -5061,6 +5377,8 @@ final class BetterTileModel {
         }
         defer { applicationRecoveryGeneration = previousRecoveryGeneration }
         pendingWindowEvents.acknowledge(pendingEvents)
+        replayedTransferFrames = deferredFrames
+        if !deferredFrames.isEmpty { pendingWindowEvents.recordFrameChanges(deferredFrames) }
         // Hold release does not observe off-screen windows. A stale classification
         // must also leave their exact event identities for the current desktop.
         let previousFallbackMatches = applicationRecoveryFallbackMatches
@@ -5089,7 +5407,6 @@ final class BetterTileModel {
         }
         pendingBentoFocusCheck = false
         windowEventRetryBackoff.reset()
-        let visibleIDs = Set(windows.map(\.id))
         let now = Date()
         pendingRestoredWindowDeadlines = pendingRestoredWindowDeadlines.filter { windowID, deadline in
             !visibleIDs.contains(windowID) && deadline > now
@@ -6294,6 +6611,12 @@ final class BetterTileModel {
 
     /// Reuse reconciliation's snapshots and its native observation; compare each inventory once.
     private func recordObservedWindows(_ windows: [WindowSnapshot], observation: NativeDesktopObservation?) {
+        if !confirmedOverhangs.isEmpty {
+            confirmedOverhangs = confirmedOverhangs.filter { id, held in
+                windows.contains { $0.id == id && $0.processIdentifier == held.pid
+                    && $0.displayID == held.source && $0.frame == held.frame }
+            }
+        }
         let laidOut = Set(sessionStore.sessions.keys.flatMap { displayID in
             sessionStore.allSessions(for: displayID).flatMap { session in
                 (session.bentoState.root?.windowIDs ?? []) + Array(session.bentoState.floatingWindowIDs)
@@ -6910,8 +7233,16 @@ final class BetterTileModel {
         )
 
         for display in displays {
-            if !displayChangeAllowsLayout(on: display.id) {
-                if let held = sessionStore.session(for: display.id) { deferredWindowIDs.formUnion(held.windowIDs.union(held.bentoState.root?.windowIDs ?? []).union(held.tabbedState?.windowIDs ?? [])) }
+            // A gesture can delay classification past the last transfer
+            // check. A launch must not adopt an unprocessed snap as the
+            // source baseline. The event pass releases the expired transfer.
+            let awaitsTransfer = pendingDisplayTransfers.values.contains { transfer in
+                guard transfer.source == display.id else { return false }
+                return clock.now < transfer.deadline
+                    || !pendingWindowEvents.frameEventWindowIDs.isDisjoint(with: transferMembers(on: display.id))
+            }
+            if !displayChangeAllowsLayout(on: display.id) || awaitsTransfer {
+                deferredWindowIDs.formUnion(transferMembers(on: display.id))
                 continue
             }
             if isPaneGapOnlyRefresh {
@@ -6949,6 +7280,10 @@ final class BetterTileModel {
                 displayIdentifier: display.persistentIdentifier,
                 carryOver: configuration.keepsDesktopLayoutsAcrossDisplays
             )
+            if desktopTransition, displayWindows.isEmpty, acceptsFirstArrival(activation.session),
+               nativeObservation?.allowsAutomaticLayout(on: display.id) != false {
+                watchForFirstArrival(on: display.id)
+            }
             finishDesktopRestoration(activation.session)
             selectTabbedOverlay(for: activation.session)
             if focused?.displayID == display.id { resolvedActiveDisplay = display.id }

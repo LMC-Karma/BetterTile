@@ -373,6 +373,28 @@ stops automatic writes until Repair, as for a degraded mutation.
 BetterTile operates on eligible on-screen windows exposed by its macOS integration layer. It refreshes the current window set immediately when apps, Spaces, or displays change. A validated native desktop observation selects one process-local runtime layout session for each display and Space pair. Missing or malformed native observations retain the public-API window-overlap matcher. Empty window membership remains unknown, windows reported on several Spaces float, and native fullscreen Spaces expose neither automatic layout writes nor dividers. With separate Spaces per display, a window's center can lie on a display whose current Space does not hold it, for example while the window is dragged across a shared edge. A window whose one Space is current on another display stays visible and is reported on that Space's display; only a window whose Space is current on no display is left out. BetterTile never assigns a window to a hidden Space. An explicit display transfer
 uses the destination display's current desktop.
 
+After a Space change, empty Adaptive and Tabbed desktops share inventory
+checks at about 100, 350 and 850 ms after stabilization. A known window
+can still be unreadable when macOS reports focus or a frame change. Those
+signals can start the same checks if the earlier ones have ended. A signal
+in the last 100 ms can add a check 100 ms after that signal. New evidence
+during that extra wait starts a fresh schedule for the waiting displays.
+AX reports focus for an application without a window identity. To recover
+unreadable focus, the application must own a previously observed window
+missing from the latest inventory. If the adapter returns another app's
+window, the sender must still own the foreground. Repeated unreadable
+focus events within 100 ms share the immediate inventory.
+Confirmed closures, minimizes and transfers with their own retry task do
+not start these extra checks. Placement still needs a complete inventory.
+The next Space change cancels the checks.
+
+Only an empty managed destination starts a display transfer hold. If another
+window arrives first, keep the hold until the crossing window returns, its
+Space ownership changes or the original 850 ms limit expires. A gesture can
+delay processing of a peer's native snap beyond that limit. A background
+refresh leaves the source layout unchanged until the next event pass can
+classify the buffered frames. This adds no transfer retries.
+
 When a display disappears, or Mission Control removes a native Space, its
 sessions move to an in-memory retirement list. Normal refresh retires them after
 the display hold. An explicit action during the hold can retire missing displays
