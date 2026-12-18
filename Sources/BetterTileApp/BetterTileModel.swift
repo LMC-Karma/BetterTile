@@ -3895,9 +3895,11 @@ final class BetterTileModel {
         }
     }
 
-    private var displayChangeTime: TimeInterval {
+    private var displayChangeTime: TimeInterval { displayChangeTime(after: .zero) }
+
+    private func displayChangeTime(after delay: Duration) -> TimeInterval {
         if displayChangeTimeOrigin == nil { displayChangeTimeOrigin = clock.now }
-        let elapsed = (clock.now - displayChangeTimeOrigin!).components
+        let elapsed = (clock.now - displayChangeTimeOrigin! + delay).components
         return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
     }
 
@@ -4017,6 +4019,7 @@ final class BetterTileModel {
         cancelPendingFocusRestore(on: nil)
         applicationRecoveryTask?.cancel()
         applicationRecoveryTask = nil
+        applicationRecoveryDeadline = nil
         for (display, taskID) in tabbedTaskIDs {
             if let owner = sessionStore.session(for: display), !owner.automaticWritesSuspended {
                 displayHoldTabbedHandoffs[taskID] = owner
@@ -4035,8 +4038,8 @@ final class BetterTileModel {
         displayChangeHoldTask = Task { @MainActor [weak self, clock] in
             while !Task.isCancelled {
                 guard let self, !self.isShutDown, self.displayChangeHold.token == token else { return }
-                if self.sampleDisplayChangeHold(token: token) { return }
-                try? await clock.sleep(for: .milliseconds(250))
+                guard let delay = self.sampleDisplayChangeHold(token: token) else { return }
+                try? await clock.sleep(for: delay)
             }
         }
     }
@@ -4053,21 +4056,36 @@ final class BetterTileModel {
         pendingWindowEvents.recordTopologyChange()
     }
 
-    private func sampleDisplayChangeHold(token: UInt64) -> Bool {
-        if displayChangeHold.isWaitingForWakeOrUnlock {
-            // A lost activation notification must not strand a lock hold. This
-            // public frontmost-application check performs no window inventory.
-            if displayChangeScreenWasLocked, displayChangeWorkspaceIsActive,
-               displayChangeTime - displayChangeLastLockCheck >= 2 {
-                displayChangeLastLockCheck = displayChangeTime
-                if !displayChangeScreenIsLocked() {
-                    displayChangeScreenWasLocked = false
-                    startDisplayChangeHold(.sessionBecameActive)
-                    return true
-                }
-            }
-            return false
+    /// Returns the next sample delay, or nil when only a new event can restart sampling.
+    private func sampleDisplayChangeHold(token: UInt64) -> Duration? {
+        let tick = Duration.milliseconds(250)
+        guard displayChangeHold.isWaitingForWakeOrUnlock else {
+            return sampleActiveDisplayChangeHold(token: token) ? nil : tick
         }
+        // Only an active workspace can recover a missed unlock notification.
+        guard displayChangeScreenWasLocked, displayChangeWorkspaceIsActive else { return nil }
+        let lockInterval: TimeInterval = 2
+        func lockCheckIsDue(after delay: Duration) -> Bool {
+            displayChangeTime(after: delay) - displayChangeLastLockCheck >= lockInterval
+        }
+        if lockCheckIsDue(after: .zero) {
+            displayChangeLastLockCheck = displayChangeTime
+            if !displayChangeScreenIsLocked() {
+                displayChangeScreenWasLocked = false
+                startDisplayChangeHold(.sessionBecameActive)
+                return nil
+            }
+        }
+        // A display event can restart sampling between checks. Skip only ticks
+        // that would fail the same elapsed-time test on the restarted schedule.
+        var delay = Duration.seconds(lockInterval)
+        while delay > tick, lockCheckIsDue(after: delay - tick) {
+            delay -= tick
+        }
+        return delay
+    }
+
+    private func sampleActiveDisplayChangeHold(token: UInt64) -> Bool {
         guard isHoldingDisplayChange, displayChangeHold.token == token else { return true }
         // The limit is a time limit. Check it before the synchronous inventory,
         // which can take seconds when applications do not answer.
@@ -4949,6 +4967,9 @@ final class BetterTileModel {
             }
             if !due.isEmpty {
                 self.pendingWindowEvents.recordTopologyChange()
+                // Apply schedules this pass when it releases the display.
+                // Until then, a new timer would retry the same expired deadline.
+                guard self.savedLayoutApplier?.ownedDisplayID == nil else { return }
                 self.applicationRecoveryGeneration = generation
                 self.applicationRecoveryProbePIDs = Set(due.keys)
                 defer {
