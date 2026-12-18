@@ -283,6 +283,20 @@ import Testing
     #expect(f.state?.frames(in: f.bounds) == before.frames(in: f.bounds))
 }
 
+extension FakeAppWindowSystem {
+    /// Simulate a transient gap in the screen list during Space selection.
+    func omitDisplayForOneRead(_ id: DisplayID) {
+        let displays = availableDisplays
+        onDisplays = { [unowned self] in
+            availableDisplays.removeAll { $0.id == id }
+            onDisplays = { [unowned self] in
+                availableDisplays = displays
+                onDisplays = nil
+            }
+        }
+    }
+}
+
 private enum EntryDisplayOmission: CaseIterable {
     case none, screenOnly, screenAndSpace
 }

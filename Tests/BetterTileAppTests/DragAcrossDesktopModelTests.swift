@@ -856,6 +856,8 @@ func aCarriedWindowsFrameOnlyTabbedSnap(writeFails: Bool) async throws {
 enum PendingDrop: String, CustomStringConvertible, Sendable {
     /// The drop started its placement task, which has not run yet.
     case placementPending
+    /// The first display list on the new desktop misses the monitor.
+    case placementPendingWithMissingDisplay
     /// The release waits for an older placement that the drag took over.
     case releaseDeferred
     var description: String { rawValue }
@@ -867,7 +869,8 @@ enum PendingDrop: String, CustomStringConvertible, Sendable {
 /// not keep the drag's provisional float, and no window moves while B is
 /// inactive. When the user returns to B, A1 arrives in a pane as any new
 /// window does.
-@Test(.appTestApplication, arguments: ["addAsTab", "halfSnap"], [PendingDrop.placementPending, .releaseDeferred])
+@Test(.appTestApplication, arguments: ["addAsTab", "halfSnap"],
+      [PendingDrop.placementPending, .placementPendingWithMissingDisplay, .releaseDeferred])
 @MainActor
 func aTabbedDropCancelledByADesktopChangeLeavesNoProvisionalFloat(drop: String, pending: PendingDrop) async throws {
     let fixture = try await carry(to: .tabbed, suspendedSample: (300, 420))
@@ -905,6 +908,9 @@ func aTabbedDropCancelledByADesktopChangeLeavesNoProvisionalFloat(drop: String, 
     }
     try #require(hasLayoutDrag(fixture.model) == (pending == .releaseDeferred),
                  "The release did not finish as the case needs: \(pending)")
+    if pending == .placementPendingWithMissingDisplay {
+        fixture.system.omitDisplayForOneRead(fixture.display)
+    }
     switchToC(fixture)
     try #require(storedSession(fixture, bID)?.tabbedState?.floatingWindowIDs.contains(fixture.a1) == true,
                  "The drop did not leave a pending placement with the provisional float")

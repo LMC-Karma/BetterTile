@@ -4358,7 +4358,9 @@ final class BetterTileModel {
         savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
         sessionStore.observeDisplays(displays)
         sessionStore.removeMissingNativeSpaces(observation.knownSpacesByDisplay, at: displayChangeTime)
-        forgetEndedTabbedSessions(displayIDs: displays.map(\.id))
+        // The first screen list can omit a connected display. Clean up
+        // confirmed Space removals now. The settled refresh retires displays.
+        forgetEndedTabbedSessions(displayIDs: sessionStore.storedDisplayIDs)
         for (displayID, nativeSpaceID) in observation.currentSpaceByDisplay {
             // Keep a recovering inferred owner until stable membership can establish overlap.
             if let inferred = sessionStore.session(for: displayID), inferred.nativeSpaceID == nil,
@@ -9845,12 +9847,7 @@ extension BetterTileModel {
         // A provisional float whose session is gone has nothing to remove.
         provisionalTabbedFloats = provisionalTabbedFloats.filter { live.contains($0.key.sessionID) }
         tabbedCommittedLayouts = tabbedCommittedLayouts.filter { live.contains($0.key) }
-        // A Space change can briefly omit the display from both observations.
-        // Keep rollback state while the store still owns the exact session.
-        // A confirmed removal moves that session out of allSessions(for:).
-        tabbedEntryBaselines = tabbedEntryBaselines.filter { id, baseline in
-            live.contains(id) || sessionStore.allSessions(for: baseline.displayID).contains { $0.id == id }
-        }
+        tabbedEntryBaselines = tabbedEntryBaselines.filter { live.contains($0.key) }
         // A retired desktop is still an owner: a reconnect restores it with
         // the same session ID. The store keeps at most 32 retired desktops
         // and forgets one whose windows all closed, so this stays bounded.
