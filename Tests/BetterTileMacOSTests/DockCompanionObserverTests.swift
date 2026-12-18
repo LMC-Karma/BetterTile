@@ -11,6 +11,36 @@ import Testing
 struct DockCompanionObserverTests {
     private typealias Observer = DockCompanionObserver
 
+    @Test func idleMonitorRunsOnceAndRejectsRetiredCallbacks() {
+        var listeners: [@MainActor () -> Void] = []
+        var removals = 0
+        var wakes = 0
+        do {
+            let observer = Observer()
+            observer.observeMovement = { listen in
+                listeners.append(listen)
+                return { removals += 1 }
+            }
+            #expect(observer.wakeOnMovement { wakes += 1 })
+            #expect(observer.wakeOnMovement { wakes += 10 })
+            #expect(listeners.count == 1)
+            listeners[0]()
+            #expect(wakes == 1 && removals == 1)
+            #expect(observer.wakeOnMovement { wakes += 10 })
+            listeners[0]()
+            #expect(wakes == 1 && removals == 1)
+            #expect(observer.stopWaitingForMovement())
+            listeners[1]()
+            #expect(!observer.stopWaitingForMovement())
+            #expect(wakes == 1 && removals == 2)
+            observer.observeMovement = { _ in nil }
+            #expect(!observer.wakeOnMovement { wakes += 100 })
+            observer.observeMovement = { _ in { removals += 1 } }
+            #expect(observer.wakeOnMovement { wakes += 100 })
+        }
+        #expect(removals == 3)
+    }
+
     /// Strings stand in for AX elements. AXValueCreate only wraps local point and size data.
     private final class Dock {
         var screens = [BTRect(x: 0, y: 0, width: 1440, height: 900)]

@@ -30,6 +30,61 @@ struct CommandTabShortcutTests {
     private let tab = Int64(kVK_Tab)
     private let escape = Int64(kVK_Escape)
 
+    @Test func onlyNewChordsAskForReadinessAndRefusalsSendNoEvents() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        var checks = 0
+        shortcut.canBegin = { checks += 1; return checks > 1 }
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await drain()
+        #expect(checks == 1 && fixture.events.isEmpty)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        for _ in 0..<20 { #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true)) }
+        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await drain()
+        #expect(checks == 2 && fixture.events.count == 22 && fixture.events.last == .release)
+    }
+
+    @Test func trustLossGivesTheWholeChordBackToMacOS() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        fixture.trusted = false
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        fixture.trusted = true
+        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await drain()
+        #expect(fixture.events.isEmpty)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        await drain()
+        #expect(fixture.events == [.step(reverse: false)])
+    }
+
+    @Test func findHandsOffToTheEditorBeforeAppKitReceivesTheKey() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: Int64(kVK_ANSI_F)))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await drain()
+        #expect(fixture.events == [.step(reverse: false), .find])
+    }
+
     @Test func trustAndInstallationGateCapture() throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()

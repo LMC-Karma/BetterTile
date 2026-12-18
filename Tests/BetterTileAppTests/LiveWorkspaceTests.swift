@@ -6,8 +6,72 @@ import Foundation
 import BetterTileCore
 import Testing
 @testable import BetterTileApp
+@testable import BetterTileMacOS
 
 @MainActor @Suite(.appTestApplication) struct LiveWorkspaceTests {
+    @Test func applyingALayoutLeavesTheEntireCommandChordToMacOSAndKeepsRegistration() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        defer { runtime.stop() }
+        var installed: CommandTabTap?
+        runtime.makeCommandShortcut = { notify in
+            CommandTabShortcut(onEvent: notify, isTrusted: { true }, install: { installed = $0; return true })
+        }
+        runtime.chooseShortcut(.command)
+        let tap = try #require(installed)
+        let desktop = try #require(f.model.workspaceDesktop()?.0)
+        try #require(f.model.applySavedLayoutAction(f.url.lastPathComponent, on: desktop))
+        try #require(!f.model.workspaceAvailable)
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: 48))
+        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: 48))
+        f.model.refreshSavedLayoutActions()
+        #expect(runtime.trigger == .command && tap.isRunning)
+        await f.finish()
+        try #require(f.model.workspaceAvailable)
+        #expect(!tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: 48))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: 48))
+    }
+
+    @Test func recordingOrTemporarilyDisablingShortcutsRestoresTheChosenSwitcher() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        defer { runtime.stop() }
+        var taps: [CommandTabTap] = []
+        runtime.makeCommandShortcut = { notify in
+            CommandTabShortcut(onEvent: notify, isTrusted: { true }, install: { taps.append($0); return true })
+        }
+        runtime.chooseShortcut(.command)
+        try #require(runtime.trigger == .command)
+        f.model.setShortcutCaptureActive(true)
+        #expect(runtime.trigger == .off && runtime.switching.shortcut == .command)
+        #expect(taps.allSatisfy { !$0.isRunning })
+        f.model.setShortcutCaptureActive(false)
+        #expect(runtime.trigger == .command)
+        f.model.updateConfiguration { $0.keyboardShortcutsEnabled = false }
+        #expect(runtime.trigger == .off)
+        f.model.setShortcutCaptureActive(true)
+        f.model.setShortcutCaptureActive(false)
+        #expect(runtime.trigger == .off)
+        f.model.updateConfiguration { $0.keyboardShortcutsEnabled = true }
+        #expect(runtime.trigger == .command)
+        #expect(taps.count == 3 && taps.filter(\.isRunning).count == 1)
+        f.model.setShortcutCaptureActive(true)
+        f.model.updateConfiguration {
+            $0.layoutWheel.isEnabled = true
+            $0.layoutWheel.triggers = LayoutWheelTriggers(modifiers: [.command, .shift])
+        }
+        f.model.setShortcutCaptureActive(false)
+        #expect(runtime.shortcutConflict(.command))
+        #expect(runtime.trigger == .off && taps.allSatisfy { !$0.isRunning })
+        runtime.chooseShortcut(.off)
+        f.model.setShortcutCaptureActive(true)
+        f.model.setShortcutCaptureActive(false)
+        #expect(runtime.trigger == .off && taps.allSatisfy { !$0.isRunning })
+    }
+
     @Test func openingReadsOnceAndOnlyCommitRaisesTheChosenWindow() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

@@ -10,6 +10,7 @@ public struct DockProbeSchedule: Sendable {
     private var nextTopology: BetterTileClock.Instant?
     private var settleUntil: BetterTileClock.Instant?
     private var wasNearDock = false
+    private var lastMovement: BetterTileClock.Instant?
 
     public init() {}
 
@@ -23,8 +24,17 @@ public struct DockProbeSchedule: Sendable {
         (nextTopology.map { now >= $0 } ?? true) || (settleUntil.map { now < $0 } ?? false)
     }
 
+    /// Away from the Dock, a one-shot mouse monitor can wake the bar. Never
+    /// sleep past a desktop-order check, even if the pointer stays still.
+    public func idleDelay(at now: BetterTileClock.Instant) -> Duration? {
+        guard !wasNearDock, !isDue(at: now), let nextTopology,
+              let lastMovement, now >= lastMovement + .milliseconds(650) else { return nil }
+        return min(.seconds(1), now.duration(to: nextTopology))
+    }
+
     public mutating func read(at now: BetterTileClock.Instant, moved: Bool, nearDock: Bool,
                               overControl: Bool, trackingHover: Bool, deadlineReached: Bool) -> Read {
+        if moved { lastMovement = now }
         if nearDock != wasNearDock {
             wasNearDock = nearDock
             geometryChanged(at: now)

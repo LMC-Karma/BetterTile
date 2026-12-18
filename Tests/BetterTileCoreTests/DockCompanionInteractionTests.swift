@@ -8,6 +8,26 @@ import Testing
 struct DockCompanionInteractionTests {
     private let start = ManualClock().now
 
+    @Test func idleSleepWaitsForStillnessAwayFromTheDockAndRespectsTheTopologyDeadline() {
+        var schedule = DockProbeSchedule()
+        func move(_ ms: Int, nearDock: Bool) {
+            _ = schedule.read(at: start + .milliseconds(ms), moved: true, nearDock: nearDock,
+                              overControl: false, trackingHover: false, deadlineReached: false)
+        }
+        #expect(schedule.idleDelay(at: start) == nil)
+        move(0, nearDock: false)
+        #expect(schedule.idleDelay(at: start + .milliseconds(649)) == nil)
+        #expect(schedule.idleDelay(at: start + .milliseconds(650)) == .seconds(1))
+        move(700, nearDock: true)
+        #expect(schedule.idleDelay(at: start + .milliseconds(1500)) == nil)
+        move(1550, nearDock: false)
+        #expect(schedule.idleDelay(at: start + .milliseconds(1700)) == nil)
+        #expect(schedule.idleDelay(at: start + .milliseconds(2800)) == .milliseconds(200))
+        schedule.geometryChanged(at: start + .milliseconds(2850))
+        #expect(schedule.idleDelay(at: start + .milliseconds(2900)) == nil)
+        #expect(schedule.idleDelay(at: start + .milliseconds(3500)) == nil)
+    }
+
     @Test func magnificationDoesNotRescanDesktopsOrPostponeTheNextCheck() {
         var schedule = DockProbeSchedule()
         func read(_ ms: Int, moved: Bool = true, near: Bool = false,

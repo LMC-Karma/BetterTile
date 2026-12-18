@@ -82,6 +82,7 @@ import SwiftUI
     private static let shortcutKey = "BetterTileSwitcherShortcut"
     private var option: WindowSwitcherShortcut?
     private var command: CommandTabShortcut?
+    var makeCommandShortcut = CommandTabShortcut.init(onEvent:)
     private var thumbnails: WindowThumbnails?
     private var picker: WindowSwitcherSession?
     private var hold: Task<Void, Never>?
@@ -151,7 +152,9 @@ import SwiftUI
         model.windowPreviews.invalidate = { [weak self] in self?.thumbnails?.close() }
         model.workspaceShortcutChanged = { [weak self] in
             guard let self, trigger != .off else { return }
-            if !self.model.workspaceAvailable || shortcutConflict(trigger) { disableShortcuts() }
+            // Applying a layout or changing Spaces only pauses new chords.
+            // A shortcut recording or a binding conflict releases the reservation.
+            if self.model.isShortcutCaptureActive || shortcutConflict(trigger) { disableShortcuts() }
         }
         model.workspaceRuntime = self
         model.workspaceGeometryChanged = { [weak self] in self?.scheduleCapture() }
@@ -315,13 +318,21 @@ import SwiftUI
             }
             if shortcut.start() { option = shortcut; trigger = choice }
         case .command:
-            let shortcut = CommandTabShortcut { [weak self] event in
+            let shortcut = makeCommandShortcut { [weak self] event in
                 guard let self, trigger == .command else { return }
                 switch event {
                 case let .step(reverse): step(reverse: reverse)
                 case .release: release()
+                case .find:
+                    guard gesture else { return }
+                    if picker?.isBrowsing == true { gesture = false }
+                    else { picker?.cancel() }
                 case .cancel: if gesture { picker?.cancel() }
                 }
+            }
+            shortcut.canBegin = { [weak self] in
+                guard let self, trigger == .command, !suspended else { return false }
+                return model.workspaceAvailable
             }
             shortcut.onInterruption = { [weak self] in
                 guard let self, trigger == .command else { return }
@@ -336,7 +347,7 @@ import SwiftUI
     private func step(reverse: Bool) {
         // Changes to shortcuts or layout bindings already invalidate a held gesture.
         if !gesture, shortcutConflict(trigger) { disableShortcuts(); return }
-        guard model.workspaceAvailable, !suspended, !IsSecureEventInputEnabled() else { cancel(); return }
+        guard model.workspaceAvailable, !suspended, !IsSecureEventInputEnabled() else { picker?.cancel(); return }
         if let picker, gesture {
             picker.move(reverse ? .reverse : .forward)
         } else {
@@ -345,7 +356,7 @@ import SwiftUI
     }
 
     private func release() {
-        guard !suspended, !IsSecureEventInputEnabled(), model.workspaceAvailable else { cancel(); return }
+        guard !suspended, !IsSecureEventInputEnabled(), model.workspaceAvailable else { picker?.cancel(); return }
         if gesture { picker?.commit() }
     }
 
@@ -1253,6 +1264,11 @@ import SwiftUI
             return
         }
         guard model.workspaceAvailable else { explain("Check Accessibility and wait for the desktop to settle."); return }
+        startDockChecks()
+    }
+
+    private func startDockChecks() {
+        dockTask?.cancel()
         dockTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let delay = self?.sampleDock() else { return }
@@ -1276,10 +1292,13 @@ import SwiftUI
 
     /// Existing workspace notifications also cover Dock restarts and new tiles.
     func dockMayResize() {
-        if dockTask != nil { dockSchedule.geometryChanged(at: .now) }
+        guard dockTask != nil else { return }
+        dockSchedule.geometryChanged(at: .now)
+        if observer.stopWaitingForMovement() { startDockChecks() }
     }
 
     private func dismissDock(resetSchedule: Bool = true) {
+        if observer.stopWaitingForMovement(), resetSchedule, dockTask != nil { startDockChecks() }
         closeDrawer()
         placement = nil
         bar = nil
@@ -1329,6 +1348,7 @@ import SwiftUI
         let cursor = NSEvent.mouseLocation
         let now = ContinuousClock.now
         let changed = lastPointer != cursor
+        if changed || interaction != .closed { observer.stopWaitingForMovement() }
         let expired = interaction.deadline.map { now >= $0 } ?? false
         guard changed || expired || dockSchedule.isDue(at: now) else { return nextDockCheck(at: now) }
         lastPointer = cursor
@@ -1406,6 +1426,10 @@ import SwiftUI
     private func nextDockCheck(at now: ContinuousClock.Instant) -> Duration {
         if let deadline = interaction.deadline { return min(.milliseconds(40), max(.milliseconds(1), now.duration(to: deadline))) }
         if case .preview = interaction { return .milliseconds(55) }
+        if interaction == .closed, let delay = dockSchedule.idleDelay(at: now),
+           observer.wakeOnMovement({ [weak self] in self?.startDockChecks() }) {
+            return delay
+        }
         return .milliseconds(115)
     }
 

@@ -157,6 +157,33 @@ import Testing
         #expect(requests == 1)
     }
 
+    @Test(.settingsUI) func finishingSetupKeepsAnExplicitPreviewRequestUntilMacOSResponds() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.model.windowPreviews.enable()
+        try #require(f.model.windowPreviews.requested && !f.model.windowPreviews.enabled)
+        var closed = false
+        let view = SetupAssistantView(model: f.model, initialPage: .previews) { closed = true }
+        let host = NSHostingView(rootView: view.environment(\.accessibilityEnabled, true))
+        host.frame = NSRect(x: 0, y: 0, width: 760, height: 712)
+        let window = OffscreenTestWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        var finish: NSObject?
+        try await waitForSettingsUI("Finish Setup", in: host) {
+            finish = AXProbe.all(under: host).first {
+                AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0).hasPrefix("Start ")
+            }
+            return finish != nil
+        }
+        let button = try #require(finish)
+        #expect(AXProbe.label(button) != "Start Without Previews")
+        #expect(AXProbe.press(button))
+        #expect(closed)
+        #expect(f.model.windowPreviews.requested && !f.model.windowPreviews.enabled)
+    }
+
     @Test func setupCanFinishWithoutCaptureAndNeverConfusesTheTwoPermissions() {
         let access = WindowPreviewAccess(preflight: { true }, request: { Issue.record("Unexpected prompt"); return false })
         #expect(!access.refresh())

@@ -688,7 +688,7 @@ final class BetterTileModel {
     var paneGapRelayoutSleep: (Duration) async throws -> Void = { try await BetterTileClock.live.sleep(for: $0) }
     private var configurationSaveTask: Task<Void, Never>?
     private var configurationNeedsSave = false
-    private var isShortcutCaptureActive = false
+    private(set) var isShortcutCaptureActive = false
     @ObservationIgnored var showSwitchingOptions: ((SwitchingPage) -> Void)?
     @ObservationIgnored weak var workspaceRuntime: WorkspaceRuntime?
     @ObservationIgnored var workspaceInterrupted: ((Bool) -> Void)?
@@ -3191,6 +3191,7 @@ final class BetterTileModel {
             scheduleConfigurationSave()
             statusMessage = nil
             refreshSavedLayoutActions()
+            if !previous.keyboardShortcutsEnabled && validated.keyboardShortcutsEnabled { workspaceResumed?() }
             if gapChanged {
                 if paneGapBeforeRelayout == nil { paneGapBeforeRelayout = previous.bentoInnerGap }
                 paneGapRelayoutPending = true
@@ -3261,6 +3262,7 @@ final class BetterTileModel {
         if isActive { workspaceInterrupted?(false); workspaceShortcutChanged?() }
         isActive ? shortcuts.suspend() : shortcuts.resume()
         syncLayoutWheelMonitoring()
+        if !isActive { workspaceResumed?() }
     }
 
     private func syncLayoutWheelMonitoring() {

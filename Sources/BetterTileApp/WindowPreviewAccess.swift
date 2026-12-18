@@ -72,8 +72,8 @@ struct WindowPreviewControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("See snapshots in Window Switcher and Desktop Bar. Icons and titles work without access.")
-            Text("macOS calls this permission Screen Recording. Snapshots stay in memory while you browse. BetterTile never saves or sends them, records video or captures audio.")
+            Text("See snapshots in Window Switcher and Desktop Bar, or use icons and titles.")
+            Text("macOS requires Screen Recording for snapshots. They stay in memory while you browse. BetterTile never saves or shares them or records video or audio.")
                 .foregroundStyle(.primary.opacity(0.86))
             if access.enabled {
                 Label("Window previews are on", systemImage: "checkmark.circle.fill")
@@ -82,9 +82,9 @@ struct WindowPreviewControls: View {
                     .modifier(PreviewButtonStyle())
                     .help("Clear previews now. Manage Screen Recording access separately in System Settings.")
             } else if access.requested {
-                Label("Screen Recording access is off", systemImage: "lock.fill")
+                Label("Waiting for access", systemImage: "lock.fill")
                     .fontWeight(.medium)
-                Text("In System Settings → Privacy & Security → Screen & System Audio Recording, turn on \(BetterTileVariant.displayName). Reopen the app if macOS asks.")
+                Text("In Privacy & Security → Screen & System Audio Recording, turn on \(BetterTileVariant.displayName). Reopen the app if asked. Until then, icons and titles still work.")
                     .foregroundStyle(.primary.opacity(0.86))
                 Button("Open System Settings…", systemImage: "arrow.up.forward.app") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {

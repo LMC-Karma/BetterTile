@@ -41,7 +41,10 @@ when sharing sensitive work. BetterTile reads the Dock bounds and the app
 under the pointer. Its panel is separate from the Dock. It installs no
 Dock plug-in. The numbered controls and miniature diagrams use the existing
 desktop order, window positions and app icons. They need no capture access.
-Desktop hover cards discard window identities when dismissed.
+Desktop hover cards discard window identities when dismissed. When the
+pointer stops away from the Dock, a temporary mouse movement listener lets
+the bar sleep. It reads no event fields. It releases both local and global
+listeners on movement, dismissal or shutdown.
 
 ### Optional window previews
 
@@ -53,8 +56,9 @@ access. The guide uses sample data.
 Skipping, denying or revoking access leaves icons and titles available.
 The local preference is separate from the system grant. **Turn Off
 Previews** clears the preference and displayed pictures. Revoke the
-system grant in System Settings. The overlay visibility preference does
-not grant capture access.
+system grant in System Settings. If macOS needs a relaunch, finishing Setup
+keeps the explicit request. **Use Icons Only** cancels it. The overlay
+visibility preference does not grant capture access.
 
 After opt-in, BetterTile checks authorization before using ScreenCaptureKit.
 It requests still images for visible rows and desktop hover cards with
@@ -72,7 +76,9 @@ They never enter files, diagnostics, traces or network requests.
   uses a session event tap to handle the shortcut, release and cancellation.
   It can suppress the native switcher. It records no keystrokes. Choose
   **Off** to release it. A failed event tap returns control to macOS.
-  The switcher handles ⌘F in its own window. Shortcut, desktop inclusion,
+  Busy periods, permission loss and workspace dialogs leave a new
+  Command-Tab sequence with macOS. During a held gesture the tap lets
+  Find pass to the switcher's editor. Shortcut, desktop inclusion,
   bar style and Dock hover preferences use local defaults.
 - Workspace names and checkpoints start in memory. **Keep Workspaces on
   This Mac** saves a versioned, owner-only (0600) `Workspaces.json` beside

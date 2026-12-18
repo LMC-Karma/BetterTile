@@ -9,6 +9,7 @@ public final class CommandTabShortcut {
     public enum Event: Equatable, Sendable {
         case step(reverse: Bool)
         case release
+        case find
         case cancel
     }
 
@@ -20,6 +21,9 @@ public final class CommandTabShortcut {
     /// A permanent OS tap failure gives Command-Tab back to macOS. Keep the
     /// saved choice intact while allowing Settings to offer a retry.
     public var onInterruption: (@MainActor () -> Void)?
+
+    /// A fast readiness check for the first press. No inventory or window reads.
+    public var canBegin: @MainActor () -> Bool = { true }
 
     public convenience init(onEvent: @escaping @MainActor (Event) -> Void) {
         self.init(onEvent: onEvent, isTrusted: { AXIsProcessTrusted() }, install: { $0.install() })
@@ -45,7 +49,10 @@ public final class CommandTabShortcut {
         }
         if let tap, tap.isRunning { return true }
         stop()
-        let candidate = CommandTabTap { [weak self] source, generation, event in
+        let candidate = CommandTabTap(canBegin: { [weak self] in
+            guard let self else { return false }
+            return self.canBegin() && self.isTrusted()
+        }) { [weak self] source, generation, event in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.tap === source else { return }
                 guard source.isRunning else {
@@ -83,15 +90,17 @@ public final class CommandTabShortcut {
 
 /// One instance per installation. Only the tap thread touches key state.
 /// Generation zero stops capture. A new generation invalidates the current
-/// chord without making the tap thread wait for the main actor.
+/// chord. Only a new Command-Tab press checks whether the app can take it.
 final class CommandTabTap: @unchecked Sendable {
     typealias Event = CommandTabShortcut.Event
+    private let canBegin: @MainActor @Sendable () -> Bool
     private let deliver: @Sendable (CommandTabTap, UInt, Event) -> Void
     private let epoch = Atomic<UInt>(1)
     var generation: UInt { epoch.load(ordering: .acquiring) }
     var isRunning: Bool { generation != 0 }
 
     private var active: UInt?
+    private var belongsToSystem = false
     private var tabDown = false
     private var escapeDown = false
     // Assigned before the thread starts and held through the last callback.
@@ -100,8 +109,24 @@ final class CommandTabTap: @unchecked Sendable {
     private let loopLock = NSLock()
     private var loop: CFRunLoop?
 
-    init(deliver: @escaping @Sendable (CommandTabTap, UInt, Event) -> Void) {
+    init(canBegin: @escaping @MainActor @Sendable () -> Bool,
+         deliver: @escaping @Sendable (CommandTabTap, UInt, Event) -> Void) {
+        self.canBegin = canBegin
         self.deliver = deliver
+    }
+
+    /// A busy main thread cannot claim the shortcut later. The reply only
+    /// grants permission to swallow the first Tab. It never opens a picker.
+    /// Repeats, releases and ordinary keys bypass this check completely.
+    private func acceptsFirstPress(_ current: UInt) -> Bool {
+        if Thread.isMainThread { return MainActor.assumeIsolated { canBegin() } }
+        let ready = DispatchSemaphore(value: 0)
+        let deadline = DispatchTime.now() + .milliseconds(6)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, generation == current, DispatchTime.now() < deadline, canBegin() else { return }
+            ready.signal()
+        }
+        return ready.wait(timeout: deadline) == .success && generation == current
     }
 
     func cancel() {
@@ -208,11 +233,13 @@ final class CommandTabTap: @unchecked Sendable {
         if (active != nil || flags.contains(.maskCommand)) && secureInput() {
             if active == current { deliver(self, current, .cancel) }
             active = nil
+            belongsToSystem = flags.contains(.maskCommand)
             tabDown = false
             escapeDown = false
             return false
         }
         if !flags.contains(.maskCommand) {
+            belongsToSystem = false
             tabDown = false
             escapeDown = false
             if active == current {
@@ -221,6 +248,7 @@ final class CommandTabTap: @unchecked Sendable {
             active = nil
             return false
         }
+        if belongsToSystem { return false }
         if type == .keyUp {
             guard tabDown || escapeDown else { return false }
             switch keyCode() {
@@ -237,10 +265,22 @@ final class CommandTabTap: @unchecked Sendable {
                 // A repeat belongs to its original press, even if the user
                 // cancels and starts another gesture before releasing Command.
                 if repeating(), !tabDown || active != current { return tabDown }
+                if active != current, !acceptsFirstPress(current) {
+                    // Keep all further Tab presses with macOS until Command lifts.
+                    belongsToSystem = true
+                    active = nil
+                    return false
+                }
                 tabDown = true
                 active = current
                 deliver(self, current, .step(reverse: flags.contains(.maskShift)))
                 return true
+            case Int64(kVK_ANSI_F) where active == current && !flags.contains(.maskShift):
+                // AppKit receives Find. End the chord before a release or
+                // queued cancellation can dismiss the search editor.
+                active = nil
+                deliver(self, current, .find)
+                return false
             case Int64(kVK_Escape) where active == current || escapeDown:
                 if repeating() { return escapeDown }
                 escapeDown = true

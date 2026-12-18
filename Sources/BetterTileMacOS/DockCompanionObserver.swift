@@ -24,6 +24,41 @@ public final class DockCompanionObserver {
 
     public init() {}
 
+    // Install only after the pointer settles away from the Dock. The first
+    // movement removes both monitors. Neither listener reads the event.
+    var observeMovement: (@escaping @MainActor () -> Void) -> (() -> Void)? = { moved in
+        guard let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in
+            MainActor.assumeIsolated { moved() }
+        }) else { return nil }
+        guard let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { event in
+            MainActor.assumeIsolated { moved() }
+            return event
+        }) else { NSEvent.removeMonitor(global); return nil }
+        return { NSEvent.removeMonitor(global); NSEvent.removeMonitor(local) }
+    }
+    private var removeMovement: (() -> Void)?
+    private var movementGeneration = 0
+
+    isolated deinit { removeMovement?() }
+
+    public func wakeOnMovement(_ wake: @escaping @MainActor () -> Void) -> Bool {
+        guard removeMovement == nil else { return true }
+        let generation = movementGeneration
+        removeMovement = observeMovement { [weak self] in
+            guard let self, generation == movementGeneration, stopWaitingForMovement() else { return }
+            wake()
+        }
+        return removeMovement != nil
+    }
+
+    @discardableResult public func stopWaitingForMovement() -> Bool {
+        guard let removeMovement else { return false }
+        self.removeMovement = nil
+        movementGeneration &+= 1
+        removeMovement()
+        return true
+    }
+
     // Read one extra child to detect truncation. Never walk the Dock's tiles.
     private static let childLimit = 4
     private static let timeout: Float = 0.01

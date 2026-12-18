@@ -3213,6 +3213,13 @@ index. It checks the selected display again after confirmation. An optional
 workspace name and default take effect only after verified arrival. The app
 does not apply the default on arrival.
 
+Command-Tab checks readiness before taking the first Tab. The tap allows
+up to 6 ms for the main actor to check workspace availability and trust.
+This check reads no windows. A timeout or refusal leaves the whole sequence
+with macOS until Command lifts. A late reply cannot start a picker. Repeats
+and ordinary keys bypass the check. Recording a shortcut pauses switching.
+Finishing recording or enabling shortcuts rechecks registration and conflicts.
+
 Window Switcher uses one sweep and its native desktop observation. Releasing
 the shortcut within 140 ms can switch without building the panel or loading
 icons. Browsing and filtering use immutable rows and cached icons. Selection
@@ -3249,9 +3256,12 @@ geometry. Hover diagrams clip verified frames to the display, use cached
 app icons and request optional snapshots only for eligible visible windows.
 
 An idle Desktop Bar checks Dock geometry and desktop order every three
-seconds. The topology read omits per-window membership. A 650 ms interval
-of more frequent Dock reads follows the Dock as it hides or appears. An
-app or desktop preview opens after 230 ms of hover. A 200 ms grace period
+seconds. The topology read omits per-window membership. For 650 ms after
+a geometry change it follows the Dock as it hides or appears. After 650 ms
+of stillness away from the Dock, a one-shot mouse movement listener wakes
+the bar. The next check is at most one second away. If the listener is
+unavailable the bar keeps checking every 115 ms. An app or desktop
+preview opens after 230 ms of hover. A 200 ms grace period
 lets the pointer move into the preview. The list and grid share one window
 inventory for the open drawer. If the same Dock slides out across its
 display edge, a clicked drawer keeps its position and outside-click monitor.

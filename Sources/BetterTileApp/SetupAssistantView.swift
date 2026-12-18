@@ -367,9 +367,8 @@ struct SetupAssistantView: View {
                 } else if page != .previews {
                     Button(page == .features && feature.next != nil ? "Skip Tour" : "Continue") { page = .previews }
                 } else {
-                    Button(model?.windowPreviews.enabled == true ? "Start in \(startingMode.title)" : "Start Without Previews") {
+                    Button(model?.windowPreviews.requested == true ? "Start in \(startingMode.title)" : "Start Without Previews") {
                         guard let model else { close(); return }
-                        if !model.windowPreviews.enabled { model.windowPreviews.disable() }
                         Self.finish(model: model, mode: startingMode, close: close)
                     }
                 }

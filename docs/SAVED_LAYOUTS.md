@@ -38,11 +38,14 @@ Switching & Dock Settings…**. These choices also appear in Setup.
   switch back, hold to browse, add Shift to reverse or release to switch.
   To search, press ⌘F or click the search field, release the shortcut and type.
   Return selects a window. Escape cancels. **Off** returns the shortcut to macOS.
+  macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
   You can also open **Desktop Workspaces → Window Switcher…** directly.
 - **Window Previews**. Use app icons and titles, or choose **Enable Window
   Previews…** for still pictures. macOS asks for Screen Recording access.
   BetterTile keeps pictures in memory while you browse. **Turn Off Previews**
-  clears them. You can manage the macOS permission separately in System Settings.
+  clears them. If macOS asks you to reopen BetterTile, you can finish Setup
+  first. Previews start when access takes effect. Choose **Use Icons Only** to
+  cancel the request. You can manage the macOS permission in System Settings.
 - **Desktop Bar**. Turn on **Show Desktop Bar**. Choose Numbers, Miniatures
   or Buttons. Hover over a desktop to see its windows. Click to visit it.
   Miniatures use window positions and work without Screen Recording.
