@@ -3,6 +3,28 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
+@Test(.macOSTestApplication) func focusFallbackReadsEachCandidateOnceAndStopsAtTheFirstMatch() {
+    let window = WindowSnapshot(
+        id: WindowID(rawValue: "match"), processIdentifier: 42,
+        frame: BTRect(x: 0, y: 0, width: 800, height: 600), displayID: DisplayID(rawValue: "main")
+    )
+    var reads: [Int] = []
+    func find(_ match: Int?) -> WindowSnapshot? {
+        AccessibilityWindowSystem.firstFocusFallback(in: [1, 2, 3], needsConfirmation: { _ in false }) { candidate in
+            reads.append(candidate)
+            return candidate == match ? window : nil
+        }
+    }
+    #expect(find(2) == window)
+    #expect(reads == [1, 2])
+    reads.removeAll()
+    #expect(find(1) == window)
+    #expect(reads == [1])
+    reads.removeAll()
+    #expect(find(nil) == nil)
+    #expect(reads == [1, 2, 3])
+}
+
 @Test(.macOSTestApplication) func stageManagerThumbnailFramesAreRejected() {
     let full = BTRect(x: 100, y: 100, width: 800, height: 600)
     let decorated = BTRect(x: 100, y: 99, width: 800, height: 601)
@@ -416,4 +438,42 @@ private final class ReportedApplication: NSRunningApplication, @unchecked Sendab
     )
     #expect(learned)
     #expect(clamped.learnedSizes[id] == BTSize(width: 620, height: 0))
+}
+
+@Test(.macOSTestApplication) func focusFallbackConfirmsASmallerMinimumBeforeReturning() {
+    let id = WindowID(rawValue: "resized")
+    let frame = BTRect(x: 0, y: 0, width: 400, height: 500)
+    var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
+    var reads = 0
+    let result = AccessibilityWindowSystem.firstFocusFallback(in: [id], needsConfirmation: {
+        learner.needsSizeConfirmation(for: $0)
+    }) { candidate in
+        reads += 1
+        learner.observeAcceptedSize(windowID: candidate, application: "fixture", size: frame.size)
+        return WindowSnapshot(id: candidate, processIdentifier: 42, frame: frame, displayID: DisplayID(rawValue: "main"),
+                              constraints: learner.merging(WindowConstraints(), for: candidate))
+    }
+    #expect(reads == 2)
+    #expect(result?.constraints.minimumSize == BTSize(width: 400, height: 450))
+    #expect(learner.applicationSizes["fixture"] == BTSize(width: 400, height: 450))
+}
+
+@Test(.macOSTestApplication) func focusFallbackUsesAFreshReadForPendingClamps() {
+    let id = WindowID(rawValue: "pending")
+    let frame = BTRect(x: 0, y: 0, width: 600, height: 500)
+    var learner = WindowMinimumSizeLearner()
+    learner.recordClampCandidate(windowID: id, requested: BTSize(width: 400, height: 500),
+                                 actual: frame.size, now: 0)
+    var reads = 0
+    let result = AccessibilityWindowSystem.firstFocusFallback(in: [id], needsConfirmation: {
+        learner.needsSizeConfirmation(for: $0)
+    }) { candidate in
+        reads += 1
+        learner.confirmClampCandidate(windowID: candidate, size: frame.size, now: reads == 1 ? 0.24 : 0.26)
+        return WindowSnapshot(id: candidate, processIdentifier: 42, frame: frame, displayID: DisplayID(rawValue: "main"),
+                              constraints: learner.merging(WindowConstraints(), for: candidate))
+    }
+    #expect(reads == 2)
+    #expect(result?.constraints.minimumSize.width == 600)
+    #expect(!learner.needsSizeConfirmation(for: id))
 }
