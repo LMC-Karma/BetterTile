@@ -506,3 +506,118 @@ func aLockFoundByAnUnchangedScreenNotificationRestartsTheEventTapOnce() async th
     #expect(f.delivery.workers == workers + 1, "The tap restarted \(f.delivery.workers - workers) times")
     f.model.displayChangeScreenIsLocked = { false }
 }
+
+@Test(.appTestApplication, arguments: ["release", "idle", "newPress"]) @MainActor
+func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease(ending: String) throws {
+    let f = try LinkedResizeFixture()
+    defer { f.model.shutdown() }
+    f.send(.leftMouseDown, 1)
+    f.send(.leftMouseDragged, 2)
+    f.controller.displayTick()
+    let baseline = f.system.completeSweepCount
+    for i in 1...120 {
+        f.resizeSource(to: Double(500 + i), timestamp: UInt64(2 + i))
+        f.controller.displayTick()
+    }
+    // Activation can arrive in the middle of a shared-edge gesture.
+    f.model.handleApplicationActivation()
+    f.system.eventHandler?(.init(kind: .resized, windowID: f.source, processIdentifier: f.system.windows[0].processIdentifier))
+    f.model.processPendingWindowEvents()
+    #expect(f.model.windowEventTask == nil)
+    #expect(f.system.completeSweepCount - baseline == 0)
+    #expect(try frame(f.peer, in: f.system).minX == 620)
+    if ending == "idle" {
+        f.model.primaryButtonIsPressed = { true }
+        f.controller.displayTick()
+        #expect(f.controller.isResizing)
+        f.model.primaryButtonIsPressed = { false }
+        f.controller.displayTick()
+    } else if ending == "newPress" {
+        f.system.hitTestsWindows = true
+        f.send(.leftMouseDown, 123)
+    } else {
+        f.send(.leftMouseUp, 123)
+    }
+    #expect(!f.controller.isResizing)
+    #expect(f.model.windowEventTask != nil)
+    // A new press also captures the next gesture's baseline.
+    #expect(f.system.completeSweepCount - baseline == (ending == "newPress" ? 2 : 1))
+    #expect(try frame(f.peer, in: f.system).minX == 620)
+}
+
+@Test(.appTestApplication) @MainActor
+func nativeLinkedResizeDefersAnExpiredApplicationRecoveryUntilRelease() async throws {
+    let f = try LinkedResizeFixture()
+    defer { f.model.shutdown() }
+    let pid: Int32 = 77
+    f.system.windows.append(.init(id: WindowID(rawValue: "held"), processIdentifier: pid,
+        frame: BTRect(x: 100, y: 100, width: 300, height: 200), displayID: f.system.mainDisplay.id))
+    f.system.applicationHoldsUntil[pid] = f.system.uptime + 0.2
+    f.model.watchdog()
+    let timer = try #require(f.model.applicationRecoveryTask)
+    f.model.primaryButtonIsPressed = { true }
+    f.controller.setUsesSharedGestureEvents(true)
+    f.send(.leftMouseDown, 1)
+    f.send(.leftMouseDragged, 2)
+    f.controller.displayTick()
+    f.resizeSource(to: 550, timestamp: 3)
+    f.controller.displayTick()
+    try #require(f.controller.isResizing)
+    let sweeps = f.system.completeSweepCount
+    _ = await f.system.join(timer)
+    #expect(f.system.completeSweepCount == sweeps)
+    #expect(f.model.applicationRecoveryTask == nil)
+    #expect(f.system.applicationHoldsUntil[pid] != nil)
+    f.send(.leftMouseUp, 4)
+    #expect(f.system.applicationHoldsUntil[pid] == nil)
+    #expect(f.model.windowEventTask != nil)
+}
+
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func linkedResizeReleaseFindsAWindowThatOutlastedLaunchDiscovery(sourceResized: Bool) async throws {
+    let f = try LinkedResizeFixture()
+    defer { f.model.shutdown() }
+    let destination = DisplayID(rawValue: "destination")
+    let bounds = BTRect(x: 2000, y: 0, width: 1400, height: 900)
+    f.system.availableDisplays.append(DisplaySnapshot(id: destination, frame: bounds, visibleFrame: bounds))
+    f.model.configuration.defaultLayoutMode = .bento
+    f.model.configuration.singleWindowPlacement = .maximize
+    f.model.setActiveMode(.manual)
+    try #require(f.model.activeMode(for: destination) == .bento)
+    let pid: Int32 = 68
+    f.model.handleApplicationLaunch(LaunchedApplication(processIdentifier: pid, isManaged: true))
+    try #require(f.model.hasLaunchDiscovery)
+
+    f.model.primaryButtonIsPressed = { true }
+    f.send(.leftMouseDown, 1)
+    f.send(.leftMouseDragged, 2)
+    f.controller.displayTick()
+    f.resizeSource(to: 560, timestamp: 3)
+    f.controller.displayTick()
+    try #require(f.controller.isResizing)
+    let before = f.system.completeSweepCount
+    let id = WindowID(rawValue: "launched")
+    f.system.windows.append(WindowSnapshot(id: id, processIdentifier: pid,
+        frame: BTRect(x: 2050, y: 150, width: 300, height: 300), displayID: destination))
+    try #require(await f.system.waitFor(timeout: LaunchDiscoverySchedule.bound + .seconds(1)) {
+        !f.model.hasLaunchDiscovery
+    })
+    try #require(f.controller.isResizing)
+    #expect(f.system.launchedApplicationReads.isEmpty)
+    #expect(f.system.frameWriteCounts[id] == nil)
+    #expect(f.system.completeSweepCount == before)
+
+    if sourceResized {
+        f.system.eventHandler?(.init(kind: .resized, windowID: f.source,
+            processIdentifier: f.system.windows[0].processIdentifier))
+    }
+    f.model.primaryButtonIsPressed = { false }
+    f.send(.leftMouseUp, 4)
+    await f.system.advance(by: .milliseconds(100))
+    #expect(try frame(id, in: f.system) == bounds)
+    await f.system.advance(by: .milliseconds(200))
+    // With a source frame to classify and no native Space membership,
+    // recheck the inventory before placing the new window.
+    #expect(f.system.completeSweepCount - before == (sourceResized ? 2 : 1))
+    #expect(try frame(f.peer, in: f.system).minX == 560)
+}
