@@ -840,11 +840,8 @@ func changingToOnePaneReturnsAnAutomaticFloatAndKeepsUserFloats(floatIsFocused: 
     #expect(model.activeTabbedState?.floatingWindowIDs.isEmpty == true)
 }
 
-/// A Space notification can come while the user stays on the same Space,
-/// and the work area can grow at the same time. The first display read of
-/// that change can briefly omit a display that is still connected. The
-/// automatic float already used its one later check, so only the layout
-/// change can return it, and that change must still see the earlier layout.
+/// Once the automatic float has used its retry, the wider work area
+/// must trigger a new check even if one display read missed this Space.
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func aLargerWorkAreaAfterASpaceChangeReturnsAnAutomaticFloat(firstDisplayReadOmitsDisplay: Bool) async throws {
     let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
@@ -878,17 +875,11 @@ func aLargerWorkAreaAfterASpaceChangeReturnsAnAutomaticFloat(firstDisplayReadOmi
 
     system.focusedID = wide
     system.availableDisplays[0].visibleFrame.size.width = 1000
-    let displays = system.availableDisplays
-    var reads = 0
-    system.onDisplays = { [unowned system] in
-        reads += 1
-        system.availableDisplays = firstDisplayReadOmitsDisplay && reads == 1 ? [] : displays
-    }
+    if firstDisplayReadOmitsDisplay { system.omitDisplayForOneRead(displayID) }
     model.beginActiveSpaceStabilization()
-    // The display is back for the later reads of the same synchronous pass.
-    #expect(reads >= 2)
-    system.onDisplays = nil
-    system.availableDisplays = displays
+    // The second read restores the missing display during the same pass.
+    #expect(system.onDisplays == nil)
+    #expect(system.availableDisplays.map(\.id) == [displayID])
 
     #expect(await system.waitFor(timeout: .seconds(5)) {
         model.activeTabbedState?.panes.first?.selected == wide && !model.hasPendingTabbedPlacement
