@@ -26,9 +26,11 @@ public struct LayoutWheelLiquidRim: Equatable, Sendable {
     private(set) var cosineTarget: [Double]
     private(set) var sineTarget: [Double]
 
+    private static let zeros = Array(repeating: 0.0, count: modeCount)
+
     public init(restRadius: Double) {
         self.restRadius = restRadius.isFinite ? max(1, restRadius) : 1
-        let zeros = Array(repeating: 0.0, count: Self.modeCount)
+        let zeros = Self.zeros
         cosine = zeros; sine = zeros
         cosineVelocity = zeros; sineVelocity = zeros
         cosineTarget = zeros; sineTarget = zeros
@@ -55,6 +57,13 @@ public struct LayoutWheelLiquidRim: Equatable, Sendable {
     }
 
     // MARK: Targets and impulses
+
+    /// Zero target harmonics describe a circle. Keep the current shape
+    /// and velocity so the rim still springs back to it.
+    mutating func targetCircle() {
+        cosineTarget = Self.zeros
+        sineTarget = Self.zeros
+    }
 
     /// Projects `samples.count == sampleCount` target displacements onto the
     /// harmonics. Detail finer than the highest harmonic is filtered out.
@@ -176,6 +185,13 @@ public struct LayoutWheelLiquidRim: Equatable, Sendable {
     public func sample(into output: inout [SIMD4<Float>]) {
         if output.count != Self.sampleCount {
             output = Array(repeating: .zero, count: Self.sampleCount)
+        }
+        // Mode zero changes the radius uniformly, even during a bloom.
+        // A circle has no angular derivatives at any sample.
+        if cosine.dropFirst().allSatisfy({ $0 == 0 }), sine.dropFirst().allSatisfy({ $0 == 0 }) {
+            let circle = SIMD4<Float>(Float(restRadius + cosine[0]), 0, 0, 0)
+            for index in output.indices { output[index] = circle }
+            return
         }
         Self.tables.cosine.withUnsafeBufferPointer { cosTable in
             Self.tables.sine.withUnsafeBufferPointer { sinTable in

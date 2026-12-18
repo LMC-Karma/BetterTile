@@ -9,8 +9,10 @@ import Testing
 /// ImageRenderer keeps the drawn overlay visible; its glass is an offscreen
 /// approximation and cannot establish actual backdrop refraction or contrast.
 @MainActor @Suite(.macOSTestApplication, .serialized) struct LayoutWheelRendererPerformanceTests {
-    @Test func twoHundredMillisecondRevealCapture() throws {
-        guard let directory = ProcessInfo.processInfo.environment["BT_WHEEL_BENCHMARK_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_BENCHMARK_DIR"] != nil,
+                   "Set BT_WHEEL_BENCHMARK_DIR to run this diagnostic."))
+    func twoHundredMillisecondRevealCapture() throws {
+        let directory = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_BENCHMARK_DIR"])
         let folder = URL(filePath: directory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var samples: [[String: Any]] = []
@@ -71,8 +73,10 @@ import Testing
             .write(to: folder.appendingPathComponent("renderer.json"))
     }
 
-    @Test func offscreenSnapshots() throws {
-        guard let directory = ProcessInfo.processInfo.environment["BT_WHEEL_SNAPSHOT_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_SNAPSHOT_DIR"] != nil,
+                   "Set BT_WHEEL_SNAPSHOT_DIR to run this diagnostic."))
+    func offscreenSnapshots() throws {
+        let directory = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_SNAPSHOT_DIR"])
         let folder = URL(filePath: directory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (style, level, name) in [(LayoutWheelStyle.custom, LayoutWheelLevelCount.one, "custom-one"),
