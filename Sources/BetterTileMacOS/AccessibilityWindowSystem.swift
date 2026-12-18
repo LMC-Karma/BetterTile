@@ -12,6 +12,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     )
 
     private var elements: [WindowID: AXUIElement] = [:]
+    private var pickerAction: WindowIdentityRecord?
     private var metadata = WindowMetadata()
     private var continuousWriteDepth = 0
     private var identities = WindowIdentityRegistry()
@@ -483,7 +484,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                   spaces.count == 1, let space = spaces.first else { return false }
             return window.isMinimized || window.isFullScreen || !desktop.currentSpaceByDisplay.values.contains(space)
         }
-        return local + additional
+        // Match the local sweep’s stable order for windows without focus history.
+        return local + additional.sorted { $0.id < $1.id }
     }
 
     private func visibleWindows(recoveryPIDs: inout Set<Int32>?, includeRemote: Bool = false,
@@ -644,7 +646,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     observed: observedApplications[record.application], desktop: desktop, server: windowServer)
             }
             for record in omitted {
-                if let window = readPickerWindow(record, displays: availableDisplays, forAction: false) {
+                if let window = readPickerWindow(record, displays: availableDisplays) {
                     observed(window)
                 }
             }
@@ -841,33 +843,61 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return snapshotCache.merge(windows, expectedWindowIDs: Set(windows.map(\.id)))
     }
 
-    /// Recheck only the selected window. Its application can omit the
-    /// reference from AXWindows while its Space is inactive.
-    /// This snapshot is for one explicit action and never enters a layout.
-    public func remotePickerWindow(_ id: WindowID) -> WindowSnapshot? {
-        guard (try? ensurePermission()) != nil, let record = identities.records[id] else { return nil }
-        return readPickerWindow(record, displays: snapshotDisplays(), forAction: true)
+    public var pickerBindingRevision: UInt64 { identities.bindingRevision }
+
+    /// Pin the reference for one synchronous, coordinator-owned request. In
+    /// particular a remote window must never enter the layout element cache.
+    public func withPickerWindow(_ id: WindowID, asOf revision: UInt64, remote: Bool,
+                                 _ perform: (WindowSnapshot) -> Bool) -> Bool {
+        guard pickerAction == nil, (try? ensurePermission()) != nil,
+              let record = identities.pickerRecord(for: id, asOf: revision) else { return false }
+        let target = remote ? readPickerWindow(record, displays: snapshotDisplays()) : try? windowSnapshots(ids: [id]).first
+        guard let target, target.id == id, identities.pickerRecord(for: id, asOf: revision) != nil else { return false }
+        pickerAction = record
+        defer { pickerAction = nil }
+        return perform(target)
     }
 
-    private func readPickerWindow(_ record: WindowIdentityRecord, displays: [SnapshotDisplay],
-                                  forAction: Bool) -> WindowSnapshot? {
+    /// The foreground check can itself refresh a window identity. Check the
+    /// pinned number again at the mutation boundary and never look for a substitute.
+    private func actionElement(for id: WindowID) throws -> AXUIElement {
+        if let action = pickerAction {
+            guard action.windowID == id, let element = action.pickerReference,
+                  identities.pickerRecord(for: id, asOf: action.bindingRevision) != nil,
+                  Self.processIdentifier(of: element) == action.application.processIdentifier,
+                  action.matchesPickerReference(launch: action.application, hash: CFHash(element),
+                                                number: exactWindowIDResolver.windowID(for: element))
+            else { throw WindowSystemError.windowNotFound(id) }
+            return element
+        }
+        guard let element = elements[id] ?? refreshElement(for: id) else { throw WindowSystemError.windowNotFound(id) }
+        return element
+    }
+
+    private func focusElement(for id: WindowID) -> AXUIElement? {
+        pickerAction?.windowID == id ? pickerAction?.pickerReference : elements[id]
+    }
+
+    private func readPickerWindow(_ record: WindowIdentityRecord, displays: [SnapshotDisplay]) -> WindowSnapshot? {
         let id = record.windowID
         let pid = record.application.processIdentifier
         guard !Self.isUnresponsive(pid), let app = runningApplicationLookup(pid),
               app.processIdentifier == pid, app.launchDate != nil, !app.isTerminated,
               Self.shouldManageApplication(processIdentifier: pid, ownProcessIdentifier: getpid(),
                   activationPolicy: app.activationPolicy, isHidden: app.isHidden, includeHidden: false),
-              let bundle = app.bundleIdentifier else { return nil }
+              let bundle = app.bundleIdentifier, let known = metadata.knownSnapshots[id],
+              known.processIdentifier == pid, known.bundleIdentifier == bundle else { return nil }
         let launch = applicationInstance(for: app)
         guard record.application == launch, let element = record.pickerReference,
               Self.processIdentifier(of: element) == pid,
               record.matchesPickerReference(launch: launch, hash: CFHash(element),
                                             number: exactWindowIDResolver.windowID(for: element)),
-              let window = snapshot(element, application: launch, bundleIdentifier: bundle,
-                                    displays: displays, retainElement: forAction),
-              window.id == id, identities.exactWindowID(for: id) == record.exactWindowID,
+              let attributes = snapshotAttributes(element), let frame = attributes.windowFrame,
+              let display = Self.display(containing: frame.center, in: displays),
               !app.isTerminated, !app.isHidden else { return nil }
-        return window
+        // No layout snapshot, constraint probing, learned size updates or cache writes.
+        return attributes.pickerSnapshot(from: known, frame: frame, displayID: display.id,
+                                         minimized: metadata.minimizedWindowIDs.contains(id))
     }
 
     func windowSnapshot(id: WindowID) throws -> WindowSnapshot? {
@@ -1758,9 +1788,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     public func setMinimized(_ minimized: Bool, for windowID: WindowID) throws {
         try ensurePermission()
-        guard let element = elements[windowID] ?? refreshElement(for: windowID) else {
-            throw WindowSystemError.windowNotFound(windowID)
-        }
+        let element = try actionElement(for: windowID)
         guard isSettable(kAXMinimizedAttribute, on: element) else {
             throw WindowSystemError.unsupportedWindow(windowID)
         }
@@ -2043,6 +2071,24 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         var title: String
         var subrole: String?
         var minimumSizes: [BTSize]
+
+        var windowFrame: BTRect? {
+            guard role == kAXWindowRole, size.width > 20, size.height > 20 else { return nil }
+            return BTRect(x: position.x, y: position.y, width: size.width, height: size.height)
+        }
+
+        func pickerSnapshot(from known: WindowSnapshot, frame: BTRect, displayID: DisplayID,
+                            minimized knownMinimized: Bool) -> WindowSnapshot {
+            var window = known
+            window.title = title
+            window.frame = frame
+            window.displayID = displayID
+            window.isMinimized = minimized || knownMinimized
+            window.isFullScreen = fullScreen
+            window.isHidden = false
+            window.isFloating = known.isFloating || WindowFloatingClassifier.isFloating(subrole: subrole)
+            return window
+        }
     }
 
     private nonisolated static let snapshotAttributeNames = [
@@ -2061,8 +2107,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         _ element: AXUIElement,
         application: ApplicationLaunchInstance,
         bundleIdentifier: String?,
-        displays availableDisplays: [SnapshotDisplay],
-        retainElement: Bool = true
+        displays availableDisplays: [SnapshotDisplay]
     ) -> WindowSnapshot? {
         #if DEBUG
         var traceID: WindowID?
@@ -2078,17 +2123,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
         }
         #endif
-        guard let attributes = snapshotAttributes(element),
-              attributes.role == kAXWindowRole,
-              attributes.size.width > 20, attributes.size.height > 20
-        else { return nil }
-        let frame = BTRect(
-            x: attributes.position.x,
-            y: attributes.position.y,
-            width: attributes.size.width,
-            height: attributes.size.height
-        )
-        guard let display = Self.display(containing: frame.center, in: availableDisplays) else { return nil }
+        guard let attributes = snapshotAttributes(element), let frame = attributes.windowFrame,
+              let display = Self.display(containing: frame.center, in: availableDisplays) else { return nil }
         let id = identities.resolve(
             application: application,
             accessibilityHash: CFHash(element),
@@ -2102,7 +2138,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             ArrivalTrace.shared.readable(pid: application.processIdentifier, windowID: id, frame: frame, axHash: CFHash(element))
         }
         #endif
-        if retainElement { elements[id] = element }
+        elements[id] = element
         // An application that does not answer in time says nothing about
         // the window. Counting that as "cannot move" would drop the window
         // from its layout or treat it as fixed-size; keep its last verdict
@@ -2818,7 +2854,7 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
     }
 
     public func applicationFocus(of window: WindowSnapshot) -> ApplicationFocusMatch {
-        guard (try? ensurePermission()) != nil, let element = elements[window.id] else { return .unknown }
+        guard (try? ensurePermission()) != nil, let element = focusElement(for: window.id) else { return .unknown }
         let application = makeApplicationElement(pid: window.processIdentifier)
         var raw: CFTypeRef?
         let result = Self.gatedCall(application) {
@@ -2832,7 +2868,7 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
     }
 
     public func isTransientPopup(_ window: WindowSnapshot) -> Bool {
-        guard (try? ensurePermission()) != nil, let element = elements[window.id] else { return false }
+        guard (try? ensurePermission()) != nil, let element = focusElement(for: window.id) else { return false }
         return WindowFloatingClassifier.isTransientPopup(subrole: value(kAXSubroleAttribute, from: element))
     }
 
@@ -2892,7 +2928,7 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
 
     public func requestCloseWindow(_ id: WindowID) throws {
         try ensurePermission()
-        guard let element = elements[id] ?? refreshElement(for: id) else { throw WindowSystemError.windowNotFound(id) }
+        let element = try actionElement(for: id)
         try requireResponsive(element)
         var button: CFTypeRef?
         guard Self.gatedCall(element, {

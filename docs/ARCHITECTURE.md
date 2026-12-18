@@ -3281,18 +3281,28 @@ release and drops the pending action on dismissal or other input. A passive
 Dock preview cannot take the release. It refuses Option-clicks. The switcher
 checks the filtered results and ends without a selection. A Dock preview
 checks its presentation revision and membership before dismissing.
-Both paths require a fresh read of the clicked window. WindowCoordinator
-sets the minimized attribute or presses the window's own close button.
+Both paths require a fresh read of the clicked window. The presentation
+keeps the identity registry's revision. A change to the selected window's
+exact number or Accessibility reference invalidates its button, even if
+the old number returns. Changes to other windows do not affect it.
+Without exact WindowServer evidence the switcher can offer local focus
+but hides Close and Minimize. Additional windows follow the same stable
+window ID order as the local sweep until a focus event changes their rank.
+WindowCoordinator sets the minimized attribute or presses the window's own
+close button.
 The app handles any save sheet.
 
 The app's Accessibility window list can be empty after a Space change.
 Each live identity with an exact window number retains its Accessibility
 reference until that identity is removed. Only a picker that includes other
-desktops rechecks omitted references. A Dock app preview limits this work
-to that app. The sweep must have read the same launch and found a normal
-offscreen window of that process on one inactive desktop. The adapter
-reads the window attributes again through the reference. This does not
-add it to the visible window cache. Without fresh evidence there is no row.
+desktops rechecks omitted references. A Dock app preview and a visit
+check limit this work to the selected app. Local arrangement matching and
+arrival checks skip it. The sweep must have read the same launch and found
+a normal offscreen window of that process on one inactive desktop.
+The adapter reads the attributes into a presentation copy. These reads
+cannot update minimum sizes, layout metadata or the visible window cache.
+The selected reference stays separate from layout elements during a
+synchronous action. Without fresh evidence there is no row.
 A remote action also rechecks the process launch, Accessibility identity,
 exact number, Space, session and popup state. The visit decision confirms
 ownership only. Close and Minimize never request navigation.

@@ -530,7 +530,7 @@ import SwiftUI
             let generation = source.generation + 1
             navigate(from: origin, to: target.spaceID) { runtime, desktop, _ in
                 guard desktop == target, runtime.model.isWorkspaceCurrent(generation),
-                      let arrived = runtime.model.observeWorkspace(),
+                      let arrived = runtime.model.observeWorkspace(includeRemote: false),
                       arrived.windows.contains(where: { $0.id == window.id && $0.isMinimized }) else { return }
                 runtime.restore(.minimized(window, target), generation: generation)
             }
@@ -564,7 +564,7 @@ import SwiftUI
                 return
             case let .navigate(origin, space):
                 navigate(from: origin, to: space) { runtime, _, _ in
-                    guard let arrived = runtime.model.observeWorkspace(),
+                    guard let arrived = runtime.model.observeWorkspace(includeRemote: false),
                           arrived.generation == source.generation + 1 else { return }
                     switch source.inventory.resolve(id, in: arrived.inventory, afterVisit: true) {
                     case .focus, .selectTab:
@@ -1217,7 +1217,7 @@ import SwiftUI
     }
 
     private func reviewMatches(_ document: SavedLayoutDocument, candidates: [String: [WindowID]]) -> [String: WindowID]? {
-        guard let source = model.observeWorkspace() else { return nil }
+        guard let source = model.observeWorkspace(includeRemote: false) else { return nil }
         let rows = WorkspaceRows(source, bindings: bindings).rows
         let prompt = WorkspacePrompt("Match windows to positions",
             detail: "Choose one window for each highlighted position. Nothing moves until you restore.",
@@ -1337,7 +1337,7 @@ import SwiftUI
             if setup.windows.count < checkpoint.slots.count { previous = nil; continue }
             guard setup.windows.count == checkpoint.slots.count else { return false }
             if previous != setup.windows { previous = setup.windows; continue }
-            guard let source = model.observeWorkspace(), source.desktop?.currentSpace(on: desktop.displayID) == desktop.spaceID
+            guard let source = model.observeWorkspace(includeRemote: false), source.desktop?.currentSpace(on: desktop.displayID) == desktop.spaceID
             else { return false }
             let newIDs = Set(setup.windows.map(\.id)).subtracting(before.map(\.id))
             let rows = source.inventory.rows.filter { newIDs.contains($0.id) && $0.location == .visible

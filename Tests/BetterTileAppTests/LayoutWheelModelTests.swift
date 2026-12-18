@@ -442,6 +442,8 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     var unreadableAfterWrites: [WindowID: Int] = [:]
     private(set) var windowSnapshotRequests: [Set<WindowID>] = []
     private(set) var remotePickerReads: [WindowID] = []
+    var pickerBindingRevision: UInt64 = 0
+    var pickerReboundAt: [WindowID: UInt64] = [:]
     var lastPickerScope: (includeRemote: Bool, app: String?)?
 
     func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot] {
@@ -449,10 +451,19 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
         return try visibleWindows()
     }
 
-    func remotePickerWindow(_ id: WindowID) -> WindowSnapshot? {
-        remotePickerReads.append(id)
-        guard let target = windows.first(where: { $0.id == id }), adapterCall(target.processIdentifier) else { return nil }
-        return target
+    func withPickerWindow(_ id: WindowID, asOf revision: UInt64, remote: Bool,
+                          _ perform: (WindowSnapshot) -> Bool) -> Bool {
+        guard pickerReboundAt[id, default: 0] <= revision else { return false }
+        let window: WindowSnapshot?
+        if remote {
+            remotePickerReads.append(id)
+            guard let target = windows.first(where: { $0.id == id }), adapterCall(target.processIdentifier) else { return false }
+            window = target
+        } else {
+            window = try? windowSnapshots(ids: [id]).first
+        }
+        guard let window, pickerReboundAt[id, default: 0] <= revision else { return false }
+        return perform(window)
     }
     func windowSnapshots(ids: Set<WindowID>) throws -> [WindowSnapshot] {
         windowSnapshotRequests.append(ids)

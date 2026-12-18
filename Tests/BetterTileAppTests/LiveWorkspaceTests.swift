@@ -248,7 +248,8 @@ import Testing
 
     @Test(arguments: ["missing", "popup", "foreground", "owner", "hidden", "permission", "desktop",
                       "remoteMoved", "remotePopup", "remoteUnknown", "remoteClosed", "remoteRelaunched",
-                      "remoteFullScreen", "remoteMembershipLost", "remoteMinimized", "remoteBecameCurrent"])
+                      "remoteFullScreen", "remoteMembershipLost", "remoteMinimized", "remoteBecameCurrent",
+                      "rebound", "remoteRebound", "reboundDuringRead"])
     func windowActionsRefuseAnUnverifiedTarget(_ reason: String) throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -276,6 +277,14 @@ import Testing
         case "remoteMembershipLost": f.system.desktopObservation?.windowMembership[target.id] = nil
         case "remoteMinimized": f.system.windows[0].isMinimized = true
         case "remoteBecameCurrent": f.system.desktopObservation?.currentSpaceByDisplay[target.displayID] = away
+        case "rebound", "remoteRebound":
+            f.system.pickerBindingRevision = 1
+            f.system.pickerReboundAt[target.id] = 1
+        case "reboundDuringRead":
+            f.system.onWindowSnapshots = { [weak system = f.system] in
+                system?.pickerBindingRevision = 1
+                system?.pickerReboundAt[target.id] = 1
+            }
         default: Issue.record("Unknown case")
         }
         let before = f.system.windows
@@ -540,6 +549,7 @@ extension LiveWorkspaceTests {
             Issue.record("Two windows in one app require a direct desktop visit.")
             return
         }
+        #expect(f.system.lastPickerScope?.app == local.bundleIdentifier)
         #expect(origin == SavedLayoutDesktop(displayID: f.other.id, spaceID: here))
         #expect(target == remote)
         #expect(f.system.completeSweepCount == reads + 1)
@@ -673,6 +683,7 @@ extension LiveWorkspaceTests {
         try #require(await system.waitFor { !model.isStabilizingSpace })
         let decision = model.verifyWorkspaceVisit(target, from: baseline)
         #expect(decision == (interrupted ? .cancelled : .arrived))
+        if !interrupted { #expect(system.lastPickerScope?.includeRemote == false) }
         #expect(system.applicationActivations == [42])
         #expect(system.raiseRequests.isEmpty)
         #expect(system.frameWriteCounts.isEmpty)

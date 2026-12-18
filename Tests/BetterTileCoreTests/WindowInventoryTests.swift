@@ -42,6 +42,14 @@ struct WindowInventoryTests {
         #expect(inventory(3, [a], visible: [selected], desktop: observation).rows.first?.canCloseOrMinimize == false)
     }
 
+    @Test func publicFallbackOffersSwitchingWithoutUnverifiableActionButtons() {
+        let item = window(selected)
+        let source = WindowInventory(revision: 1, verifiedWindows: [item], visibleWindowIDs: [selected], hasExactVisibility: false)
+        let current = WindowInventory(revision: 2, verifiedWindows: [item], visibleWindowIDs: [selected], hasExactVisibility: false)
+        #expect(source.rows.first?.canCloseOrMinimize == false)
+        #expect(source.resolve(selected, in: current) == .focus(selected))
+    }
+
     @Test func remoteButtonsNeedAnExactOffscreenOwnerOnOneOtherDesktop() {
         let a = window(selected)
         func offered(_ observation: NativeDesktopObservation?, onScreen: Bool = false, confirmed: Bool = true) -> Bool {

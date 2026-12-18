@@ -18,6 +18,7 @@ struct WindowIdentityRecord: Equatable {
     // exact reference with its launch identity until that identity retires.
     // It never participates in placement or in the visible window cache.
     var pickerReference: AXUIElement?
+    var bindingRevision: UInt64 = 0
 
     func needsPickerRead(observed: Set<CFHashCode>?, desktop: NativeDesktopObservation,
                          server: WindowServerIndex) -> Bool {
@@ -50,6 +51,15 @@ struct WindowIdentityRegistry {
     private var elementIDs: [ElementKey: WindowID] = [:]
     private var exactIDs: [ExactKey: WindowID] = [:]
     private var nextWindowSequence: UInt64 = 0
+    // One value per presentation pins every row without duplicating the registry.
+    // Survives removeAll(), like the window sequence.
+    private(set) var bindingRevision: UInt64 = 0
+
+    func pickerRecord(for id: WindowID, asOf revision: UInt64) -> WindowIdentityRecord? {
+        guard let record = records[id], let number = record.exactWindowID, number != 0,
+              record.bindingRevision > 0, record.bindingRevision <= revision else { return nil }
+        return record
+    }
 
     mutating func resolve(
         application: ApplicationLaunchInstance,
@@ -73,7 +83,9 @@ struct WindowIdentityRegistry {
            )] {
             elementIDs[elementKey] = existing
             records[existing]?.accessibilityHashes.insert(accessibilityHash)
-            if let pickerReference { records[existing]?.pickerReference = pickerReference }
+            bindingRevision &+= 1
+            records[existing]?.bindingRevision = bindingRevision
+            records[existing]?.pickerReference = pickerReference
             return existing
         }
 
@@ -170,15 +182,24 @@ struct WindowIdentityRegistry {
 
     private mutating func bind(_ exactWindowID: CGWindowID?, to windowID: WindowID, reference: AXUIElement?) {
         guard let exactWindowID, var record = records[windowID] else { return }
-        if record.exactWindowID == exactWindowID, record.pickerReference != nil { return }
+        if record.exactWindowID == exactWindowID, record.pickerReference != nil || reference == nil { return }
         let key = ExactKey(application: record.application, exactWindowID: exactWindowID)
-        guard exactIDs[key] == nil || exactIDs[key] == windowID else { return }
+        guard exactIDs[key] == nil || exactIDs[key] == windowID else {
+            // This AX hash now points to another registered window. Never
+            // authorize a card using the old number, even if it returns.
+            bindingRevision &+= 1
+            records[windowID]?.bindingRevision = bindingRevision
+            records[windowID]?.pickerReference = nil
+            return
+        }
         if let previous = record.exactWindowID, previous != exactWindowID {
             exactIDs.removeValue(forKey: ExactKey(
                 application: record.application,
                 exactWindowID: previous
             ))
         }
+        bindingRevision &+= 1
+        record.bindingRevision = bindingRevision
         record.exactWindowID = exactWindowID
         record.pickerReference = reference
         records[windowID] = record

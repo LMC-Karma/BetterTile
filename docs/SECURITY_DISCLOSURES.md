@@ -60,8 +60,12 @@ or another action. A passive Dock preview ignores Option-click.
 Applications can omit windows on other desktops from their window list.
 BetterTile keeps an Accessibility reference with each exact in-memory
 window identity for as long as that identity is known. It discards the
-reference on window removal, process replacement or cache reset. To act
-on a different desktop, the same running application, window number,
+reference on window removal, process replacement or cache reset. If a
+window number or reference changes after a card appears, BetterTile
+rejects Close and Minimize for that card. The action uses the original
+reference only for that request. A read of an omitted window cannot
+teach the layout engine a new size or supply a layout target.
+To act on a different desktop, the same running application, window number,
 Accessibility identity, offscreen status and single desktop must still
 match. Missing or changed evidence cancels the action. The original
 foreground application must still be active. Hidden tabs, hidden apps,

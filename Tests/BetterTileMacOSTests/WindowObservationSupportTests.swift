@@ -415,6 +415,54 @@ func invalidAccessibilityElementConfirmsClosureOnlyAfterSuccessfulAbsentInventor
     #expect(registry.removeClosedWindowsAfterSweep(observedApplications: observations, windowServer: index).isEmpty)
 }
 
+@Test(.macOSTestApplication) func pickerBindingsExpireOnlyForTheReassignedWindow() {
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    var registry = WindowIdentityRegistry()
+    let first = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 90)
+    let second = registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 91)
+    let displayed = registry.bindingRevision
+    // A repeated read or a change to another window cannot invalidate this card.
+    #expect(registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 90) == first)
+    #expect(registry.pickerRecord(for: first, asOf: displayed)?.exactWindowID == 90)
+    #expect(registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 92) == second)
+    #expect(registry.pickerRecord(for: second, asOf: displayed) == nil)
+    #expect(registry.pickerRecord(for: first, asOf: displayed)?.exactWindowID == 90)
+    // Returning to the old number must not revive a stale action.
+    #expect(registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 91) == second)
+    #expect(registry.pickerRecord(for: second, asOf: displayed) == nil)
+    let refreshed = registry.bindingRevision
+    #expect(registry.pickerRecord(for: second, asOf: refreshed)?.exactWindowID == 91)
+    // Another AX reference with the same exact number also retires the card.
+    #expect(registry.resolve(application: launch, accessibilityHash: 3, exactWindowID: 91) == second)
+    #expect(registry.pickerRecord(for: second, asOf: refreshed) == nil)
+    let beforeConflict = registry.bindingRevision
+    _ = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 91)
+    #expect(registry.pickerRecord(for: first, asOf: beforeConflict) == nil)
+    registry.removeAll()
+    #expect(registry.pickerRecord(for: first, asOf: displayed) == nil)
+    let newID = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 90)
+    #expect(registry.pickerRecord(for: newID, asOf: refreshed) == nil)
+}
+
+@Test(.macOSTestApplication) func pickerAttributesRefreshAPresentationCopyWithoutChangingLayoutEvidence() throws {
+    let known = WindowSnapshot(id: .init(rawValue: "42:1:1"), processIdentifier: 42, bundleIdentifier: "app",
+                               title: "Old", frame: .init(x: 10, y: 20, width: 300, height: 240),
+                               displayID: .init(rawValue: "other"), isHidden: true)
+    var attributes = AccessibilityWindowSystem.SnapshotAttributes(role: kAXWindowRole,
+        position: .init(x: 50, y: 70), size: .init(width: 610, height: 500), minimized: false, fullScreen: false,
+        title: "Live", subrole: kAXStandardWindowSubrole, minimumSizes: [.init(width: 600, height: 400)])
+    let frame = try #require(attributes.windowFrame)
+    let display = DisplayID(rawValue: "main")
+    let observed = attributes.pickerSnapshot(from: known, frame: frame, displayID: display, minimized: false)
+    #expect(observed.id == known.id && observed.title == "Live" && observed.displayID == display)
+    #expect(observed.frame == BTRect(x: 50, y: 70, width: 610, height: 500))
+    #expect(observed.constraints == known.constraints && observed.isEligible)
+    #expect(known.isHidden && known.title == "Old" && known.frame.size.width == 300)
+    #expect(attributes.pickerSnapshot(from: known, frame: frame, displayID: display, minimized: true).isMinimized)
+    attributes.role = kAXGroupRole
+    #expect(attributes.windowFrame == nil)
+}
+
 @Test(.macOSTestApplication) func remotePickerElementNeedsMatchingLaunchHashAndWindowNumber() {
     let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
     var record = WindowIdentityRecord(windowID: .init(rawValue: "42:1:1"), application: launch,

@@ -50,11 +50,13 @@ public struct WindowInventory: Sendable {
     /// new observation, including a fresh read after visiting a Space.
     /// Offscreen evidence must come from a matching WindowServer owner.
     /// Absence from the visible set alone never authorizes an action.
+    /// A public-API fallback can still offer focus without exact visibility.
     public init(
         revision: UInt64,
         verifiedWindows: [WindowSnapshot],
         visibleWindowIDs: Set<WindowID>,
         confirmedOffscreenIDs: Set<WindowID> = [],
+        hasExactVisibility: Bool = true,
         desktop: NativeDesktopObservation? = nil,
         sessions: LayoutSessionStore = LayoutSessionStore()
     ) {
@@ -101,8 +103,10 @@ public struct WindowInventory: Sendable {
                 bundleIdentifier: window.bundleIdentifier, title: window.title,
                 displayID: display, spaces: spaces, location: location,
                 isHiddenTab: sessionID.flatMap { hidden[$0] }?.contains(window.id) == true,
-                hasActionEvidence: (location == .visible && visibleWindowIDs.contains(window.id))
-                    || (location == .remote && exclusive != nil && confirmedOffscreenIDs.contains(window.id)),
+                hasActionEvidence: hasExactVisibility && (
+                    (location == .visible && visibleWindowIDs.contains(window.id))
+                    || (location == .remote && exclusive != nil && confirmedOffscreenIDs.contains(window.id))
+                ),
                 isMinimized: window.isMinimized, isFullScreen: window.isFullScreen || fullscreen, isHidden: window.isHidden,
                 sessionID: sessionID, currentSpace: current
             )
