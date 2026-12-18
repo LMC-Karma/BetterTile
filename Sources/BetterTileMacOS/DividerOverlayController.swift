@@ -2361,6 +2361,8 @@ final class GhostPreviewView: OverlayGlassView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let sizeLabel = NSTextField(labelWithString: "")
+    private var displayedTitle = ""
+    private var displayedSize: BTSize?
 
     init(frame: CGRect, snapshot: WindowSnapshot?) {
         super.init(frame: frame)
@@ -2392,9 +2394,20 @@ final class GhostPreviewView: OverlayGlassView {
 
     private(set) var isLimited = false
 
-    func update(snapshot: WindowSnapshot?, size: BTSize, limited: Bool = false) {
-        titleLabel.stringValue = snapshot?.title.isEmpty == false ? snapshot!.title : snapshot?.bundleIdentifier ?? "Window"
-        sizeLabel.stringValue = "\(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
+    func update(
+        snapshot: WindowSnapshot?, size: BTSize, limited: Bool = false,
+        iconForPID: (pid_t) -> NSImage? = { NSRunningApplication(processIdentifier: $0)?.icon }
+    ) {
+        let title = snapshot.flatMap { $0.title.isEmpty ? $0.bundleIdentifier : $0.title } ?? "Window"
+        if !displayedTitle.utf8.elementsEqual(title.utf8) {
+            displayedTitle = title
+            titleLabel.stringValue = title
+        }
+        let rounded = BTSize(width: size.width.rounded(), height: size.height.rounded())
+        if displayedSize != rounded {
+            displayedSize = rounded
+            sizeLabel.stringValue = "\(Int(rounded.width)) × \(Int(rounded.height))"
+        }
         if isLimited != limited {
             isLimited = limited
             let color: NSColor = limited ? .systemOrange : .controlAccentColor
@@ -2405,7 +2418,9 @@ final class GhostPreviewView: OverlayGlassView {
             sizeLabel.textColor = limited ? .systemOrange : .secondaryLabelColor
         }
         if let pid = snapshot?.processIdentifier {
-            iconView.image = NSRunningApplication(processIdentifier: pid)?.icon
+            // An app can change its icon without changing its PID.
+            let icon = iconForPID(pid)
+            if iconView.image !== icon { iconView.image = icon }
         }
     }
 }
