@@ -118,8 +118,10 @@ import Testing
         return result
     }
 
-    @Test func offscreenBackdropMatrix() throws {
-        guard let directory = ProcessInfo.processInfo.environment["BT_WHEEL_CONTRAST_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_WHEEL_CONTRAST_DIR"] != nil,
+                   "Set BT_WHEEL_CONTRAST_DIR to run this diagnostic."))
+    func offscreenBackdropMatrix() throws {
+        let directory = try #require(ProcessInfo.processInfo.environment["BT_WHEEL_CONTRAST_DIR"])
         let folder = URL(filePath: directory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var captures: [Capture] = []
