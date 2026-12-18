@@ -4,7 +4,34 @@
 import AppKit
 import BetterTileCore
 import BetterTileMacOS
+import Carbon.HIToolbox
 import SwiftUI
+
+enum WindowSwitcherStyle: String, CaseIterable { case list, grid }
+
+/// Size from the unfiltered inventory. Typing and image delivery must never
+/// move the search field or change which window is under the pointer.
+struct WindowSwitcherLayout {
+    let columns: Int
+    let rowHeight: CGFloat
+    let size: NSSize
+
+    init(style: WindowSwitcherStyle, count: Int, pictures: Bool, availableWidth: CGFloat = .infinity) {
+        if style == .list {
+            columns = 1
+            rowHeight = pictures ? 48 : 42
+            size = NSSize(width: 440, height: min(336, CGFloat(max(count, 2)) * rowHeight) + 60)
+            return
+        }
+        let limit = min(max(1, count), pictures ? 3 : 4)
+        let minimum: CGFloat = pictures ? 142 : 106
+        columns = (1...limit).last { CGFloat($0) * minimum + 16 <= availableWidth } ?? 1
+        rowHeight = pictures ? 168 : 112
+        let rows = min(pictures ? 2 : 3, max(1, (count + columns - 1) / columns))
+        size = NSSize(width: max(308, CGFloat(columns) * (pictures ? 202 : 138) + 16),
+                      height: CGFloat(rows) * rowHeight + 60)
+    }
+}
 
 /// Host on the shared popup glass in a key panel. Supply icons from the
 /// same inventory as the rows. Rendering never queries running applications.
@@ -13,14 +40,21 @@ struct WindowSwitcherView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.controlActiveState) private var activeState
     let session: WindowSwitcherSession
+    var style: WindowSwitcherStyle = .list
+    var availableWidth: CGFloat = .infinity
     var thumbnails: WindowThumbnails? = nil
     var otherWindows: (() -> Void)? = nil
     var icon: (WindowID) -> NSImage? = { _ in nil }
 
+    var layout: WindowSwitcherLayout {
+        .init(style: style, count: session.windowCount, pictures: thumbnails != nil, availableWidth: availableWidth)
+    }
+
     var body: some View {
+        let metrics = layout
         VStack(spacing: 8) {
             HStack(spacing: 6) {
-                WindowSwitcherSearch(session: session, query: session.query, focused: $focused)
+                WindowSwitcherSearch(session: session, query: session.query, columns: metrics.columns, focused: $focused)
                     .frame(height: PickerMaterial.searchHeight)
                     .background {
                         // Let the panel glass show through the native editor.
@@ -47,11 +81,11 @@ struct WindowSwitcherView: View {
             .padding(.top, 4)
 
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(session.results) { row in
-                        WindowSwitcherButton(session: session, row: row, image: icon(row.id),
-                                             thumbnails: thumbnails)
-                    }
+                if style == .grid {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: metrics.columns),
+                              spacing: 0) { results(metrics) }
+                } else {
+                    LazyVStack(spacing: 0) { results(metrics) }
                 }
             }
             .overlay {
@@ -65,13 +99,19 @@ struct WindowSwitcherView: View {
                     .font(.body)
                 }
             }
-            .modifier(SwitcherSelection(session: session, rowHeight: WindowSwitcherButton.height(thumbnails)))
-            // Leave 336 points in the standard panel for eight icon rows or seven previews.
+            .modifier(SwitcherSelection(session: session, layout: metrics))
             .padding(.bottom, 4)
         }
         .padding(8)
-        .frame(idealWidth: 440, idealHeight: 396)
+        .frame(idealWidth: metrics.size.width, idealHeight: metrics.size.height)
         .onExitCommand { session.cancel() }
+    }
+
+    private func results(_ layout: WindowSwitcherLayout) -> some View {
+        ForEach(session.results) { row in
+            WindowSwitcherButton(session: session, row: row, image: icon(row.id), thumbnails: thumbnails,
+                                 grid: style == .grid, height: layout.rowHeight)
+        }
     }
 }
 
@@ -79,7 +119,7 @@ struct WindowSwitcherView: View {
 /// A repeat should not rebuild the inventory or look up every visible icon.
 private struct SwitcherSelection: ViewModifier {
     let session: WindowSwitcherSession
-    let rowHeight: CGFloat
+    let layout: WindowSwitcherLayout
     @State private var position = ScrollPosition(edge: .top)
     @State private var viewport = CGRect.zero
     @Environment(\.accessibilityEnabled) private var accessibilityEnabled
@@ -109,7 +149,8 @@ private struct SwitcherSelection: ViewModifier {
     // just the clipped edge into view without searching the lazy stack by ID.
     private func reveal(_ selection: WindowSwitcherSession.Selection, in rect: CGRect) {
         guard !rect.isEmpty, !session.isFinished else { return }
-        let top = CGFloat(selection.index) * rowHeight
+        let rowHeight = layout.rowHeight
+        let top = CGFloat(selection.index / layout.columns) * rowHeight
         if top < rect.minY {
             position.scrollTo(y: top)
         } else if top + rowHeight > rect.maxY {
@@ -124,59 +165,105 @@ private struct WindowSwitcherButton: View {
     let image: NSImage?
     let thumbnails: WindowThumbnails?
 
-    static func height(_ thumbnails: WindowThumbnails?) -> CGFloat { thumbnails == nil ? 42 : 48 }
+    let grid: Bool
+    let height: CGFloat
 
     var body: some View {
         Button {
             session.choose(row.id)
         } label: {
-            HStack(spacing: 10) {
-                if let thumbnails {
-                    WindowThumbnail(id: row.id, session: thumbnails,
-                                    fallback: image.map { Image(nsImage: $0) } ?? Image(systemName: "macwindow"))
-                        .frame(width: 66, height: 38)
-                } else if let image {
-                    Image(nsImage: image).resizable().scaledToFit().frame(width: 32, height: 32)
-                } else {
-                    Image(systemName: "macwindow").font(.title2).frame(width: 32, height: 32)
-                }
-
-                HStack(spacing: 7) {
-                    Text(row.appName).font(.body.weight(.medium))
-                    if let title = row.detail {
-                        Text(title).font(.body).truncationMode(.middle)
-                    }
-                }
-                Spacer(minLength: 0)
-                if !row.workspaceLabel.isEmpty {
-                    Text(row.workspaceLabel)
-                        .font(.callout)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 120, alignment: .trailing)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
+            Group {
+                if grid { tile } else { listRow }
             }
             .lineLimit(1)
-            .padding(.horizontal, 12)
-            .frame(height: Self.height(thumbnails))
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(false)
         .accessibilityLabel(row.accessibilityText)
-        .modifier(SwitcherHighlight(highlight: session.highlight(for: row.id)))
+        .modifier(SwitcherHighlight(highlight: session.highlight(for: row.id), grid: grid))
+    }
+
+    private var appIcon: Image { image.map { Image(nsImage: $0) } ?? Image(systemName: "macwindow") }
+
+    private var tile: some View {
+        VStack(spacing: 5) {
+            if let thumbnails {
+                WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon)
+                    .frame(height: 112)
+            } else {
+                appIcon.resizable().scaledToFit().frame(width: 52, height: 52)
+            }
+            HStack(spacing: 6) {
+                if thumbnails != nil {
+                    appIcon.resizable().scaledToFit().frame(width: 22, height: 22)
+                }
+                VStack(alignment: thumbnails == nil ? .center : .leading, spacing: 1) {
+                    Text(row.detail ?? row.appName).font(.callout.weight(.medium)).truncationMode(.middle)
+                    let detail = [row.detail == nil ? "" : row.appName, row.workspaceLabel]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !detail.isEmpty {
+                        Text(detail).font(.caption).opacity(0.84).truncationMode(.middle)
+                    }
+                }
+            }
+            .frame(height: 32)
+        }
+        .padding(.horizontal, 9)
+    }
+
+    private var listRow: some View {
+        HStack(spacing: 10) {
+            if let thumbnails {
+                WindowThumbnail(id: row.id, session: thumbnails,
+                                fallback: image.map { Image(nsImage: $0) } ?? Image(systemName: "macwindow"))
+                    .frame(width: 66, height: 38)
+            } else if let image {
+                Image(nsImage: image).resizable().scaledToFit().frame(width: 32, height: 32)
+            } else {
+                Image(systemName: "macwindow").font(.title2).frame(width: 32, height: 32)
+            }
+
+            HStack(spacing: 7) {
+                Text(row.appName).font(.body.weight(.semibold))
+                if let title = row.detail {
+                    Text(title).font(.body).opacity(0.84).truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 0)
+            if !row.workspaceLabel.isEmpty {
+                Text(row.workspaceLabel)
+                    .font(.callout)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 120, alignment: .trailing)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.horizontal, 12)
     }
 }
 
 private struct SwitcherHighlight: ViewModifier {
     let highlight: WindowSwitcherSession.Highlight
+    let grid: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         let selected = highlight.selected
+        let outline = grid && contrast != .increased && !reduceTransparency
+        let shape = RoundedRectangle.settings(grid ? 14 : PopupGlass.innerRadius)
+        let fill = outline ? Color.accentColor.opacity(0.28) : Color(nsColor: PickerText.selectionBackgroundColor)
         content
-            .foregroundStyle(selected ? Color(nsColor: PickerText.selectedLabelColor) : Color.primary)
-            .background(selected ? Color(nsColor: PickerText.selectionBackgroundColor) : .clear,
-                        in: RoundedRectangle.settings(PopupGlass.innerRadius))
+            .foregroundStyle(selected && !outline ? Color(nsColor: PickerText.selectedLabelColor) : Color.primary)
+            .background(selected ? fill : .clear, in: shape)
+            .overlay {
+                if selected && outline {
+                    shape.strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                }
+            }
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -192,62 +279,112 @@ private extension WindowSwitcherRow {
     }
 }
 
-/// Keep the field editor active for type-to-search. Let the input method
-/// handle commands while the user is composing text.
+/// The browsing responder owns the arrows until the user starts editing.
+/// Give the very first text event to AppKit so input methods and dead keys
+/// follow the same path as the rest of the query.
 private struct WindowSwitcherSearch: NSViewRepresentable {
     let session: WindowSwitcherSession
     let query: String
-
+    let columns: Int
     @Binding var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    func makeNSView(context: Context) -> PickerSearchField {
-        let field = PickerSearchField(text: query, prompt: "Search windows")
-        field.setAccessibilityHelp("Use the arrow keys to select a window. Press Return to switch or Escape to cancel.")
-        field.onFocusChange = { value in DispatchQueue.main.async { focused = value } }
-        field.delegate = context.coordinator
-        return field
+    func makeNSView(context: Context) -> WindowSwitcherSearchHost {
+        let host = WindowSwitcherSearchHost(session: session, columns: columns)
+        host.field.onFocusChange = { value in DispatchQueue.main.async { focused = value } }
+        return host
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: PickerSearchField, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? field.fittingSize.width, height: proposal.height ?? PickerMaterial.searchHeight)
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView host: WindowSwitcherSearchHost, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? host.field.fittingSize.width, height: proposal.height ?? PickerMaterial.searchHeight)
     }
 
-    func updateNSView(_ field: PickerSearchField, context: Context) {
+    func updateNSView(_ host: WindowSwitcherSearchHost, context: Context) {
+        host.session = session
+        host.columns = columns
+        let field = host.field
         field.fillOpacity = reduceTransparency || contrast == .increased ? 1 : 0
-        context.coordinator.session = session
         guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
         if field.stringValue != query { field.stringValue = query }
     }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator(session) }
+@MainActor final class WindowSwitcherSearchHost: NSView, NSSearchFieldDelegate {
+    let field: PickerSearchField
+    var session: WindowSwitcherSession
+    var columns: Int
 
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
-        var session: WindowSwitcherSession
+    init(session: WindowSwitcherSession, columns: Int) {
+        self.session = session
+        self.columns = columns
+        field = PickerSearchField(text: session.query, prompt: "Search windows")
+        super.init(frame: .zero)
+        field.requestsInitialFocus = false
+        field.delegate = self
+        field.frame = bounds
+        field.autoresizingMask = [.width, .height]
+        field.setAccessibilityHelp("Use the arrow keys to select a window. Press Return to switch or Escape to cancel.")
+        addSubview(field)
+    }
 
-        init(_ session: WindowSwitcherSession) { self.session = session }
+    required init?(coder: NSCoder) { nil }
+    override var acceptsFirstResponder: Bool { true }
 
-        func controlTextDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSSearchField else { return }
-            session.search(field.stringValue)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, window.initialFirstResponder !== self else { return }
+        window.initialFirstResponder = self
+        window.makeFirstResponder(self)
+    }
+
+    func navigate(with event: NSEvent) -> Bool {
+        switch Int(event.keyCode) {
+        case kVK_DownArrow: session.moveRow(.forward, columns: columns)
+        case kVK_UpArrow: session.moveRow(.reverse, columns: columns)
+        case kVK_RightArrow: session.move(.forward)
+        case kVK_LeftArrow: session.move(.reverse)
+        default: return false
         }
+        return true
+    }
 
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard !textView.hasMarkedText() else { return false }
-            switch selector {
-            case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertTab(_:)):
-                session.move(.forward)
-            case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.insertBacktab(_:)):
-                session.move(.reverse)
-            case #selector(NSResponder.insertNewline(_:)):
-                session.commit()
-            case #selector(NSResponder.cancelOperation(_:)):
-                session.cancel()
-            default:
-                return false
-            }
-            return true
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { super.keyDown(with: event); return }
+        if navigate(with: event) { return }
+        switch Int(event.keyCode) {
+        case kVK_Tab: session.move(event.modifierFlags.contains(.shift) ? .reverse : .forward)
+        case kVK_Return, kVK_ANSI_KeypadEnter: session.commit()
+        case kVK_Escape: session.cancel()
+        default:
+            if !beginTyping(event) { super.keyDown(with: event) }
         }
+    }
+
+    @discardableResult func beginTyping(_ event: NSEvent) -> Bool {
+        guard !event.modifierFlags.contains(.function), let characters = event.characters,
+              characters.isEmpty || characters.rangeOfCharacter(from: .controlCharacters) == nil,
+              let window, (field.currentEditor() != nil || window.makeFirstResponder(field)),
+              let editor = field.currentEditor() as? NSTextView else { return false }
+        editor.keyDown(with: event)
+        return true
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        session.search(field.stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)): session.moveRow(.forward, columns: columns)
+        case #selector(NSResponder.moveUp(_:)): session.moveRow(.reverse, columns: columns)
+        case #selector(NSResponder.insertTab(_:)): session.move(.forward)
+        case #selector(NSResponder.insertBacktab(_:)): session.move(.reverse)
+        case #selector(NSResponder.insertNewline(_:)): session.commit()
+        case #selector(NSResponder.cancelOperation(_:)): session.cancel()
+        default: return false
+        }
+        return true
     }
 }

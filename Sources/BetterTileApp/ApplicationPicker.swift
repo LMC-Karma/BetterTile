@@ -649,6 +649,7 @@ struct ApplicationChoiceIcon: View {
         didSet { if oldValue != fillOpacity { needsDisplay = true } }
     }
     private var didRequestInitialFocus = false
+    var requestsInitialFocus = true
     var onFocusChange: ((Bool) -> Void)?
 
     override class var cellClass: AnyClass? {
@@ -672,7 +673,7 @@ struct ApplicationChoiceIcon: View {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         refreshColors()
-        guard let window, !didRequestInitialFocus else { return }
+        guard requestsInitialFocus, let window, !didRequestInitialFocus else { return }
         didRequestInitialFocus = true
         // A reused picker can join a window that is already editing another control.
         if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,

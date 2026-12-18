@@ -19,9 +19,11 @@ enum SwitchingPage: String, CaseIterable, Identifiable {
     var page = SwitchingPage.switcher
     var activeTrigger = WorkspaceRuntime.Trigger.off
     var shortcut = WorkspaceRuntime.Trigger.off
+    var switcherStyle: WindowSwitcherStyle = .list
     var remote = true
     var dock = false
     var hoverApps = true
+    var previewAxis: DockWindowPreviewLayout.Axis = .horizontal
     var style = DesktopBarStyle.numbers
     var problem: String?
 }
@@ -56,9 +58,13 @@ struct SwitchingSettings: View {
 struct SwitchingGuide: View {
     let runtime: WorkspaceRuntime?
     @Binding var page: SwitchingPage
+    @State private var exampleStyle = WindowSwitcherStyle.list
+    @State private var exampleAxis = DockWindowPreviewLayout.Axis.horizontal
 
     var body: some View {
-        VStack(spacing: 26) {
+        let style = runtime?.switching.switcherStyle ?? exampleStyle
+        let axis = runtime?.switching.previewAxis ?? exampleAxis
+        VStack(spacing: 20) {
             Picker("Switching & Dock", selection: $page) {
                 ForEach(SwitchingPage.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -66,19 +72,38 @@ struct SwitchingGuide: View {
             .frame(maxWidth: 492)
 
             HStack(alignment: .center, spacing: 26) {
-                SwitchingExample(page: page, style: runtime?.barStyle ?? .numbers)
-                VStack(alignment: .leading, spacing: 14) {
+                SwitchingExample(page: page, style: runtime?.barStyle ?? .numbers, switcher: style, axis: axis)
+                VStack(alignment: .leading, spacing: 11) {
                     switch page {
                     case .switcher:
                         Text("Switch between windows").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Text("Tap the shortcut to return to the last window. Hold it to browse and release to switch.")
+                        Text("Tap to switch back. Hold to browse, then release to switch.")
                         if let runtime {
                             switcher(runtime)
                         }
-                        Text("Add Shift to go back. Click Search or press ⌘F, then release the shortcut and type. Esc cancels.")
-                            .foregroundStyle(.primary.opacity(0.86))
+                        HStack(spacing: 8) {
+                            choice("List", symbol: "list.bullet", selected: style == .list) { setStyle(.list) }
+                            choice("Grid", symbol: "square.grid.2x2", selected: style == .grid) { setStyle(.grid) }
+                        }
+                        .accessibilityElement(children: .contain).accessibilityLabel("Window Switcher view")
+                        Text("Add Shift to go back. Type to search, then press Return to switch. Esc cancels.")
+                            .font(.callout).foregroundStyle(.primary.opacity(0.86))
                     case .previews:
-                        Text("Recognize your windows").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Text("Window previews").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        HStack(spacing: 6) {
+                            Text("Dock hover").font(.headline)
+                            if let runtime, !runtime.switching.dock || !runtime.hoverApps {
+                                Button("Set Up in Desktop Bar…") { page = .desktopBar }
+                                    .buttonStyle(.link).font(.callout)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            choice("Side by Side", symbol: "rectangle.split.2x1",
+                                   selected: axis == .horizontal) { setAxis(.horizontal) }
+                            choice("Stacked", symbol: "rectangle.split.1x2",
+                                   selected: axis == .vertical) { setAxis(.vertical) }
+                        }
+                        .accessibilityElement(children: .contain).accessibilityLabel("Dock preview layout")
                         if let runtime {
                             WindowPreviewControls(access: runtime.model.windowPreviews)
                         } else {
@@ -86,7 +111,7 @@ struct SwitchingGuide: View {
                         }
                     case .desktopBar:
                         Text("Your desktops by the Dock").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Text("Hover over a desktop to see its windows. Click to switch. Use the list or grid to open a workspace or choose a Saved Layout.")
+                        Text("Hover to preview a desktop. Click to switch. Open the list or grid to choose a workspace or Saved Layout.")
                         if let runtime {
                             desktopBar(runtime)
                         }
@@ -107,6 +132,32 @@ struct SwitchingGuide: View {
         .onChange(of: page) { runtime?.switching.problem = nil }
     }
 
+    private func choice(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+                Text(title).font(.callout.weight(selected ? .semibold : .regular))
+                Spacer(minLength: 0)
+                if selected { Image(systemName: "checkmark").font(.caption.bold()) }
+            }
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 40)
+        }
+        .buttonStyle(SettingsChoiceButtonStyle(isSelected: selected))
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func setStyle(_ style: WindowSwitcherStyle) {
+        if let runtime { runtime.setSwitcherStyle(style) } else { exampleStyle = style }
+    }
+
+    private func setAxis(_ axis: DockWindowPreviewLayout.Axis) {
+        if let runtime { runtime.setDockPreviewAxis(axis) } else { exampleAxis = axis }
+    }
+
     // Swift 6.3.3 can crash compiling a bound actor method as a Binding setter.
     // Keep the setter closures explicit in both sections.
     @ViewBuilder private func switcher(_ runtime: WorkspaceRuntime) -> some View {
@@ -118,7 +169,7 @@ struct SwitchingGuide: View {
                 Text("Command-Tab").tag(WorkspaceRuntime.Trigger.command)
             }
             .pickerStyle(.segmented).labelsHidden().controlSize(.large)
-            Text("Command-Tab replaces the macOS app switcher while BetterTile is running.")
+            Text("Command-Tab replaces the macOS app switcher.")
                 .font(.callout).foregroundStyle(.primary.opacity(0.86))
             if options.shortcut != .off && options.activeTrigger == .off {
                 HStack {
@@ -154,6 +205,8 @@ struct SwitchingGuide: View {
 private struct SwitchingExample: View {
     let page: SwitchingPage
     let style: DesktopBarStyle
+    let switcher: WindowSwitcherStyle
+    let axis: DockWindowPreviewLayout.Axis
     @State private var icons: [NSImage?] = []
     @State private var selected = 1
     @State private var grid: Bool?
@@ -166,9 +219,9 @@ private struct SwitchingExample: View {
             backdrop
             switch page {
             case .switcher:
-                exampleList(grid: false)
+                exampleList(grid: switcher == .grid, search: true)
             case .previews:
-                WindowPreviewExample()
+                WindowPreviewExample(axis: axis, icon: icons.first ?? nil)
             case .desktopBar:
                 VStack(spacing: 14) {
                     if let grid {
@@ -215,28 +268,41 @@ private struct SwitchingExample: View {
         .accessibilityHidden(true)
     }
 
-    private func exampleList(grid: Bool) -> some View {
-        let layout = grid ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 2))
-        return layout {
-            ForEach(apps.indices, id: \.self) { index in
-                HStack(spacing: 9) {
-                    if icons.indices.contains(index), let icon = icons[index] {
-                        Image(nsImage: icon).resizable().frame(width: grid ? 40 : 26, height: grid ? 40 : 26)
-                    } else {
-                        Image(systemName: "app").frame(width: 26, height: 26)
+    private func exampleList(grid: Bool, search: Bool = false) -> some View {
+        let layout = grid ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 1))
+        return VStack(spacing: 8) {
+            if search {
+                Label("Search windows", systemImage: "magnifyingglass")
+                    .font(.callout).foregroundStyle(.primary.opacity(0.80))
+                    .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
+                    .background(.white.opacity(0.12), in: .rect(cornerRadius: 9))
+            }
+            layout {
+                ForEach(apps.indices, id: \.self) { index in
+                    let stack = grid ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 7))
+                    stack {
+                        if icons.indices.contains(index), let icon = icons[index] {
+                            Image(nsImage: icon).resizable().frame(width: grid ? 38 : 26, height: grid ? 38 : 26)
+                        } else {
+                            Image(systemName: "app").frame(width: 26, height: 26)
+                        }
+                        if grid {
+                            if search { Text(titles[index]).font(.caption.weight(.medium)) }
+                        } else {
+                            Text(apps[index]).fontWeight(.medium)
+                            Text(titles[index]).foregroundStyle(.primary.opacity(0.86))
+                            Spacer(minLength: 0)
+                        }
                     }
-                    if !grid {
-                        Text(apps[index]).fontWeight(.medium)
-                        Text(titles[index]).foregroundStyle(.primary.opacity(0.86))
-                        Spacer(minLength: 0)
-                    }
+                    .lineLimit(1).padding(.vertical, 8).padding(.horizontal, grid ? 2 : 8)
+                    .frame(maxWidth: .infinity)
+                    .background((search || !grid) && index == selected ? Color.accentColor : .clear,
+                                in: .rect(cornerRadius: 11))
                 }
-                .padding(9)
-                .background(!grid && index == selected ? Color.accentColor : .clear, in: .rect(cornerRadius: 11))
             }
         }
-        .padding(9)
-        .frame(width: 232)
+        .padding(10)
+        .frame(width: 244)
         .workspaceGlass(radius: 20)
     }
 

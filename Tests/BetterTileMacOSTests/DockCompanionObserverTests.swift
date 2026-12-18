@@ -47,6 +47,7 @@ struct DockCompanionObserverTests {
         var frame = BTRect(x: 200, y: 818, width: 1040, height: 72)
         var children: [NSString] = ["list"]
         var hit: NSString? = "tile"
+        var tile: BTRect?
         var role = kAXDockItemRole
         var subrole = kAXApplicationDockItemSubrole
         var parent = "list"
@@ -66,7 +67,13 @@ struct DockCompanionObserverTests {
             case "menu": return [kAXMenuRole, NSNull(), NSNull()]
             case "malformed": return [kAXListRole, NSNull(), "invalid"]
             case "tile":
-                if names == [kAXURLAttribute] { return url.map { [$0] } }
+                if names.first == kAXURLAttribute {
+                    guard let url else { return nil }
+                    guard let tile else { return [url, NSNull(), NSNull()] }
+                    var point = CGPoint(x: tile.minX, y: tile.minY)
+                    var size = CGSize(width: tile.size.width, height: tile.size.height)
+                    return [url, AXValueCreate(.cgPoint, &point)!, AXValueCreate(.cgSize, &size)!]
+                }
                 return [role, subrole, parent]
             default: return nil
             }
@@ -117,6 +124,22 @@ struct DockCompanionObserverTests {
         #expect(dock.hits == [point])
         #expect(dock.urls == [dock.url!])
         #expect(dock.reads == 3)
+    }
+
+    @Test func readsOnlyTheHitTileAndUsesThePointerIfItsFrameWentStale() throws {
+        let dock = Dock()
+        let tile = BTRect(x: 550, y: 798, width: 90, height: 90)
+        dock.tile = tile
+        let pointer = BTPoint(x: 559, y: 830)
+        #expect(dock.sample(pointer)?.hoveredFrame == tile)
+        #expect(dock.reads == 3)
+        for invalid in [tile.offsetBy(dx: 120, dy: 0), BTRect(x: 500, y: 750, width: 140, height: 400),
+                        BTRect(x: 520, y: 790, width: .nan, height: 84)] {
+            dock.tile = invalid
+            let sample = try #require(dock.sample(pointer))
+            #expect(sample.hoveredBundleID == "org.example.App")
+            #expect(sample.hoveredFrame == nil)
+        }
     }
 
     @Test func skipsHitTestingOutsideTheListAndClearsHoverOnBackground() {

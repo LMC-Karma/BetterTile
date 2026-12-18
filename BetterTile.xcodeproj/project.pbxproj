@@ -59,6 +59,7 @@
 		F3978824F0B1B6CF6A96E4D9 /* SwitchingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5440459C6289DB955E66B882 /* SwitchingSettings.swift */; };
 		3BD2D76EC45BBD1C211ABE92 /* DesktopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B31DD2E80E741A148E7B785 /* DesktopBar.swift */; };
 		7C9D56469A8D1D61E9BC3090 /* DockCompanionDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 889F29C1BE98AA3B5C43E87B /* DockCompanionDrawer.swift */; };
+		F2239E222C554F52992B326C /* DockWindowPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DDA815F07F74F3BBFBEE1A6 /* DockWindowPreview.swift */; };
 		860159590AF7E25DA9D71263 /* WindowSwitcherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7321D7756E7E1CC9FAFDB0 /* WindowSwitcherView.swift */; };
 		404BD9E5CC201F63B5F2F355 /* WindowSwitcherSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7591B11A30C42254774D6C35 /* WindowSwitcherSession.swift */; };
 		DED22D519454E8CF37C359AF /* WorkspaceRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = D04DC6E6CE3F9312EB4CF740 /* WorkspaceRuntime.swift */; };
@@ -175,6 +176,7 @@
 		5440459C6289DB955E66B882 /* SwitchingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchingSettings.swift; sourceTree = "<group>"; };
 		1B31DD2E80E741A148E7B785 /* DesktopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopBar.swift; sourceTree = "<group>"; };
 		889F29C1BE98AA3B5C43E87B /* DockCompanionDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockCompanionDrawer.swift; sourceTree = "<group>"; };
+		4DDA815F07F74F3BBFBEE1A6 /* DockWindowPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockWindowPreview.swift; sourceTree = "<group>"; };
 		4D7321D7756E7E1CC9FAFDB0 /* WindowSwitcherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowSwitcherView.swift; sourceTree = "<group>"; };
 		7591B11A30C42254774D6C35 /* WindowSwitcherSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowSwitcherSession.swift; sourceTree = "<group>"; };
 		D04DC6E6CE3F9312EB4CF740 /* WorkspaceRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceRuntime.swift; sourceTree = "<group>"; };
@@ -308,6 +310,7 @@
 				5440459C6289DB955E66B882 /* SwitchingSettings.swift */,
 				1B31DD2E80E741A148E7B785 /* DesktopBar.swift */,
 				889F29C1BE98AA3B5C43E87B /* DockCompanionDrawer.swift */,
+				4DDA815F07F74F3BBFBEE1A6 /* DockWindowPreview.swift */,
 				4D7321D7756E7E1CC9FAFDB0 /* WindowSwitcherView.swift */,
 				7591B11A30C42254774D6C35 /* WindowSwitcherSession.swift */,
 				D04DC6E6CE3F9312EB4CF740 /* WorkspaceRuntime.swift */,
@@ -509,6 +512,7 @@
 				F3978824F0B1B6CF6A96E4D9 /* SwitchingSettings.swift in Sources */,
 				3BD2D76EC45BBD1C211ABE92 /* DesktopBar.swift in Sources */,
 				7C9D56469A8D1D61E9BC3090 /* DockCompanionDrawer.swift in Sources */,
+				F2239E222C554F52992B326C /* DockWindowPreview.swift in Sources */,
 				860159590AF7E25DA9D71263 /* WindowSwitcherView.swift in Sources */,
 				404BD9E5CC201F63B5F2F355 /* WindowSwitcherSession.swift in Sources */,
 				DED22D519454E8CF37C359AF /* WorkspaceRuntime.swift in Sources */,

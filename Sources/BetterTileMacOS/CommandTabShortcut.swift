@@ -265,6 +265,16 @@ final class CommandTabTap: @unchecked Sendable {
             return true
         }
         guard type == .keyDown else { return false }
+        // Arrow events often carry both Fn and numeric-pad flags. Leave
+        // navigation to the key panel without retiring the held gesture.
+        if active == current, browsing.load(ordering: .acquiring),
+           flags.isDisjoint(with: [.maskAlternate, .maskControl, .maskHelp]) {
+            switch keyCode() {
+            case Int64(kVK_LeftArrow), Int64(kVK_RightArrow), Int64(kVK_UpArrow), Int64(kVK_DownArrow):
+                return false
+            default: break
+            }
+        }
         if flags.isDisjoint(with: [.maskAlternate, .maskControl, .maskSecondaryFn, .maskHelp, .maskNumericPad]) {
             switch keyCode() {
             case Int64(kVK_Tab):
@@ -288,9 +298,9 @@ final class CommandTabTap: @unchecked Sendable {
                 if active == current { deliver(self, current, .cancel) }
                 active = nil
                 return true
-            case _ where active == current && !flags.contains(.maskShift) && browsing.load(ordering: .acquiring):
-                // Let the picker decide whether this is Find. The tap never
-                // reads characters or assumes a particular physical F key.
+            case _ where active == current && browsing.load(ordering: .acquiring):
+                // Leave text (including Shift) and Find to the key panel.
+                // The tap never reads characters or changes their modifiers.
                 active = nil
                 deliver(self, current, .keyEquivalent)
                 return false

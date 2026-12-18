@@ -307,3 +307,49 @@ extension WorkspacePanelsTests {
         #expect(request.preferred == target)
     }
 }
+
+extension WorkspacePanelsTests {
+    @Test(arguments: [WindowSwitcherStyle.list, .grid], [false, true])
+    func typingDuringAHeldShortcutSearchesFromTheFirstCharacter(style: WindowSwitcherStyle, command: Bool) async throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        defer { panels.hideAll() }
+        let rows = ["Inbox", "Draft", "Todo"].map {
+            WindowSwitcherRow(id: .init(rawValue: $0), appName: "Mail", title: $0, workspaceLabel: "")
+        }
+        var transfers = 0
+        var completions = 0
+        let session = WindowSwitcherSession(rows: rows, focusedID: nil) { _ in completions += 1 }
+        session.beginBrowsing()
+        let view = WindowSwitcherView(session: session, style: style)
+        let modifier: NSEvent.ModifierFlags = command ? .command : .option
+        panels.showSwitcher(content: AnyView(view), preferredSize: view.layout.size, heldModifier: modifier,
+                            onTakeover: { transfers += 1 }, onCancel: { session.cancel() })
+        let panel = try #require(fixture.presented.last)
+        let host = try #require(panel.contentView)
+        try await waitForSettingsUI("the unfocused window search field", in: host) {
+            panel.firstResponder is WindowSwitcherSearchHost
+        }
+        let field = try #require(panelViews(host, PickerSearchField.self).first)
+        #expect(field.currentEditor() == nil)
+        func type(_ letter: String, code: UInt16, flags: NSEvent.ModifierFlags) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: letter,
+                charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+            try withNativeEventLoop {
+                if !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
+            }
+        }
+        try type("\u{F703}", code: 124, flags: [modifier, .numericPad, .function])
+        #expect(session.selection?.index == 1)
+        #expect(field.currentEditor() == nil && transfers == 0)
+        try type("d", code: 2, flags: modifier)
+        #expect(field.currentEditor() != nil)
+        #expect(session.results.map(\.id) == [rows[1].id, rows[2].id])
+        try type("r", code: 15, flags: modifier)
+        try type("a", code: 0, flags: [])
+        #expect(session.query == "dra")
+        #expect(session.selectedID == rows[1].id)
+        #expect(transfers == 1 && completions == 0)
+    }
+}

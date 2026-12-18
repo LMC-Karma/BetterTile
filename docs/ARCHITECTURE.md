@@ -3224,11 +3224,12 @@ Command-Tab checks readiness before taking the first Tab. The tap allows
 up to 6 ms for the main actor to check workspace availability and trust.
 This check reads no windows. A timeout or refusal leaves the whole sequence
 with macOS until Command lifts. A late reply cannot start a picker. Repeats
-and ordinary keys bypass the check. Once the picker is visible, AppKit
-matches Find using the active keyboard layout, including when Option is held.
-The tap passes the key on without reading any characters. If another global
+and ordinary keys bypass the check. The tap passes arrows and typing
+to the visible picker without reading any characters. The key panel uses
+the current keyboard layout to interpret text without the held modifier.
+It gives text to the native field editor locally. If another global
 shortcut takes the event before it reaches the panel, BetterTile dismisses
-the picker after 250 ms. Find or a click cancels that dismissal. A shortcut
+the picker after 250 ms. Typing, Find or a click cancels that dismissal. A shortcut
 before presentation cancels the pending picker. Recording a shortcut pauses switching.
 Finishing recording or enabling shortcuts rechecks registration and conflicts.
 
@@ -3237,8 +3238,12 @@ the shortcut within 140 ms can switch without building the panel or loading
 icons. Browsing and filtering use immutable rows and cached icons. A panel
 reads only the screen labels it needs. It reuses each result, including a
 missing label, until dismissal. Display names never determine ownership.
-Selection scrolls the nearest clipped edge into view. Pressing ⌘F or pressing the mouse
-button in the panel ends the held shortcut. Releasing the modifier then
+List and Grid share a session, recency order and search field. The panel
+sizes itself from the unfiltered inventory. Each row keeps its height
+as pictures arrive. Selection scrolls only the clipped edge into view.
+The browsing responder handles arrows until the user starts editing.
+Typing, Find or a mouse press in the panel ends the held shortcut.
+Releasing the modifier then
 leaves control with the panel, even before the mouse button comes up.
 Return or a click selects a window. Escape cancels. An offscreen row needs
 a current observation. If Settings is in front, Accessibility can report
@@ -3276,9 +3281,15 @@ of stillness away from the Dock, a one-shot mouse listener wakes the bar
 on movement or a drag. The next check is at most one second away. If the listener is
 unavailable the bar keeps checking every 115 ms. An app or desktop
 preview opens after 230 ms of hover. A 200 ms grace period
-lets the pointer move into the preview. The list and grid share one window
-inventory for the open drawer. If the same Dock slides out across its
-display edge, a clicked drawer keeps its position and outside-click monitor.
+lets the pointer cross the gap or the other row of a wrapped bar.
+Dock app previews center on the app tile, desktop cards on the desktop
+button and the drawer on the list and grid controls. Each panel fits the
+visible display and clears the Dock. An app preview can still fit when
+the bar has no room. Side by Side and Stacked use the same ordered windows.
+A page holds up to four cards. Pages differ by at most one window.
+The list and grid share one inventory for the open drawer. If the same
+Dock slides out across its display edge, the drawer or hovered card keeps
+its position. A clicked drawer also keeps its outside-click monitor.
 A missing or invalid Dock observation dismisses both panels.
 
 The drawer checks Saved Layout use across independently verified displays.

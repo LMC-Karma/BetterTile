@@ -323,7 +323,7 @@ private struct WorkspacePreviewView: View {
                     }
                     if let problem { Text(problem).foregroundStyle(.red) }
                 }
-                companion.frame(width: 300)
+                companion.frame(width: 368)
             }
             HStack {
                 Text("Sample windows only. Your desktops and Saved Layouts stay unchanged.")
@@ -362,10 +362,17 @@ private struct WorkspacePreviewView: View {
                     .workspaceGlass()
             case let .preview(app, _):
                 Spacer()
-                DockCompanionDrawer(windows: drawerRows(app: app), focus: choose)
-                    .frame(height: 126)
-                    .workspaceGlass()
-                    .onHover { dock.hover($0 ? app : nil, at: .now) }
+                let windows = drawerRows(app: app)
+                let display = DisplaySnapshot(id: WorkspacePreview.display, frame: WorkspacePreview.area,
+                                              visibleFrame: WorkspacePreview.area, scaleFactor: 2)
+                let dockFrame = BTRect(x: 320, y: 828, width: 800, height: 72)
+                if let area = DockPreviewArea(dock: dockFrame, display: display),
+                   let layout = DockWindowPreviewLayout(in: area, anchor: dockFrame.center,
+                                                       windowCount: windows.count, pictures: false) {
+                    DockWindowPreview(layout: layout, windows: windows, thumbnails: nil, focus: choose)
+                        .workspaceGlass()
+                        .onHover { dock.hover($0 ? app : nil, at: .now) }
+                }
             case .closed, .dwelling:
                 Spacer()
                 Text("Hover over Safari or open the workspace drawer.")

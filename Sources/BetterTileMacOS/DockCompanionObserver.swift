@@ -11,13 +11,16 @@ public final class DockCompanionObserver {
     public struct Sample: Equatable, Sendable {
         public let dock: BTRect
         public let hoveredBundleID: String?
+        /// Valid only for the hit on this sample. Magnification may move the tile.
+        public let hoveredFrame: BTRect?
 
         /// Only a previously observed Dock sliding out through its own edge.
         public let isHiding: Bool
 
-        public init(dock: BTRect, hoveredBundleID: String?, isHiding: Bool = false) {
+        public init(dock: BTRect, hoveredBundleID: String?, hoveredFrame: BTRect? = nil, isHiding: Bool = false) {
             self.dock = dock
             self.hoveredBundleID = hoveredBundleID
+            self.hoveredFrame = hoveredFrame
             self.isHiding = isHiding
         }
     }
@@ -129,6 +132,7 @@ public final class DockCompanionObserver {
         guard isVisible(list.frame, on: screens) else { return nil }
 
         var hovered: String?
+        var tile: BTRect?
         if let pointer, list.frame.contains(pointer) {
             guard let hit = hitTest(pointer) else { return nil }
             if !CFEqual(hit, list.element) {
@@ -138,15 +142,24 @@ public final class DockCompanionObserver {
                 guard let subrole = values[1] as? String, !subrole.isEmpty,
                       subrole != kAXSeparatorDockItemSubrole else { return nil }
                 if subrole == kAXApplicationDockItemSubrole {
-                    guard let url = attributes(hit, [kAXURLAttribute])?.first as? URL,
+                    // Geometry shares the existing URL read. Never enumerate the other Dock tiles.
+                    guard let item = attributes(hit, [kAXURLAttribute, kAXPositionAttribute, kAXSizeAttribute]),
+                          let url = item.first as? URL,
                           url.isFileURL, (url.host ?? "").isEmpty, url.pathExtension.lowercased() == "app"
                     else { return nil }
                     hovered = bundleID(url)
+                    if hovered != nil, item.count == 3, let rect = frame(position: item[1], size: item[2]),
+                       !rect.isEmpty, rect.maxX.isFinite, rect.maxY.isFinite, rect.contains(pointer),
+                       rect.intersection(list.frame) != nil, screens.contains(where: { screen in
+                           screen.contains(rect.origin) && screen.contains(.init(x: rect.maxX, y: rect.maxY))
+                       }) {
+                        tile = rect
+                    }
                 }
             }
         }
         guard isCurrent() else { return nil }
-        return Sample(dock: list.frame, hoveredBundleID: hovered)
+        return Sample(dock: list.frame, hoveredBundleID: hovered, hoveredFrame: tile)
     }
 
     // Keep a clicked drawer usable as the Dock auto-hides. A failed AX read,

@@ -51,6 +51,7 @@ final class WindowSwitcherSession {
     }
 
     private var rows: [WindowSwitcherRow]
+    var windowCount: Int { rows.count }
     private let focusedID: WindowID?
     private var onFinish: ((WindowID?) -> Void)?
 
@@ -86,6 +87,18 @@ final class WindowSwitcherSession {
         case .forward: select(((selection?.index ?? -1) + 1) % count)
         case .reverse: select(((selection?.index ?? 0) + count - 1) % count)
         }
+    }
+
+    /// Tab always cycles one window. Vertical arrows stay in their column
+    /// when possible, including the shorter last row of a grid.
+    func moveRow(_ direction: Direction, columns: Int) {
+        guard columns > 1, let index = selection?.index else { move(direction); return }
+        guard !isFinished, !results.isEmpty else { return }
+        let last = results.count - 1
+        let row = index / columns
+        let end = last / columns
+        let next = direction == .forward ? (row == end ? 0 : row + 1) : (row == 0 ? end : row - 1)
+        select(min(last, next * columns + index % columns))
     }
 
     func search(_ text: String) {

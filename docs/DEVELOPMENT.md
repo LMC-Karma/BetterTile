@@ -190,14 +190,20 @@ Use a normal Debug build with test windows. These commands affect real apps.
   Verify the chosen window again after a desktop visit.
 - Open **Switching & Dock Settings…**. Choose Option-Tab or Command-Tab.
   Tap to go back or hold to browse. Shift reverses direction. Release to
-  select. Press ⌘F or click Search, release the modifier, then type.
+  select. Try List and Grid. Check that the search field has no caret
+  at first. Navigate the grid with the arrows. Start typing with the
+  shortcut held. Verify the first character, then release the modifier.
+  The results should stay open. Check Return and Escape separately.
   Check that Escape leaves focus unchanged. Check **Include windows on
   other desktops** in the menu and keyboard pickers. Turn the shortcut off.
 - Turn on **Show Desktop Bar**. Try Numbers, Miniatures and Buttons. Verify
-  a six-desktop bar beside a 72 pt Dock with 148 pt available. Check each
+  a six-desktop bar beside a 72 pt Dock with 120 pt available. Check each
   row, the gap between the Dock and bar, and the list and grid buttons.
   Check hover on a desktop and a Dock app. A native Dock click must still
   reach macOS. Confirm a disabled hover preference leaves desktop cards usable.
+  Compare Side by Side and Stacked with one, two and five windows of one app.
+  On the last page, click the last window and verify its identity. Repeat
+  with previews off, a side Dock, auto-hide and a crowded Dock.
 - Skip previews in Setup. Verify icons and titles still work. In **Window
   Previews**, choose **Enable Window Previews…**, deny access and check
   again. Grant access, reopen if required, then scroll, filter and dismiss

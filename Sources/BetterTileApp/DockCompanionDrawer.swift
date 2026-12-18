@@ -46,7 +46,7 @@ struct DockCompanionControl: View {
 }
 
 /// The caller supplies eligible windows in display order and owns all actions.
-/// For a hover preview, supply only the hovered application's windows.
+/// App hover uses DockWindowPreview. The drawer groups windows, workspaces and layouts.
 struct DockCompanionDrawer: View {
     struct Window: Identifiable {
         let id: WindowID
@@ -293,7 +293,7 @@ struct DockCompanionDrawer: View {
 }
 
 /// Leave the shared glass visible between interactions.
-private struct DockButtonStyle: ButtonStyle {
+struct DockButtonStyle: ButtonStyle {
     var radius: CGFloat = 8
 
     func makeBody(configuration: Configuration) -> some View {

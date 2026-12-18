@@ -876,3 +876,27 @@ extension LiveWorkspaceTests {
         #expect(!defaults.bool(forKey: "BetterTileDockCompanion"))
     }
 }
+
+extension LiveWorkspaceTests {
+    @Test func visualPreferencesPersistIndependentlyWithoutStartingCaptureOrShortcuts() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let defaults = MemoryDefaults()
+        let reads = f.system.completeSweepCount
+        let first = WorkspaceRuntime(model: f.model, defaults: defaults)
+        #expect(first.switching.switcherStyle == .list && first.switching.previewAxis == .horizontal)
+        first.setSwitcherStyle(.grid)
+        #expect(first.switching.previewAxis == .horizontal)
+        first.setDockPreviewAxis(.vertical)
+        let second = WorkspaceRuntime(model: f.model, defaults: defaults)
+        #expect(second.switching.switcherStyle == .grid && second.switching.previewAxis == .vertical)
+        second.setSwitcherStyle(.list)
+        #expect(second.switching.previewAxis == .vertical)
+        defaults.set("future", forKey: "BetterTileWindowSwitcherStyle")
+        defaults.set("future", forKey: "BetterTileDockPreviewAxis")
+        let third = WorkspaceRuntime(model: f.model, defaults: defaults)
+        #expect(third.switching.switcherStyle == .list && third.switching.previewAxis == .horizontal)
+        #expect(!third.switching.dock && third.trigger == .off && !f.model.windowPreviews.requested)
+        #expect(f.system.completeSweepCount == reads)
+    }
+}

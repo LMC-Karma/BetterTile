@@ -13,6 +13,8 @@ can point to one default layout. Several workspaces can share the same layout.
 A **remembered arrangement** keeps a workspace's own window positions.
 For example, Writing and Research can both use Two Columns. You can remember
 a wider editor in Writing without changing Two Columns or Research.
+Visiting Writing leaves its windows alone. **Restore Arrangement** returns
+to the wider editor. Applying Two Columns starts again from the template.
 
 ### Start with one desktop
 
@@ -36,12 +38,16 @@ Switching & Dock Settings…**. These choices also appear in Setup.
 - **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
   shortcut. Choose Command-Tab to replace the macOS app switcher. Tap to
   switch back, hold to browse, add Shift to reverse or release to switch.
-  To search, press ⌘F or click the search field, release the shortcut and type.
-  Return selects a window. Escape cancels. **Off** returns the shortcut to macOS.
+  Choose **List** for titles or **Grid** for larger tiles. Both start with a
+  window selected. Type to search by app, title or workspace, even while
+  holding the shortcut. You can then release the modifier without switching.
+  Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
   macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
   You can also open **Desktop Workspaces → Window Switcher…** directly.
-- **Window Previews**. Use app icons and titles, or choose **Enable Window
-  Previews…** for still pictures. macOS asks for Screen Recording access.
+- **Window Previews**. Choose **Side by Side** or **Stacked** for the
+  windows of one Dock app. This choice is independent of List or Grid.
+  Use app icons and titles, or choose **Enable Window Previews…** for
+  still pictures. macOS asks for Screen Recording access.
   BetterTile keeps pictures in memory while you browse. **Turn Off Previews**
   clears them. If macOS asks you to reopen BetterTile, you can finish Setup
   first. Previews start when access takes effect. Choose **Use Icons Only** to
@@ -49,7 +55,9 @@ Switching & Dock Settings…**. These choices also appear in Setup.
 - **Desktop Bar**. Turn on **Show Desktop Bar**. Choose Numbers, Miniatures
   or Buttons. Hover over a desktop to see its windows. Click to visit it.
   Miniatures use window positions and work without Screen Recording.
-  You can also hover over a Dock app to see its windows.
+  Hover over a Dock app to see its windows. Click one to focus it. Scroll
+  or use the arrows for more windows. The list and grid buttons beside the
+  Dock open all windows, workspaces and Saved Layouts.
 
 Window Switcher and Desktop Bar share a window list. A ↗ marks a verified
 window on another desktop. Turn off **Include windows on other desktops**

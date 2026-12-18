@@ -2,6 +2,7 @@
 // Copyright (C) 2026 LMC-Karma
 
 import AppKit
+import BetterTileCore
 import BetterTileMacOS
 import Observation
 import SwiftUI
@@ -89,8 +90,8 @@ struct WindowPreviewControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("See snapshots in Window Switcher and Desktop Bar, or use icons and titles.")
-            Text("macOS requires Screen Recording for snapshots. They stay in memory while you browse. BetterTile never saves or shares them or records video or audio.")
+            Text("Use icons and titles, or add pictures to Window Switcher and Dock previews.")
+            Text("Pictures need Screen Recording access. They stay in memory only while you browse. BetterTile never saves or shares them or records video or audio.")
                 .foregroundStyle(.primary.opacity(0.86))
             if access.enabled {
                 Label("Window previews are on", systemImage: "checkmark.circle.fill")
@@ -145,78 +146,50 @@ private struct PreviewButtonStyle: ViewModifier {
 
 /// The sample uses only drawn content, even when previews are enabled.
 struct WindowPreviewExample: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
+    var axis = DockWindowPreviewLayout.Axis.horizontal
+    var icon: NSImage?
 
     var body: some View {
+        let stack = axis == .horizontal ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 10))
         VStack(spacing: 10) {
-            VStack(spacing: 0) {
-                row("Field guide", app: "Safari") {
-                    ZStack {
-                        Rectangle().fill(Color.indigo.gradient)
-                        Image(systemName: "mountain.2.fill")
-                            .font(.system(size: 26))
-                            .foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 5) {
+                    if let icon {
+                        Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                    } else {
+                        Image(systemName: "safari")
                     }
+                    Text("Safari").font(.callout.weight(.semibold))
                 }
-                Divider().padding(.leading, 96)
-                row("Project notes", app: "Notes") {
-                    HStack(spacing: 6) {
-                        Color.yellow.frame(width: 17)
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach([34, 43, 26], id: \.self) { width in
-                                Capsule().fill(.black.opacity(0.55)).frame(width: CGFloat(width), height: 3)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .background(.white)
+                stack {
+                    picture("Field guide", symbol: "mountain.2.fill", color: .indigo)
+                    picture("Trip planner", symbol: "map.fill", color: .teal)
                 }
             }
-            .padding(8)
-            .frame(width: 230)
-            .modifier(ExampleSurface(opaque: reduceTransparency || contrast == .increased))
+            .padding(12)
+            .workspaceGlass(radius: 18)
             Text("Sample windows").font(.caption).foregroundStyle(.primary.opacity(0.86))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Sample window previews for Safari and Notes")
+        .accessibilityLabel("Two sample Safari windows, " + (axis == .horizontal ? "side by side" : "stacked"))
     }
 
-    private func row(_ title: String, app: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 12) {
+    private func picture(_ title: String, symbol: String, color: Color) -> some View {
+        VStack(spacing: 5) {
             VStack(spacing: 0) {
                 HStack(spacing: 3) {
                     ForEach(0..<3) { _ in Circle().frame(width: 4, height: 4) }
                     Spacer()
                 }
-                .foregroundStyle(.primary.opacity(0.86))
-                .padding(4)
-                .background(Color(nsColor: .windowBackgroundColor))
-                content()
+                .padding(4).background { Color.black.opacity(0.7) }
+                Image(systemName: symbol).font(.title)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { Rectangle().fill(color.gradient) }
             }
-            .frame(width: 76, height: 50)
+            .foregroundStyle(.white)
+            .frame(width: axis == .horizontal ? 110 : 140, height: axis == .horizontal ? 72 : 86)
             .clipShape(.rect(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.2)))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).fontWeight(.medium)
-                Text(app).font(.caption).foregroundStyle(.primary.opacity(0.86))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(8)
-    }
-
-    private struct ExampleSurface: ViewModifier {
-        let opaque: Bool
-
-        @ViewBuilder func body(content: Content) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 20)
-            if opaque {
-                content.background(Color(nsColor: .windowBackgroundColor), in: shape)
-                    .overlay(shape.strokeBorder(.secondary))
-            } else {
-                content.glassEffect(.regular, in: shape)
-            }
+            Text(title).font(.caption.weight(.medium))
         }
     }
 }

@@ -36,7 +36,11 @@ import SwiftUI
 
     isolated deinit { hideAll() }
 
-    func showSwitcher(content: AnyView, onTakeover: (() -> Void)? = nil, onCancel: @escaping () -> Void) {
+    var availableWidth: CGFloat { switcherArea()?.width ?? 0 }
+
+    func showSwitcher(content: AnyView, preferredSize: NSSize = .init(width: 440, height: 396),
+                      heldModifier: NSEvent.ModifierFlags = [], onTakeover: (() -> Void)? = nil,
+                      onCancel: @escaping () -> Void) {
         guard let area = switcherArea(), !area.isEmpty else {
             hideSwitcher()
             onCancel()
@@ -45,12 +49,13 @@ import SwiftUI
         let panel = switcher ?? WorkspacePanel(keyboard: true)
         switcher = panel
         panel.onTakeover = onTakeover
+        panel.heldModifier = heldModifier
         panel.onCancel = { [weak self] in
             self?.hideSwitcher()
             onCancel()
         }
         // Keep the search field stationary as the number of matches changes.
-        let size = NSSize(width: min(440, area.width), height: min(396, area.height))
+        let size = NSSize(width: min(preferredSize.width, area.width), height: min(preferredSize.height, area.height))
         let frame = NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
                            width: size.width, height: size.height)
         panel.update(frame: frame, content: content)
@@ -152,6 +157,7 @@ import SwiftUI
     private let keyboard: Bool
     var onCancel: (() -> Void)?
     var onTakeover: (() -> Void)?
+    var heldModifier: NSEvent.ModifierFlags = []
     override var canBecomeKey: Bool { keyboard }
     override var canBecomeMain: Bool { false }
 
@@ -185,7 +191,7 @@ import SwiftUI
         }
     }
 
-    // A click or Find takes over before releasing the modifier can commit
+    // Typing, a click or Find takes over before releasing the modifier can commit
     // a different row. No global keyboard monitor is needed.
     private func takeOverGesture() {
         let action = onTakeover
@@ -193,8 +199,29 @@ import SwiftUI
         action?()
     }
 
+    /// The event tap passes text through untouched. Only this panel can
+    /// interpret a key as typing while the original switch modifier is down.
+    private func handleHeldKey(_ event: NSEvent) -> Bool {
+        guard !heldModifier.isEmpty, event.modifierFlags.contains(heldModifier),
+              let host = initialFirstResponder as? WindowSwitcherSearchHost,
+              firstResponder === host || firstResponder === host.field.currentEditor() else { return false }
+        let flags = event.modifierFlags.subtracting(heldModifier)
+        guard flags.isDisjoint(with: [.control, .command, .option]) else { return false }
+        if firstResponder === host, host.navigate(with: event) { return true }
+        guard !flags.contains(.function), let text = event.characters(byApplyingModifiers: flags), !text.isEmpty,
+              text.rangeOfCharacter(from: .controlCharacters) == nil,
+              let typing = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: flags,
+                  timestamp: event.timestamp, windowNumber: windowNumber, context: nil, characters: text,
+                  charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? text,
+                  isARepeat: event.isARepeat, keyCode: event.keyCode),
+              host.beginTyping(typing) else { return false }
+        takeOverGesture()
+        return true
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if keyboard, event.type == .keyDown, event.modifierFlags.contains(.command) {
+            if handleHeldKey(event) { return true }
             // During Option-Tab, ask the current layout what Command alone
             // would produce. The unmodified character may use another script.
             let optionHeld = event.modifierFlags.contains(.option)
@@ -202,7 +229,8 @@ import SwiftUI
                 && (event.characters?.lowercased() == "f"
                     || event.characters(byApplyingModifiers: .command)?.lowercased() == "f")
             if FindShortcutCatcher.isFindShortcut(event) || optionHeld {
-                if let field = initialFirstResponder as? PickerSearchField,
+                let host = initialFirstResponder as? WindowSwitcherSearchHost
+                if let field = host?.field ?? (initialFirstResponder as? PickerSearchField),
                    (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
                     takeOverGesture()
                     field.selectText(nil)
@@ -219,8 +247,14 @@ import SwiftUI
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if keyboard, event.type == .leftMouseDown, onTakeover != nil {
-            takeOverGesture()
+        if keyboard {
+            if event.type == .leftMouseDown {
+                heldModifier = []
+                takeOverGesture()
+            } else if event.type == .flagsChanged || event.type == .keyDown {
+                if !event.modifierFlags.contains(heldModifier) { heldModifier = [] }
+                if event.type == .keyDown, handleHeldKey(event) { return }
+            }
         }
         super.sendEvent(event)
     }
@@ -229,6 +263,7 @@ import SwiftUI
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 
     func dismiss() {
+        heldModifier = []
         onTakeover = nil
         onCancel = nil
         if keyboard {

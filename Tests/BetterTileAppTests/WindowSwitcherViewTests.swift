@@ -30,10 +30,12 @@ struct WindowSwitcherViewTests {
         func list() -> NSScrollView? {
             panelViews(host, NSScrollView.self).first { ($0.documentView?.frame.height ?? 0) > 1000 }
         }
-        try await waitForSettingsUI("the switcher list and editor", in: host, timeout: .seconds(5)) {
-            list() != nil && window.firstResponder is NSTextView
+        try await waitForSettingsUI("the switcher and its search field", in: host, timeout: .seconds(5)) {
+            list() != nil && !panelViews(host, PickerSearchField.self).isEmpty
         }
-        let editor = try #require(window.firstResponder as? NSTextView)
+        let field = try #require(panelViews(host, PickerSearchField.self).first)
+        #expect(field.currentEditor() == nil)
+        let responder = window.firstResponder
         let scroll = try #require(list())
         session.updateRows(Array(rows.reversed()))
         #expect(session.selectedID == rows.first?.id)
@@ -59,7 +61,8 @@ struct WindowSwitcherViewTests {
         try await waitForSettingsUI("first filtered result", in: host, timeout: .seconds(5)) {
             scroll.documentVisibleRect.minY <= 1
         }
-        #expect(window.firstResponder === editor)
+        #expect(window.firstResponder === responder)
+        #expect(field.currentEditor() == nil)
     }
 
     @Test(arguments: [false, true])
@@ -76,18 +79,22 @@ struct WindowSwitcherViewTests {
         defer { window.close() }
         let host = NSHostingView(rootView: WindowSwitcherView(session: session))
         window.contentView = PopupGlassHost(content: host)
-        try await waitForSettingsUI("the window search field to receive focus", in: host, timeout: .seconds(5)) {
-            window.firstResponder is NSTextView
+        try await waitForSettingsUI("the window search field", in: host, timeout: .seconds(5)) {
+            !panelViews(host, PickerSearchField.self).isEmpty
         }
-        let editor = try #require(window.firstResponder as? NSTextView)
-        editor.insertText("note", replacementRange: editor.selectedRange())
-        #expect(session.results == Array(rows.dropFirst()))
+        let field = try #require(panelViews(host, PickerSearchField.self).first)
+        #expect(field.currentEditor() == nil)
         func key(_ characters: String, code: UInt16) throws {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
             try withNativeEventLoop { window.sendEvent(event) }
         }
+        try key("n", code: 45)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        #expect(session.query == "n")
+        editor.insertText("ote", replacementRange: editor.selectedRange())
+        #expect(session.results == Array(rows.dropFirst()))
         try key("\u{F701}", code: 125)
         #expect(session.selectedID == rows[2].id)
         try key("\u{F700}", code: 126)
@@ -122,5 +129,59 @@ extension WindowSwitcherViewTests {
         let field = try #require(panelViews(host, PickerSearchField.self).first)
         #expect(field.bounds.height == PickerMaterial.searchHeight)
         #expect(field.fillOpacity == (reduce ? 1 : 0))
+    }
+}
+
+extension WindowSwitcherViewTests {
+    @Test(arguments: [false, true])
+    func gridFitsTheDisplayAndFollowsRowsWithoutFocusingSearch(pictures: Bool) async throws {
+        let rows = (0..<40).map {
+            WindowSwitcherRow(id: .init(rawValue: "draft-\($0)"), appName: "Notes",
+                              title: "Draft \($0)", workspaceLabel: "Writing")
+        }
+        let session = WindowSwitcherSession(rows: rows, focusedID: nil) { _ in }
+        let thumbnails = pictures ? WindowThumbnails(access: .init(), targets: [:], verify: { _, _ in false }) : nil
+        defer { thumbnails?.close() }
+        let view = WindowSwitcherView(session: session, style: .grid, thumbnails: thumbnails)
+        let metrics = view.layout
+        let columns = pictures ? 3 : 4
+        #expect(metrics.columns == columns)
+        #expect(metrics.size.height == 396)
+        #expect(WindowSwitcherLayout(style: .grid, count: 40, pictures: pictures, availableWidth: 220).columns == 1)
+        let window = OffscreenTestWindow(contentRect: NSRect(origin: .init(x: 12000, y: 0), size: metrics.size),
+                                         styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        try await waitForSettingsUI("the grid", in: host) {
+            window.firstResponder is WindowSwitcherSearchHost && !panelViews(host, NSScrollView.self).isEmpty
+        }
+        let scroll = try #require(panelViews(host, NSScrollView.self).first)
+        let field = try #require(panelViews(host, PickerSearchField.self).first)
+        func key(_ characters: String, _ code: UInt16) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            try withNativeEventLoop { window.sendEvent(event) }
+        }
+        try key("\u{F701}", 125)
+        #expect(session.selection?.index == columns)
+        try key("\u{F703}", 124)
+        #expect(session.selection?.index == columns + 1)
+        try key("\u{F700}", 126)
+        #expect(session.selection?.index == 1)
+        try key("\u{F702}", 123)
+        #expect(session.selection?.index == 0)
+        session.move(.reverse)
+        try await waitForSettingsUI("the last grid row", in: host) {
+            scroll.documentVisibleRect.maxY >= (scroll.documentView?.frame.height ?? .infinity) - 1
+        }
+        try key("\u{F701}", 125)
+        try await waitForSettingsUI("the first grid row", in: host) { scroll.documentVisibleRect.minY <= 1 }
+        #expect(field.currentEditor() == nil)
+        session.search("Draft 39")
+        #expect(session.results.count == 1 && session.selectedID == rows.last?.id)
+        #expect(view.layout.size == metrics.size)
     }
 }

@@ -329,3 +329,25 @@ struct CommandTabShortcutTests {
         #expect(fixture.events == [.step(reverse: false), .cancel])
     }
 }
+
+extension CommandTabShortcutTests {
+    @Test func heldArrowsReachTheVisiblePickerAndReleaseStillCommits() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+        await drain()
+        shortcut.beginBrowsing()
+        for arrow in [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow] {
+            let flags: CGEventFlags = [.maskCommand, .maskNumericPad, .maskSecondaryFn]
+            #expect(!tap.consume(.keyDown, flags: flags, keyCode: Int64(arrow)))
+            #expect(!tap.consume(.keyUp, flags: flags, keyCode: Int64(arrow)))
+        }
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await drain()
+        #expect(fixture.events == [.step(reverse: false), .release])
+    }
+}

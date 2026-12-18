@@ -38,7 +38,8 @@ Turn off **Include windows on other desktops** in Window Switcher to limit
 both lists. Hovering over the Dock can expose window titles and, with previews
 enabled, window content to people nearby. Turn off **Show Desktop Bar**
 when sharing sensitive work. BetterTile reads the Dock bounds and the app
-under the pointer. Its panel is separate from the Dock. It installs no
+under the pointer. It reads that tile's position and size with its URL to
+place the preview. Its panel is separate from the Dock. It installs no
 Dock plug-in. The numbered controls and miniature diagrams use the existing
 desktop order, window positions and app icons. They need no capture access.
 Desktop hover cards discard window identities when dismissed. When the
@@ -64,7 +65,7 @@ After opt-in, BetterTile checks authorization before using ScreenCaptureKit.
 While browsing, permission checks run off the main actor. They cannot prompt
 or authorize another request with an earlier result. Revocation and opt-out
 discard pending results. BetterTile checks again after each capture.
-It requests still images for visible rows and desktop hover cards with
+It requests still images for visible rows, tiles and desktop hover cards with
 verified on-screen window numbers, processes and bundle IDs. It excludes its own process,
 nonshareable windows, hidden tabs and full-screen windows. If an identity
 cannot be verified, the row keeps its icon. Each batch requests at most
@@ -80,9 +81,13 @@ They never enter files, diagnostics, traces or network requests.
   It can suppress the native switcher. It records no keystrokes. Choose
   **Off** to release it. A failed event tap returns control to macOS.
   Busy periods, permission loss and workspace dialogs leave a new
-  Command-Tab sequence with macOS. The visible switcher checks Find
-  in its own window. The event tap reads no characters. Shortcut, desktop inclusion,
-  bar style and Dock hover preferences use local defaults.
+  Command-Tab sequence with macOS. The tap passes navigation and text
+  events to the visible switcher. It identifies arrow keys during the
+  gesture but reads no characters. Only the key panel handles typing.
+  While the shortcut is held, the panel ignores its modifier for search
+  text. No text is posted to another app. Search text remains in memory
+  for that session. Shortcut, List or Grid, desktop inclusion, bar style,
+  Dock hover and preview orientation use local defaults.
 - Workspace names and checkpoints start in memory. **Keep Workspaces on
   This Mac** saves a versioned, owner-only (0600) `Workspaces.json` beside
   the Saved Layouts folder in Application Support. Records contain a UUID,
