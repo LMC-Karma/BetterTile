@@ -221,14 +221,47 @@ enum DividerInteractionResolver {
     }
 }
 
+/// One gesture gets a fresh budget. A slow gesture stays at the previous
+/// 60 Hz limit to avoid repeatedly probing a busy application.
+struct LiveResizeCadence {
+    private(set) var preferred: Int
+    private var previousLoad: Double?
+    private var previousLag = false
+
+    init(displayMaximum: Int) {
+        preferred = displayMaximum > 0 ? min(displayMaximum, 120) : 60
+    }
+
+    mutating func observe(seconds: TimeInterval, interval: TimeInterval = 0, readbackLag: Bool? = nil) {
+        guard preferred > 60 else { return }
+        // The system can deliver a lower rate than requested.
+        let budget = max(1 / Double(preferred), interval)
+        // Leave time for input and drawing even if every other tick is cheap.
+        let load = seconds / budget
+        let busy = previousLoad.map { ($0 + load) / 2 >= 0.70 } ?? false
+        if busy || (previousLag && readbackLag == true) || seconds >= 1.0 / 60 { preferred = 60 }
+        previousLoad = load
+        // No write means no new evidence about the application's lag.
+        if let readbackLag { previousLag = readbackLag }
+    }
+}
+
 @MainActor
 final class ResizeDisplayLink: NSObject {
     private let automatic: Bool
     private var link: CADisplayLink?
     private var tickHandler: (() -> Void)?
     private weak var sampledScreen: NSScreen?
+    private(set) var cadence: LiveResizeCadence?
+    private var displayMaximum = 60
+    private let now: () -> TimeInterval
+    private let maximumRate: (NSScreen?) -> Int
+    enum Resize { case divider, linked }
 
-    init(automatic: Bool = true) {
+    init(automatic: Bool = true, maximumRate: @escaping (NSScreen?) -> Int = { $0?.maximumFramesPerSecond ?? 60 },
+         now: @escaping () -> TimeInterval = CACurrentMediaTime) {
+        self.maximumRate = maximumRate
+        self.now = now
         self.automatic = automatic
     }
 
@@ -236,28 +269,50 @@ final class ResizeDisplayLink: NSObject {
     func start(
         on view: NSView? = nil,
         screen: NSScreen? = nil,
-        maximumFramesPerSecond: Int? = nil,
+        resize: Resize? = nil,
         tick: @escaping () -> Void
     ) -> Bool {
         stop()
         tickHandler = tick
+        if let resize {
+            displayMaximum = maximumRate(view?.window?.screen ?? screen)
+            // A linked gesture starts on any mouse drag. Only an actual
+            // shared-edge resize earns the higher rate.
+            cadence = LiveResizeCadence(displayMaximum: resize == .linked ? min(60, displayMaximum) : displayMaximum)
+        }
         guard automatic else { return true }
         let displayLink = view?.displayLink(target: self, selector: #selector(handleTick(_:)))
             ?? screen?.displayLink(target: self, selector: #selector(handleTick(_:)))
         guard let displayLink else { stop(); return false }
         link = displayLink
-        if let maximumFramesPerSecond {
-            let displayMaximum = (view?.window?.screen ?? screen)?.maximumFramesPerSecond ?? maximumFramesPerSecond
-            let preferred = Float(max(1, min(displayMaximum, maximumFramesPerSecond)))
-            displayLink.preferredFrameRateRange = CAFrameRateRange(
-                minimum: min(20, preferred),
-                maximum: preferred,
-                preferred: preferred
-            )
-        }
+        updateRate()
         displayLink.add(to: .main, forMode: .common)
         displayLink.add(to: .main, forMode: .eventTracking)
         return true
+    }
+
+    func confirmLinkedResize() {
+        guard cadence != nil else { return }
+        cadence = LiveResizeCadence(displayMaximum: displayMaximum)
+        updateRate()
+    }
+
+    private func updateRate() {
+        guard let link, let cadence else { return }
+        let rate = Float(cadence.preferred)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(20, rate), maximum: rate, preferred: rate)
+    }
+
+    /// Measure only consumed samples. Idle callbacks and release do not affect pacing.
+    func consumeSample(lagging: @autoclosure () -> Bool?, _ work: () -> Void) {
+        guard let rate = cadence?.preferred, rate > 60 else { return work() }
+        let current = link
+        let interval = current.map { $0.targetTimestamp - $0.timestamp } ?? 0
+        let start = now()
+        work()
+        guard current === link else { return }
+        cadence?.observe(seconds: now() - start, interval: interval, readbackLag: lagging())
+        if cadence?.preferred != rate { updateRate() }
     }
 
     @discardableResult
@@ -287,6 +342,7 @@ final class ResizeDisplayLink: NSObject {
 
     func stop() {
         link?.invalidate()
+        cadence = nil
         link = nil
         sampledScreen = nil
         tickHandler = nil
@@ -370,6 +426,19 @@ public final class DividerOverlayController {
     }
     private var boundaries: [BoundaryDescriptor] = []
     private(set) var hoverBounds: BTRect?
+    // A broad strip for each axis keeps the event path constant-time. The
+    // display tick resolves the exact segments, gaps and junctions as before.
+    private struct HoverBands {
+        var left = Double.infinity
+        var right = -Double.infinity
+        var bottom = Double.infinity
+        var top = -Double.infinity
+
+        func contains(_ point: CGPoint) -> Bool {
+            (point.x >= left && point.x <= right) || (point.y >= bottom && point.y <= top)
+        }
+    }
+    private var hoverBands = HoverBands()
     /// The boundaries the handle can grab, for hover and tests.
     public var currentBoundaries: [BoundaryDescriptor] { boundaries }
     private var obscuringFrames: [BTRect] = []
@@ -564,24 +633,54 @@ public final class DividerOverlayController {
         guard !boundaries.isEmpty else { hoverBounds = nil; return }
         var minX = Double.infinity, minY = Double.infinity
         var maxX = -Double.infinity, maxY = -Double.infinity
+        var bands = HoverBands()
         for boundary in boundaries {
             let vertical = boundary.axis == .vertical
+            if vertical {
+                bands.left = min(bands.left, boundary.coordinate)
+                bands.right = max(bands.right, boundary.coordinate)
+            } else {
+                bands.bottom = min(bands.bottom, boundary.coordinate)
+                bands.top = max(bands.top, boundary.coordinate)
+            }
             minX = min(minX, vertical ? boundary.coordinate : boundary.spanStart)
             maxX = max(maxX, vertical ? boundary.coordinate : boundary.spanEnd)
             minY = min(minY, vertical ? boundary.spanStart : boundary.coordinate)
             maxY = max(maxY, vertical ? boundary.spanEnd : boundary.coordinate)
         }
         // Include junction acquisition corners, gap bridges and tolerance.
-        let padding = max(16, configuration.dividerThickness * 1.5)
+        let padding = max(DividerHandleGeometry.junctionAcquisitionSize / 2, configuration.dividerThickness * 1.5)
             + max(0, configuration.adjacencyTolerance) + max(0, configuration.bentoInnerGap)
         hoverBounds = BTRect(x: minX-padding, y: minY-padding,
                              width: maxX-minX+2*padding, height: maxY-minY+2*padding)
+
+        // The bands live only as long as the current display geometry. Convert
+        // horizontal dividers to AppKit coordinates once, allowing for rounding.
+        let reach = padding + 1
+        bands.left -= reach
+        bands.right += reach
+        if bands.bottom <= bands.top {
+            if let main = NSScreen.screens.first?.frame {
+                (bands.bottom, bands.top) = (main.maxY - bands.top - reach, main.maxY - bands.bottom + reach)
+            } else {
+                // Without a screen origin the tick must do the full check.
+                bands.bottom = -.infinity
+                bands.top = .infinity
+            }
+        }
+        hoverBands = bands
     }
 
     func queueHover(at point: CGPoint) {
         guard !boundaries.isEmpty, !isDragging else { return }
+        // An exit must supersede a queued enter and dismiss any existing handle.
+        if !hoverBands.contains(point), hoveredInteraction == nil, !isRetracting, !hoverSamples.isPending {
+            return
+        }
         hoverSamples.submit(point)
     }
+
+    var isHoverPending: Bool { hoverSamples.isPending }
 
     func flushHover() { hoverSamples.flush() }
 
@@ -837,7 +936,7 @@ public final class DividerOverlayController {
         if let startPoint { presentHandle(for: interaction, near: startPoint, active: true) }
         displayTicks.start(
             on: handlePanel?.contentView,
-            maximumFramesPerSecond: configuration.resizeFeedbackMode == .live ? 60 : nil
+            resize: configuration.resizeFeedbackMode == .live ? .divider : nil
         ) { [weak self] in
             self?.displayTick()
         }
@@ -998,7 +1097,11 @@ public final class DividerOverlayController {
         guard hasPendingDisplayUpdate || (configuration.resizeFeedbackMode == .live && transaction?.hasTrailingWrites == true),
               let latestDragPoint else { return }
         hasPendingDisplayUpdate = false
-        applyDrag(to: latestDragPoint, validateParticipants: false)
+        let previousWrites = transaction?.liveWriteCount ?? 0
+        displayTicks.consumeSample(lagging: transaction?.liveWriteCount == previousWrites
+                                   ? nil : transaction?.hasLaggingReadback) {
+            applyDrag(to: latestDragPoint, validateParticipants: false)
+        }
     }
 
     private func applyDrag(to appKitPoint: CGPoint, validateParticipants: Bool, minimumCorrections: Int = 0) {

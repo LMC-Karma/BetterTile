@@ -208,6 +208,9 @@ public final class DragSnapController {
     /// that rests during a desktop change sends no new sample, so resume
     /// evaluates this one.
     private var latestDragEvent: GlobalGestureEvent?
+    /// Only for choosing the display link between evaluations. Each preview
+    /// and unpreviewed release reads the current displays.
+    private var pacingDisplays: [DisplaySnapshot] = []
     private(set) var pacingDisplayID: DisplayID?
 
     private static let waitingObservationInterval: Duration = .milliseconds(50)
@@ -408,8 +411,7 @@ public final class DragSnapController {
         pendingDragEvent = nil
         waitingObservationDeadline = nil
         nextWaitingObservation = nil
-        pacingDisplayID = nil
-        displayTicks.stop()
+        stopDisplayTicks()
         isSuspendedForDesktopChange = true
     }
 
@@ -536,9 +538,28 @@ public final class DragSnapController {
 
     var hasPendingDragSample: Bool { pendingDragEvent != nil }
 
+    private func stopDisplayTicks() {
+        pacingDisplays = []
+        pacingDisplayID = nil
+        displayTicks.stop()
+    }
+
+    private func readPointerDisplay(at point: BTPoint) -> DisplaySnapshot? {
+        let displays = coordinator.system.displays()
+        pacingDisplays = displays
+        return PointerDisplay.display(at: point, in: displays)
+    }
+
     private func startDisplayTicks(at point: BTPoint) {
-        guard let display = PointerDisplay.display(at: point, in: coordinator.system.displays()),
-              pacingDisplayID != display.id else { return }
+        // An exposed drag can queue a sample before its first evaluation.
+        // A point outside the last display set can be on a new display.
+        guard let display = PointerDisplay.display(at: point, in: pacingDisplays)
+                ?? readPointerDisplay(at: point) else { return }
+        startDisplayTicks(on: display)
+    }
+
+    private func startDisplayTicks(on display: DisplaySnapshot) {
+        guard pacingDisplayID != display.id else { return }
         pacingDisplayID = display.id
         let screen = NSScreen.screens.first { screen in
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -679,9 +700,13 @@ public final class DragSnapController {
         }
         // The display under the pointer decides the drop. The dragged
         // window's center can already be on the neighbouring display.
-        guard let display = PointerDisplay.display(at: point, in: coordinator.system.displays()) else {
+        guard let display = readPointerDisplay(at: point) else {
             clearTargets()
             return
+        }
+        // The display under a queued sample may have changed before its tick.
+        if event.kind == .leftMouseDragged, pacingDisplayID != nil {
+            startDisplayTicks(on: display)
         }
         if let bentoDragDisplayID, display.id != bentoDragDisplayID {
             clearTargets()
@@ -1064,8 +1089,7 @@ public final class DragSnapController {
         latestDragEvent = nil
         waitingObservationDeadline = nil
         nextWaitingObservation = nil
-        pacingDisplayID = nil
-        displayTicks.stop()
+        stopDisplayTicks()
         removeGestureMonitors()
         applyPendingEventTapHandoff()
     }
@@ -1246,13 +1270,19 @@ final class SnapPreviewPanel {
             dx: BentoPreviewMetrics.motionPanelInset,
             dy: BentoPreviewMetrics.motionPanelInset
         )
-        panel.setFrame(
-            destination,
-            display: true,
-            animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                && SnapPreviewMotion.animates(from: panel.frame, to: destination,
-                                              screenFrames: NSScreen.screens.map(\.frame))
-        )
+        let current = panel.frame
+        if current.equalTo(destination) {
+            // Validity can change even when the preview has settled.
+            panel.displayIfNeeded()
+        } else {
+            panel.setFrame(
+                destination,
+                display: true,
+                animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    && SnapPreviewMotion.animates(from: current, to: destination,
+                                                  screenFrames: NSScreen.screens.map(\.frame))
+            )
+        }
         panel.orderFrontRegardless()
     }
 
