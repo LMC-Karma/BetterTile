@@ -635,6 +635,22 @@ extension SavedLayoutV2ApplyTests {
             groups: [.init(id: "left", slots: ["one"], selected: "one"), .init(id: "right", slots: ["two"], selected: "two")])
     }
 
+    @Test(arguments: [false, true]) func protectedForegroundDuringSavedLayoutApply(automatic: Bool) async throws {
+        let h = ApplyHarness(); defer { h.close() }
+        h.addWindow("com.example.Editor", id: "editor")
+        h.addWindow("com.example.Music", id: "music", pid: 43)
+        let model = h.model(); defer { model.shutdown() }
+        let applier = try #require(model.savedLayoutApplier)
+        applier.observesKeyboard = false
+        h.system.frontmostOverride = ProcessInfo.processInfo.processIdentifier
+        model.ownWindowFrames = { [h.system.mainDisplay.visibleFrame] }
+        let before = h.system.windows.map(\.frame)
+        let result = await applier.apply(tabbedPair(), automatic: automatic)
+        #expect(result.issues.isEmpty)
+        #expect(h.system.windows.map(\.frame) != before)
+        #expect(h.system.raiseRequests.isEmpty == automatic)
+    }
+
     @Test(arguments: [false, true]) func tabbedSettledRepeatWithRealRaiseOrder(automatic: Bool) async throws {
         let h = ApplyHarness(); defer { h.close() }
         h.addWindow("com.example.Editor", id: "editor")

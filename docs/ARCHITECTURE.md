@@ -1000,6 +1000,37 @@ focus only when `TabbedWindowSystem.applicationFocus(of:)` confirms that the
 application reports that window as focused. A missing focused window or a
 failed read confirms nothing.
 
+Automatic Tabbed placement, including Automatic Apply, still updates frames
+when BetterTile Settings or an app excluded from tiling is in front. Before
+each raise, including retries, rollback and stacking repair, the model checks
+the frontmost process and its bundle ID together. Both enabled exclusion rules
+protect the foreground even if no window from that app appears in the inventory.
+Entering Tabbed while Settings or Setup is in front leaves that window in
+front. Direct tab selections and pane application requests keep their own
+focus rules. A repair that needs a blocked raise leaves the curtain order
+unverified. A focus change or the watchdog retries it on that display.
+Floating tab strips hide where they overlap the protected app, even when
+the order is unreadable. The app supplies its own visible Settings and
+Setup frames. Moving or resizing either updates floating strips without
+an Accessibility sweep. When the menu takes focus, automatic updates still
+check the current rule for the previous app until it quits or another app
+takes focus. Frame events for excluded windows also update floating strips
+without a new layout. An unknown protected frame hides unanchored strips
+on that display. Known hidden and minimized windows do not obscure strips.
+If the previous app restores a window while BetterTile still has focus,
+its frame stays unknown until that window returns to the inventory with a
+visible frame. A different window of the same app cannot supply it.
+Minimizing or closing the window ends the wait. A creation or focus change
+can identify another window, so a previous minimize no longer proves that
+all the app's windows are hidden. Hiding the app ends all pending restores.
+If the owner has no readable window, classification and placement share one
+check of that owner per full inventory. Its launch date must still match
+the recorded launch, even for a creation without a window ID. An app can
+unhide without activating. Each fresh inventory checks a hidden owner until
+its frames return. Confirmed minimization alone needs no such check. A Space
+change or a change of foreground owner discards pending restores for the old
+context.
+
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer
 front-to-back order with every tab on the display. It puts all selected tabs
