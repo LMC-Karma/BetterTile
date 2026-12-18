@@ -426,6 +426,19 @@ public final class DividerOverlayController {
     }
     private var boundaries: [BoundaryDescriptor] = []
     private(set) var hoverBounds: BTRect?
+    // A broad strip for each axis keeps the event path constant-time. The
+    // display tick resolves the exact segments, gaps and junctions as before.
+    private struct HoverBands {
+        var left = Double.infinity
+        var right = -Double.infinity
+        var bottom = Double.infinity
+        var top = -Double.infinity
+
+        func contains(_ point: CGPoint) -> Bool {
+            (point.x >= left && point.x <= right) || (point.y >= bottom && point.y <= top)
+        }
+    }
+    private var hoverBands = HoverBands()
     /// The boundaries the handle can grab, for hover and tests.
     public var currentBoundaries: [BoundaryDescriptor] { boundaries }
     private var obscuringFrames: [BTRect] = []
@@ -620,24 +633,54 @@ public final class DividerOverlayController {
         guard !boundaries.isEmpty else { hoverBounds = nil; return }
         var minX = Double.infinity, minY = Double.infinity
         var maxX = -Double.infinity, maxY = -Double.infinity
+        var bands = HoverBands()
         for boundary in boundaries {
             let vertical = boundary.axis == .vertical
+            if vertical {
+                bands.left = min(bands.left, boundary.coordinate)
+                bands.right = max(bands.right, boundary.coordinate)
+            } else {
+                bands.bottom = min(bands.bottom, boundary.coordinate)
+                bands.top = max(bands.top, boundary.coordinate)
+            }
             minX = min(minX, vertical ? boundary.coordinate : boundary.spanStart)
             maxX = max(maxX, vertical ? boundary.coordinate : boundary.spanEnd)
             minY = min(minY, vertical ? boundary.spanStart : boundary.coordinate)
             maxY = max(maxY, vertical ? boundary.spanEnd : boundary.coordinate)
         }
         // Include junction acquisition corners, gap bridges and tolerance.
-        let padding = max(16, configuration.dividerThickness * 1.5)
+        let padding = max(DividerHandleGeometry.junctionAcquisitionSize / 2, configuration.dividerThickness * 1.5)
             + max(0, configuration.adjacencyTolerance) + max(0, configuration.bentoInnerGap)
         hoverBounds = BTRect(x: minX-padding, y: minY-padding,
                              width: maxX-minX+2*padding, height: maxY-minY+2*padding)
+
+        // The bands live only as long as the current display geometry. Convert
+        // horizontal dividers to AppKit coordinates once, allowing for rounding.
+        let reach = padding + 1
+        bands.left -= reach
+        bands.right += reach
+        if bands.bottom <= bands.top {
+            if let main = NSScreen.screens.first?.frame {
+                (bands.bottom, bands.top) = (main.maxY - bands.top - reach, main.maxY - bands.bottom + reach)
+            } else {
+                // Without a screen origin the tick must do the full check.
+                bands.bottom = -.infinity
+                bands.top = .infinity
+            }
+        }
+        hoverBands = bands
     }
 
     func queueHover(at point: CGPoint) {
         guard !boundaries.isEmpty, !isDragging else { return }
+        // An exit must supersede a queued enter and dismiss any existing handle.
+        if !hoverBands.contains(point), hoveredInteraction == nil, !isRetracting, !hoverSamples.isPending {
+            return
+        }
         hoverSamples.submit(point)
     }
+
+    var isHoverPending: Bool { hoverSamples.isPending }
 
     func flushHover() { hoverSamples.flush() }
 
