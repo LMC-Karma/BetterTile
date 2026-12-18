@@ -1007,8 +1007,9 @@ private struct SavedLayoutUndoStructure: Equatable {
     }
 
     /// Reads the eligible windows for Save Current Layout. It does not change a window.
-    func captureSetup(displayID: DisplayID? = nil, requiring owner: SavedLayoutDesktop? = nil) throws -> SavedLayoutCaptureSetup {
-        let state = try snapshot()
+    func captureSetup(displayID: DisplayID? = nil, requiring owner: SavedLayoutDesktop? = nil,
+                      from inventory: SavedLayoutApplySnapshot? = nil) throws -> SavedLayoutCaptureSetup {
+        let state = try inventory ?? snapshot()
         let target = try desktop(on: displayID, in: state)
         guard owner == nil || owner == target else { throw SavedLayoutFileError(message: Self.desktopNotReady) }
         guard let display = state.displays.first(where: { $0.id == target.displayID }) else {

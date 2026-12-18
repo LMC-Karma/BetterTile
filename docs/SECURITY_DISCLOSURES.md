@@ -93,6 +93,8 @@ They never enter files, diagnostics, traces or network requests.
   Checkpoints contain app bundle IDs, generated roles, layout structure and
   positions. This can reveal which apps you use. Automatic remembering
   updates geometry for the same live windows after a capture or restore.
+  Pending changes use in-memory window IDs to check the affected desktops
+  even if focus moves to another display. An interruption clears those changes.
   Records contain no window titles, document paths, pictures, process IDs,
   window IDs, transient display IDs or Space IDs. Invalid or externally
   changed files block saving. **Forget All Workspaces** clears records

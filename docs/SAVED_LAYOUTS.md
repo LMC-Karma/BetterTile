@@ -110,10 +110,12 @@ Desktop for “Writing”**. To add a new desktop, choose **Create Desktop for
 ### Resume work
 
 - **Keep arrangement updated** remembers the current windows and updates
-  their positions after you move or resize them. Closing or replacing a
-  window preserves the last remembered positions. Choose **Remember
-  Arrangement** to accept a different set of windows. After a restart, choose
-  **Remember Arrangement** or **Restore Arrangement** to resume updates.
+  their positions after you move or resize them. You can switch to another
+  display right away. Each workspace remembers its own changes.
+  Closing or replacing a window preserves the last remembered positions.
+  Choose **Remember Arrangement** to accept a different set of windows.
+  After a restart, choose **Remember Arrangement** or **Restore Arrangement**
+  to resume updates.
 - **Reopen Missing Apps…** lists installed apps that have quit. **Reopen
   Apps** leaves placement to each app. **Reopen & Restore** waits for
   matching windows on this desktop. Typing, clicking, scrolling or switching

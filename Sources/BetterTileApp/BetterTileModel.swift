@@ -692,7 +692,7 @@ final class BetterTileModel {
     @ObservationIgnored var showSwitchingOptions: ((SwitchingPage) -> Void)?
     @ObservationIgnored weak var workspaceRuntime: WorkspaceRuntime?
     @ObservationIgnored var workspaceInterrupted: ((Bool) -> Void)?
-    @ObservationIgnored var workspaceGeometryChanged: (() -> Void)?
+    @ObservationIgnored var workspaceGeometryChanged: ((WindowID) -> Void)?
     @ObservationIgnored var workspaceResumed: (() -> Void)?
     @ObservationIgnored var workspaceShortcutChanged: (() -> Void)?
     @ObservationIgnored private var workspaceRevision: UInt64 = 0
@@ -5005,7 +5005,8 @@ final class BetterTileModel {
         switch event.kind {
         case .created, .destroyed, .minimized, .restored, .focused:
             savedLayoutInventoryRevision &+= 1
-        case .moved, .resized: workspaceGeometryChanged?()
+        case .moved, .resized:
+            if let id = event.windowID { workspaceGeometryChanged?(id) }
         }
         if launchDiscoveries[event.processIdentifier] != nil {
             // A creation keeps its own arrival, token, deadline and targeted read; discovery

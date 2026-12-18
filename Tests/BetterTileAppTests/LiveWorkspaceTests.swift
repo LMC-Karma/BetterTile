@@ -579,6 +579,107 @@ extension LiveWorkspaceTests {
         #expect(stopped.bindings.desktop(for: id) == nil)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func automaticMemoryFollowsChangedWindowsAcrossDisplays(changeBoth: Bool, loseOwnership: Bool) throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        let runtime = WorkspaceRuntime(model: f.model, store: WorkspaceStore(url: url))
+        let system = f.system
+        var main = system.windows[0]
+        main.id = .init(rawValue: "42:1:2")
+        main.displayID = system.mainDisplay.id
+        main.frame = .init(x: 100, y: 80, width: 400, height: 400)
+        system.windows.append(main)
+        system.desktopObservation?.windowMembership[main.id] = [.init(rawValue: 1)]
+        for window in system.windows {
+            system.focusedID = window.id
+            let settings = try #require(runtime.continuitySettings(on: window.displayID))
+            settings.keep = true
+            settings.follow = true
+            #expect(runtime.saveContinuity(settings, name: window.displayID.rawValue, defaultFile: nil) == nil)
+        }
+
+        let event = try #require(system.eventHandler)
+        let resized = system.windows[0]
+        system.focusedID = resized.id
+        system.windows[0].frame.size.width = 500
+        system.windows[1].frame.size.width = 750
+        let before = system.completeSweepCount
+        for _ in 0..<20 {
+            event(.init(kind: .resized, windowID: resized.id, processIdentifier: resized.processIdentifier))
+        }
+        // Focus changes before the debounce fires. Only a geometry event
+        // from the main display should let it update its own checkpoint.
+        system.focusedID = main.id
+        if changeBoth {
+            event(.init(kind: .moved, windowID: main.id, processIdentifier: main.processIdentifier))
+        }
+        if loseOwnership { system.desktopObservation?.windowMembership[resized.id] = nil }
+        #expect(system.completeSweepCount == before)
+        let reads = system.focusedWindowReadCount
+        runtime.finishBeforeQuit()
+        #expect(system.focusedWindowReadCount == reads)
+        #expect(system.completeSweepCount == before + 1)
+        let records = WorkspaceStore(url: url).load()
+        func width(_ display: DisplayID) -> Double? {
+            records.first { $0.name == display.rawValue }?.checkpoint?.windows.first?.rect.width
+        }
+        #expect(width(f.other.id) == (loseOwnership ? 0.6 : 0.5))
+        #expect(width(main.displayID) == (changeBoth ? 0.75 : 0.4))
+        #expect(system.frameWriteCounts.isEmpty)
+        #expect(system.raiseRequests.isEmpty)
+    }
+
+    @Test func unrelatedWindowsAndInterruptionsCannotUpdateACheckpoint() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        defer { runtime.stop() }
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        #expect(runtime.setAutomatic(true, for: id, on: desktop))
+        let sweeps = f.system.completeSweepCount
+        let event = try #require(f.system.eventHandler)
+        let tracked = f.system.windows[0]
+        event(.init(kind: .resized, windowID: nil, processIdentifier: tracked.processIdentifier))
+        event(.init(kind: .moved, windowID: .init(rawValue: "untracked"), processIdentifier: tracked.processIdentifier))
+        runtime.captureSettledChanges()
+        #expect(f.system.completeSweepCount == sweeps)
+
+        event(.init(kind: .moved, windowID: tracked.id, processIdentifier: tracked.processIdentifier))
+        f.model.workspaceInterrupted?(false)
+        runtime.captureSettledChanges()
+        #expect(f.system.completeSweepCount == sweeps)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func failedAutomaticSavePreservesThePriorArrangementAndExternalEdit() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        let store = WorkspaceStore(url: url)
+        let runtime = WorkspaceRuntime(model: f.model, store: store)
+        defer { runtime.stop() }
+        let draft = try #require(runtime.continuitySettings(on: f.other.id))
+        draft.keep = true
+        draft.follow = true
+        #expect(runtime.saveContinuity(draft, name: "Writing", defaultFile: nil) == nil)
+        let id = try #require(runtime.bindings.entry(for: draft.desktop)?.id)
+        let window = f.system.windows[0]
+        f.system.windows[0].frame.size.width = 300
+        f.model.workspaceGeometryChanged?(window.id)
+        let external = try Data(contentsOf: url) + Data([0x0a])
+        try external.write(to: url, options: .atomic)
+        runtime.captureSettledChanges()
+        #expect(store.problem != nil)
+        #expect(try Data(contentsOf: url) == external)
+        #expect(runtime.restore(id, on: draft.desktop))
+        await f.finish()
+        #expect(f.system.windows[0].frame == window.frame)
+    }
+
     @Test func automaticMemoryTracksChangesButKeepsLastGoodGeometryOnReplacement() async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -589,10 +690,12 @@ extension LiveWorkspaceTests {
         #expect(runtime.setAutomatic(true, for: id, on: desktop))
         let wanted = BTRect(x: 1080, y: 40, width: 520, height: 560)
         f.system.windows[0].frame = wanted
+        f.model.workspaceGeometryChanged?(f.system.windows[0].id)
         runtime.captureSettledChanges()
         f.system.windows[0].id = .init(rawValue: "42:8:9")
         f.system.windows[0].frame = .init(x: 1000, y: 0, width: 300, height: 300)
         f.system.desktopObservation?.windowMembership = [f.system.windows[0].id: [desktop.spaceID]]
+        f.model.workspaceGeometryChanged?(f.system.windows[0].id)
         runtime.captureSettledChanges()
         #expect(f.system.frameWriteCounts.isEmpty)
         #expect(runtime.restore(id, on: desktop))
@@ -600,6 +703,7 @@ extension LiveWorkspaceTests {
         #expect(f.system.windows[0].frame == wanted)
         let updated = BTRect(x: 1100, y: 90, width: 400, height: 450)
         f.system.windows[0].frame = updated
+        f.model.workspaceGeometryChanged?(f.system.windows[0].id)
         runtime.captureSettledChanges()
         f.system.windows[0].frame = wanted
         #expect(runtime.restore(id, on: desktop))
@@ -662,6 +766,7 @@ extension LiveWorkspaceTests {
         #expect(runtime.restore(id, on: desktop))
         f.model.savedLayoutApplier?.cancel()
         await f.finish()
+        f.model.workspaceGeometryChanged?(f.system.windows[0].id)
         runtime.captureSettledChanges()
         #expect(runtime.restore(id, on: desktop))
         await f.finish()

@@ -3184,8 +3184,13 @@ names. The store saves actual positions if a gap closed. Neither linking nor
 visiting opens apps or applies a layout. Across sleep and lock, a live link
 requires fresh desktop evidence. Permission loss clears that evidence.
 
-Automatic remembering waits for 800 ms without geometry changes. It follows
-only the live identities from an explicit capture or successful restore.
+Automatic remembering follows only the live window IDs from an explicit
+capture or successful restore. A move or resize records the affected ID
+without reading any windows. After 800 ms of quiet, the affected workspaces
+share one fresh inventory. Each must still own its desktop and the same
+windows. A focus change cannot redirect a checkpoint to another display.
+An interruption discards pending changes. A failed save rolls back the batch.
+
 Reopen & Restore waits up to 30 checks at 350 ms intervals. It requires two
 matching complete window sets, the original windows at unchanged frames,
 the expected live processes and a verified desktop before a normal Apply.

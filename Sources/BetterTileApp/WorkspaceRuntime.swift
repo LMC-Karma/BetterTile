@@ -88,6 +88,7 @@ import SwiftUI
     private var reservations: [WorkspaceID: WorkspaceReservation] = [:]
     private var automatic: Set<WorkspaceID> = []
     private var tracking: [WorkspaceID: Set<WindowID>] = [:]
+    private var changedWindows: Set<WindowID> = []
     private var lastGeometryChange = ContinuousClock.now
     private var captureTask: Task<Void, Never>?
     private var loginTask: Task<Void, Never>?
@@ -158,7 +159,7 @@ import SwiftUI
             if self.model.isShortcutCaptureActive || shortcutConflict(trigger) { disableShortcuts() }
         }
         model.workspaceRuntime = self
-        model.workspaceGeometryChanged = { [weak self] in self?.scheduleCapture() }
+        model.workspaceGeometryChanged = { [weak self] in self?.scheduleCapture(for: $0) }
         model.workspaceResumed = { [weak self] in self?.resumePreferences() }
         model.workspaceInterrupted = { [weak self] stop in
             guard let self else { return }
@@ -264,6 +265,7 @@ import SwiftUI
         dialog?.finish(.cancel)
         captureTask?.cancel()
         captureTask = nil
+        changedWindows.removeAll()
         opening?.cancel()
         opening = nil
         cancelPicker()
@@ -1044,8 +1046,12 @@ import SwiftUI
     }
 
     /// Coalesce geometry notifications without reading windows on the gesture path.
-    private func scheduleCapture() {
+    private func scheduleCapture(for window: WindowID) {
         guard !tracking.isEmpty, !suspended else { return }
+        if !changedWindows.contains(window) {
+            guard tracking.values.contains(where: { $0.contains(window) }) else { return }
+            changedWindows.insert(window)
+        }
         lastGeometryChange = .now
         guard captureTask == nil else { return }
         captureTask = Task { [weak self] in
@@ -1062,11 +1068,23 @@ import SwiftUI
     }
 
     func captureSettledChanges() {
+        let changed = changedWindows
+        changedWindows.removeAll()
         guard !suspended, picker == nil, opening == nil, navigation == nil,
-              model.canRememberWorkspaceChanges, !tracking.isEmpty,
-              let (desktop, _) = model.workspaceDesktop(), let id = bindings.entry(for: desktop)?.id,
-              let expected = tracking[id], automatic.contains(id) else { return }
-        _ = captureArrangement(id, on: desktop, requiring: expected)
+              model.canRememberWorkspaceChanges, !changed.isEmpty, !tracking.isEmpty,
+              let inventory = try? model.savedLayoutApplier?.snapshot() else { return }
+        // Focus may have moved to another display. Use one fresh inventory
+        // for the affected workspaces and validate each desktop separately.
+        let previous = memories
+        var updated = false
+        for (id, expected) in tracking where !expected.isDisjoint(with: changed) {
+            guard automatic.contains(id), let desktop = bindings.desktop(for: id),
+                  let (memory, _) = checkpoint(on: desktop, requiring: expected, from: inventory),
+                  memory.capture != memories[id]?.capture else { continue }
+            memories[id] = memory
+            updated = true
+        }
+        if updated, !saveWorkspaces() { memories = previous }
     }
 
     func setAutomatic(_ enabled: Bool, for id: WorkspaceID, on desktop: SavedLayoutDesktop) -> Bool {
@@ -1085,32 +1103,27 @@ import SwiftUI
 
     /// Only follow the same live windows after an explicit Remember or Restore.
     /// Closing, minimizing or replacing a window must not erase a role.
-    func remember(_ id: WorkspaceID, on desktop: SavedLayoutDesktop, requiring expected: Set<WindowID>? = nil) -> Bool {
-        guard model.workspaceDesktop()?.0 == desktop else { return false }
-        return captureArrangement(id, on: desktop, requiring: expected)
+    func remember(_ id: WorkspaceID, on desktop: SavedLayoutDesktop) -> Bool {
+        guard bindings.desktop(for: id) == desktop, model.workspaceDesktop()?.0 == desktop,
+              let (memory, windows) = checkpoint(on: desktop, requiring: nil) else { return false }
+        let old = memories[id]
+        memories[id] = memory
+        guard saveWorkspaces() else { memories[id] = old; return false }
+        if automatic.contains(id) { tracking[id] = windows }
+        return true
     }
 
-    private func checkpoint(on desktop: SavedLayoutDesktop, requiring expected: Set<WindowID>?)
+    private func checkpoint(on desktop: SavedLayoutDesktop, requiring expected: Set<WindowID>?,
+                            from inventory: SavedLayoutApplySnapshot? = nil)
         -> (WorkspaceContinuityRecovery, Set<WindowID>)? {
-        guard let setup = try? model.savedLayoutApplier?.captureSetup(displayID: desktop.displayID, requiring: desktop),
+        guard let setup = try? model.savedLayoutApplier?.captureSetup(
+            displayID: desktop.displayID, requiring: desktop, from: inventory),
               setup.omitted == 0, !setup.checked.isEmpty,
               let input = try? SavedLayoutCaptureSelection.input(session: setup.session, windows: setup.windows,
                                                                  checked: setup.checked, workArea: setup.workArea),
               expected == nil || expected == Set(input.bundleIDs.keys),
               let memory = try? WorkspaceContinuityRecovery(capturing: input) else { return nil }
         return (memory, expected ?? Set(input.bundleIDs.keys))
-    }
-
-    private func captureArrangement(_ id: WorkspaceID, on desktop: SavedLayoutDesktop,
-                                    requiring expected: Set<WindowID>?) -> Bool {
-        guard bindings.desktop(for: id) == desktop,
-              let (memory, windows) = checkpoint(on: desktop, requiring: expected) else { return false }
-        let old = memories[id]
-        if expected != nil, old?.capture == memory.capture { return true }
-        memories[id] = memory
-        guard saveWorkspaces() else { memories[id] = old; return false }
-        if automatic.contains(id) { tracking[id] = windows }
-        return true
     }
 
     typealias Review = (SavedLayoutDocument, [String: [WindowID]]) -> [String: WindowID]?
