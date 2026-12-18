@@ -179,52 +179,19 @@ private struct WindowSwitcherButton: View {
 
     private static let inset: CGFloat = 9
     private static let footer: CGFloat = 32
-    private static let target: CGFloat = 24
-    private var subtitle: String {
-        [row.detail == nil ? "" : row.appName, row.workspaceLabel].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
 
     var body: some View {
-        if let windowAction {
-            windowButton
-                .accessibilityAction(named: "Close window") { windowAction(.close, row.id) }
-                .accessibilityAction(named: "Minimize window") { windowAction(.minimize, row.id) }
-                .overlay(alignment: grid ? .bottomTrailing : .trailing) {
-                    if hovered {
-                        HStack(spacing: 0) {
-                            actionButton(.close, label: "Close", perform: windowAction)
-                            actionButton(.minimize, label: "Minimize", perform: windowAction)
-                        }
-                        .padding(.trailing, grid ? 6 : 8)
-                        .padding(.bottom, grid ? actionInset : 0)
-                    }
-                }
-                .onHover { hovered = $0 }
-        } else {
-            windowButton
+        windowButton.modifier(WindowHoverActions(
+            hovered: $hovered, id: row.id, label: row.accessibilityText,
+            placement: grid ? .caption(inset: Self.inset + Self.footer / 2) : .list,
+            perform: windowAction
+        ))
+        .onContinuousHover { phase in
+            if case .active = phase { session.point(to: row.id, at: NSEvent.mouseLocation) }
         }
     }
 
-    // Reserve the end of the title only while hovering. The actions are
-    // siblings of the window button, so a press cannot also select the row.
-    private var actionSpace: CGFloat { hovered ? 2 * Self.target : 0 }
-    private var actionInset: CGFloat {
-        let center = subtitle.isEmpty ? Self.footer / 2 : 3 * Self.footer / 4
-        return Self.inset + center - Self.target / 2
-    }
-
-    private func actionButton(_ action: WindowSwitcherAction, label: String,
-                              perform: @escaping (WindowSwitcherAction, WindowID) -> Void) -> some View {
-        Button { perform(action, row.id) } label: {
-            SwitcherActionMark(action: action)
-                .frame(width: Self.target, height: Self.target)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .accessibilityLabel("\(label) \(row.accessibilityText)")
-        .help("\(label) \(row.detail ?? row.appName)")
-    }
+    private var actionSpace: CGFloat { hovered ? WindowHoverActions.width : 0 }
 
     private var windowButton: some View {
         Button {
@@ -247,30 +214,22 @@ private struct WindowSwitcherButton: View {
     private var appIcon: Image { image.map { Image(nsImage: $0) } ?? Image(systemName: "macwindow") }
 
     private var tile: some View {
-        VStack(spacing: 6) {
+        let picture = thumbnails?.images[row.id] != nil
+        return VStack(spacing: 6) {
             Group {
                 if let thumbnails {
-                    WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon,
-                                    cornerRadius: 8, badgeSize: (26 * scale).rounded())
+                    WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon, cornerRadius: 8)
                 } else {
                     appIcon.resizable().scaledToFit().frame(width: 52 * scale, height: 52 * scale)
                 }
             }
             .frame(height: height - Self.footer - 2 * Self.inset - 6)
 
-            let align: HorizontalAlignment = thumbnails == nil && !hovered ? .center : .leading
-            let detail = subtitle
-            VStack(alignment: align, spacing: 1) {
-                Text(row.detail ?? row.appName)
-                    .font(.callout.weight(.semibold)).truncationMode(.middle)
-                    .padding(.trailing, actionSpace)
-                if !detail.isEmpty {
-                    Text(detail).font(.caption).opacity(0.84).truncationMode(.middle)
-                }
-            }
-            .padding(.horizontal, 2)
-            .frame(maxWidth: .infinity, alignment: align == .center ? .center : .leading)
-            .frame(height: Self.footer)
+            WindowCardLabel(icon: picture ? appIcon : nil, app: row.appName, title: row.detail,
+                            workspace: row.workspaceLabel, centered: !picture && !hovered)
+                .padding(.horizontal, 2)
+                .padding(.trailing, actionSpace)
+                .frame(height: Self.footer)
         }
         .padding(.horizontal, Self.inset)
     }
@@ -278,8 +237,15 @@ private struct WindowSwitcherButton: View {
     private var listRow: some View {
         HStack(spacing: 10) {
             if let thumbnails {
-                WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon, badgeSize: 16)
-                    .frame(width: 66 * scale, height: height - 10)
+                // Reserve the name's leading edge even before a picture arrives.
+                HStack(spacing: 6) {
+                    WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon)
+                        .frame(width: 66 * scale, height: height - 10)
+                    if thumbnails.images[row.id] != nil {
+                        appIcon.resizable().scaledToFit().frame(width: 22, height: 22)
+                    }
+                }
+                .frame(width: 66 * scale + 28)
             } else if let image {
                 Image(nsImage: image).resizable().scaledToFit().frame(width: 32 * scale, height: 32 * scale)
             } else {
@@ -303,6 +269,90 @@ private struct WindowSwitcherButton: View {
         }
         .padding(.horizontal, 12)
         .padding(.trailing, actionSpace)
+    }
+}
+
+/// The app identity sits below the picture so it never covers the document.
+struct WindowCardLabel: View {
+    let icon: Image?
+    let app: String
+    let title: String?
+    let workspace: String
+    var centered = false
+
+    var body: some View {
+        let detail = [title == app ? "" : title ?? "", workspace].filter { !$0.isEmpty }.joined(separator: " · ")
+        HStack(spacing: 6) {
+            if let icon {
+                icon.resizable().scaledToFit().frame(width: 26, height: 26).accessibilityHidden(true)
+            }
+            VStack(alignment: centered ? .center : .leading, spacing: 1) {
+                Text(app).font(.callout.weight(.semibold))
+                if !detail.isEmpty {
+                    Text(detail).font(.caption).opacity(0.86)
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+    }
+}
+
+/// Keep these controls beside the focus button, never inside it. Pointer
+/// ownership is local to each card and independent of keyboard selection.
+struct WindowHoverActions: ViewModifier {
+    enum Placement { case list, caption(inset: CGFloat), picture }
+    static let width: CGFloat = 48
+    @Binding var hovered: Bool
+    let id: WindowID
+    let label: String
+    let placement: Placement
+    let perform: ((WindowSwitcherAction, WindowID) -> Void)?
+
+    private var bottom: CGFloat? {
+        switch placement {
+        case .list: nil
+        case .caption(let inset): inset - 12
+        case .picture: 6
+        }
+    }
+
+    func body(content: Content) -> some View {
+        if let perform {
+            content
+                .accessibilityAction(named: "Close window") { perform(.close, id) }
+                .accessibilityAction(named: "Minimize window") { perform(.minimize, id) }
+                .overlay(alignment: bottom == nil ? .trailing : .bottomTrailing) {
+                    if hovered {
+                        HStack(spacing: 0) {
+                            button(.close, title: "Close", perform: perform)
+                            button(.minimize, title: "Minimize", perform: perform)
+                        }
+                        .background {
+                            if case .picture = placement { Capsule().fill(.regularMaterial) }
+                        }
+                        .padding(.trailing, bottom == nil ? 8 : 6)
+                        .padding(.bottom, bottom ?? 0)
+                    }
+                }
+                .onHover { hovered = $0 }
+        } else {
+            content
+        }
+    }
+
+    private func button(_ action: WindowSwitcherAction, title: String,
+                        perform: @escaping (WindowSwitcherAction, WindowID) -> Void) -> some View {
+        Button { perform(action, id) } label: {
+            SwitcherActionMark(action: action)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .accessibilityLabel("\(title) \(label)")
+        .help("\(title) \(label)")
     }
 }
 

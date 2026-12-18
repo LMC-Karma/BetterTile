@@ -415,6 +415,45 @@ func invalidAccessibilityElementConfirmsClosureOnlyAfterSuccessfulAbsentInventor
     #expect(registry.removeClosedWindowsAfterSweep(observedApplications: observations, windowServer: index).isEmpty)
 }
 
+@Test(.macOSTestApplication) func remotePickerElementNeedsMatchingLaunchHashAndWindowNumber() {
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    var record = WindowIdentityRecord(windowID: .init(rawValue: "42:1:1"), application: launch,
+                                      accessibilityHashes: [7, 9], exactWindowID: 101)
+    #expect(record.matchesPickerReference(launch: launch, hash: 9, number: 101))
+    #expect(!record.matchesPickerReference(launch: launch, hash: 8, number: 101))
+    #expect(!record.matchesPickerReference(launch: launch, hash: 7, number: 102))
+    #expect(!record.matchesPickerReference(launch: launch, hash: 9, number: nil))
+    #expect(!record.matchesPickerReference(launch: .init(processIdentifier: 42, generation: 2), hash: 9, number: 101))
+    record.exactWindowID = nil
+    #expect(!record.matchesPickerReference(launch: launch, hash: 9, number: nil))
+}
+
+@Test(.macOSTestApplication) func aPickerRereadsOmittedWindowsOnlyOnConfirmedInactiveDesktops() {
+    let id = WindowID(rawValue: "42:1:3"), display = DisplayID(rawValue: "screen")
+    let here = NativeSpaceID(rawValue: 1), there = NativeSpaceID(rawValue: 2)
+    let record = WindowIdentityRecord(windowID: id, application: .init(processIdentifier: 42, generation: 1),
+                                      accessibilityHashes: [7, 9], exactWindowID: 101)
+    func needs(_ hashes: Set<CFHashCode>?, spaces: Set<NativeSpaceID> = [there], owner: Int32 = 42,
+               number: UInt32 = 101, layer: Int = 0, onScreen: Bool = false) -> Bool {
+        let observation = NativeDesktopObservation(currentSpaceByDisplay: [display: here],
+            knownSpacesByDisplay: [display: [here, there]], windowMembership: [id: spaces])
+        let index = WindowServerIndex(records: [.init(windowID: number, processIdentifier: owner, layer: layer,
+            frame: BTRect(x: 20, y: 20, width: 480, height: 320), isOnscreen: onScreen)])
+        return record.needsPickerRead(observed: hashes, desktop: observation, server: index)
+    }
+    #expect(needs([]))
+    #expect(needs([5, 6]))
+    #expect(!needs([5, 7]))
+    #expect(!needs(nil))
+    #expect(!needs([], spaces: []))
+    #expect(!needs([], spaces: [here]))
+    #expect(!needs([], spaces: [here, there]))
+    #expect(!needs([], owner: 43))
+    #expect(!needs([], number: 102))
+    #expect(!needs([], layer: 8))
+    #expect(!needs([], onScreen: true))
+}
+
 @Test(.macOSTestApplication) func terminatedLaunchReturnsEveryIdentityOnceAndKeepsOtherApplications() {
     var registry = WindowIdentityRegistry()
     let terminated = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)

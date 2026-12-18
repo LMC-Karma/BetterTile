@@ -469,10 +469,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     }
 
     /// Include only windows read in this sweep. Older metadata cannot authorize a focus.
-    public func pickerWindows() throws -> [WindowSnapshot] {
+    public func pickerWindows(includeRemote: Bool = true, app: String? = nil) throws -> [WindowSnapshot] {
         var pids: Set<Int32>?
         var observed: [WindowSnapshot] = []
-        let local = try visibleWindows(recoveryPIDs: &pids, observed: { observed.append($0) })
+        let local = try visibleWindows(recoveryPIDs: &pids, includeRemote: includeRemote,
+                                       previewApp: app, observed: { observed.append($0) })
         // The picker also offers an explicit restore action. Retain a
         // minimized window only when this sweep read its exact desktop.
         guard let desktop = nativeDesktopObservation() else { return local }
@@ -485,8 +486,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return local + additional
     }
 
-    private func visibleWindows(recoveryPIDs: inout Set<Int32>?,
-                                observed: ((WindowSnapshot) -> Void)? = nil) throws -> [WindowSnapshot] {
+    private func visibleWindows(recoveryPIDs: inout Set<Int32>?, includeRemote: Bool = false,
+                                previewApp: String? = nil, observed: ((WindowSnapshot) -> Void)? = nil) throws -> [WindowSnapshot] {
         let interval = Self.signposter.beginInterval("completeSweep")
         defer { Self.signposter.endInterval("completeSweep", interval) }
         try ensurePermission()
@@ -629,7 +630,25 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let sorted = snapshots.sorted { $0.id < $1.id }
         snapshotGeneration &+= 1
         nativeObservationGeneration = nil
-        let classified = nativeDesktopObservation()?.windowsOnCurrentSpaces(sorted) ?? sorted
+        let desktop = nativeDesktopObservation()
+        let classified = desktop?.windowsOnCurrentSpaces(sorted) ?? sorted
+        if includeRemote, let observed, let desktop, let windowServer {
+            // AXWindows can omit every window on an inactive desktop. Only the
+            // picker needs these reads. Reuse this sweep's launch and display
+            // evidence, and never add an omitted window to the layout cache.
+            let omitted = identities.records.values.filter { record in
+                if let previewApp, launchRecords[record.application.processIdentifier]?.bundleIdentifier != previewApp {
+                    return false
+                }
+                return record.pickerReference != nil && record.needsPickerRead(
+                    observed: observedApplications[record.application], desktop: desktop, server: windowServer)
+            }
+            for record in omitted {
+                if let window = readPickerWindow(record, displays: availableDisplays, forAction: false) {
+                    observed(window)
+                }
+            }
+        }
         snapshotCache.recordFullSweep(classified)
         let returnedIDs = Set(classified.map(\.id))
         #if DEBUG
@@ -820,6 +839,35 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             return nil
         }
         return snapshotCache.merge(windows, expectedWindowIDs: Set(windows.map(\.id)))
+    }
+
+    /// Recheck only the selected window. Its application can omit the
+    /// reference from AXWindows while its Space is inactive.
+    /// This snapshot is for one explicit action and never enters a layout.
+    public func remotePickerWindow(_ id: WindowID) -> WindowSnapshot? {
+        guard (try? ensurePermission()) != nil, let record = identities.records[id] else { return nil }
+        return readPickerWindow(record, displays: snapshotDisplays(), forAction: true)
+    }
+
+    private func readPickerWindow(_ record: WindowIdentityRecord, displays: [SnapshotDisplay],
+                                  forAction: Bool) -> WindowSnapshot? {
+        let id = record.windowID
+        let pid = record.application.processIdentifier
+        guard !Self.isUnresponsive(pid), let app = runningApplicationLookup(pid),
+              app.processIdentifier == pid, app.launchDate != nil, !app.isTerminated,
+              Self.shouldManageApplication(processIdentifier: pid, ownProcessIdentifier: getpid(),
+                  activationPolicy: app.activationPolicy, isHidden: app.isHidden, includeHidden: false),
+              let bundle = app.bundleIdentifier else { return nil }
+        let launch = applicationInstance(for: app)
+        guard record.application == launch, let element = record.pickerReference,
+              Self.processIdentifier(of: element) == pid,
+              record.matchesPickerReference(launch: launch, hash: CFHash(element),
+                                            number: exactWindowIDResolver.windowID(for: element)),
+              let window = snapshot(element, application: launch, bundleIdentifier: bundle,
+                                    displays: displays, retainElement: forAction),
+              window.id == id, identities.exactWindowID(for: id) == record.exactWindowID,
+              !app.isTerminated, !app.isHidden else { return nil }
+        return window
     }
 
     func windowSnapshot(id: WindowID) throws -> WindowSnapshot? {
@@ -2013,7 +2061,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         _ element: AXUIElement,
         application: ApplicationLaunchInstance,
         bundleIdentifier: String?,
-        displays availableDisplays: [SnapshotDisplay]
+        displays availableDisplays: [SnapshotDisplay],
+        retainElement: Bool = true
     ) -> WindowSnapshot? {
         #if DEBUG
         var traceID: WindowID?
@@ -2043,7 +2092,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let id = identities.resolve(
             application: application,
             accessibilityHash: CFHash(element),
-            exactWindowID: exactWindowIDResolver.windowID(for: element)
+            exactWindowID: exactWindowIDResolver.windowID(for: element),
+            pickerReference: element
         )
         #if DEBUG
         if ArrivalTrace.shared.isEnabled {
@@ -2052,7 +2102,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             ArrivalTrace.shared.readable(pid: application.processIdentifier, windowID: id, frame: frame, axHash: CFHash(element))
         }
         #endif
-        elements[id] = element
+        if retainElement { elements[id] = element }
         // An application that does not answer in time says nothing about
         // the window. Counting that as "cannot move" would drop the window
         // from its layout or treat it as fixed-size; keep its last verdict

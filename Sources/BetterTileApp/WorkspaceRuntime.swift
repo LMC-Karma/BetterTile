@@ -56,7 +56,7 @@ import SwiftUI
     var drawer: [DockCompanionDrawer.Window] {
         rows.map { row in
             .init(id: row.id, appName: row.appName, title: row.title, workspace: row.workspaceLabel,
-                  icon: icons[row.id].map { Image(nsImage: $0) })
+                  icon: icons[row.id].map { Image(nsImage: $0) }, canCloseOrMinimize: row.canCloseOrMinimize)
         }
     }
 }
@@ -83,6 +83,7 @@ import SwiftUI
     private static let switcherStyleKey = "BetterTileWindowSwitcherStyle"
     private static let switcherSizeKey = "BetterTileWindowSwitcherSize"
     private static let previewSizeKey = "BetterTileDockPreviewSize"
+    private static let previewStyleKey = "BetterTileDockPreviewStyle"
     private static let matchDockKey = "BetterTileMatchDockSize"
     private static let barSizeKey = "BetterTileDesktopBarSize"
     private static let barFinishKey = "BetterTileDesktopBarFinish"
@@ -125,7 +126,7 @@ import SwiftUI
     private var drawerFrame: BTRect?
     private var drawerGrid = false
     /// A list/grid toggle is still the same presentation. No second AX sweep.
-    private var drawerRows: WorkspaceRows?
+    private(set) var drawerRows: WorkspaceRows?
     private var lastPointer: NSPoint?
     private var dockSchedule = DockProbeSchedule()
     private var lastDock: BTRect?
@@ -152,6 +153,8 @@ import SwiftUI
         }
         switching.switcherSize = size(Self.switcherSizeKey)
         switching.previewSize = size(Self.previewSizeKey)
+        switching.previewStyle = defaults?.string(forKey: Self.previewStyleKey)
+            .flatMap(DockWindowPreviewLayout.Style.init(rawValue:)) ?? .regular
         switching.matchDockSize = defaults?.object(forKey: Self.matchDockKey) as? Bool ?? true
         switching.barSize = size(Self.barSizeKey)
         switching.barFinish = defaults?.string(forKey: Self.barFinishKey)
@@ -423,7 +426,7 @@ import SwiftUI
         visit?.cancel()
         picker?.cancel()
         dismissDock()
-        guard let source = model.observeWorkspace() else {
+        guard let source = model.observeWorkspace(includeRemote: switching.remote) else {
             if !held { explain("Wait for the desktop to settle and check Accessibility.") }
             return
         }
@@ -452,7 +455,7 @@ import SwiftUI
             guard model.workspaceAvailable, !suspended, !IsSecureEventInputEnabled() else { session.cancel(); return }
             let data = held ? switchingRows(source) : initial
             if held { session.updateRows(data.rows) }
-            session.beginBrowsing()
+            session.beginBrowsing(pointer: NSEvent.mouseLocation)
             thumbnails = model.thumbnails(for: source, rows: data.rows)
             let content = WindowSwitcherView(session: session, style: switching.switcherStyle, sizing: switching.switcherSize,
                 availableWidth: panels.availableWidth, thumbnails: thumbnails, otherWindows: { [weak self] in
@@ -1448,6 +1451,13 @@ import SwiftUI
         if case .preview(.application, _) = interaction { closeDrawer() }
     }
 
+    func setPreviewStyle(_ style: DockWindowPreviewLayout.Style) {
+        guard switching.previewStyle != style else { return }
+        switching.previewStyle = style
+        defaults?.set(style.rawValue, forKey: Self.previewStyleKey)
+        if case .preview(.application, _) = interaction { closeDrawer() }
+    }
+
     func setSwitcherStyle(_ style: WindowSwitcherStyle) {
         guard switching.switcherStyle != style else { return }
         switching.switcherStyle = style
@@ -1642,8 +1652,21 @@ import SwiftUI
         return true
     }
 
+    /// A Dock hover is passive. It can't own an Option release like the key
+    /// panel can. Require a new, unmodified click instead of queuing a close.
+    @discardableResult
+    func actOnDockWindow(_ action: WindowSwitcherAction, id: WindowID, revision: UInt64,
+                         modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> Bool {
+        guard let data = drawerRows, data.source.inventory.revision == revision,
+              drawerFrame != nil, picker == nil, !suspended, !IsSecureEventInputEnabled(),
+              !modifiers.contains(.option), model.isWorkspaceCurrent(data.source.generation),
+              data.rows.contains(where: { $0.id == id && $0.canCloseOrMinimize }) else { return false }
+        closeDrawer()
+        return model.performSwitcherAction(action, on: id, from: data.source)
+    }
+
     func showAppPreview(_ app: String, in area: DockPreviewArea, anchor: BTPoint, main: NSRect) {
-        guard let source = model.observeWorkspace() else { closeDrawer(); return }
+        guard let source = model.observeWorkspace(includeRemote: switching.remote, app: app) else { closeDrawer(); return }
         bindings.reconcile(source.desktop)
         let data = switchingRows(source, app: app)
         drawerRows = data
@@ -1661,13 +1684,18 @@ import SwiftUI
         } else {
             thumbnails = model.thumbnails(for: source, rows: data.rows, dockPreview: true)
             guard let layout = DockWindowPreviewLayout(in: area, anchor: anchor, windowCount: data.rows.count,
-                pictures: thumbnails != nil, axis: switching.previewAxis, scale: switching.previewSize.scale) else {
+                pictures: thumbnails != nil, axis: switching.previewAxis, scale: switching.previewSize.scale,
+                style: switching.previewStyle) else {
                 closeDrawer()
                 return
             }
             frame = layout.frame
             view = AnyView(DockWindowPreview(layout: layout, windows: data.drawer, thumbnails: thumbnails,
-                otherWindows: other, focus: { [weak self] id in self?.choose(id, from: source) }))
+                otherWindows: other, windowAction: { [weak self] action, id in
+                    if self?.actOnDockWindow(action, id: id, revision: source.inventory.revision) == false {
+                        NSSound.beep()
+                    }
+                }, focus: { [weak self] id in self?.choose(id, from: source) }))
         }
         drawerFrame = frame
         panels.showDrawer(frame: CoordinateConverter.toAppKit(frame, mainScreenFrame: main),
@@ -1794,7 +1822,7 @@ import SwiftUI
         if let previous = drawerRows, model.isWorkspaceCurrent(previous.source.generation) {
             data = previous
         } else {
-            guard let source = model.observeWorkspace() else { closeDrawer(); return }
+            guard let source = model.observeWorkspace(includeRemote: switching.remote) else { closeDrawer(); return }
             bindings.reconcile(source.desktop)
             data = switchingRows(source)
             drawerRows = data

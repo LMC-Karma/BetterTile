@@ -42,6 +42,26 @@ struct WindowInventoryTests {
         #expect(inventory(3, [a], visible: [selected], desktop: observation).rows.first?.canCloseOrMinimize == false)
     }
 
+    @Test func remoteButtonsNeedAnExactOffscreenOwnerOnOneOtherDesktop() {
+        let a = window(selected)
+        func offered(_ observation: NativeDesktopObservation?, onScreen: Bool = false, confirmed: Bool = true) -> Bool {
+            let snapshot = WindowInventory(revision: 1, verifiedWindows: [a],
+                visibleWindowIDs: onScreen ? [selected] : [], confirmedOffscreenIDs: confirmed ? [selected] : [],
+                desktop: observation)
+            return snapshot.rows.first?.canCloseOrMinimize == true
+        }
+        let remote = desktop(home, membership: [away])
+        #expect(offered(remote))
+        #expect(!offered(remote, confirmed: false))
+        #expect(!offered(remote, onScreen: true))
+        #expect(!offered(nil))
+        #expect(!offered(desktop(home, membership: [])))
+        #expect(!offered(desktop(home, membership: [home, away])))
+        var fullScreen = remote
+        fullScreen.fullscreenSpaceIDs = [away]
+        #expect(!offered(fullScreen))
+    }
+
     @Test func sameAppAndTitleKeepDistinctRowsInObservedOrder() {
         let a = window(selected), b = window(neighbor)
         let shown = inventory(1, [b, a, b], visible: [selected, neighbor])

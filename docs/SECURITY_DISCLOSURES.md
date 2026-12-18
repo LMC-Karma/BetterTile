@@ -47,16 +47,26 @@ pointer stops away from the Dock, a temporary listener lets the bar sleep.
 It reads no event fields. It releases both local and global listeners on
 movement, a drag, dismissal or shutdown.
 
-Window Switcher acts on one visible window at a time. Close uses the same
-Accessibility close button as Tabbed. Minimize sets that window's minimized
-attribute. Neither action sends a keyboard shortcut. BetterTile checks the
-window identity, desktop and foreground application again before sending
-the request through WindowCoordinator. It skips hidden tabs, other desktops,
-minimized windows and full-screen windows. The switcher dismisses so the
-application can ask about unsaved work. BetterTile cannot answer that prompt.
-A click while holding Option waits for Option release or cancels with the panel.
-A delayed reply can mean the app is asking about unsaved work. BetterTile
-does not retry the press or assume that the window closed.
+Window Switcher and Dock previews offer Close and Minimize for one verified
+window. Moving the pointer changes the switcher highlight. Only an explicit
+button action can close or minimize a window. Close uses the same Accessibility
+close button as Tabbed. Minimize sets the window's minimized attribute.
+Neither action sends a keyboard shortcut, activates an app or requests a
+desktop change. The app can still bring a save prompt forward. BetterTile
+dismisses its panel and never answers the prompt or retries a late press.
+The switcher defers Option-click until release and cancels it on dismissal
+or another action. A passive Dock preview ignores Option-click.
+
+Applications can omit windows on other desktops from their window list.
+BetterTile keeps an Accessibility reference with each exact in-memory
+window identity for as long as that identity is known. It discards the
+reference on window removal, process replacement or cache reset. To act
+on a different desktop, the same running application, window number,
+Accessibility identity, offscreen status and single desktop must still
+match. Missing or changed evidence cancels the action. The original
+foreground application must still be active. Hidden tabs, hidden apps,
+minimized windows and full-screen windows are excluded. A remote window
+can use its app icon and title without capturing the desktop.
 
 ### Optional window previews
 
@@ -107,7 +117,7 @@ They do not start a capture or change permission.
   While the shortcut is held, the panel ignores its modifier for search
   text. No text is posted to another app. Search text remains in memory
   for that session. Shortcut, List or Grid, desktop inclusion, bar style,
-  Dock hover and preview orientation use local defaults.
+  Dock hover, preview labels, sizes and orientation use local defaults.
 - Workspace names and checkpoints start in memory. **Keep Workspaces on
   This Mac** saves a versioned, owner-only (0600) `Workspaces.json` beside
   the Saved Layouts folder in Application Support. Records contain a UUID,

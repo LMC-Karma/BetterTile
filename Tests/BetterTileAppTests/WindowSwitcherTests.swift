@@ -2,6 +2,7 @@
 // Copyright (C) 2026 LMC-Karma
 
 import BetterTileCore
+import Foundation
 import Testing
 @testable import BetterTileApp
 
@@ -34,6 +35,44 @@ struct WindowSwitcherTests {
         session.commit()
         #expect(!session.dismissForWindowAction(target.id))
         #expect(finishes == [nil])
+    }
+
+    @Test func parkedPointerDoesNotOverrideKeyboardSelectionWhenTheGridMovesUnderIt() {
+        var finishes: [WindowID?] = []
+        let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { finishes.append($0) }
+        let parked = CGPoint(x: 100, y: 100)
+        session.beginBrowsing(pointer: parked)
+        session.point(to: oldest.id, at: parked)
+        session.point(to: oldest.id, at: CGPoint(x: 101, y: 100))
+        #expect(session.selectedID == previous.id)
+        session.move(.forward)
+        session.point(to: previous.id, at: parked)
+        #expect(session.selectedID == oldest.id)
+        let moved = CGPoint(x: 120, y: 100)
+        session.point(to: previous.id, at: moved)
+        #expect(session.selectedID == previous.id)
+        session.move(.forward)
+        session.point(to: previous.id, at: moved)
+        session.commit()
+        #expect(finishes == [oldest.id])
+    }
+
+    @Test func pointerSelectsOnlyAnOfferedWindowAndReleaseCommitsItOnce() {
+        var finishes: [WindowID?] = []
+        let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { finishes.append($0) }
+        session.point(to: oldest.id, at: .zero)
+        #expect(session.selectedID == previous.id)
+        session.beginBrowsing(pointer: .zero)
+        session.point(to: oldest.id, at: CGPoint(x: 10, y: 10))
+        #expect(session.selectedID == oldest.id)
+        session.search("Notes")
+        session.point(to: current.id, at: CGPoint(x: 20, y: 20))
+        #expect(session.selectedID == previous.id)
+        session.point(to: oldest.id, at: CGPoint(x: 50, y: 50))
+        session.commit()
+        session.point(to: previous.id, at: .zero)
+        session.commit()
+        #expect(finishes == [oldest.id])
     }
 
     @Test func tapChoosesPreviousOnceWithoutBrowsing() {

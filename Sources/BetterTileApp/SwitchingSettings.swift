@@ -42,6 +42,7 @@ enum SwitchingSize: String, CaseIterable {
     var switcherStyle: WindowSwitcherStyle = .list
     var switcherSize = SwitchingSize.medium
     var previewSize = SwitchingSize.medium
+    var previewStyle = DockWindowPreviewLayout.Style.regular
     var matchDockSize = true
     var barSize = SwitchingSize.medium
     var barFinish = DesktopBarFinish.clear
@@ -105,7 +106,7 @@ struct SwitchingGuide: View {
                     switch page {
                     case .switcher:
                         Text("Switch between windows").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Text("Tap to switch back. Hold to browse, then release to switch.")
+                        Text(switcherHint)
                         if let runtime {
                             switcher(runtime)
                         }
@@ -117,7 +118,7 @@ struct SwitchingGuide: View {
                         if customize, let runtime {
                             sizePicker("Switcher size", value: runtime.switching.switcherSize) { runtime.setSwitcherSize($0) }
                         }
-                        Text("Type to search. Shift goes back. Esc cancels. Hover to close (×) or minimize (−) a window.")
+                        Text("Hold Shift to go back. Type to search, then press Return. Esc cancels. Hover to close (×) or minimize (−).")
                             .font(.callout).foregroundStyle(.primary.opacity(0.86))
                     case .previews:
                         Text("Window previews").font(.title.bold()).accessibilityAddTraits(.isHeader)
@@ -137,6 +138,13 @@ struct SwitchingGuide: View {
                         .accessibilityElement(children: .contain).accessibilityLabel("Dock preview layout")
                         if let runtime {
                             if customize {
+                                Picker("Style", selection: Binding(get: { runtime.switching.previewStyle },
+                                                                    set: { runtime.setPreviewStyle($0) })) {
+                                    Text("Regular").tag(DockWindowPreviewLayout.Style.regular)
+                                    Text("Compact").tag(DockWindowPreviewLayout.Style.compact)
+                                }
+                                .pickerStyle(.segmented)
+                                .help("Regular shows the app icon and name below each picture. Compact shows just the picture.")
                                 sizePicker("Picture size", value: runtime.switching.previewSize) { runtime.setPreviewSize($0) }
                             }
                             WindowPreviewControls(access: runtime.model.windowPreviews)
@@ -184,6 +192,14 @@ struct SwitchingGuide: View {
         .buttonStyle(SettingsChoiceButtonStyle(isSelected: selected))
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var switcherHint: String {
+        switch runtime?.switching.shortcut ?? .off {
+        case .off: "Choose a shortcut. Tap it to switch back, or hold the first key to browse windows."
+        case .command: "Tap ⌘Tab to switch back. Keep Command down and press Tab or point to a window. Release Command to switch."
+        case .option: "Tap ⌥Tab to switch back. Keep Option down and press Tab or point to a window. Release Option to switch."
+        }
     }
 
     private func setStyle(_ style: WindowSwitcherStyle) {
@@ -283,7 +299,7 @@ private struct SwitchingExample: View {
                 exampleList(grid: switcher == .grid, search: true)
                     .scaleEffect(min(1.1, options?.switcherSize.scale ?? 1))
             case .previews:
-                WindowPreviewExample(axis: axis, icon: icons.first ?? nil)
+                WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular)
                     .scaleEffect(min(1.1, options?.previewSize.scale ?? 1))
             case .desktopBar:
                 VStack(spacing: 14) {
@@ -352,7 +368,7 @@ private struct SwitchingExample: View {
                         if grid {
                             if search {
                                 HStack(spacing: 3) {
-                                    Text(titles[index]).font(.caption.weight(.medium)).minimumScaleFactor(0.8)
+                                    Text(apps[index]).font(.caption.weight(.medium)).minimumScaleFactor(0.8)
                                     if index == selected { exampleActions }
                                 }
                             }

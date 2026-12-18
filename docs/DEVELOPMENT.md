@@ -190,7 +190,10 @@ Use a normal Debug build with test windows. These commands affect real apps.
   Verify the chosen window again after a desktop visit.
 - Open **Switching & Dock Settings…**. Choose Option-Tab or Command-Tab.
   Tap to go back or hold to browse. Shift reverses direction. Release to
-  select. Try List and Grid. Check that the search field has no caret
+  select. Try List and Grid. Open the switcher under a parked pointer.
+  Press Tab twice. Check that the pointer does not steal the selection.
+  Move to another window and release to select it. Repeat with Tab after
+  the pointer moves. Check that the search field has no caret
   at first. Navigate the grid with the arrows. Start typing with the
   shortcut held. Verify the first character, then release the modifier.
   The results should stay open. Check Return and Escape separately.
@@ -202,7 +205,9 @@ Use a normal Debug build with test windows. These commands affect real apps.
   minus button. Verify that only the clicked window minimizes. Restore it
   from Other Windows. Hold Option and verify each action waits for release.
   Try closing an unsaved document and cancel the save sheet in the app.
-  Verify that windows on other desktops and hidden tabs have neither button.
+  Repeat with two documents of one app on separate desktops. Use a
+  verified remote window and check that its sibling stays unchanged.
+  Hidden tabs and unverified remote windows should have neither button.
 - Turn on **Show Desktop Bar**. Try Numbers, Miniatures and Buttons. Verify
   a six-desktop bar beside a 72 pt Dock with 120 pt available. Check each
   row, the gap between the Dock and bar, and the list and grid buttons.
@@ -214,7 +219,10 @@ Use a normal Debug build with test windows. These commands affect real apps.
   Check hover on a desktop and a Dock app. A native Dock click must still
   reach macOS. Confirm a disabled hover preference leaves desktop cards usable.
   Compare Side by Side and Stacked with one, two and five windows of one app.
-  Check all picture sizes. Compare a standard title bar, a custom toolbar
+  Check all picture sizes. Switch between Regular and Compact. Only Regular
+  adds a label under a picture. Check the hover actions in both styles.
+  An Option-click in a passive preview must leave all windows untouched.
+  Compare a standard title bar, a custom toolbar
   and a window with a hidden title bar. Verify that the picture keeps
   content under a hidden title bar and preserves its proportions.
   On the last page, click the last window and verify its identity. Repeat

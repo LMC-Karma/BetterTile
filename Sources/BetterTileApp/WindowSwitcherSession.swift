@@ -79,9 +79,25 @@ final class WindowSwitcherSession {
             : rows.lastIndex { $0.id != focusedID })
     }
 
-    func beginBrowsing() {
+    @ObservationIgnored private var pointerAnchor: CGPoint?
+
+    func beginBrowsing(pointer: CGPoint? = nil) {
         guard !isFinished else { return }
+        if let pointer { pointerAnchor = pointer }
         isBrowsing = true
+    }
+
+    /// The panel can appear or scroll underneath a stationary pointer. Only
+    /// deliberate movement hands the keyboard highlight back to the mouse.
+    func point(to id: WindowID, at location: CGPoint) {
+        guard !isFinished, isBrowsing else { return }
+        if let anchor = pointerAnchor {
+            let dx = location.x - anchor.x, dy = location.y - anchor.y
+            guard dx * dx + dy * dy >= 4 else { return }
+        }
+        pointerAnchor = location
+        guard selectedID != id, let index = results.firstIndex(where: { $0.id == id }) else { return }
+        select(index)
     }
 
     func move(_ direction: Direction) {

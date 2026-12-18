@@ -19,7 +19,8 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
     var unreadableApplicationWindowIDs: Set<WindowID> { get }
     func visibleWindows(recoveringApplicationPIDs: inout Set<Int32>) throws -> [WindowSnapshot]
     func cachedVisibleWindows(refreshing ids: Set<WindowID>) throws -> [WindowSnapshot]?
-    func pickerWindows() throws -> [WindowSnapshot]
+    func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot]
+    func remotePickerWindow(_ id: WindowID) -> WindowSnapshot?
     func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation?
     func nativeDesktopObservation() -> NativeDesktopObservation?
     func refreshNativeDesktopObservation() -> NativeDesktopObservation?
@@ -49,7 +50,7 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
 extension AccessibilityWindowSystem: BetterTileWindowSystem {}
 
 extension BetterTileWindowSystem {
-    func pickerWindows() throws -> [WindowSnapshot] { try visibleWindows() }
+    func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot] { try visibleWindows() }
     func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation? { nativeDesktopObservation() }
 }
 
@@ -12007,15 +12008,19 @@ extension BetterTileModel {
             // Without WindowServer evidence only the public, current desktop sweep is usable.
             return evidence == nil || (desktop == nil && evidence?.isEmpty == true)
         }
+        var offscreen = Set<WindowID>()
         let visible = Set(verified.compactMap { window -> WindowID? in
-            if let hit = evidence?[window.id] { return hit.isOnScreen ? window.id : nil }
+            if let hit = evidence?[window.id] {
+                if !hit.isOnScreen { offscreen.insert(window.id); return nil }
+                return window.id
+            }
             if let spaces = desktop?.windowMembership[window.id],
                let current = desktop?.currentSpace(on: window.displayID), !spaces.contains(current) { return nil }
             return window.id
         })
         workspaceRevision &+= 1
         return WindowInventory(revision: workspaceRevision, verifiedWindows: verified, visibleWindowIDs: visible,
-                               desktop: desktop, sessions: sessionStore)
+                               confirmedOffscreenIDs: offscreen, desktop: desktop, sessions: sessionStore)
     }
 
     func thumbnails(for source: WorkspaceObservation, rows: [WindowSwitcherRow], dockPreview: Bool = false) -> WindowThumbnails? {
@@ -12134,8 +12139,9 @@ extension BetterTileModel {
         }
     }
 
-    func observeWorkspace() -> WorkspaceObservation? {
-        guard workspaceAvailable, let windows = try? system.pickerWindows(), workspaceAvailable else { return nil }
+    func observeWorkspace(includeRemote: Bool = true, app: String? = nil) -> WorkspaceObservation? {
+        guard workspaceAvailable, let windows = try? system.pickerWindows(includeRemote: includeRemote, app: app),
+              workspaceAvailable else { return nil }
         // The full sweep populated this generation's desktop cache.
         let desktop = system.nativeDesktopObservation()
         let reported = try? system.focusedWindow()
@@ -12205,15 +12211,23 @@ extension BetterTileModel {
 
     /// Recheck only the exact clicked window. Focus, close and minimize
     /// must never substitute another window from the same application.
-    private func verifiedWorkspaceTarget(_ id: WindowID, from source: WorkspaceObservation)
+    private func verifiedWorkspaceTarget(_ id: WindowID, from source: WorkspaceObservation, allowRemote: Bool = false)
         -> (WindowInventory.Row, NativeDesktopObservation?, WindowInventory.Decision)? {
         guard workspaceAvailable, source.generation == spaceStabilizationGeneration,
-              let row = source.inventory.rows.first(where: { $0.id == id }), row.location == .visible,
+              let row = source.inventory.rows.first(where: { $0.id == id }),
+              row.location == .visible || (allowRemote && row.location == .remote && row.canCloseOrMinimize),
               !nativeFullscreenDisplayIDs.contains(row.displayID), !isTabbedBusy(on: row.displayID),
               let tabs = system as? any TabbedWindowSystem, let foreground = source.frontmostPID,
-              let window = try? system.windowSnapshots(ids: [id]).first, window.id == id,
-              !tabs.isTransientPopup(window), !coordinator.popupHasFocus(), system.displays().contains(where: { $0.id == row.displayID })
+              !coordinator.popupHasFocus(), system.displays().contains(where: { $0.id == row.displayID })
         else { return nil }
+        let target = row.location == .remote ? system.remotePickerWindow(id) : try? system.windowSnapshots(ids: [id]).first
+        guard let window = target, window.id == id, !tabs.isTransientPopup(window) else { return nil }
+        if row.location == .remote {
+            switch tabs.applicationFocus(of: window) {
+            case .unknown, .otherWindow(isTransientPopup: true): return nil
+            case .confirmed, .noWindow, .otherWindow: break
+            }
+        }
         let desktop = system.refreshNativeDesktopObservation()
         guard (desktop != nil) == (source.desktop != nil),
               desktop?.allowsAutomaticLayout(on: row.displayID) != false,
@@ -12225,9 +12239,15 @@ extension BetterTileModel {
     }
 
     func performSwitcherAction(_ action: WindowSwitcherAction, on id: WindowID, from source: WorkspaceObservation) -> Bool {
-        guard source.inventory.rows.contains(where: { $0.id == id && $0.canCloseOrMinimize }),
-              let (row, _, decision) = verifiedWorkspaceTarget(id, from: source),
-              row.canCloseOrMinimize, decision == .focus(id) else { return false }
+        guard let original = source.inventory.rows.first(where: { $0.id == id }), original.canCloseOrMinimize,
+              let (row, _, decision) = verifiedWorkspaceTarget(id, from: source, allowRemote: true),
+              row.canCloseOrMinimize, original.location == row.location else { return false }
+        // Use the same identity and Space proof as switching. A direct button
+        // press never visits the Space, raises a window or activates its app.
+        switch decision {
+        case .focus where row.location == .visible, .visitAndRecheck where row.location == .remote: break
+        default: return false
+        }
         invalidateMenuPanelFocusReplay()
         switch action {
         case .close: return coordinator.closeWindow(id).isApplied

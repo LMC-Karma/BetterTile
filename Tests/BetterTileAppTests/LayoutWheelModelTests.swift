@@ -441,6 +441,19 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     /// writes, as for an application that stops answering after a write.
     var unreadableAfterWrites: [WindowID: Int] = [:]
     private(set) var windowSnapshotRequests: [Set<WindowID>] = []
+    private(set) var remotePickerReads: [WindowID] = []
+    var lastPickerScope: (includeRemote: Bool, app: String?)?
+
+    func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot] {
+        lastPickerScope = (includeRemote, app)
+        return try visibleWindows()
+    }
+
+    func remotePickerWindow(_ id: WindowID) -> WindowSnapshot? {
+        remotePickerReads.append(id)
+        guard let target = windows.first(where: { $0.id == id }), adapterCall(target.processIdentifier) else { return nil }
+        return target
+    }
     func windowSnapshots(ids: Set<WindowID>) throws -> [WindowSnapshot] {
         windowSnapshotRequests.append(ids)
         onWindowSnapshots?()

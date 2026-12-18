@@ -159,7 +159,11 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
     public static let pager = 24.0
     public var footer: Double { pageCount > 1 ? Self.pager + Self.spacing : 0 }
     public enum Axis: String, CaseIterable, Sendable { case horizontal, vertical }
+    public enum Style: String, CaseIterable, Sendable { case compact, regular }
     public let axis: Axis
+    public let style: Style
+    public let labelHeight: Double
+    public var cardHeight: Double { pictureHeight + labelHeight }
     public let columns: Int
     public let rows: Int
     public var pageSize: Int { columns * rows }
@@ -170,13 +174,18 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
     public let frame: BTRect
 
     public init?(in area: DockPreviewArea, anchor: BTPoint, windowCount: Int, pictures: Bool,
-                 axis: Axis = .horizontal, scale: Double = 1) {
+                 axis: Axis = .horizontal, scale: Double = 1, style: Style = .regular) {
         guard scale.isFinite, (0.75...1.5).contains(scale) else { return nil }
         let available = area.bounds.size.width - 2 * Self.inset
         let gap = Self.spacing
         let height = area.bounds.size.height - 2 * Self.inset
         guard windowCount > 0, available >= 144, height >= 76 else { return nil }
         self.axis = axis
+        self.style = style
+        // Count the label before choosing how many stacked cards fit.
+        // Loading a picture must never move an action or change the page.
+        let label = pictures && style == .regular ? 38.0 : 0.0
+        labelHeight = label
         count = windowCount
         let maximum = min(4, windowCount)
         let minWidth = pictures ? max(144, (164 * scale).rounded()) : 164
@@ -191,7 +200,7 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
         if axis == .vertical {
             let capacity = (1...maximum).last { slots in
                 let footer = slots < windowCount ? Self.pager + gap : 0
-                return Double(slots) * (minimum + gap) - gap + footer <= height
+                return Double(slots) * (minimum + label + gap) - gap + footer <= height
             } ?? 1
             pageCount = (windowCount - 1) / capacity + 1
             rows = (windowCount - 1) / pageCount + 1
@@ -200,10 +209,10 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
             rows = 1
         }
         let controls = pageCount > 1 ? Self.pager + gap : 0
-        pictureHeight = min(idealHeight, ((height - controls + gap) / Double(rows)).rounded(.down) - gap)
+        pictureHeight = min(idealHeight, ((height - controls + gap) / Double(rows)).rounded(.down) - gap - label)
         guard pictureHeight >= 76 else { return nil }
         let size = BTSize(width: Double(columns) * (cardWidth + gap) - gap + 2 * Self.inset,
-                          height: 2 * Self.inset + controls + Double(rows) * (pictureHeight + gap) - gap)
+                          height: 2 * Self.inset + controls + Double(rows) * (pictureHeight + label + gap) - gap)
         guard let frame = area.frame(size: size, at: anchor) else { return nil }
         self.frame = frame
     }

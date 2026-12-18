@@ -12,6 +12,7 @@ struct DockWindowPreview: View {
     let windows: [DockCompanionDrawer.Window]
     let thumbnails: WindowThumbnails?
     var otherWindows: (() -> Void)? = nil
+    var windowAction: ((WindowSwitcherAction, WindowID) -> Void)? = nil
     let focus: (WindowID) -> Void
     @State private var page: Int? = 0
     @State private var hovering = false
@@ -82,41 +83,53 @@ struct DockWindowPreview: View {
                                : AnyLayout(VStackLayout(spacing: Layout.spacing))
         return stack {
             ForEach(windows[layout.indices(on: page)]) { window in
-                Button { focus(window.id) } label: {
-                    preview(window)
-                        .frame(width: layout.cardWidth, height: layout.pictureHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(DockButtonStyle(radius: 12))
-                .accessibilityLabel("Focus \(window.label)")
-                .help(window.label)
+                DockPreviewCard(window: window, layout: layout, thumbnails: thumbnails,
+                                action: window.canCloseOrMinimize ? windowAction : nil, focus: focus)
             }
         }
         .frame(width: layout.frame.size.width - 2 * Layout.inset,
                height: layout.frame.size.height - 2 * Layout.inset - layout.footer)
     }
+}
 
-    /// Keep the image view mounted through permission changes. The fallback
-    /// identifies each window even when capture is unavailable or still loading.
-    private func preview(_ window: DockCompanionDrawer.Window) -> some View {
-        let hasPicture = thumbnails?.images[window.id] != nil
-        return VStack(spacing: 0) {
-            if let thumbnails {
-                WindowThumbnail(id: window.id, session: thumbnails, fallback: window.image, cornerRadius: 12)
-            } else {
-                window.image.resizable().scaledToFit().frame(width: 42, height: 42)
-            }
-            if !hasPicture {
-                HStack(spacing: 5) {
-                    Text(window.name).font(.callout.weight(.medium))
-                    if !window.workspace.isEmpty {
-                        Text(window.workspace).font(.caption).foregroundStyle(.secondary)
-                    }
+private struct DockPreviewCard: View {
+    let window: DockCompanionDrawer.Window
+    let layout: DockWindowPreviewLayout
+    let thumbnails: WindowThumbnails?
+    let action: ((WindowSwitcherAction, WindowID) -> Void)?
+    let focus: (WindowID) -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let picture = thumbnails?.images[window.id] != nil
+        let compact = layout.style == .compact && picture
+        let caption: CGFloat = layout.labelHeight > 0 ? layout.labelHeight : 34
+        return Button { focus(window.id) } label: {
+            VStack(spacing: 0) {
+                if let thumbnails {
+                    // Keep the request alive during loading or permission loss.
+                    WindowThumbnail(id: window.id, session: thumbnails, fallback: window.image, cornerRadius: 12)
+                        .frame(height: compact ? layout.cardHeight : layout.cardHeight - caption)
+                } else {
+                    window.image.resizable().scaledToFit()
+                        .frame(width: 40, height: 40)
+                        .frame(height: layout.cardHeight - caption)
                 }
-                .lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal, 6)
-                .frame(height: 26)
+                if !compact {
+                    WindowCardLabel(icon: picture ? window.image : nil, app: window.app, title: window.name,
+                                    workspace: window.workspace, centered: !picture && !hovered)
+                        .padding(.horizontal, 6)
+                        .padding(.trailing, hovered ? WindowHoverActions.width : 0)
+                        .frame(height: caption)
+                }
             }
+            .frame(width: layout.cardWidth, height: layout.cardHeight)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(DockButtonStyle(radius: 12))
+        .accessibilityLabel("Focus \(window.label)")
+        .help(window.label)
+        .modifier(WindowHoverActions(hovered: $hovered, id: window.id, label: window.label,
+            placement: compact ? .picture : .caption(inset: caption / 2), perform: action))
     }
 }

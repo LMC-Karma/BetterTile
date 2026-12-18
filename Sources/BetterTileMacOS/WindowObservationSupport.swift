@@ -14,6 +14,25 @@ struct WindowIdentityRecord: Equatable {
     var application: ApplicationLaunchInstance
     var accessibilityHashes: Set<CFHashCode>
     var exactWindowID: CGWindowID?
+    // Some apps return an empty AXWindows list on another Space. Keep the
+    // exact reference with its launch identity until that identity retires.
+    // It never participates in placement or in the visible window cache.
+    var pickerReference: AXUIElement?
+
+    func needsPickerRead(observed: Set<CFHashCode>?, desktop: NativeDesktopObservation,
+                         server: WindowServerIndex) -> Bool {
+        guard let observed, accessibilityHashes.isDisjoint(with: observed),
+              let spaces = desktop.windowMembership[windowID], spaces.count == 1,
+              let space = spaces.first, !desktop.currentSpaceByDisplay.values.contains(space),
+              let exactWindowID else { return false }
+        return server.isOffscreenWindow(exactWindowID, processIdentifier: application.processIdentifier)
+    }
+
+    func matchesPickerReference(launch: ApplicationLaunchInstance, hash: CFHashCode, number: CGWindowID?) -> Bool {
+        guard launch == application, accessibilityHashes.contains(hash),
+              let exactWindowID, exactWindowID != 0 else { return false }
+        return number == exactWindowID
+    }
 }
 
 struct WindowIdentityRegistry {
@@ -35,14 +54,15 @@ struct WindowIdentityRegistry {
     mutating func resolve(
         application: ApplicationLaunchInstance,
         accessibilityHash: CFHashCode,
-        exactWindowID: CGWindowID?
+        exactWindowID: CGWindowID?,
+        pickerReference: AXUIElement? = nil
     ) -> WindowID {
         let elementKey = ElementKey(
             application: application,
             accessibilityHash: accessibilityHash
         )
         if let existing = elementIDs[elementKey] {
-            bind(exactWindowID, to: existing)
+            bind(exactWindowID, to: existing, reference: pickerReference)
             return existing
         }
 
@@ -53,6 +73,7 @@ struct WindowIdentityRegistry {
            )] {
             elementIDs[elementKey] = existing
             records[existing]?.accessibilityHashes.insert(accessibilityHash)
+            if let pickerReference { records[existing]?.pickerReference = pickerReference }
             return existing
         }
 
@@ -67,7 +88,7 @@ struct WindowIdentityRegistry {
             exactWindowID: nil
         )
         elementIDs[elementKey] = windowID
-        bind(exactWindowID, to: windowID)
+        bind(exactWindowID, to: windowID, reference: pickerReference)
         return windowID
     }
 
@@ -147,8 +168,9 @@ struct WindowIdentityRegistry {
         return removed
     }
 
-    private mutating func bind(_ exactWindowID: CGWindowID?, to windowID: WindowID) {
+    private mutating func bind(_ exactWindowID: CGWindowID?, to windowID: WindowID, reference: AXUIElement?) {
         guard let exactWindowID, var record = records[windowID] else { return }
+        if record.exactWindowID == exactWindowID, record.pickerReference != nil { return }
         let key = ExactKey(application: record.application, exactWindowID: exactWindowID)
         guard exactIDs[key] == nil || exactIDs[key] == windowID else { return }
         if let previous = record.exactWindowID, previous != exactWindowID {
@@ -158,6 +180,7 @@ struct WindowIdentityRegistry {
             ))
         }
         record.exactWindowID = exactWindowID
+        record.pickerReference = reference
         records[windowID] = record
         exactIDs[key] = windowID
     }
@@ -251,6 +274,11 @@ struct WindowServerIndex {
 
     func containsIdentity(_ windowID: CGWindowID, processIdentifier: pid_t) -> Bool {
         recordsByID[windowID]?.processIdentifier == processIdentifier
+    }
+
+    func isOffscreenWindow(_ id: CGWindowID, processIdentifier: pid_t) -> Bool {
+        guard let record = recordsByID[id] else { return false }
+        return record.processIdentifier == processIdentifier && record.layer == 0 && !record.isOnscreen
     }
 
     /// Any window of the process, on screen or not, at any layer.

@@ -22,7 +22,7 @@ struct DockCompanionPlacementTests {
             #expect(plan.control.maxY == display.frame.maxY - 5)
         }
         let area = try #require(DockPreviewArea(dock: dock, display: display))
-        let gallery = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center, windowCount: 3, pictures: true))
+        let gallery = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center, windowCount: 3, pictures: true, style: .compact))
         #expect(gallery.frame.size.height == gallery.pictureHeight + 2 * DockWindowPreviewLayout.inset)
     }
 
@@ -274,6 +274,31 @@ extension DockCompanionPlacementTests {
                     case .right: #expect(frame.maxX == dock.minX - 8)
                     }
                 }
+            }
+        }
+    }
+
+    @Test(arguments: DockWindowPreviewLayout.Axis.allCases)
+    func labeledPreviewsKeepPictureSizeAndReserveRoomForEveryFooter(_ axis: DockWindowPreviewLayout.Axis) throws {
+        let dock = BTRect(x: -900, y: 628, width: 600, height: 72)
+        let area = try #require(DockPreviewArea(dock: dock, display: display))
+        for scale in [0.84, 1, 1.24] {
+            let compact = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center, windowCount: 2,
+                pictures: true, axis: axis, scale: scale, style: .compact))
+            let regular = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center, windowCount: 2,
+                pictures: true, axis: axis, scale: scale, style: .regular))
+            #expect(regular.pictureHeight == compact.pictureHeight)
+            #expect(regular.cardWidth == compact.cardWidth)
+            #expect(regular.labelHeight >= 32)
+            #expect(compact.labelHeight == 0)
+            #expect(regular.frame.size.height == compact.frame.size.height + Double(regular.rows) * regular.labelHeight)
+            #expect(regular.frame.maxY == compact.frame.maxY)
+            for count in [3, 5, 9, 30] {
+                let plan = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center, windowCount: count,
+                    pictures: true, axis: axis, scale: scale, style: .regular))
+                #expect(plan.frame.intersection(area.bounds) == plan.frame)
+                #expect(plan.frame.size.height == 16 + plan.footer + Double(plan.rows) * (plan.cardHeight + 6) - 6)
+                #expect((0..<plan.pageCount).flatMap { plan.indices(on: $0) } == Array(0..<count))
             }
         }
     }

@@ -55,6 +55,7 @@ struct DockCompanionDrawer: View {
         let title: String
         var workspace: String = ""
         var icon: Image? = nil
+        var canCloseOrMinimize = false
 
         var app: String { appName.trimmingCharacters(in: .whitespacesAndNewlines) }
         var name: String {

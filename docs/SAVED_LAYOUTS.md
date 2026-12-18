@@ -37,24 +37,23 @@ Switching & Dock Settings…**. Setup offers the main choices. Use Settings
 to adjust size and appearance.
 
 - **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
-  shortcut. Choose Command-Tab to replace the macOS app switcher. Tap to
-  switch back, hold to browse, add Shift to reverse or release to switch.
+  shortcut. Choose Command-Tab to replace the macOS app switcher.
+  Tap once to switch back. To browse, keep Command or Option down and
+  press Tab again. Add Shift to go back. Move the pointer to highlight a
+  window. Release the key to switch to the highlighted window.
   Choose **List** for titles or **Grid** for larger tiles. Both start with a
   window selected. Type to search by app, title or workspace, even while
-  holding the shortcut. You can then release the modifier without switching.
+  holding the shortcut. Search stays open when you release the key.
   Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
   macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
   You can also open **Desktop Workspaces → Window Switcher…** directly.
-  **Switcher size** changes both List and Grid. Hover over a window to see
-  **×** (close) and **−** (minimize) beside its title. If you hold Option,
-  release it to finish. The app can still ask you to save. Only windows
-  visible on the current desktop have these controls. Use **Other Windows**
-  to bring a minimized window back.
+  **Switcher size** changes both List and Grid. The switcher always shows
+  app names and icons. In Grid they sit below each picture.
 - **Window Previews**. Choose **Side by Side** or **Stacked** for the
   windows of one Dock app. Use **Picture size** to adjust the previews.
-  Dock previews show the window content without a separate title row.
-  Hover over a picture for its title or use the … button for other windows.
-  These choices are independent of List or Grid.
+  **Regular** shows the app icon, name and window title under each picture.
+  **Compact** hides the label when a picture is available. Windows without
+  a picture keep their icons and titles. These choices affect Dock previews only.
   Use app icons and titles, or choose **Enable Window Previews…** for
   still pictures. macOS asks for Screen Recording access.
   BetterTile keeps pictures in memory while you browse. **Turn Off Previews**
@@ -77,7 +76,14 @@ in Window Switcher to limit both lists to the current desktops. You can
 still hover over a desktop to see its diagram. macOS can omit some windows.
 If BetterTile cannot verify the destination, use Mission Control.
 
-Use **Other Windows** (•••) in the switcher or the Dock list to restore a
+In the switcher and Dock previews, hover over a window to see **×** (close)
+and **−** (minimize). These buttons act on that one window, even on another
+desktop when BetterTile can verify it. Close leaves any save prompt to the app.
+In the switcher, release Option to finish the action. In a Dock preview,
+release Option before clicking. The buttons are unavailable for hidden tabs,
+full-screen windows and windows BetterTile cannot verify.
+
+Use **Other Windows** (•••) in the switcher or the Dock preview to restore a
 minimized window on the current desktop. **Restore There** visits the
 desktop that owns a minimized window and checks it again before restoring.
 **Show App** unhides the whole app. For a full-screen window, choose

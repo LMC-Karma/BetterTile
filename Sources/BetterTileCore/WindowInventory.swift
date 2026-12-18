@@ -17,10 +17,10 @@ public struct WindowInventory: Sendable {
         public let spaces: Set<NativeSpaceID>
         public let location: Location
         public let isHiddenTab: Bool
-        fileprivate let isOnScreen: Bool
+        fileprivate let hasActionEvidence: Bool
 
         public var canCloseOrMinimize: Bool {
-            location == .visible && isOnScreen && !isHiddenTab && !requiresManualSelection
+            hasActionEvidence && !isHiddenTab && !requiresManualSelection
         }
         public let isMinimized: Bool
         public let isFullScreen: Bool
@@ -48,10 +48,13 @@ public struct WindowInventory: Sendable {
     /// on-screen evidence separately so missing native membership never makes
     /// a window on an unknown desktop appear local. Advance revision on each
     /// new observation, including a fresh read after visiting a Space.
+    /// Offscreen evidence must come from a matching WindowServer owner.
+    /// Absence from the visible set alone never authorizes an action.
     public init(
         revision: UInt64,
         verifiedWindows: [WindowSnapshot],
         visibleWindowIDs: Set<WindowID>,
+        confirmedOffscreenIDs: Set<WindowID> = [],
         desktop: NativeDesktopObservation? = nil,
         sessions: LayoutSessionStore = LayoutSessionStore()
     ) {
@@ -98,7 +101,8 @@ public struct WindowInventory: Sendable {
                 bundleIdentifier: window.bundleIdentifier, title: window.title,
                 displayID: display, spaces: spaces, location: location,
                 isHiddenTab: sessionID.flatMap { hidden[$0] }?.contains(window.id) == true,
-                isOnScreen: visibleWindowIDs.contains(window.id),
+                hasActionEvidence: (location == .visible && visibleWindowIDs.contains(window.id))
+                    || (location == .remote && exclusive != nil && confirmedOffscreenIDs.contains(window.id)),
                 isMinimized: window.isMinimized, isFullScreen: window.isFullScreen || fullscreen, isHidden: window.isHidden,
                 sessionID: sessionID, currentSpace: current
             )

@@ -3251,8 +3251,12 @@ reads only the screen labels it needs. It reuses each result, including a
 missing label, until dismissal. Display names never determine ownership.
 List and Grid share a session, recency order and search field. The panel
 sizes itself from the unfiltered inventory and the chosen switcher size.
-Each row keeps its height
-as pictures arrive. Selection scrolls only the clipped edge into view.
+Each row keeps its height as pictures arrive. The panel records the
+pointer position at presentation. Motion of two points or more within a
+row selects that window. Opening the panel, paging under a stationary
+pointer and loading images cannot override Tab. Moving the pointer never
+takes over the held gesture. Releasing the key selects the highlight.
+Selection scrolls only the clipped edge into view.
 The browsing responder handles arrows until the user starts editing.
 Typing, Find or a mouse press in the panel ends the held shortcut.
 Releasing the modifier then
@@ -3268,16 +3272,31 @@ request activation for a remote window. An ambiguous destination uses
 the same fresh observation to plan a visit. Wait for a single Space
 transition, settlement and a matching target. Never retry with another window.
 
-Hover exposes Close and Minimize beside the title of an on-screen window.
-The buttons are siblings of the selection button. Both actions are available
-to accessibility clients. The app icon sits on the lower left of the picture.
-It also serves as the fallback when the picture is missing.
-A held Option can make applications act on all windows. The panel waits for
-its release and drops the pending action on dismissal or other input.
-The session checks the clicked row against the filtered results and ends
-without a selection. The same targeted read as focus must still resolve to
-that window on screen. WindowCoordinator sets that window's minimized
-attribute or presses its own close button. The app handles any save sheet.
+Hover exposes Close and Minimize on the pointed window in Window Switcher
+and Dock app previews. These controls are siblings of the selection button.
+Both actions are available to accessibility clients. Grid shows the app
+icon and name below a picture. An icon also identifies windows without pictures.
+Option can make applications act on all windows. The key panel waits for
+release and drops the pending action on dismissal or other input. A passive
+Dock preview cannot take the release. It refuses Option-clicks. The switcher
+checks the filtered results and ends without a selection. A Dock preview
+checks its presentation revision and membership before dismissing.
+Both paths require a fresh read of the clicked window. WindowCoordinator
+sets the minimized attribute or presses the window's own close button.
+The app handles any save sheet.
+
+The app's Accessibility window list can be empty after a Space change.
+Each live identity with an exact window number retains its Accessibility
+reference until that identity is removed. Only a picker that includes other
+desktops rechecks omitted references. A Dock app preview limits this work
+to that app. The sweep must have read the same launch and found a normal
+offscreen window of that process on one inactive desktop. The adapter
+reads the window attributes again through the reference. This does not
+add it to the visible window cache. Without fresh evidence there is no row.
+A remote action also rechecks the process launch, Accessibility identity,
+exact number, Space, session and popup state. The visit decision confirms
+ownership only. Close and Minimize never request navigation.
+
 A Save dialog can delay the reply to the press. BetterTile limits that wait
 to 50 ms when the button accepts a timeout. It neither retries the press
 nor treats a late reply as proof that the application stalled or the window
@@ -3321,9 +3340,11 @@ visible display and clears the Dock. An app preview can still fit when
 the bar has no room. A Dock that grows into the panel dismisses it even
 when the bar is hidden. Side by Side and Stacked use the same ordered windows.
 A page holds up to four cards. Pages differ by at most one window.
-Only multiple pages reserve a row for navigation. Each picture fills its
-card at the original aspect ratio. An icon and title identify a window
-without a picture. The Dock alone requests a title bar measurement for
+Only multiple pages reserve a row for navigation. Pictures preserve their
+aspect ratio. Regular reserves 38 points below each picture for the app
+icon, name and title before calculating page capacity. Compact overlays
+the actions only on hover. An icon and title identify any window without
+a picture. The Dock alone requests a title bar measurement for
 a captured window. The provider trims a standard title bar only when
 the app exposes a title element and a close button at the expected position.
 A hidden title bar can put real content under those buttons. It keeps the
