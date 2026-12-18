@@ -333,12 +333,13 @@ struct DesktopLayoutRoutes: Equatable {
     }
 
     @MainActor func prompt(for layout: SavedLayoutActionEntry,
-                           screenNames: [DisplayID: String] = [:]) -> WorkspacePrompt? {
+                           screenName: (DisplayID) -> String? = { _ in nil }) -> WorkspacePrompt? {
         guard let choices = destinations[layout.file], let first = choices.first else { return nil }
         let displays = Set(choices.map(\.desktop.displayID) + [target.displayID]).sorted()
         func displayName(_ id: DisplayID) -> String {
-            let name = screenNames[id] ?? "Display"
-            guard screenNames[id] == nil || displays.contains(where: { $0 != id && screenNames[$0] == name })
+            let label = screenName(id)
+            let name = label ?? "Display"
+            guard label == nil || displays.contains(where: { $0 != id && screenName($0) == name })
             else { return name }
             return "\(name) \((displays.firstIndex(of: id) ?? 0) + 1)"
         }
@@ -430,9 +431,9 @@ extension SavedLayoutPreview {
 
     /// Resolve each icon once before drawing. The diagram and the disclosure
     /// below it use the same proposed windows that Apply will revalidate.
-    @MainActor func confirmation(screenNames: [DisplayID: String], canOpenApps: Bool = false) -> WorkspacePrompt? {
+    @MainActor func confirmation(screenName: (DisplayID) -> String? = { _ in nil }, canOpenApps: Bool = false) -> WorkspacePrompt? {
         guard let review, let workArea, let arranged = reviewedWindows else { return nil }
-        let screen = screenNames[review.desktop.displayID] ?? "this display"
+        let screen = screenName(review.desktop.displayID) ?? "this display"
         let verb = arranged.count == 1 ? "Arrange 1 window" : "Arrange \(arranged.count) windows"
         var detail = arranged.isEmpty ? "No windows match on \(screen)." : "\(verb) on the current desktop of \(screen)."
         if !review.plan.emptySlots.isEmpty {
@@ -455,7 +456,7 @@ extension SavedLayoutPreview {
         }
         var details = arranged.compactMap { window -> String? in
             guard let source = review.transfers[window.id]?.source else { return nil }
-            return "\(windowNames[window.id] ?? "A window") will move from \(screenNames[source.displayID] ?? "another display")."
+            return "\(windowNames[window.id] ?? "A window") will move from \(screenName(source.displayID) ?? "another display")."
         }
         if case let .tabbed(state) = review.plan.targetSession {
             for pane in state.panes where pane.tabs.count > 1 {

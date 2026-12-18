@@ -74,20 +74,27 @@ struct DesktopLayoutRoutesTests {
         }
         let names = [main: "Built-in", second: "Studio"]
         let onlyHere = try routes([here])
-        #expect(onlyHere.prompt(for: layout)?.action == "Keep Windows")
+        let local = onlyHere.prompt(for: layout, screenName: { _ in
+            Issue.record("Resuming here needs no display label")
+            return nil
+        })
+        #expect(local?.action == "Keep Windows")
         #expect(onlyHere.prompt(for: layout)?.alternative == "Reapply Here…")
         let onlyThere = try routes([there])
-        #expect(onlyThere.prompt(for: layout, screenNames: names)?.action == "Focus Window")
+        #expect(onlyThere.prompt(for: layout, screenName: { names[$0] })?.action == "Focus Window")
         let both = try routes([there, here])
-        let resume = try #require(both.prompt(for: layout, screenNames: names))
+        let resume = try #require(both.prompt(for: layout, screenName: { names[$0] }))
         #expect(resume.choices.map(\.detail) == ["Desktop 1  ·  Here", "Desktop 1  ·  Studio"])
+        let sameName = try #require(both.prompt(for: layout, screenName: { _ in "Studio" }))
+        let number = main < second ? 2 : 1
+        #expect(sameName.choices.last?.detail == "Desktop 1  ·  Studio \(number)")
         #expect(resume.selection == 0)
         #expect(resume.action == "Resume")
         desktop.currentSpaceByDisplay[second] = c
         let changed = try routes([there, here])
         #expect(!both.stillMatches(layout.file, changed))
         #expect(changed.destinations[layout.file]?.last?.origin.spaceID == c)
-        #expect(try routes([there]).prompt(for: layout, screenNames: names)?.action == "Go to Desktop")
+        #expect(try routes([there]).prompt(for: layout, screenName: { names[$0] })?.action == "Go to Desktop")
         #expect(f.system.frameWriteCounts.isEmpty)
         #expect(f.system.raiseRequests.isEmpty)
     }
@@ -127,8 +134,14 @@ struct DesktopLayoutRoutesTests {
         #expect(arranged.first?.frame == review.plan.placements.first?.frame)
         var missing = preview
         missing.windows = []
-        #expect(missing.confirmation(screenNames: [:]) == nil)
-        #expect(preview.confirmation(screenNames: f.model.savedLayoutScreenNames())?.detail.contains("Studio") == true)
+        #expect(missing.confirmation() == nil)
+        var requested: [DisplayID] = []
+        let prompt = preview.confirmation(screenName: { id in
+            requested.append(id)
+            return "Studio"
+        })
+        #expect(prompt?.detail.contains("Studio") == true)
+        #expect(requested == [target.displayID])
         #expect(f.system.frameWriteCounts.isEmpty)
         applier.prepareAppGroups = {
             f.system.windows[0].id = .init(rawValue: "42:2:1")
@@ -189,8 +202,8 @@ struct DesktopLayoutRoutesTests {
         let candidates = applier.appsToOpen(for: preview.slotsToOpen + [slot], running: [])
         #expect(candidates == [app])
         #expect(applier.appsToOpen(for: [slot], running: [app.id.lowercased()]).isEmpty)
-        #expect(preview.confirmation(screenNames: [:], canOpenApps: true)?.alternative == "Open Apps…")
-        #expect(preview.confirmation(screenNames: [:])?.alternative == nil)
+        #expect(preview.confirmation(canOpenApps: true)?.alternative == "Open Apps…")
+        #expect(preview.confirmation()?.alternative == nil)
         preview.rows = [.init(slot: slot, appName: app.name, status: .onAnotherDesktop)]
         #expect(preview.slotsToOpen.isEmpty)
         preview.rows = [.init(slot: slot, appName: app.name, status: .notInstalled)]

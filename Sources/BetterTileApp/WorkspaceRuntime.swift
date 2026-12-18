@@ -18,10 +18,9 @@ import SwiftUI
          lookup: (Int32) -> (String?, NSImage?) = { pid in
              let application = RunningApplicationLookup.application(processIdentifier: pid)
              return (application?.localizedName, application?.icon)
-         }, displayNames: () -> [DisplayID: String] = { [:] }) {
+         }, displayName: (DisplayID) -> String? = { _ in nil }) {
         self.source = source
         var applications: [Int32: (String?, NSImage?)] = [:]
-        var names: [DisplayID: String]?
         var orders: [DisplayID: [NativeSpaceID]] = [:]
         for row in members ?? source.inventory.rows {
             guard !row.isMinimized, !row.isFullScreen, !row.isHidden,
@@ -45,8 +44,7 @@ import SwiftUI
                         .map { "Desktop \($0 + 1)" } ?? "Other desktop"
                 }
                 if observation.currentSpaceByDisplay.count > 1 {
-                    if names == nil { names = displayNames() }
-                    if let display = names?[row.displayID], !display.isEmpty { label += " · " + display }
+                    if let display = displayName(row.displayID), !display.isEmpty { label += " · " + display }
                 }
                 label += " ↗"
             }
@@ -65,6 +63,7 @@ import SwiftUI
 @MainActor final class WorkspaceRuntime: NSObject, NSMenuDelegate {
     enum Trigger: String, CaseIterable { case off = "Off", option = "Option-Tab", command = "Replace Command-Tab" }
     let model: BetterTileModel
+    var displayName: @MainActor (DisplayID) -> String? = savedLayoutScreenLabel
     let panels: WorkspacePanels
     var bindings = WorkspaceBindings()
     private var interruptedBindings: WorkspaceBindings?
@@ -378,9 +377,22 @@ import SwiftUI
 
     /// Keyboard browsing, the Dock list and an app hover have one desktop
     /// filter. A direct desktop hover always shows that specific desktop.
+    /// Each panel resolves only the displays it mentions. A miss is valid for this
+    /// presentation too. Never carry a missing or renamed label into the next one.
+    private func panelDisplayName() -> (DisplayID) -> String? {
+        let read = displayName
+        var names: [DisplayID: String?] = [:]
+        return { id in
+            if let cached = names[id] { return cached }
+            let name = read(id)
+            names.updateValue(name, forKey: id)
+            return name
+        }
+    }
+
     func switchingRows(_ source: WorkspaceObservation, app: String? = nil, loadMetadata: Bool = true) -> WorkspaceRows {
         WorkspaceRows(source, bindings: bindings, app: app, localOnly: !switching.remote,
-                      loadMetadata: loadMetadata, displayNames: model.savedLayoutScreenNames)
+                      loadMetadata: loadMetadata, displayName: panelDisplayName())
     }
 
     func beginPicker(held: Bool = false, reverse: Bool = false) {
@@ -459,7 +471,7 @@ import SwiftUI
             explain("No minimized windows on this desktop, hidden apps or full-screen windows are available.")
             return
         }
-        let prompt = OtherWindow.prompt(choices, displayNames: model.savedLayoutScreenNames)
+        let prompt = OtherWindow.prompt(choices, displayName: panelDisplayName())
         guard present(prompt) == .alertFirstButtonReturn, choices.indices.contains(prompt.selection),
               !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
         let choice = choices[prompt.selection]
@@ -778,7 +790,7 @@ import SwiftUI
         let prompt = settings.prompt(
             names: bindings.catalog.entries.filter { $0.id != settings.entry?.id }.map(\.name),
             layouts: layouts, suggestedFile: suggestedFile, storageAvailable: store != nil,
-            login: SystemLaunchAtLogin.shared.state, displayName: model.savedLayoutScreenNames()[settings.desktop.displayID])
+            login: SystemLaunchAtLogin.shared.state, displayName: displayName(settings.desktop.displayID))
         guard present(prompt) == .alertFirstButtonReturn, prompt.isValid else { return }
         if let problem = saveContinuity(settings, name: prompt.trimmedName, defaultFile: prompt.defaultFile) {
             explain(problem)
@@ -1541,7 +1553,7 @@ import SwiftUI
         }
         guard available() else { model.statusMessage = changed; return }
         if let owners = routes.destinations[layout.file],
-           let prompt = routes.prompt(for: layout, screenNames: model.savedLayoutScreenNames()) {
+           let prompt = routes.prompt(for: layout, screenName: panelDisplayName()) {
             let answer = present(prompt)
             guard answer == .alertFirstButtonReturn || answer == .alertThirdButtonReturn else { return }
             guard available() else { model.statusMessage = changed; return }
@@ -1575,7 +1587,7 @@ import SwiftUI
             let empty = preview.slotsToOpen
             let apps = empty.isEmpty ? [] : applier.appsToOpen(for: empty, running: Self.runningApps())
             guard let review = preview.review,
-                  let prompt = preview.confirmation(screenNames: model.savedLayoutScreenNames(), canOpenApps: !apps.isEmpty) else {
+                  let prompt = preview.confirmation(screenName: panelDisplayName(), canOpenApps: !apps.isEmpty) else {
                 explain(preview.problem ?? "Wait for the layout to finish loading and try again.")
                 return
             }

@@ -120,7 +120,14 @@ struct OtherWindowsTests {
         #expect(f.model.otherWindows(from: source, includeRemote: false, running: { [] }).isEmpty)
         let choices = f.model.otherWindows(from: source, running: { [] })
         let choice = try #require(choices.first)
-        #expect(OtherWindow.prompt(choices).action == "Restore There")
+        var reads: [DisplayID] = []
+        let prompt = OtherWindow.prompt(choices, displayName: { id in
+            reads.append(id)
+            return "Studio"
+        })
+        #expect(reads == [f.other.id])
+        #expect(prompt.choices.first?.detail.contains("Desktop 2 · Studio") == true)
+        #expect(prompt.action == "Restore There")
         let origin = try #require(f.model.restoreVisitOrigin(choice, generation: source.generation))
         #expect(origin == SavedLayoutDesktop(displayID: f.other.id, spaceID: here))
         #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation))

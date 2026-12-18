@@ -13,12 +13,11 @@ import SwiftUI
     case hidden(NSRunningApplication)
     case fullScreen(WindowSnapshot)
 
-    static func prompt(_ choices: [Self], displayNames: () -> [DisplayID: String] = { [:] }) -> WorkspacePrompt {
+    static func prompt(_ choices: [Self], displayName: (DisplayID) -> String? = { _ in nil }) -> WorkspacePrompt {
         let prompt = WorkspacePrompt("Other Windows",
             detail: "Choose a window to restore on its desktop. Showing a hidden app reveals all its windows.",
             icon: "macwindow.on.rectangle", action: "Restore")
         var applications: [Int32: (String, NSImage?)] = [:]
-        var names: [DisplayID: String]?
         prompt.choices = choices.map { choice in
             switch choice {
             case .hidden(let app):
@@ -39,8 +38,7 @@ import SwiftUI
                 }
                 if case let .minimized(_, target, proof?) = choice,
                    let index = proof.order.firstIndex(of: target.spaceID) {
-                    if names == nil { names = displayNames() }
-                    let display = names?[target.displayID].map { " · " + $0 } ?? ""
+                    let display = displayName(target.displayID).map { " · " + $0 } ?? ""
                     return .init(title: title, detail: "Desktop \(index + 1)" + display + " · " + name,
                                  image: image, action: "Restore There")
                 }

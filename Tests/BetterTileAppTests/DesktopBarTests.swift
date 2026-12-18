@@ -87,30 +87,35 @@ import Testing
         }
         f.system.desktopObservation?.knownSpacesByDisplay[display] = [current, remote]
         f.system.desktopObservation?.desktopOrder[display] = [current, remote]
-        var reads = 0
-        f.model.savedLayoutScreenNames = {
-            reads += 1
-            return [display: "External"]
+        var reads: [DisplayID] = []
+        var labels: [String?] = ["External", "Office", nil]
+        runtime.displayName = { id in
+            reads.append(id)
+            return labels.isEmpty ? nil : labels.removeFirst()
         }
         let source = try #require(f.model.observeWorkspace())
         let bundle = try #require(f.system.windows.first?.bundleIdentifier)
         let before = f.system.completeSweepCount
         let quick = runtime.switchingRows(source, loadMetadata: false)
         #expect(quick.rows.count == 3)
-        #expect(reads == 0)
+        #expect(reads.isEmpty)
         let picker = runtime.switchingRows(source)
         #expect(picker.rows.map(\.id) == quick.rows.map(\.id))
-        #expect(reads == 1)
+        #expect(reads == [display])
+        #expect(picker.rows.last?.workspaceLabel == "Desktop 2 · External ↗")
         let hover = runtime.switchingRows(source, app: bundle)
         #expect(hover.drawer.map(\.id) == picker.rows.map(\.id))
-        #expect(hover.drawer.last?.workspace == "Desktop 2 · External ↗")
-        #expect(reads == 2)
+        #expect(hover.drawer.last?.workspace == "Desktop 2 · Office ↗")
+        #expect(reads == [display, display])
+        let missing = runtime.switchingRows(source)
+        #expect(missing.rows.last?.workspaceLabel == "Desktop 2 ↗")
+        #expect(reads == [display, display, display])
         runtime.setIncludeOtherDesktops(false)
         #expect(runtime.switchingRows(source).rows.map(\.id) == [f.system.windows[0].id])
         #expect(runtime.switchingRows(source, app: bundle).drawer.count == 1)
         let restarted = WorkspaceRuntime(model: f.model, defaults: defaults)
         #expect(restarted.switchingRows(source).rows.count == 1)
-        #expect(reads == 2)
+        #expect(reads == [display, display, display])
         #expect(f.system.completeSweepCount == before)
         #expect(f.system.raiseRequests.isEmpty)
     }

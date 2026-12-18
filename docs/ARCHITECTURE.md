@@ -3227,8 +3227,10 @@ Finishing recording or enabling shortcuts rechecks registration and conflicts.
 
 Window Switcher uses one sweep and its native desktop observation. Releasing
 the shortcut within 140 ms can switch without building the panel or loading
-icons. Browsing and filtering use immutable rows and cached icons. Selection
-scrolls the nearest clipped edge into view. Pressing ⌘F or pressing the mouse
+icons. Browsing and filtering use immutable rows and cached icons. A panel
+reads only the screen labels it needs. It reuses each result, including a
+missing label, until dismissal. Display names never determine ownership.
+Selection scrolls the nearest clipped edge into view. Pressing ⌘F or pressing the mouse
 button in the panel ends the held shortcut. Releasing the modifier then
 leaves control with the panel, even before the mouse button comes up.
 Return or a click selects a window. Escape cancels. An offscreen row needs
