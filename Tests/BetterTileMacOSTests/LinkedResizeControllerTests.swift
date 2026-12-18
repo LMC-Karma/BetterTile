@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import BetterTileTestSupport
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
@@ -623,7 +624,7 @@ func degradedLinkedResizeRestoresPeersOrReportsTerminalFailure(recoveryFails: Bo
 /// press must not restart linked resizing, start a new explicit resize or move
 /// the neighbour. A new press after the interruption links as usual.
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func linkedResizeInterruptionInvalidatesAQueuedFallbackPress(newPress: Bool) async {
+func linkedResizeInterruptionInvalidatesAQueuedFallbackPress(newPress: Bool) async throws {
     let system = FakeWindowSystem()
     system.addSecondWindow()
     system.windows[0].frame = BTRect(x: 0, y: 0, width: 500, height: 800)
@@ -659,15 +660,21 @@ func linkedResizeInterruptionInvalidatesAQueuedFallbackPress(newPress: Bool) asy
     down?(mouse(.leftMouseDown, 1))
     #expect(controller.interruptForDisplayChange().map { _ in true } == nil)
     await drain()
-    if newPress { down?(mouse(.leftMouseDown, 2)); await drain() }
+    #expect(drag == nil && up == nil, "The interrupted press installed gesture monitors")
+    if newPress {
+        down?(mouse(.leftMouseDown, 2))
+        // The new press queues admission on the main actor. Wait for its
+        // baseline before resizing, as the fake cannot drag until then.
+        try #require(await waitUntil { drag != nil && up != nil })
+    }
     system.windows[0].frame.size.width = 600
     drag?(mouse(.leftMouseDragged, 3))
     await drain()
     ticks.fire()
     up?(mouse(.leftMouseUp, 4))
-    await drain()
 
     if newPress {
+        try #require(await waitUntil { ticks.cadence == nil })
         #expect(starts == 1)
         #expect(system.windows[1].frame == BTRect(x: 600, y: 0, width: 400, height: 800))
     } else {
