@@ -3187,8 +3187,10 @@ requires fresh desktop evidence. Permission loss clears that evidence.
 Automatic remembering follows only the live window IDs from an explicit
 capture or successful restore. A move or resize records the affected ID
 without reading any windows. After 800 ms of quiet, the affected workspaces
-share one fresh inventory. Each must still own its desktop and the same
-windows. A focus change cannot redirect a checkpoint to another display.
+with desktop links share one fresh inventory. Each must still own its desktop
+and the same windows. A focus change cannot redirect a checkpoint to another
+display. If a window gesture or the Window Switcher outlasts the delay, the
+release or dismissal restarts the delay. No polling runs while waiting.
 An interruption discards pending changes. A failed save rolls back the batch.
 
 Reopen & Restore waits up to 30 checks at 350 ms intervals. It requires two

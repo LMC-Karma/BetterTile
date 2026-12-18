@@ -169,7 +169,7 @@ import SwiftUI
     }
 
     func finishBeforeQuit() {
-        if captureTask != nil { captureSettledChanges() }
+        if !changedWindows.isEmpty { captureSettledChanges() }
         stop()
     }
 
@@ -421,6 +421,7 @@ import SwiftUI
             gesture = false
             clearThumbnails()
             panels.hideSwitcher()
+            schedulePendingCapture()
             if let id { choose(id, from: source) }
         }
         picker = session
@@ -1052,11 +1053,18 @@ import SwiftUI
             guard tracking.values.contains(where: { $0.contains(window) }) else { return }
             changedWindows.insert(window)
         }
-        lastGeometryChange = .now
+        schedulePendingCapture()
+    }
+
+    /// A gesture on any display or an open switcher can outlast the delay.
+    /// Resume on release or dismissal without polling the window system.
+    func schedulePendingCapture() {
+        guard !changedWindows.isEmpty else { return }
+        lastGeometryChange = model.clock.now
         guard captureTask == nil else { return }
-        captureTask = Task { [weak self] in
+        captureTask = Task { [weak self, clock = model.clock] in
             while let change = self?.lastGeometryChange {
-                do { try await Task.sleep(until: change + .milliseconds(800), clock: .continuous) }
+                do { try await clock.sleep(until: change + .milliseconds(800)) }
                 catch { return }
                 guard let self, !Task.isCancelled else { return }
                 guard change == lastGeometryChange else { continue }
@@ -1068,18 +1076,22 @@ import SwiftUI
     }
 
     func captureSettledChanges() {
+        guard !changedWindows.isEmpty, !model.isWindowGestureActive, picker == nil else { return }
         let changed = changedWindows
         changedWindows.removeAll()
-        guard !suspended, picker == nil, opening == nil, navigation == nil,
-              model.canRememberWorkspaceChanges, !changed.isEmpty, !tracking.isEmpty,
-              let inventory = try? model.savedLayoutApplier?.snapshot() else { return }
+        guard !suspended, opening == nil, navigation == nil, model.canRememberWorkspaceChanges else { return }
         // Focus may have moved to another display. Use one fresh inventory
         // for the affected workspaces and validate each desktop separately.
+        let targets = tracking.compactMap { id, expected -> (WorkspaceID, SavedLayoutDesktop, Set<WindowID>)? in
+            guard !expected.isDisjoint(with: changed), automatic.contains(id),
+                  let desktop = bindings.desktop(for: id) else { return nil }
+            return (id, desktop, expected)
+        }
+        guard !targets.isEmpty, let inventory = try? model.savedLayoutApplier?.snapshot() else { return }
         let previous = memories
         var updated = false
-        for (id, expected) in tracking where !expected.isDisjoint(with: changed) {
-            guard automatic.contains(id), let desktop = bindings.desktop(for: id),
-                  let (memory, _) = checkpoint(on: desktop, requiring: expected, from: inventory),
+        for (id, desktop, expected) in targets {
+            guard let (memory, _) = checkpoint(on: desktop, requiring: expected, from: inventory),
                   memory.capture != memories[id]?.capture else { continue }
             memories[id] = memory
             updated = true

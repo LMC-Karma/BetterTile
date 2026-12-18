@@ -34,6 +34,34 @@ struct WorkspacePanelsTests {
         #expect(panel.contentView == nil)
     }
 
+    @Test func browsingAcrossTheSaveDeadlineDefersTheCheckpointUntilDismissal() async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let f = try SavedLayoutActionFixture(system: system)
+        defer { f.close() }
+        let fixture = Fixture()
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        let runtime = WorkspaceRuntime(model: f.model, store: WorkspaceStore(url: url), panels: fixture.makePanels())
+        defer { runtime.stop() }
+        let settings = try #require(runtime.continuitySettings(on: f.other.id))
+        settings.keep = true
+        settings.follow = true
+        try #require(runtime.saveContinuity(settings, name: "Writing", defaultFile: nil) == nil)
+        system.windows[0].frame.size.width = 500
+        f.model.workspaceGeometryChanged?(system.windows[0].id)
+        runtime.beginPicker()
+        let panel = try #require(fixture.presented.last)
+        let reads = system.completeSweepCount
+        await system.advance(by: .seconds(2))
+        #expect(system.completeSweepCount == reads)
+        #expect(WorkspaceStore(url: url).load().first?.checkpoint?.windows.first?.rect.width == 0.6)
+
+        panel.delegate?.windowDidResignKey?(Notification(name: NSWindow.didResignKeyNotification, object: panel))
+        await system.advance(by: .seconds(1))
+        #expect(system.completeSweepCount == reads + 1)
+        #expect(WorkspaceStore(url: url).load().first?.checkpoint?.windows.first?.rect.width == 0.5)
+        #expect(system.frameWriteCounts.isEmpty && system.raiseRequests.isEmpty)
+    }
+
     @Test func findTransfersTheHeldShortcutToSearchOnlyOnce() throws {
         let fixture = Fixture()
         let panels = fixture.makePanels()

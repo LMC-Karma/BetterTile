@@ -823,6 +823,7 @@ final class BetterTileModel {
                 self.heldCarriedWindowArrival = false
                 self.pendingWindowEvents.recordTopologyChange()
             }
+            self.workspaceRuntime?.schedulePendingCapture()
             self.schedulePendingWindowEvents()
         }
         dragSnap.carriedWindowSnappedHandler = { [weak self] displayID, _ in
@@ -917,6 +918,7 @@ final class BetterTileModel {
         // A resize that starts during a hold is a new explicit action on its display.
         linkedResize.resizeWillBeginHandler = { [weak self] in self?.releaseDisplayChangeHoldForUserAction(on: $0) }
         dividerResize.gestureEndedHandler = { [weak self] in
+            self?.workspaceRuntime?.schedulePendingCapture()
             self?.schedulePendingWindowEvents()
         }
         linkedResize.isEnabledForDisplay = { [weak self] displayID in
@@ -925,6 +927,7 @@ final class BetterTileModel {
         }
         linkedResize.resizeEndedHandler = { [weak self] in
             guard let self, !self.isShutDown, !self.isHoldingDisplayChange else { return }
+            self.workspaceRuntime?.schedulePendingCapture()
             // A queued topology pass already refreshes the handles. Run
             // that single inventory on the next turn, after the final write.
             // Keep creation readiness, failed-read and recovery deadlines.
@@ -3810,7 +3813,7 @@ final class BetterTileModel {
 
     /// A gesture, a display hold or a Space change defers window-event passes
     /// and launch discovery reads alike.
-    private var isWindowGestureActive: Bool {
+    var isWindowGestureActive: Bool {
         activeBentoDrag != nil || dragSnap.isGestureActive || dividerResize.isDragging || linkedResize.isResizing
     }
 
