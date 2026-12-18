@@ -239,6 +239,28 @@ off switch.
 
 ## Permissions and dependencies
 
+Live divider and linked resize can issue the existing Accessibility writes
+up to 120 times per second on faster displays. BetterTile measures the elapsed
+time of each active resize sample in memory to limit work for slow applications.
+Existing per-tick reads and writes can run twice as often. Linked resizing
+refreshes the full inventory at release. No new query types, permissions,
+stored measurements or data transfers are required.
+Each gesture resets the limit. Existing settings need no migration.
+
+Setup explains Accessibility before opening System Settings. A temporary
+BetterTile panel offers the running app’s file URL for a user-initiated drag.
+The drop destination receives that URL. The guide checks whether System
+Settings is frontmost without reading its windows or permission list. Only
+macOS can grant access. BetterTile uses its existing trust check before
+starting, even when the user skips the tour. The guide adds no permission,
+private API, stored data, or network request. Users can dismiss it and use
+the system list or the existing permission prompt instead.
+
+The Debug-only `--preview-setup` launch option simulates permission states
+without starting window management or requesting access. Its local drop
+target compares the supplied URL with the running app URL. It does not
+open dropped files, record their paths or change system permissions.
+
 The application picker reads names and bundle identifiers from running apps and
 from application bundles in `/Applications`, `/System/Applications`, and
 `~/Applications`, including Utilities. The installed list leaves out

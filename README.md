@@ -221,10 +221,14 @@ a title bar maximizes the window.
    Apple, so macOS asks once to confirm that you want to open an app downloaded
    from the internet. To check the download first, see
    [How do I verify the download?](#how-do-i-verify-the-download)
-3. Follow BetterTile's explanation to grant **Accessibility** permission.
-   BetterTile runs in the menu bar. Its Dock icon is optional and off by default.
-4. Choose a starting mode: **Manual**, **Adaptive**, or **Tabbed**. Setup shows a
-   short clip of each. You can change the mode later from the menu bar.
+3. Choose **Open Accessibility Settings** and turn on BetterTile. If it is
+   missing, drag BetterTile from the guide into the list or click **+** and
+   choose BetterTile in Applications. Confirm if macOS asks.
+4. Choose **Manual** to keep your windows in place, **Adaptive** to arrange
+   them automatically, or **Tabbed** to group them as tabs. Start immediately
+   or take the optional tour. You can skip the tour at any time.
+5. To return later, open **Setup Assistant** from the BetterTile menu bar
+   icon. If you chose **Set Up Later**, grant access before managing windows.
 
 ### Updates
 
