@@ -215,6 +215,57 @@ import Testing
         #expect(f.system.frameWriteCounts.isEmpty)
     }
 
+    @Test func emptyAppHoverIsQuietAndMinimizedWindowsHaveAnExplicitAction() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        var presented = 0
+        let panels = WorkspacePanels(present: { _ in presented += 1; return true },
+                                     switcherArea: { nil }, observeClicks: { _ in {} })
+        let runtime = WorkspaceRuntime(model: f.model, panels: panels)
+        defer { runtime.stop() }
+        let dock = BTRect(x: 1200, y: 730, width: 600, height: 70)
+        let area = try #require(DockPreviewArea(dock: dock, display: f.other))
+        func hover(_ app: String) {
+            runtime.showAppPreview(app, in: area, anchor: dock.center, main: NSRect(x: 0, y: 0, width: 1000, height: 800))
+        }
+        hover("com.bettertile.tests.noWindows")
+        #expect(presented == 0 && runtime.drawerRows == nil)
+        f.system.windows[0].isMinimized = true
+        hover(try #require(f.system.windows[0].bundleIdentifier))
+        #expect(presented == 1 && runtime.drawerRows?.rows.isEmpty == true)
+        #expect(f.system.restoreRequests.isEmpty && f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func remoteThumbnailNeedsOneInactiveDesktopAndThePresentedWindowNumber() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let sibling = f.system.windows[0]
+        var remote = sibling
+        remote.id = WindowID(rawValue: "42:1:9")
+        f.system.windows.append(remote)
+        let here = NativeSpaceID(rawValue: 2), there = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[sibling.displayID] = [here, there]
+        f.system.desktopObservation?.windowMembership[remote.id] = [there]
+        let source = try #require(f.model.observeWorkspace())
+        let suppressed = source.thumbnailTargets(for: [remote.id], includeRemote: false) { _, _, _ in
+            Issue.record("No number lookup for an excluded desktop")
+            return 77
+        }
+        #expect(suppressed.isEmpty)
+        let targets = source.thumbnailTargets(for: [remote.id], includeRemote: true) { id, pid, revision in
+            #expect(id == remote.id && pid == remote.processIdentifier && revision == source.bindingRevision)
+            return 77
+        }
+        #expect(targets.count == 1 && targets[remote.id]?.number == 77 && targets[remote.id]?.otherDesktop == there)
+        #expect(source.thumbnailTargets(for: [remote.id], includeRemote: true) { _, _, _ in nil }.isEmpty)
+        // Losing Space evidence does not make this offscreen window visible.
+        f.system.offscreenWindowIDs.insert(remote.id)
+        f.system.desktopObservation?.windowMembership[remote.id] = []
+        let unknown = try #require(f.model.observeWorkspace())
+        #expect(unknown.thumbnailTargets(for: [remote.id], includeRemote: true) { _, _, _ in 77 }.isEmpty)
+        #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
+    }
+
     @Test(arguments: WindowSwitcherAction.allCases)
     func remoteWindowActionTargetsOnlyTheHoveredDocument(_ action: WindowSwitcherAction) throws {
         let f = try SavedLayoutActionFixture()

@@ -60,28 +60,35 @@ to these three pages take effect immediately.
   **Compact** hides the label when a picture is available. Windows without
   a picture keep their icons and titles. These choices affect Dock previews only.
   Use app icons and titles, or choose **Enable Window Previews…** for
-  still pictures. macOS asks for Screen Recording access.
+  still pictures. macOS asks for Screen Recording access. Check its status
+  beside Accessibility in **Settings → General**. Click the status to open
+  **Window Previews**. Permission alone does not turn on pictures.
   BetterTile keeps pictures in memory while you browse. **Turn Off Previews**
   clears them. If macOS asks you to reopen BetterTile, you can finish Setup
   first. Previews start when access takes effect. Choose **Use Icons Only** to
   cancel the request. You can manage the macOS permission in System Settings.
-- **Desktop Bar**. Turn on **Show Desktop Bar**. Choose Numbers, Miniatures
-  or Buttons. **Match Dock size** follows the Dock as you resize it.
+- Turn on **Show Desktop Bar** to switch desktops by number. You can start
+  with no workspaces or Saved Layouts. Choose Numbers, Miniatures or Buttons.
+  **Match Dock size** follows the Dock as you resize it.
   Turn it off to choose Small, Medium or Large. Choose Clear or Regular
-  for glass, or Solid for an opaque bar. Your accessibility settings
-  take priority. Hover over a desktop to see its windows. Click to visit it.
+  for glass, or Solid for an opaque background. This choice also applies
+  to Dock previews. Your accessibility settings take priority. Hover over a desktop to see its windows. Click to visit it.
   Miniatures use window positions and work without Screen Recording.
   Hover over a Dock app to see its windows. Click one to focus it. Scroll
   or use the arrows for more windows. The list and grid buttons beside the
-  Dock open all windows, workspaces and Saved Layouts.
+  Dock open all windows, desktops and Saved Layouts. A name replaces its
+  desktop number in the list. The grid keeps the number above the name.
+  Click **+** in the grid to review a new desktop before creating it.
 
-Window Switcher and Desktop Bar share a window list. A ↗ marks a verified
-window on another desktop. Its card shows the app icon and the desktop
-name or number. With several displays, the display name appears below it.
-Turn off **Include windows on other desktops**
-in Window Switcher to limit both lists to the current desktops. You can
-still hover over a desktop to see its diagram. macOS can omit some windows.
-If BetterTile cannot verify the destination, use Mission Control.
+Window Switcher and Desktop Bar share a window list. A ↗ marks a window
+on another desktop. Turn off **Include windows on other desktops** in
+Window Switcher to show only windows on the current desktops.
+
+To see pictures of windows on other desktops, allow Screen Recording and
+turn on **Pictures from other desktops** in **Window Previews**. If you
+enabled previews before this option was added, it starts off. Leave it
+off to keep seeing icons and titles for those windows. macOS can omit
+windows. Use Mission Control if BetterTile cannot verify the destination.
 
 In the switcher and Dock previews, hover over a window to see **×** (close)
 and **−** (minimize). These buttons act on that one window, even on another
@@ -90,13 +97,12 @@ In the switcher, release Option to finish the action. In a Dock preview,
 release Option before clicking. The buttons are unavailable for hidden tabs,
 full-screen windows and windows BetterTile cannot verify.
 
-Use **Other Windows** (•••) in the switcher or the Dock preview to restore a
-minimized window on the current desktop. **Restore There** visits the
-desktop that owns a minimized window and checks it again before restoring.
-**Show App** unhides the whole app. For a full-screen window, choose
-**Mission Control**. These choices
-stay out of quick switching. No window is restored on hover.
-Click outside Other Windows or press Escape to dismiss it.
+Open **•••** in the switcher or a Dock preview for window actions and
+Settings. **Restore** brings back the named window. For a minimized
+window on another desktop, BetterTile visits that desktop and checks
+the window again before restoring it. **Show** unhides the whole app.
+Choose **Open Mission Control** for a full-screen window. These actions
+stay out of quick switching. Hovering never restores a window.
 
 Choose the list or grid button beside the Dock for windows, workspaces and
 Saved Layouts. Long lists have shortcuts to each section. When space is tight,

@@ -3145,10 +3145,10 @@ extension AccessibilityWindowSystem: ApplicationWindowRequesting {
 }
 
 extension AccessibilityWindowSystem {
-    /// Only a visible Dock picture needs this hint. Keep AX outside drawing
+    /// Only a requested Dock picture needs this hint. Keep AX outside drawing
     /// and off the main actor. Never guess the content inset of a custom toolbar.
     public func dockTitleBarHeight(for id: WindowID, frame: CGRect) async -> CGFloat {
-        guard let window = elements[id], !Task.isCancelled else { return 0 }
+        guard let window = elements[id] ?? identities.records[id]?.pickerReference, !Task.isCancelled else { return 0 }
         let content = NSWindow.contentRect(forFrameRect: frame, styleMask: .titled)
         let height = frame.height - content.height
         guard let button = await CloseButtonRead(window: window).bounds() else { return 0 }
@@ -3195,20 +3195,37 @@ extension AccessibilityWindowSystem {
         }
     }
 
-    /// Require the same launch-bound identity and an on-screen, shareable window
-    /// both before a thumbnail request and before publishing its result.
-    public func permitsThumbnail(_ id: WindowID, number: UInt32, pid: Int32) -> Bool {
-        guard !privateAPIsDisabled, pid != getpid(), number != 0,
-              identities.exactWindowID(for: id) == number,
-              identities.records[id]?.application.processIdentifier == pid,
+    /// Resolve a number from the original picker observation. Never substitute
+    /// a same-app window or rebind a stale card to a newer AX reference.
+    public func thumbnailNumber(for id: WindowID, pid: Int32, asOf revision: UInt64) -> UInt32? {
+        guard !privateAPIsDisabled, pid != getpid(),
+              let record = identities.pickerRecord(for: id, asOf: revision),
+              record.application.processIdentifier == pid, !metadata.minimizedWindowIDs.contains(id)
+        else { return nil }
+        return record.exactWindowID
+    }
+
+    public func permitsThumbnail(_ id: WindowID, target: WindowThumbnailProvider.Target, asOf revision: UInt64) -> Bool {
+        let number = target.number
+        guard thumbnailNumber(for: id, pid: target.pid, asOf: revision) == number,
               let records = CGWindowListCreateDescriptionFromArray(makeWindowServerIDArray([number])) as? [[CFString: Any]],
-              records.count == 1, let info = records.first,
-              (info[kCGWindowNumber] as? NSNumber)?.uint32Value == number,
-              (info[kCGWindowOwnerPID] as? NSNumber)?.int32Value == pid,
-              (info[kCGWindowIsOnscreen] as? NSNumber)?.boolValue == true,
+              records.count == 1, let info = records.first, Self.matchesThumbnail(info, target: target) else { return false }
+        guard let desktop = target.otherDesktop else { return true }
+        guard let app = runningApplicationLookup(target.pid), !app.isHidden, !app.isTerminated,
+              app.bundleIdentifier == target.bundleID, let date = app.launchDate,
+              launchRecords[target.pid]?.launchToken == date.timeIntervalSinceReferenceDate.bitPattern else { return false }
+        return nativeDesktopProvider.confirmsMembership(of: number, onlyOn: desktop)
+    }
+
+    nonisolated static func matchesThumbnail(_ info: [CFString: Any], target: WindowThumbnailProvider.Target) -> Bool {
+        guard (info[kCGWindowNumber] as? NSNumber)?.uint32Value == target.number,
+              (info[kCGWindowOwnerPID] as? NSNumber)?.int32Value == target.pid,
               (info[kCGWindowLayer] as? NSNumber)?.intValue == 0,
               let sharing = (info[kCGWindowSharingState] as? NSNumber)?.uint32Value,
               sharing != CGWindowSharingType.none.rawValue else { return false }
-        return true
+        // WindowServer omits the key for an offscreen window. The target also
+        // needs a positive Space check and an exact ScreenCaptureKit match.
+        let onScreen = (info[kCGWindowIsOnscreen] as? NSNumber)?.boolValue == true
+        return onScreen == (target.otherDesktop == nil)
     }
 }

@@ -48,11 +48,13 @@ struct DesktopBarSnapshot: Equatable {
                                   screen: display.frame, frames: frames)
         }
     }
+}
 
+extension DesktopNavigation {
     /// Reject a removed, reordered or reassigned Space, even when the old
     /// desktop number still exists. A visit cannot become an Add operation.
     func destination(_ id: NativeSpaceID, in fresh: DesktopNavigation) -> NativeSpaceID? {
-        guard fresh == navigation, id != fresh.current, fresh.order.contains(id) else { return nil }
+        guard fresh == self, id != fresh.current, fresh.order.contains(id) else { return nil }
         return id
     }
 }

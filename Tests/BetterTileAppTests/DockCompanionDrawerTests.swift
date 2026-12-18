@@ -59,6 +59,26 @@ extension DockCompanionDrawerTests {
         }
     }
 
+    @Test func gridShowsDesktopNumbersAndAddWithoutAWorkspaceOrLayout() async throws {
+        var selected: Int?
+        var adds = 0
+        let desktops = (1...4).map { index in
+            DockCompanionDrawer.Action(id: "d\(index)", title: "Desktop \(index)",
+                verb: "Visit desktop", number: index, current: index == 1) { selected = index }
+        }
+        let drawer = DockCompanionDrawer(windows: [], workspaces: desktops, grid: true, addDesktop: { adds += 1 }) { _ in }
+        let view = VStack(alignment: .leading, spacing: 4) { drawer.rows }.padding(10).frame(width: 288)
+        #expect(NSHostingView(rootView: view).fittingSize.height == drawer.contentHeight)
+        try await withButtons(in: view, count: 5) { buttons in
+            let add = try #require(buttons.first { AXProbe.label($0) == "Add a Desktop…" })
+            let visit = try #require(buttons.first { AXProbe.label($0) == "Visit desktop Desktop 4" })
+            #expect(AXProbe.press(visit))
+            #expect(selected == 4 && adds == 0)
+            #expect(AXProbe.press(add))
+            #expect(selected == 4 && adds == 1)
+        }
+    }
+
     @Test(arguments: [1, 4, 5, 16, 17, 33])
     func gridFitsPartialRowsAndScrollsBeyondThePanel(count: Int) {
         let windows = (0..<count).map {

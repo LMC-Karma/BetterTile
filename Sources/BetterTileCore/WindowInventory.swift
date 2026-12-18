@@ -19,9 +19,9 @@ public struct WindowInventory: Sendable {
         public let isHiddenTab: Bool
         fileprivate let hasActionEvidence: Bool
 
-        public var canCloseOrMinimize: Bool {
-            hasActionEvidence && !isHiddenTab && !requiresManualSelection
-        }
+        private var verifiedWindow: Bool { hasActionEvidence && !isHiddenTab && !requiresManualSelection }
+        public var canCloseOrMinimize: Bool { verifiedWindow }
+        public var canShowPicture: Bool { verifiedWindow }
         public let isMinimized: Bool
         public let isFullScreen: Bool
         public let isHidden: Bool

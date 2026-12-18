@@ -103,25 +103,28 @@ private struct DockPreviewCard: View {
     var body: some View {
         let picture = thumbnails?.images[window.id] != nil
         let compact = layout.style == .compact && picture
+        let locationOnly = window.destination != nil && thumbnails?.hasTarget(window.id) != true
         let caption: CGFloat = layout.labelHeight > 0 ? layout.labelHeight : 34
         return Button { focus(window.id) } label: {
             VStack(spacing: 0) {
-                if let destination = window.destination {
+                if locationOnly, let destination = window.destination {
                     RemoteWindowCard(image: window.image, app: window.app, title: window.name,
                                      destination: destination, hovered: hovered, footer: caption, reservesMenu: true)
                         .padding(.horizontal, 8)
                 } else if let thumbnails {
                     // Keep the request alive during loading or permission loss.
-                    WindowThumbnail(id: window.id, session: thumbnails, fallback: window.image, cornerRadius: 12)
+                    WindowThumbnail(id: window.id, session: thumbnails, fallback: window.image, cornerRadius: 12,
+                                    destination: compact ? nil : window.destination)
                         .frame(height: compact ? layout.cardHeight : layout.cardHeight - caption)
                 } else {
                     window.image.resizable().scaledToFit()
                         .frame(width: 40, height: 40)
                         .frame(height: layout.cardHeight - caption)
                 }
-                if !compact, window.destination == nil {
+                if !compact, !locationOnly {
                     WindowCardLabel(icon: picture ? window.image : nil, app: window.app, title: window.name,
-                                    workspace: window.workspace, centered: !picture && !hovered)
+                                    workspace: window.destination?.display ?? (window.destination == nil ? window.workspace : ""),
+                                    centered: !picture && !hovered)
                         .padding(.horizontal, 6)
                         .padding(.trailing, hovered ? WindowHoverActions.width : 0)
                         .frame(height: caption)

@@ -23,6 +23,55 @@ import Testing
         })
     }
 
+    @Test func statusReflectsTheMacGrantWithoutEnablingOrRequestingPictures() async {
+        let defaults = MemoryDefaults()
+        var requests = 0
+        var grant = true
+        let access = WindowPreviewAccess(defaults: defaults, preflight: { grant }, request: { requests += 1; return false })
+        #expect(access.status == "Checking…")
+        await access.checkStatus()
+        #expect(access.status == "Granted" && !access.enabled && !access.requested)
+        grant = false
+        await access.checkStatus()
+        #expect(access.status == "Not granted" && !access.enabled)
+        #expect(requests == 0 && !defaults.bool(forKey: "BetterTileWindowThumbnails"))
+    }
+
+    @Test func olderPreviewConsentOnlyCoversCurrentDesktopsUntilExplicitlyExpanded() async throws {
+        let defaults = MemoryDefaults()
+        let id = WindowID(rawValue: "remote")
+        let target = Target(number: 7, pid: 42, bundleID: "test.app", otherDesktop: .init(rawValue: 5))
+        defaults.set(true, forKey: "BetterTileWindowThumbnails")
+        let access = WindowPreviewAccess(defaults: defaults, preflight: { true })
+        #expect(access.requested && !access.includeOtherDesktops)
+        var calls = 0
+        let image = try pixel()
+        var completion: WindowThumbnails.Receiver?
+        func panel() -> WindowThumbnails {
+            WindowThumbnails(access: access, targets: [id: target], verify: { _, _ in true }) { batch, receive in
+                calls += 1
+                completion = receive
+                for item in batch { receive(item, image) }
+            }
+        }
+        let old = panel()
+        old.show(id, visible: true)
+        await old.finishRequests()
+        #expect(!old.hasTarget(id) && calls == 0 && old.images.isEmpty)
+        old.close()
+        access.setOtherDesktops(true)
+        #expect(WindowPreviewAccess(defaults: defaults).includeOtherDesktops)
+        let expanded = panel()
+        expanded.show(id, visible: true)
+        await expanded.finishRequests()
+        #expect(calls == 1 && expanded.images[id] != nil)
+        access.setOtherDesktops(false)
+        completion?(target, image)
+        #expect(expanded.images.isEmpty && !expanded.hasTarget(id))
+        #expect(access.enabled && !WindowPreviewAccess(defaults: defaults).includeOtherDesktops)
+        expanded.close()
+    }
+
     @Test func displayingPicturesDoesNotRunTheSettingsPermissionCheck() async throws {
         var checks = 0
         var captureChecks = 0

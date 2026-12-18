@@ -24,15 +24,28 @@ private struct WorkspaceGlass: ViewModifier {
             content.background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.65 : 0.2)).allowsHitTesting(false))
         } else if let bar {
-            // The control never becomes key. Its native glass can lose the
-            // reflection along both edges when the front app changes.
-            let reflection = LinearGradient(colors: [
-                .white.opacity(0.32), .white.opacity(0.07), .clear, .white.opacity(0.07), .white.opacity(0.30)
-            ], startPoint: .top, endPoint: .bottom)
-            content
-                .glassEffect(bar == .clear ? .clear.tint(.black.opacity(0.03)) : .regular, in: shape)
-                .overlay(shape.strokeBorder(reflection, lineWidth: 1).blendMode(.overlay).allowsHitTesting(false))
-                .saturation(bar == .clear ? 1.18 : 1)
+            // Keep the native refraction visible through the lower edge. The
+            // dark top gives the white controls contrast on bright wallpaper.
+            let rim = LinearGradient(colors: [
+                .white.opacity(0.58), .white.opacity(0.18), .white.opacity(0.08), .white.opacity(0.20), .white.opacity(0.62)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if bar == .clear {
+                let backing = appearance.glassBackingOpacity
+                let shade = LinearGradient(stops: [
+                    .init(color: .black.opacity(0.61 + backing), location: 0),
+                    .init(color: .black.opacity(0.23 + backing), location: 0.38),
+                    .init(color: .black.opacity(0.04 + backing), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                content
+                    .environment(\.colorScheme, .dark)
+                    .background {
+                        Color.clear.glassEffect(.clear, in: shape).opacity(0.52 + backing)
+                        shape.fill(shade)
+                    }
+                    .overlay(shape.strokeBorder(rim, lineWidth: 0.95).allowsHitTesting(false))
+            } else {
+                content.glassEffect(.regular, in: shape)
+            }
         } else {
             let dark = scheme == .dark
             let tint = dark ? Color(red: 0.08, green: 0.085, blue: 0.12) : Color.white
@@ -55,9 +68,14 @@ extension View {
         modifier(WorkspaceGlass(appearance: appearance, radius: radius))
     }
 
+    func dockGlass(_ appearance: OverlayAppearance = .init(), radius: CGFloat = 22,
+                   finish: DesktopBarFinish = .clear) -> some View {
+        modifier(WorkspaceGlass(appearance: appearance, radius: radius, bar: finish))
+    }
+
     func desktopBarGlass(_ appearance: OverlayAppearance, bar: DesktopBarMetrics,
                          finish: DesktopBarFinish) -> some View {
-        modifier(WorkspaceGlass(appearance: appearance, radius: bar.cornerRadius, bar: finish))
+        dockGlass(appearance, radius: bar.cornerRadius, finish: finish)
     }
 
     /// Extend just the glass behind the traffic lights. Text, controls and
@@ -84,27 +102,13 @@ extension SettingsWindowChrome {
     }
 }
 
-/// Destructive confirmations are modal. Other Windows borrows focus only
-/// until the user chooses an action, clicks away or interrupts the session.
-@MainActor final class WorkspaceDialogPanel: NSPanel, NSWindowDelegate {
-    var onDismiss: ((NSApplication.ModalResponse) -> Void)?
-
-    func windowDidResignKey(_ notification: Notification) {
-        if onDismiss != nil { finish(.cancel) }
-    }
-
+/// Only explicit confirmations and forms use a modal panel.
+@MainActor final class WorkspaceDialogPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { finish(.cancel) }
     func finish(_ response: NSApplication.ModalResponse) {
-        if let complete = onDismiss {
-            // Ordering out can itself resign key. Retire the action first.
-            onDismiss = nil
-            delegate = nil
-            orderOut(nil)
-            contentView = nil
-            complete(response)
-        } else if NSApp.modalWindow === self {
+        if NSApp.modalWindow === self {
             NSApp.stopModal(withCode: response)
         }
     }
@@ -125,7 +129,7 @@ extension SettingsWindowChrome {
         super.sendEvent(event)
     }
 
-    init(prompt: WorkspacePrompt, appearance: OverlayAppearance) {
+    init(prompt: WorkspacePrompt) {
         self.prompt = prompt
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = prompt.title
@@ -139,7 +143,8 @@ extension SettingsWindowChrome {
         level = .modalPanel
         collectionBehavior = [.transient, .ignoresCycle]
         animationBehavior = .none
-        let host = NSHostingView(rootView: WorkspaceForm(prompt: prompt).workspaceGlass(appearance, radius: 26))
+        let host = NSHostingView(rootView: WorkspaceForm(prompt: prompt)
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 20)))
         let size = host.fittingSize
         host.sizingOptions = []
         host.frame = .init(origin: .zero, size: size)
@@ -160,8 +165,7 @@ extension SettingsWindowChrome {
     let title: String
     let detail: String
     let icon: String
-    private let defaultAction: String
-    var action: String { selectedChoice?.action ?? defaultAction }
+    let action: String
     var alternative: String?
     var dismissible = true
     var destructive = false
@@ -188,12 +192,9 @@ extension SettingsWindowChrome {
     struct Choice {
         let title: String
         let detail: String
-        var image: NSImage?
-        var action: String?
     }
     var choices: [Choice] = []
     var selection = 0
-    private var selectedChoice: Choice? { choices.indices.contains(selection) ? choices[selection] : nil }
     var accessory: AnyView?
     weak var panel: WorkspaceDialogPanel?
 
@@ -201,7 +202,7 @@ extension SettingsWindowChrome {
         self.title = title
         self.detail = detail
         self.icon = icon
-        self.defaultAction = action
+        self.action = action
     }
 
     static func creation(workspaceName: String?, displayNames: [String], preferredIndex: Int,
@@ -223,12 +224,12 @@ extension SettingsWindowChrome {
     }
 
     var isValid: Bool {
-        guard canSubmit, choices.isEmpty || selectedChoice != nil else { return false }
+        guard canSubmit, choices.isEmpty || choices.indices.contains(selection) else { return false }
         return name == nil || ((nameOptional || !trimmedName.isEmpty) && nameProblem == nil)
     }
 
-    func makePanel(_ appearance: OverlayAppearance) -> WorkspaceDialogPanel {
-        let window = WorkspaceDialogPanel(prompt: self, appearance: appearance)
+    func makePanel() -> WorkspaceDialogPanel {
+        let window = WorkspaceDialogPanel(prompt: self)
         panel = window
         return window
     }
@@ -328,11 +329,8 @@ private struct WorkspaceForm: View {
             prompt.selection = index
         } label: {
             HStack(spacing: 12) {
-                Group {
-                    if let image = choice.image { Image(nsImage: image).resizable().scaledToFit() }
-                    else { Image(systemName: choice.action == nil ? "display" : "macwindow").font(.title2) }
-                }
-                .frame(width: 28, height: 28).accessibilityHidden(true)
+                Image(systemName: "display").font(.title2)
+                    .frame(width: 28, height: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(choice.title).fontWeight(.medium).truncationMode(.middle)
                     Text(choice.detail).font(.callout).opacity(0.82).minimumScaleFactor(0.92)

@@ -215,6 +215,15 @@ final class NativeDesktopObservationProvider {
         return observation
     }
 
+    /// A picker already knows the exact number and the one ordinary Space
+    /// it observed. Recheck only that window while a picture is in flight.
+    func confirmsMembership(of number: CGWindowID, onlyOn desktop: NativeSpaceID) -> Bool {
+        guard let mainConnectionID, let copySpacesForWindows, number != 0,
+              let values = copySpacesForWindows(mainConnectionID(), 0x7, [NSNumber(value: number)] as CFArray)?
+                .takeRetainedValue() else { return false }
+        return NativeDesktopObservationParser.membership(from: values as NSArray, knownSpaceIDs: [desktop]) == [desktop]
+    }
+
     private func displayAliases(for displays: [DisplaySnapshot]) -> [String: DisplayID]? {
         var aliases: [String: DisplayID] = [:]
         for display in displays {

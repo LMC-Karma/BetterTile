@@ -295,48 +295,58 @@ struct WorkspacePanelsTests {
         #expect(fixture.presented.last?.contentView == nil)
     }
 
-    @Test func otherWindowsNeverBlocksQuitOrRestoresAfterLosingFocus() throws {
+    @Test func emptyWindowMenuOpensSettingsWithoutADialog() throws {
+        let fixture = Fixture()
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model, panels: fixture.makePanels())
+        defer { runtime.stop() }
+        let source = try #require(f.model.observeWorkspace())
+        var opened = 0
+        var titles: [String] = []
+        f.model.openSettings = { opened += 1 }
+        runtime.presentWindowMenu = { menu, _ in
+            titles = menu.items.filter { $0.action != nil }.map(\.title)
+            if let index = menu.items.firstIndex(where: { $0.title == "Window Previews…" }) {
+                menu.performActionForItem(at: index)
+            }
+            #expect(opened == 0)
+        }
+        runtime.showOtherWindows(from: source, app: "com.example.Unrelated")
+        #expect(fixture.presented.isEmpty)
+        #expect(titles == ["Window Switcher…", "Window Previews…", "Desktop Bar…"])
+        #expect(opened == 1 && f.model.requestedSettingsDestination == .windowPreviews)
+        #expect(f.system.restoreRequests.isEmpty && f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func windowMenuDismissalAndQuitDiscardPendingActions() async throws {
         let fixture = Fixture()
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
         let runtime = WorkspaceRuntime(model: f.model, panels: fixture.makePanels())
         defer { runtime.stop() }
         f.system.windows[0].isMinimized = true
+        f.system.windows[0].title = "Outline"
         let source = try #require(f.model.observeWorkspace())
-        runtime.showOtherWindows(from: source, app: "com.example.Unrelated")
-        let empty = try #require(fixture.presented.last as? WorkspaceDialogPanel)
-        #expect(empty.title == "Other Windows" && NSApp.modalWindow !== empty)
-        #expect(empty.onDismiss != nil)
-        empty.delegate?.windowDidResignKey?(Notification(name: NSWindow.didResignKeyNotification, object: empty))
-        #expect(empty.contentView == nil && empty.onDismiss == nil)
-
-        runtime.showOtherWindows(from: source, app: f.system.windows[0].bundleIdentifier)
-        let options = try #require(fixture.presented.last as? WorkspaceDialogPanel)
-        #expect(options !== empty && options.onDismiss != nil)
-        empty.finish(.alertFirstButtonReturn)
-        #expect(options.contentView != nil)
-        runtime.finishBeforeQuit()
-        #expect(options.contentView == nil && options.onDismiss == nil)
-        options.finish(.alertFirstButtonReturn)
+        var menus = 0
+        runtime.presentWindowMenu = { [weak runtime] menu, _ in
+            menus += 1
+            guard let index = menu.items.firstIndex(where: { $0.title.contains("Outline") }) else {
+                Issue.record("The minimized window is missing")
+                return
+            }
+            #expect(menu.items[index].title.contains("Restore"))
+            if menus == 2 {
+                runtime?.finishBeforeQuit()
+                menu.performActionForItem(at: index)
+            }
+        }
+        for _ in 0..<2 {
+            runtime.showOtherWindows(from: source, app: f.system.windows[0].bundleIdentifier)
+        }
+        await Task.yield()
+        #expect(menus == 2 && fixture.presented.isEmpty)
         #expect(f.system.restoreRequests.isEmpty && f.system.raiseRequests.isEmpty)
-    }
-
-    @Test func failedOtherWindowsPresentationReturnsControl() throws {
-        let fixture = Fixture()
-        fixture.presentationSucceeds = false
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let runtime = WorkspaceRuntime(model: f.model, panels: fixture.makePanels())
-        defer { runtime.stop() }
-        let source = try #require(f.model.observeWorkspace())
-        runtime.showOtherWindows(from: source, app: "com.example.Unrelated")
-        #expect(fixture.presented.count == 1 && fixture.presented.last?.contentView == nil)
-        fixture.presentationSucceeds = true
-        runtime.showOtherWindows(from: source, app: "com.example.Unrelated")
-        #expect(fixture.presented.count == 2)
-        let panel = try #require(fixture.presented.last as? WorkspaceDialogPanel)
-        panel.cancelOperation(nil)
-        #expect(panel.contentView == nil && panel.onDismiss == nil)
     }
 
     /// Configure real, unordered AppKit panels. Never request focus or observe live input.

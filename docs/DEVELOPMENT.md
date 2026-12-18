@@ -203,12 +203,17 @@ Use a normal Debug build with test windows. These commands affect real apps.
   over a different window from the keyboard selection. Click the red ×.
   Check that only that window receives a close request. Repeat with the
   minus button. Verify that only the clicked window minimizes. Restore it
-  from Other Windows. Hold Option and verify each action waits for release.
+  from the ••• menu. Hold Option and verify each action waits for release.
   Try closing an unsaved document and cancel the save sheet in the app.
   Repeat with two documents of one app on separate desktops. Use a
   verified remote window and check that its sibling stays unchanged.
   Hidden tabs and unverified remote windows should have neither button.
-- Turn on **Show Desktop Bar**. Try Numbers, Miniatures and Buttons. Verify
+- Turn on **Show Desktop Bar** without creating a workspace. Verify
+  that the list and grid show each ordinary desktop by number. Name
+  one desktop and check that it has one entry. Switch using a numbered
+  button. Verify that no layout is applied. Click **+** in the grid and
+  cancel. No desktop should be created.
+- Try Numbers, Miniatures and Buttons. Verify
   a six-desktop bar beside a 72 pt Dock with 120 pt available. Check each
   row, the gap between the Dock and bar, and the list and grid buttons.
   Compare both glass edges with **Match Dock size** on. Try a manual
@@ -227,6 +232,13 @@ Use a normal Debug build with test windows. These commands affect real apps.
   content under a hidden title bar and preserves its proportions.
   On the last page, click the last window and verify its identity. Repeat
   with previews off, a side Dock, auto-hide and a crowded Dock.
+- Check **Settings → General** with and without Screen Recording
+  permission. Clicking the status opens **Window Previews**. It must not
+  enable pictures or prompt. An existing opt-in must keep pictures on
+  current desktops until **Pictures from other desktops** is enabled.
+  With test windows on another desktop, check both switcher modes, the
+  desktop diagram and both Dock preview styles. Turn off remote pictures
+  while a card is open. Images must disappear. Names must remain available.
 - Skip previews in Setup. Verify icons and titles still work. In **Window
   Previews**, choose **Enable Window Previews…**, deny access and check
   again. Grant access, reopen if required, then scroll, filter and dismiss
@@ -264,8 +276,10 @@ Use a normal Debug build with test windows. These commands affect real apps.
 - In Saved Layouts choose **Use as Default**. Verify the Workspaces page
   keeps the chosen desktop and file. Edit the name, leave the page, go
   back and choose **Revert**. Verify that no window moved or layout changed.
-- Test Quit with an empty Other Windows panel. Repeat with a minimized
-  window. Check that neither case requires dismissing the panel first.
+- Open ••• without minimized windows or hidden apps. Check the three
+  Settings links. Press Escape, then repeat with a minimized window.
+  Choose **Restore** and verify the exact window. Check that Quit cancels
+  the menu without opening a dialog or restoring a window.
 - Compare the switcher, Dock, Setup and creation panels over light and dark
   backgrounds. Repeat with Reduce Motion, Reduce Transparency, Increase
   Contrast and the glass setting off.

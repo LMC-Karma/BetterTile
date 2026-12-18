@@ -3323,17 +3323,20 @@ to 50 ms when the button accepts a timeout. It neither retries the press
 nor treats a late reply as proof that the application stalled or the window
 closed. The reads before the press still respect the responsiveness check.
 
-Other Windows opens a nonactivating panel that borrows keyboard focus.
-The panel closes on a choice, Escape, focus loss or interruption. It never
-starts a modal event loop, including when no windows are available. Quit
-can finish while the panel is open.
+The ellipsis opens an AppKit menu with explicit window actions and Settings
+destinations. An empty action list leaves the Settings links available.
+The menu retires the held gesture. Selection runs after tracking ends and
+only if the desktop generation still matches. Interruption and Quit cancel
+tracking. Confirmations and forms use a solid background.
 
-Other Windows uses minimized and full-screen windows read by the picker
-sweep. They cannot enter quick switching or thumbnail requests. Hidden apps
-come from the running app list only when the user opens Other Windows.
+Minimized and full-screen windows come from the picker sweep. They cannot
+enter quick switching or thumbnail requests. When the menu opens, the
+running app list supplies hidden apps. A Dock app with no normal rows
+can offer these actions directly. If it has none, the hover stays quiet
+until the pointer moves off that app or a window notification arrives.
 WindowCoordinator validates the launch before unhiding an app. A restore
 requires the same minimized window, process, bundle, display, offscreen
-WindowServer evidence and current Space. Restore There rechecks the exact
+WindowServer evidence and current Space. A remote restore rechecks the exact
 owner and desktop order before a visit. It requires one settled transition
 and a new observation on arrival. It does not send a separate raise.
 An Adaptive Focus transition blocks individual restores.
@@ -3350,7 +3353,11 @@ into two rows or columns. When they cannot fit, the list and grid controls
 remain if there is room. A desktop click checks the displayed identity and
 order again before a visit. It cannot add a desktop. Miniatures use session
 geometry. Hover diagrams clip verified frames to the display, use cached
-app icons and request optional snapshots only for eligible visible windows.
+app icons and request optional snapshots for eligible windows. An unnamed
+desktop keeps its number in the bar, the list and the grid. Opening any of
+these views creates no workspace records. The four-column grid uses the
+same desktop destinations as the list. Its Add button opens the creation
+form with the Dock display selected. Creation still requires confirmation.
 
 An idle Desktop Bar checks Dock geometry and desktop order every three
 seconds. The topology read omits per-window membership. For 650 ms after
@@ -3416,7 +3423,23 @@ windows, before capture and before delivering an image. These checks do
 not prompt. On return, cancellation and revocation take precedence over
 a pending result. The app checks that the same row is still visible.
 The macOS adapter checks window identity and sharing state before
-and after each ScreenCaptureKit request.
+and after each ScreenCaptureKit request. General and the switching pages
+use an asynchronous system preflight on appearance and reactivation. They
+do not start capture or turn previews on.
+
+For an inactive desktop, both the cross-desktop list and picture options
+must be on. Existing opt-ins default to local pictures. Only verified
+offscreen rows with one known inactive Space can request a remote
+picture. The provider filters ScreenCaptureKit results by the original
+window number, PID, bundle, layer and visibility. It does not add windows
+to the inventory. The adapter verifies the original binding, process launch
+and exact Space membership before capture and before accepting the image.
+Changing the scope cancels outstanding pictures. The same session supplies
+the Dock preview, desktop diagram or switcher currently on screen.
+
+Desktop Bar, its drawer and Dock preview cards share a native glass style.
+Clear adds a dark upper edge and a thin reflection. Solid, Reduce
+Transparency and Increase Contrast use opaque system colors.
 
 The Dock drawer fits the number and type of rows up to 320 points.
 It scrolls beyond that limit. The bottom edge

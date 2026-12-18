@@ -192,6 +192,9 @@ import Testing
 
         try shell.type("unmatched-setting-query")
         try await shell.waitFor("no matches") { shell.sidebarRows == 0 }
+        let desk = try #require(f.system.desktopObservation?.currentSpace(on: f.other.id))
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [desk]
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [desk]
         let target = try #require(runtime.continuitySettings(on: f.other.id)?.desktop)
         runtime.showContinuity(on: f.other.id, suggestedFile: f.url.lastPathComponent, requiring: target)
         try await shell.waitFor("targeted workspace settings") {
@@ -559,7 +562,7 @@ import Testing
     var switchCount: Int { views(NSSwitch.self).count }
 
     var workspaceName: NSTextField? {
-        views(NSTextField.self).first { $0.placeholderString == "Writing" }
+        views(NSTextField.self).first { $0.placeholderString == "Desktop 1" }
     }
 
     /// Replaces the text through the native field editor.

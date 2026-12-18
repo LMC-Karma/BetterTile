@@ -121,6 +121,7 @@ import SwiftUI
     var hoverApps: Bool { switching.hoverApps }
     private var placement: DockCompanionPlacement?
     private var drawerFrame: BTRect?
+    private var emptyDockApp: String?
     private var drawerGrid = false
     /// A list/grid toggle is still the same presentation. No second AX sweep.
     private(set) var drawerRows: WorkspaceRows?
@@ -283,6 +284,8 @@ import SwiftUI
     }
 
     private func cancel() {
+        windowMenu?.cancelTracking()
+        windowMenu = nil
         dialog?.finish(.cancel)
         captureTask?.cancel()
         captureTask = nil
@@ -500,33 +503,42 @@ import SwiftUI
     func showOtherWindows(from source: WorkspaceObservation, app: String? = nil) {
         guard dialog == nil, opening == nil, !suspended, !IsSecureEventInputEnabled(),
               model.isWorkspaceCurrent(source.generation) else { return }
-        // A panel that takes over a held shortcut owns the rest of the
-        // interaction. A late modifier release must never focus a neighbor.
-        picker?.cancel()
-        option?.cancel()
-        command?.cancel()
+        let anchor = panels.windowMenuAnchor
+        cancelPicker()
         dismissDock()
-        let choices = model.otherWindows(from: source, app: app, includeRemote: switching.remote)
-        let prompt: WorkspacePrompt
-        if choices.isEmpty {
-            prompt = WorkspacePrompt("Other Windows",
-                detail: "No minimized windows, hidden apps or full-screen windows are available.",
-                icon: "macwindow.on.rectangle", action: "Done")
-            prompt.dismissible = false
-        } else {
-            prompt = OtherWindow.prompt(choices, displayName: panelDisplayName())
+        // End tracking before restoring a window or opening Settings. A
+        // desktop change, Quit or a lock can cancel tracking synchronously.
+        let menu = NSMenu(title: "Window Actions")
+        var selected: OtherWindow?
+        var destination: SettingsDestination?
+        let windows = model.otherWindows(from: source, app: app, includeRemote: switching.remote)
+        if !windows.isEmpty {
+            let labels = OtherWindow.labels(windows, displayName: panelDisplayName())
+            for (window, label) in zip(windows, labels) {
+                let item = WorkspaceMenuItem(title: label.title) { selected = window }
+                item.subtitle = label.detail
+                item.image = label.image?.copy() as? NSImage
+                item.image?.size = .init(width: 20, height: 20)
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
         }
-        let panel = prompt.makePanel(model.configuration.overlayAppearance)
-        dialog = panel
+        menu.addItem(.sectionHeader(title: "Settings"))
+        for page in SettingsDestination.switchingDestinations {
+            menu.addItem(WorkspaceMenuItem(title: page.rawValue + "…") { destination = page })
+        }
+        windowMenu = menu
         suspended = true
-        let generation = source.generation
-        panels.showOtherWindows(panel) { [weak self] response in
-            guard let self else { return }
-            dialog = nil
-            suspended = false
-            guard response == .alertFirstButtonReturn, choices.indices.contains(prompt.selection),
-                  !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(generation) else { return }
-            chooseOtherWindow(choices[prompt.selection], generation: generation)
+        presentWindowMenu(menu, anchor)
+        suspended = false
+        guard windowMenu === menu else { return }
+        windowMenu = nil
+        guard !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
+        if let selected {
+            chooseOtherWindow(selected, generation: source.generation)
+        } else if let destination {
+            model.requestedSettingsDestination = destination
+            model.openSettings()
         }
     }
 
@@ -537,7 +549,7 @@ import SwiftUI
         }
         if case let .minimized(window, target, .some) = choice {
             guard let origin = model.restoreVisitOrigin(choice, generation: generation) else {
-                model.statusMessage = "The window or desktop changed. Choose Other Windows again."
+                model.statusMessage = "The window or desktop changed. Open the window menu again."
                 return
             }
             let arrival = generation + 1
@@ -559,7 +571,7 @@ import SwiftUI
             guard !IsSecureEventInputEnabled(), !suspended else { return }
             let restored = await model.restoreOtherWindow(choice, generation: generation)
             if !restored, !Task.isCancelled, model.isWorkspaceCurrent(generation) {
-                model.statusMessage = "Couldn’t restore this window or app. Check Other Windows again."
+                model.statusMessage = "Couldn’t restore this window or app. Open the window menu again."
             }
         }
     }
@@ -664,6 +676,10 @@ import SwiftUI
     }
 
     private var dialog: WorkspaceDialogPanel?
+    private weak var windowMenu: NSMenu?
+    var presentWindowMenu: (NSMenu, NSPoint) -> Void = { menu, point in
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
 
     @discardableResult
     func present(_ prompt: WorkspacePrompt) -> NSApplication.ModalResponse {
@@ -671,13 +687,13 @@ import SwiftUI
         let previous = suspended
         suspended = true
         dismissDock()
-        let panel = prompt.makePanel(model.configuration.overlayAppearance)
+        let panel = prompt.makePanel()
         dialog = panel
         defer { suspended = previous; dialog = nil }
         return panel.present()
     }
 
-    private func addDesktop(for entry: WorkspaceCatalog.Entry? = nil) {
+    private func addDesktop(for entry: WorkspaceCatalog.Entry? = nil, display: DisplayID? = nil) {
         guard navigation == nil, !suspended, model.workspaceAvailable else { return }
         if let entry, bindings.desktop(for: entry.id) != nil { return }
         let screens = NSScreen.screens
@@ -686,7 +702,7 @@ import SwiftUI
                 .map { DisplayID(rawValue: $0.stringValue) }
         }
         guard !screens.isEmpty, screens.count == displayIDs.count else { return }
-        let preferred = model.workspaceDesktop()?.0.displayID
+        let preferred = display ?? model.workspaceDesktop()?.0.displayID
         let originalDisplays = model.workspaceDisplays()
         let prompt = WorkspacePrompt.creation(
             workspaceName: entry?.name, displayNames: screens.map(\.localizedName),
@@ -1410,6 +1426,7 @@ import SwiftUI
     }
 
     private func closeDrawer() {
+        emptyDockApp = nil
         if picker == nil { clearThumbnails() }
         interaction = .closed
         drawerRows = nil
@@ -1420,6 +1437,7 @@ import SwiftUI
     /// Existing workspace notifications also cover Dock restarts and new tiles.
     func dockMayResize() {
         guard dockTask != nil else { return }
+        emptyDockApp = nil
         dockSchedule.geometryChanged(at: .now)
         if observer.stopWaitingForMovement() { startDockChecks() }
     }
@@ -1507,11 +1525,16 @@ import SwiftUI
     /// A press carries the same desktop ID and order that were drawn.
     /// The coordinator verifies the destination again inside Mission Control.
     func visitDesktop(_ id: NativeSpaceID, from snapshot: DesktopBarSnapshot) {
+        visitDesktop(id, expected: snapshot.navigation)
+    }
+
+    private func visitDesktop(_ id: NativeSpaceID, expected: DesktopNavigation) {
         closeDrawer()
+        guard expected.current != id else { return }
         guard !suspended, model.workspaceAvailable, !IsSecureEventInputEnabled(),
-              let (origin, live) = model.navigationOrigin(on: snapshot.navigation.display),
-              let target = snapshot.destination(id, in: live) else {
-            if snapshot.navigation.current != id { dismissDock() }
+              let (origin, live) = model.navigationOrigin(on: expected.display),
+              let target = expected.destination(id, in: live) else {
+            dismissDock()
             return
         }
         navigate(from: origin, to: target)
@@ -1581,6 +1604,10 @@ import SwiftUI
         else if let index = placement?.desktopIndex(at: point), let bar, bar.items.indices.contains(index) {
             target = .desktop(bar.items[index].id)
         } else { target = sample.hoveredBundleID.map(HoverTarget.application) }
+        // An empty app stays quiet until the pointer leaves its icon or its
+        // windows change. Do not keep scheduling sweeps for the same hover.
+        if let emptyDockApp, target == .application(emptyDockApp) { return nextDockCheck(at: now) }
+        emptyDockApp = nil
         // Crossing the other row of a wrapped bar on the way to a
         // desktop card gets the same grace as crossing the gap.
         if case let .preview(.desktop(active), until) = interaction,
@@ -1701,13 +1728,26 @@ import SwiftUI
         let frame: BTRect
         let view: AnyView
         if data.rows.isEmpty {
-            let empty = DockCompanionDrawer(windows: [], otherWindows: other, focus: { _ in })
-            guard let emptyFrame = area.frame(size: .init(width: 288, height: empty.contentHeight), at: anchor) else {
+            let choices = model.otherWindows(from: source, app: app, includeRemote: switching.remote)
+            guard !choices.isEmpty else {
+                closeDrawer()
+                emptyDockApp = app
+                return
+            }
+            let actions = OtherWindowActions(labels: OtherWindow.labels(choices, displayName: panelDisplayName())) {
+                [weak self] index in
+                guard let self, choices.indices.contains(index), !suspended, opening == nil,
+                      drawerRows?.source.inventory.revision == source.inventory.revision,
+                      !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
+                closeDrawer()
+                chooseOtherWindow(choices[index], generation: source.generation)
+            }
+            guard let bounds = area.frame(size: .init(width: 288, height: actions.height), at: anchor) else {
                 closeDrawer()
                 return
             }
-            frame = emptyFrame
-            view = AnyView(empty)
+            frame = bounds
+            view = AnyView(actions)
         } else {
             thumbnails = model.thumbnails(for: source, rows: data.rows, dockPreview: true)
             guard let layout = DockWindowPreviewLayout(in: area, anchor: anchor, windowCount: data.rows.count,
@@ -1726,7 +1766,7 @@ import SwiftUI
         }
         drawerFrame = frame
         panels.showDrawer(frame: CoordinateConverter.toAppKit(frame, mainScreenFrame: main),
-                          content: AnyView(view.workspaceGlass(model.configuration.overlayAppearance)))
+                          content: AnyView(view.dockGlass(model.configuration.overlayAppearance, finish: switching.barFinish)))
     }
 
     private func showDesktopPreview(_ id: NativeSpaceID, frame: BTRect, main: NSRect) {
@@ -1746,7 +1786,7 @@ import SwiftUI
         }
         drawerFrame = frame
         panels.showDrawer(frame: CoordinateConverter.toAppKit(frame, mainScreenFrame: main),
-                          content: AnyView(card.workspaceGlass(model.configuration.overlayAppearance)))
+                          content: AnyView(card.dockGlass(model.configuration.overlayAppearance, finish: switching.barFinish)))
     }
 
     func layoutRoutes(display: DisplayID, observation: NativeDesktopObservation) -> DesktopLayoutRoutes? {
@@ -1843,6 +1883,43 @@ import SwiftUI
         showDrawer(frame: placement.drawer, anchorY: placement.toolsCenter.y, grid: grid)
     }
 
+    func workspaceActions(on display: DisplayID, observation: NativeDesktopObservation?) -> [DockCompanionDrawer.Action] {
+        var workspaces: [DockCompanionDrawer.Action] = []
+        var listed = Set<WorkspaceID>()
+        // Every ordinary desktop on the Dock's display has a row, even on
+        // first launch. An optional name replaces the number in that row.
+        if let observation, let navigation = DesktopNavigation(observation, display: display) {
+            for (index, space) in navigation.order.enumerated() {
+                let desktop = SavedLayoutDesktop(displayID: display, spaceID: space)
+                let entry = bindings.entry(for: desktop)
+                if let entry { listed.insert(entry.id) }
+                let name = entry?.name ?? "Desktop \(index + 1)"
+                let here = space == navigation.current
+                workspaces.append(.init(id: "desktop-\(space.rawValue)", title: name + (here ? " ✓" : " ↗"),
+                                        verb: here ? "Current desktop" : "Visit desktop", number: index + 1,
+                                        caption: entry?.name, current: here) { [weak self] in
+                    self?.visitDesktop(space, expected: navigation)
+                })
+            }
+        }
+        for entry in bindings.catalog.entries where !listed.contains(entry.id) {
+            guard let owner = bindings.desktop(for: entry.id) else {
+                workspaces.append(.init(id: entry.id.rawValue.uuidString, title: entry.name + " · Create desktop…") { [weak self] in
+                    self?.closeDrawer()
+                    self?.addDesktop(for: entry)
+                })
+                continue
+            }
+            let here = owner.displayID == display
+                && observation?.currentSpace(on: owner.displayID) == owner.spaceID
+            workspaces.append(.init(id: entry.id.rawValue.uuidString, title: here ? entry.name + " ✓" : entry.name + " ↗") { [weak self] in
+                self?.closeDrawer()
+                if !here { self?.openWorkspace(entry) }
+            })
+        }
+        return workspaces
+    }
+
     private func showDrawer(frame: BTRect, anchorY: Double, grid: Bool) {
         guard let main = NSScreen.screens.first?.frame, let placement else { closeDrawer(); return }
         let data: WorkspaceRows
@@ -1855,23 +1932,8 @@ import SwiftUI
             drawerRows = data
         }
         let source = data.source
-        var workspaces: [DockCompanionDrawer.Action] = []
+        let workspaces = workspaceActions(on: placement.displayID, observation: source.desktop)
         var layouts: [DockCompanionDrawer.Action] = []
-        for entry in bindings.catalog.entries {
-            guard let owner = bindings.desktop(for: entry.id) else {
-                workspaces.append(.init(id: entry.id.rawValue.uuidString, title: entry.name + " · Create desktop…") { [weak self] in
-                    self?.closeDrawer()
-                    self?.addDesktop(for: entry)
-                })
-                continue
-            }
-            let here = owner.displayID == placement.displayID
-                && source.desktop?.currentSpace(on: owner.displayID) == owner.spaceID
-            workspaces.append(.init(id: entry.id.rawValue.uuidString, title: here ? entry.name + " ✓" : entry.name + " ↗") { [weak self] in
-                self?.closeDrawer()
-                if !here { self?.openWorkspace(entry) }
-            })
-        }
         if let observation = source.desktop,
            let routes = layoutRoutes(display: placement.displayID, observation: observation) {
             let file = bindings.entry(for: routes.target)?.defaultLayoutFile
@@ -1879,21 +1941,31 @@ import SwiftUI
                 let choices = routes.destinations[layout.file]
                 let active = choices?.contains(where: { $0.desktop == routes.target }) == true
                 let suffix = active ? " ✓" : (choices != nil ? " ↗" : (layout.file == file ? " · Default" : ""))
+                let badge = active ? "checkmark.circle.fill" : (choices != nil ? "arrow.up.right.circle.fill"
+                    : (layout.file == file ? "star.circle.fill" : nil))
                 return .init(id: layout.file, title: layout.name + suffix, layout: layout.document,
-                             verb: "Review Saved Layout") { [weak self] in
+                             verb: "Review Saved Layout", caption: layout.name, badge: badge) { [weak self] in
                     self?.chooseLayout(layout, from: routes, source: source)
                 }
             }
         }
         thumbnails = grid ? nil : model.thumbnails(for: source, rows: data.rows)
-        let view = DockCompanionDrawer(windows: data.drawer, workspaces: workspaces, savedLayouts: layouts,
+        var view = DockCompanionDrawer(windows: data.drawer, workspaces: workspaces, savedLayouts: layouts,
             thumbnails: thumbnails, grid: grid, otherWindows: { [weak self] in
                 self?.showOtherWindows(from: source)
             }, focus: { [weak self] id in self?.choose(id, from: source) })
+        if grid, workspaces.contains(where: { $0.current }) {
+            view.addDesktop = { [weak self] in
+                guard let self, drawerRows?.source.inventory.revision == source.inventory.revision,
+                      !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
+                closeDrawer()
+                addDesktop(display: placement.displayID)
+            }
+        }
         let fitted = placement.fittedDrawer(in: frame, contentHeight: view.contentHeight, anchorY: anchorY)
         drawerFrame = fitted
         let rect = CoordinateConverter.toAppKit(fitted, mainScreenFrame: main)
-        panels.showDrawer(frame: rect, content: AnyView(view.workspaceGlass(model.configuration.overlayAppearance)),
+        panels.showDrawer(frame: rect, content: AnyView(view.dockGlass(model.configuration.overlayAppearance, finish: switching.barFinish)),
                           onDismiss: { [weak self] in self?.closeDrawer() })
     }
 }

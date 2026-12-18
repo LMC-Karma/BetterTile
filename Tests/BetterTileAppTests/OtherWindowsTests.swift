@@ -9,11 +9,11 @@ import Testing
 @MainActor @Suite(.appTestApplication)
 struct OtherWindowsTests {
     @Test func panelArrowsReachSelectionsBeyondTheVisibleRows() throws {
-        let prompt = WorkspacePrompt("Other Windows", detail: "", icon: "macwindow", action: "Restore")
+        let prompt = WorkspacePrompt("Choose a display", detail: "", icon: "display", action: "Continue")
         prompt.choices = (0..<9).map { index in
-            .init(title: "Test", detail: "Window \(index + 1)", action: index == 8 ? "Restore There" : "Restore Window")
+            .init(title: "Test", detail: "Display \(index + 1)")
         }
-        let panel = prompt.makePanel(.init())
+        let panel = prompt.makePanel()
         defer { panel.close() }
         func arrow(_ down: Bool) throws {
             let key = down ? "\u{F701}" : "\u{F700}"
@@ -25,10 +25,10 @@ struct OtherWindowsTests {
         }
         for _ in 0..<9 { try arrow(true) }
         #expect(prompt.selection == 8)
-        #expect(prompt.action == "Restore There")
+        #expect(prompt.choices[prompt.selection].detail == "Display 9")
         try arrow(false)
         #expect(prompt.selection == 7)
-        #expect(prompt.action == "Restore Window")
+        #expect(prompt.choices[prompt.selection].detail == "Display 8")
     }
 
     @Test func onlyExplicitRestoreUnminimizesTheChosenWindow() async throws {
@@ -46,9 +46,9 @@ struct OtherWindowsTests {
         let choices = f.model.otherWindows(from: source, running: { [] })
         let selection = try #require(choices.first)
         #expect(choices.count == 1)
-        let prompt = OtherWindow.prompt(choices)
-        #expect(prompt.choices.first?.title == "Outline")
-        #expect(prompt.action == "Restore Window")
+        let labels = OtherWindow.labels(choices)
+        #expect(labels.first?.title == "Restore “Outline”")
+        #expect(labels.first?.detail.hasSuffix("Minimized") == true)
         #expect(f.system.restoreRequests.isEmpty)
         #expect(await f.model.restoreOtherWindow(selection, generation: source.generation))
         #expect(await !f.model.restoreOtherWindow(selection, generation: source.generation))
@@ -96,14 +96,14 @@ struct OtherWindowsTests {
         f.system.windows[0].isMinimized = true
         let source = try #require(f.model.observeWorkspace())
         let choices = f.model.otherWindows(from: source, running: { [] })
-        #expect(OtherWindow.prompt(choices).action == "Mission Control")
+        #expect(OtherWindow.labels(choices).first?.title == "Open Mission Control")
         let fullScreen = try #require(choices.first)
         #expect(await !f.model.restoreOtherWindow(fullScreen, generation: source.generation))
         #expect(f.system.restoreRequests.isEmpty)
         f.system.desktopObservation?.windowMembership = [:]
         let unknown = try #require(f.model.observeWorkspace())
         #expect(f.model.otherWindows(from: unknown, running: { [] }).isEmpty)
-        #expect(!OtherWindow.prompt([]).isValid)
+        #expect(OtherWindow.labels([]).isEmpty)
     }
 
     @Test func aMinimizedWindowOnAnotherDesktopNeverRestoresHere() async throws {
@@ -121,13 +121,13 @@ struct OtherWindowsTests {
         let choices = f.model.otherWindows(from: source, running: { [] })
         let choice = try #require(choices.first)
         var reads: [DisplayID] = []
-        let prompt = OtherWindow.prompt(choices, displayName: { id in
+        let labels = OtherWindow.labels(choices, displayName: { id in
             reads.append(id)
             return "Studio"
         })
         #expect(reads == [f.other.id])
-        #expect(prompt.choices.first?.detail.contains("Desktop 2 · Studio") == true)
-        #expect(prompt.action == "Restore There")
+        #expect(labels.first?.detail.contains("Desktop 2 · Studio") == true)
+        #expect(labels.first?.title.hasPrefix("Restore") == true)
         let origin = try #require(f.model.restoreVisitOrigin(choice, generation: source.generation))
         #expect(origin == SavedLayoutDesktop(displayID: f.other.id, spaceID: here))
         #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation))
@@ -148,7 +148,7 @@ struct OtherWindowsTests {
         #expect(WorkspaceRows(source, bindings: .init()).rows.isEmpty)
         let choices = f.model.otherWindows(from: source, running: { [] })
         #expect(choices.count == 1)
-        #expect(OtherWindow.prompt(choices).action == "Mission Control")
+        #expect(OtherWindow.labels(choices).first?.title == "Open Mission Control")
     }
 
     @Test func rejectedRestoreDoesNotActivateOrRepositionAnApp() async throws {

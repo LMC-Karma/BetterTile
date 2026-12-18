@@ -11907,6 +11907,29 @@ struct WorkspaceObservation {
     let generation: Int
     let target: SavedLayoutDesktop?
     let bindingRevision: UInt64
+
+    /// A capture query can supply a picture for a verified picker row, but
+    /// can never add a row. Offscreen without known membership stays private.
+    func thumbnailTargets(for ids: Set<WindowID>, includeRemote: Bool,
+                          number: (WindowID, Int32, UInt64) -> UInt32?) -> [WindowID: WindowThumbnailProvider.Target] {
+        var targets: [WindowID: WindowThumbnailProvider.Target] = [:]
+        for row in inventory.rows where ids.contains(row.id) && row.canShowPicture {
+            let other: NativeSpaceID?
+            switch row.location {
+            case .visible: other = nil
+            case .remote:
+                guard includeRemote, row.spaces.count == 1, let space = row.spaces.first,
+                      let desktop, desktop.knownSpacesByDisplay[row.displayID]?.contains(space) == true,
+                      !desktop.currentSpaceByDisplay.values.contains(space) else { continue }
+                other = space
+            case .unknown: continue
+            }
+            guard let bundle = row.bundleIdentifier, let id = number(row.id, row.processIdentifier, bindingRevision)
+            else { continue }
+            targets[row.id] = .init(number: id, pid: row.processIdentifier, bundleID: bundle, otherDesktop: other)
+        }
+        return targets
+    }
 }
 
 extension BetterTileModel {
@@ -12031,21 +12054,16 @@ extension BetterTileModel {
         // system access asynchronously before enumerating any capture sources.
         guard workspaceAvailable, windowPreviews.requested, let adapter = system as? AccessibilityWindowSystem,
               source.generation == spaceStabilizationGeneration else { return nil }
-        let ids = Set(rows.map(\.id))
-        let eligible = source.inventory.rows.filter {
-            ids.contains($0.id) && $0.location == .visible && !$0.isHiddenTab && !$0.isFullScreen
-        }
-        let shown = Set(eligible.map(\.id))
-        let numbers = adapter.windowNumbers(for: source.windows.filter { shown.contains($0.id) })
-        var targets: [WindowID: WindowThumbnailProvider.Target] = [:]
-        for row in eligible {
-            guard let bundle = row.bundleIdentifier, let number = numbers[row.id], let raw = UInt32(exactly: number) else { continue }
-            targets[row.id] = .init(number: raw, pid: row.processIdentifier, bundleID: bundle)
-        }
+        let includeRemote = windowPreviews.includeOtherDesktops && workspaceRuntime?.switching.remote == true
+        let targets = source.thumbnailTargets(for: Set(rows.map(\.id)), includeRemote: includeRemote,
+                                              number: adapter.thumbnailNumber(for:pid:asOf:))
         guard !targets.isEmpty else { return nil }
+        let revision = source.bindingRevision, generation = source.generation
         let session = WindowThumbnails(access: windowPreviews, targets: targets) { [weak self, weak adapter] id, target in
-            guard let self, workspaceAvailable, source.generation == spaceStabilizationGeneration else { return false }
-            return adapter?.permitsThumbnail(id, number: target.number, pid: target.pid) == true
+            guard let self, isWorkspaceCurrent(generation) else { return false }
+            if target.otherDesktop != nil,
+               !windowPreviews.includeOtherDesktops || workspaceRuntime?.switching.remote != true { return false }
+            return adapter?.permitsThumbnail(id, target: target, asOf: revision) == true
         }
         if dockPreview {
             session.titleBarHeight = { [weak adapter] id, frame in
@@ -12055,7 +12073,8 @@ extension BetterTileModel {
         return session
     }
 
-    /// Only the explicit Other Windows action asks for restoration choices.
+    /// The window menu and an otherwise empty Dock preview can offer
+    /// explicit restore actions. Hovering alone does not perform them.
     /// Hover and quick switching never inspect hidden applications.
     func otherWindows(from source: WorkspaceObservation, app: String? = nil,
                       includeRemote: Bool = true,

@@ -1,4 +1,5 @@
 import ApplicationServices
+import BetterTileCore
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -151,6 +152,22 @@ struct WindowThumbnailProviderTests {
         #expect(fake.queries == 1)
         #expect(fake.captures == [target(1)])
         #expect(fake.received == [target(1)])
+    }
+
+    @Test func otherDesktopCapturesRequireExplicitScopeAndMatchingVisibility() async {
+        let fake = Fake()
+        let remote = Target(number: 9, pid: 100_000, bundleID: "test.app", otherDesktop: .init(rawValue: 12))
+        let local = target(7)
+        let stale = Target(number: 8, pid: remote.pid, bundleID: remote.bundleID, otherDesktop: remote.otherDesktop)
+        let provider = WindowThumbnailProvider(hasAccess: { true }) { _ in
+            [fake.window(remote, onScreen: false), fake.window(stale), fake.window(local, onScreen: false),
+             fake.window(self.target(19), onScreen: false)]
+        }
+        await provider.images(for: [local, stale, remote], shouldCapture: { _ in true }) { item, _ in
+            fake.received.append(item)
+        }
+        #expect(fake.captures == [remote])
+        #expect(fake.received == [remote])
     }
 
     @Test func skipsRowsThatLeaveDuringEnumerationOrEarlierScreenshots() async {

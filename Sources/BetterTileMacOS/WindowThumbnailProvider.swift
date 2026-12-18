@@ -1,3 +1,4 @@
+import BetterTileCore
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -13,10 +14,14 @@ public final class WindowThumbnailProvider {
         public let pid: Int32
         public let bundleID: String
 
-        public init(number: UInt32, pid: Int32, bundleID: String) {
+        /// Only an exact window on a single verified inactive desktop may be offscreen.
+        public let otherDesktop: NativeSpaceID?
+
+        public init(number: UInt32, pid: Int32, bundleID: String, otherDesktop: NativeSpaceID? = nil) {
             self.number = number
             self.pid = pid
             self.bundleID = bundleID
+            self.otherDesktop = otherDesktop
         }
     }
 
@@ -72,7 +77,7 @@ public final class WindowThumbnailProvider {
         for targets: [Target],
         receive: @escaping @MainActor (Target, CGImage) -> Void
     ) async {
-        await images(for: targets, shouldCapture: { _ in true }, receive: receive)
+        await images(for: targets.filter { $0.otherDesktop == nil }, shouldCapture: { _ in true }, receive: receive)
     }
 
     /// A row can leave the viewport while enumeration or another capture is
@@ -92,7 +97,9 @@ public final class WindowThumbnailProvider {
               let available = try? await windows(wanted), !Task.isCancelled else { return }
 
         var pending = requests.compactMap { target in
-            available.first { $0.target == target && $0.layer == 0 && $0.isOnScreen }
+            available.first {
+                $0.target == target && $0.layer == 0 && $0.isOnScreen == (target.otherDesktop == nil)
+            }
         }.makeIterator()
         var stopped = false
         let work: @MainActor @Sendable () async -> Void = { [self] in
@@ -125,12 +132,15 @@ public final class WindowThumbnailProvider {
     }
 
     private static func shareableWindows(_ wanted: Set<Target>) async throws -> [Window] {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        // Only widen enumeration for a batch with a verified other-desktop
+        // target. Never turn the additional results into picker rows.
+        let localOnly = wanted.allSatisfy { $0.otherDesktop == nil }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: localOnly)
         guard await preflightForCapture(), !Task.isCancelled else { return [] }
         return content.windows.compactMap { window in
-            guard let owner = window.owningApplication else { return nil }
-            let target = Target(number: window.windowID, pid: owner.processID, bundleID: owner.bundleIdentifier)
-            guard wanted.contains(target) else { return nil }
+            guard let target = wanted.first(where: { $0.number == window.windowID }),
+                  let owner = window.owningApplication, owner.processID == target.pid,
+                  owner.bundleIdentifier == target.bundleID else { return nil }
             return Window(target: target, layer: window.windowLayer, isOnScreen: window.isOnScreen,
                           size: window.frame.size, origin: window.frame.origin) { configuration in
                 let filter = SCContentFilter(desktopIndependentWindow: window)

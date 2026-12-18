@@ -32,6 +32,35 @@ import Testing
         #expect(f.system.completeSweepCount == sweeps)
     }
 
+    @Test func drawerListsNumberedDesktopsWithoutSetupAndNamesReplaceNumbers() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let display = f.other.id
+        let here = NativeSpaceID(rawValue: 2), remote = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[display] = [here, remote]
+        f.system.desktopObservation?.desktopOrder[display] = [remote, here]
+        let observation = try #require(f.system.desktopObservation)
+        let runtime = WorkspaceRuntime(model: f.model)
+        let reads = f.system.completeSweepCount
+        let initial = runtime.workspaceActions(on: display, observation: observation)
+        #expect(initial.map(\.title) == ["Desktop 1 ↗", "Desktop 2 ✓"])
+        #expect(runtime.bindings.catalog.entries.isEmpty)
+        #expect(runtime.workspaceActions(on: display, observation: nil).isEmpty)
+        let desktop = SavedLayoutDesktop(displayID: display, spaceID: here)
+        let writing = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        _ = try #require(writing)
+        let named = runtime.workspaceActions(on: display, observation: observation)
+        #expect(named.map(\.title) == ["Desktop 1 ↗", "Writing ✓"])
+        #expect(Set(named.map(\.id)).count == 2)
+        named.last?.perform()
+        f.system.desktopObservation?.desktopOrder[display] = [here, remote]
+        initial.first?.perform()
+        #expect(runtime.bindings.catalog.entries.count == 1)
+        #expect(f.system.completeSweepCount == reads)
+        #expect(f.system.raiseRequests.isEmpty && f.system.applicationActivations.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty && f.model.savedLayoutApplier?.lastRun == nil)
+    }
+
     @Test func barUsesTheDockDisplayWithoutAnInventoryReadAndRejectsStaleClicks() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -49,11 +78,11 @@ import Testing
             bindings: runtime.bindings, sessions: [], thumbnails: false))
         #expect(bar.items.map(\.title) == ["Writing", "Desktop 2"])
         #expect(bar.items.map(\.current) == [true, false])
-        #expect(bar.destination(here, in: bar.navigation) == nil)
-        #expect(bar.destination(remote, in: bar.navigation) == remote)
+        #expect(bar.navigation.destination(here, in: bar.navigation) == nil)
+        #expect(bar.navigation.destination(remote, in: bar.navigation) == remote)
         f.system.desktopObservation?.desktopOrder[secondary] = [remote, here]
         let changed = try #require(f.model.navigationOrigin(on: secondary))
-        #expect(bar.destination(remote, in: changed.1) == nil)
+        #expect(bar.navigation.destination(remote, in: changed.1) == nil)
         runtime.visitDesktop(remote, from: bar)
         #expect(f.system.completeSweepCount == count)
         #expect(f.system.raiseRequests.isEmpty)

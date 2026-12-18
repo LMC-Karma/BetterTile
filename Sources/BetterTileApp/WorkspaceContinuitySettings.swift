@@ -243,8 +243,8 @@ private struct WorkspaceIdentityRows: View {
     let layouts: [SavedLayoutActionEntry]
 
     var body: some View {
-        SettingsRow("Workspace name", caption: settings.nameProblem ?? "Use a name you’ll recognize in Desktop Bar.") {
-            TextField("Workspace name", text: $settings.name, prompt: Text("Writing"))
+        SettingsRow("Workspace name", caption: settings.nameProblem ?? "An unnamed desktop keeps its number in Desktop Bar.") {
+            TextField("Workspace name", text: $settings.name, prompt: Text(settings.desktopTitle))
                 .labelsHidden().textFieldStyle(.roundedBorder).frame(width: 224)
         }
         SettingsRow("Default layout", caption: "Choose a Saved Layout to use here. Apply it when you’re ready.") {

@@ -13,16 +13,18 @@ import SwiftUI
     case hidden(NSRunningApplication)
     case fullScreen(WindowSnapshot)
 
-    static func prompt(_ choices: [Self], displayName: (DisplayID) -> String? = { _ in nil }) -> WorkspacePrompt {
-        let prompt = WorkspacePrompt("Other Windows",
-            detail: "Choose a window to restore on its desktop. Showing a hidden app reveals all its windows.",
-            icon: "macwindow.on.rectangle", action: "Restore")
+    struct MenuLabel {
+        let title: String
+        let detail: String
+        let image: NSImage?
+    }
+
+    static func labels(_ choices: [Self], displayName: (DisplayID) -> String? = { _ in nil }) -> [MenuLabel] {
         var applications: [Int32: (String, NSImage?)] = [:]
-        prompt.choices = choices.map { choice in
+        return choices.map { choice in
             switch choice {
             case .hidden(let app):
-                return .init(title: app.localizedName ?? "Hidden app", detail: "Hidden · Show the whole app",
-                             image: app.icon, action: "Show App")
+                return .init(title: "Show \(app.localizedName ?? "Hidden App")", detail: "All windows", image: app.icon)
             case .minimized(let window, _, _), .fullScreen(let window):
                 let pid = window.processIdentifier
                 if applications[pid] == nil {
@@ -34,19 +36,54 @@ import SwiftUI
                 let (name, image) = applications[pid] ?? ("Window", nil)
                 let title = window.title.isEmpty ? name : window.title
                 if case .fullScreen = choice {
-                    return .init(title: title, detail: name + " · Full Screen", image: image, action: "Mission Control")
+                    return .init(title: "Open Mission Control", detail: name + " · " + title, image: image)
                 }
                 if case let .minimized(_, target, proof?) = choice,
                    let index = proof.order.firstIndex(of: target.spaceID) {
                     let display = displayName(target.displayID).map { " · " + $0 } ?? ""
-                    return .init(title: title, detail: "Desktop \(index + 1)" + display + " · " + name,
-                                 image: image, action: "Restore There")
+                    return .init(title: "Restore “\(title)”", detail: "Desktop \(index + 1)" + display + " · " + name,
+                                 image: image)
                 }
-                return .init(title: title, detail: name + " · Minimized", image: image, action: "Restore Window")
+                return .init(title: "Restore “\(title)”", detail: name + " · Minimized", image: image)
             }
         }
-        prompt.canSubmit = !choices.isEmpty
-        return prompt
+    }
+}
+
+/// A Dock app with only minimized, hidden or full-screen windows can
+/// offer the same explicit actions directly, without a second picker.
+struct OtherWindowActions: View {
+    let labels: [OtherWindow.MenuLabel]
+    let choose: (Int) -> Void
+    var height: CGFloat { 16 + CGFloat(min(labels.count, 5)) * 46 }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(labels.indices, id: \.self) { index in
+                    let label = labels[index]
+                    Button { choose(index) } label: {
+                        HStack(spacing: 9) {
+                            if let image = label.image {
+                                Image(nsImage: image).resizable().frame(width: 28, height: 28)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(label.title).fontWeight(.medium)
+                                Text(label.detail).font(.callout).opacity(0.8)
+                            }
+                            .lineLimit(1).truncationMode(.middle)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading).frame(height: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(DockButtonStyle(radius: 12))
+                    .help(label.title + "\n" + label.detail)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .padding(8)
     }
 }
 
@@ -59,7 +96,7 @@ struct OtherWindowsButton: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Other Windows")
-        .help("Show minimized windows, hidden apps and full-screen windows")
+        .accessibilityLabel("Window actions and settings")
+        .help("Window actions and settings")
     }
 }

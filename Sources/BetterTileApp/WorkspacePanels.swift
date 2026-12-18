@@ -65,15 +65,10 @@ import SwiftUI
         else if opening { WorkspacePanelMotion.reveal(panel) }
     }
 
-    /// Keep the app event loop free for Settings and Quit, even when
-    /// there is nothing to restore. Never wait in an app-modal loop.
-    func showOtherWindows(_ panel: WorkspaceDialogPanel, onDismiss: @escaping (NSApplication.ModalResponse) -> Void) {
-        panel.onDismiss = onDismiss
-        panel.delegate = panel
-        guard let area = switcherArea(), !area.isEmpty else { panel.finish(.cancel); return }
-        panel.setFrameOrigin(.init(x: area.midX - panel.frame.width / 2, y: area.midY - panel.frame.height / 2))
-        if present(panel) { WorkspacePanelMotion.reveal(panel) }
-        else { panel.finish(.cancel) }
+    var windowMenuAnchor: NSPoint {
+        let pointer = NSEvent.mouseLocation
+        guard let frame = (switcher ?? drawer)?.frame, !frame.contains(pointer) else { return pointer }
+        return NSPoint(x: frame.maxX - 30, y: frame.maxY - 36)
     }
 
     func hideSwitcher() {

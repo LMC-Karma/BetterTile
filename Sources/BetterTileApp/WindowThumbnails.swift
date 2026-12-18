@@ -24,7 +24,7 @@ import SwiftUI
     @ObservationIgnored private var visible: [WindowID: Int] = [:]
     @ObservationIgnored private var waiting = Set<WindowID>()
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var closed = false
+    private var closed = false
 
     init(access: WindowPreviewAccess, targets: [WindowID: Target],
          verify: @escaping @MainActor (WindowID, Target) -> Bool,
@@ -36,8 +36,13 @@ import SwiftUI
         access.track(self)
     }
 
+    func hasTarget(_ id: WindowID) -> Bool {
+        guard !closed, let target = targets[id] else { return false }
+        return target.otherDesktop == nil || access.includeOtherDesktops
+    }
+
     func show(_ id: WindowID, visible shown: Bool) {
-        guard !closed, targets[id] != nil else { return }
+        guard hasTarget(id) else { return }
         if shown {
             guard visible[id] == nil else { return }
             // Each appearance gets its own token. Scrolling a different row
@@ -94,14 +99,14 @@ import SwiftUI
             var requests: [Target: (id: WindowID, token: Int)] = [:]
             for id in waiting.sorted().prefix(WindowThumbnailProvider.batchLimit) {
                 waiting.remove(id)
-                guard let token = visible[id], let target = targets[id],
+                guard hasTarget(id), let token = visible[id], let target = targets[id],
                       requests[target] == nil, verify(id, target) else { continue }
                 batch.append(target)
                 requests[target] = (id, token)
             }
             guard !requests.isEmpty else { continue }
             let current: @MainActor (Target) -> WindowID? = { [weak self, requests] target in
-                guard let self, let row = requests[target], visible[row.id] == row.token,
+                guard let self, let row = requests[target], hasTarget(row.id), visible[row.id] == row.token,
                       access.enabled, verify(row.id, target) else { return nil }
                 return row.id
             }
@@ -157,6 +162,7 @@ struct WindowThumbnail: View {
     let session: WindowThumbnails
     let fallback: Image
     var cornerRadius: CGFloat = 5
+    var destination: WindowDestination?
     var body: some View {
         ZStack {
             if let image = session.images[id] {
@@ -167,6 +173,17 @@ struct WindowThumbnail: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topLeading) {
+            if let destination {
+                Text(destination.desktop + " ↗")
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1).truncationMode(.middle)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .foregroundStyle(.white)
+                    .background(.black.opacity(0.66), in: Capsule())
+                    .padding(5)
+            }
+        }
         .accessibilityHidden(true)
         .onScrollVisibilityChange(threshold: 0.1) { session.show(id, visible: $0) }
         .onDisappear { session.show(id, visible: false) }

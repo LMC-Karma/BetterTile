@@ -10,8 +10,22 @@ import SwiftUI
 /// The local preference and the macOS grant are independent. Neither grants the other.
 @MainActor @Observable final class WindowPreviewAccess {
     private static let key = "BetterTileWindowThumbnails"
+    private static let otherDesktopsKey = "BetterTileOtherDesktopPictures"
     private(set) var requested: Bool
-    private(set) var allowed = false
+    private(set) var includeOtherDesktops: Bool
+    private(set) var systemGrant: Bool?
+    private var allowed: Bool { systemGrant == true }
+    var status: String {
+        guard let systemGrant else { return "Checking…" }
+        if systemGrant { return "Granted" }
+        return requested ? "Waiting" : "Not granted"
+    }
+    var detail: String {
+        if enabled { return "Window previews are on." }
+        if requested { return "Allow access for window previews." }
+        if systemGrant == true { return "Window previews are off." }
+        return "Optional for window previews."
+    }
     var enabled: Bool { requested && allowed }
     private let defaults: UserDefaults?
     private let preflight: () -> Bool
@@ -28,7 +42,11 @@ import SwiftUI
         self.preflight = preflight
         self.request = request
         self.captureCheck = captureCheck ?? { preflight() }
-        requested = defaults?.bool(forKey: Self.key) == true
+        let previousRequest = defaults?.bool(forKey: Self.key) == true
+        requested = previousRequest
+        // The earlier permission explanation covered pictures on current
+        // desktops only. Preserve that scope until the user opts in.
+        includeOtherDesktops = defaults?.object(forKey: Self.otherDesktopsKey) as? Bool ?? !previousRequest
     }
 
     static func live() -> WindowPreviewAccess {
@@ -39,7 +57,9 @@ import SwiftUI
 
     /// Called only by the permission button, after explaining what the user will see.
     func enable() {
+        authorizationRevision &+= 1
         requested = true
+        defaults?.set(includeOtherDesktops, forKey: Self.otherDesktopsKey)
         defaults?.set(true, forKey: Self.key)
         if !preflight() { _ = request() }
         refresh()
@@ -51,14 +71,20 @@ import SwiftUI
         clearPreviews()
     }
 
+    func setOtherDesktops(_ include: Bool) {
+        guard includeOtherDesktops != include else { return }
+        includeOtherDesktops = include
+        defaults?.set(include, forKey: Self.otherDesktopsKey)
+        if !include { clearPreviews() }
+    }
+
     func track(_ panel: WindowThumbnails) {
         panels.add(panel)
     }
 
     private func clearPreviews() {
         authorizationRevision &+= 1
-        guard allowed || !panels.allObjects.isEmpty else { return }
-        allowed = false
+        guard !panels.allObjects.isEmpty || allowed else { return }
         // A retiring panel can still own pictures when another one opens.
         for panel in panels.allObjects { panel.close() }
         panels.removeAllObjects()
@@ -66,7 +92,17 @@ import SwiftUI
     }
 
     @discardableResult func refresh() -> Bool {
-        update(requested && preflight())
+        guard requested else { return false }
+        return update(preflight())
+    }
+
+    /// A status display can check the system permission without enabling
+    /// pictures, enumerating windows or showing a prompt.
+    func checkStatus() async {
+        let revision = authorizationRevision
+        let granted = await captureCheck()
+        guard !Task.isCancelled, revision == authorizationRevision else { return }
+        _ = update(granted)
     }
 
     /// An old positive result cannot undo a denial or a local opt-out.
@@ -79,9 +115,30 @@ import SwiftUI
     }
 
     private func update(_ granted: Bool) -> Bool {
-        if granted { allowed = true }
-        else { clearPreviews() }
+        if !granted { clearPreviews() }
+        if systemGrant != granted { systemGrant = granted }
         return enabled
+    }
+}
+
+/// Settings can show the system grant even if the local preview switch
+/// is off. Recheck when coming back from System Settings, without polling.
+private struct PreviewPermissionStatus: ViewModifier {
+    let access: WindowPreviewAccess
+    @State private var revision = 0
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: revision) { await access.checkStatus() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                revision &+= 1
+            }
+    }
+}
+
+extension View {
+    func previewPermissionStatus(_ access: WindowPreviewAccess) -> some View {
+        modifier(PreviewPermissionStatus(access: access))
     }
 }
 
@@ -89,7 +146,10 @@ struct WindowPreviewControls: View {
     let access: WindowPreviewAccess
     var inSettings = false
 
-    private let reason = "Screen Recording lets BetterTile show pictures in Window Switcher and Dock previews. Pictures stay in memory only while you browse. BetterTile never saves or shares them or records video or audio."
+    private var reason: String {
+        let scope = access.includeOtherDesktops ? "across desktops" : "on current desktops"
+        return "Screen Recording shows pictures of individual windows \(scope). Pictures stay in memory while you browse. BetterTile never saves or shares them or records video or audio."
+    }
     private var waiting: String {
         "In Privacy & Security → Screen & System Audio Recording, turn on \(BetterTileVariant.displayName). Reopen the app if asked. Until then, icons and titles still work."
     }
@@ -98,8 +158,7 @@ struct WindowPreviewControls: View {
         Group {
             if inSettings {
                 VStack(spacing: 0) {
-                    SettingsRow(access.enabled ? "Window previews are on" : "Screen Recording",
-                                caption: reason) { action }
+                    SettingsRow("Screen Recording · \(access.status)", caption: reason) { action }
                     if access.requested && !access.enabled {
                         SettingsSeparator()
                         SettingsRow("Waiting for access", caption: waiting) { retry }
@@ -121,10 +180,7 @@ struct WindowPreviewControls: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onAppear { access.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            access.refresh()
-        }
+        .previewPermissionStatus(access)
     }
 
     @ViewBuilder private var action: some View {
@@ -175,6 +231,7 @@ struct WindowPreviewExample: View {
     var axis = DockWindowPreviewLayout.Axis.horizontal
     var icon: NSImage?
     var style = DockWindowPreviewLayout.Style.regular
+    var finish = DesktopBarFinish.clear
 
     var body: some View {
         let stack = axis == .horizontal ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 10))
@@ -183,7 +240,7 @@ struct WindowPreviewExample: View {
             picture("Trip planner", symbol: "map.fill", color: .teal)
         }
         .padding(7)
-        .workspaceGlass(radius: 18)
+        .dockGlass(radius: 18, finish: finish)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Two sample Safari windows, " + (axis == .horizontal ? "side by side" : "stacked")
             + (style == .regular ? ", with app labels" : ", without labels"))

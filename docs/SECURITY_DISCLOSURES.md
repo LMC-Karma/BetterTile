@@ -78,7 +78,9 @@ A still picture helps distinguish windows with similar titles. Setup and
 **Settings → Window Previews** explain
 Screen Recording before the **Enable Window Previews…** button can
 request it. Opening the settings window or changing pages never requests
-access. Setup and the Settings examples use sample data.
+access. General shows the result of a nonprompting permission check
+beside Accessibility, even when previews are off. Setup and the Settings
+examples use sample data.
 Skipping, denying or revoking access leaves icons and titles available.
 The local preference is separate from the system grant. **Turn Off
 Previews** clears the preference and displayed pictures. Revoke the
@@ -90,14 +92,29 @@ After opt-in, BetterTile checks authorization before using ScreenCaptureKit.
 While browsing, permission checks run off the main actor. They cannot prompt
 or authorize another request with an earlier result. Revocation and opt-out
 discard pending results. BetterTile checks again after each capture.
-It requests still images for visible rows, tiles and desktop hover cards with
-verified on-screen window numbers, processes and bundle IDs. It excludes its own process,
-nonshareable windows, hidden tabs and full-screen windows. If an identity
+It requests still images only for visible rows, tiles and desktop hover
+cards with verified window numbers, processes and bundle IDs. It excludes
+its own process, nonshareable windows, hidden tabs, hidden apps, minimized
+windows and full-screen windows. If an identity
 cannot be verified, the row keeps its icon. Each batch requests at most
 12 windows, two at a time, at up to 360 by 220 pixels. BetterTile starts
 no video or audio stream. It drops images when a row leaves the list,
 the panel closes or a permission check fails. Images stay in memory.
 They never enter files, diagnostics, traces or network requests.
+
+**Pictures from other desktops** can expose content that is not currently
+on screen. Earlier opt-ins keep their current-desktop scope. New opt-ins
+explain the wider scope before permission is requested. Both this option
+and **Include windows on other desktops** must be on. Disabling either
+clears outstanding pictures. Both preferences are local to this Mac.
+
+Only batches with a verified target on another desktop ask ScreenCaptureKit
+to include offscreen windows. Results outside the requested window numbers
+are discarded. BetterTile uses the existing read-only Space membership
+query to check the exact inactive desktop. It also checks the launch,
+process, sharing state and offscreen status before capture and again before
+delivery. Unverified windows keep an icon. This adds no private symbols,
+new system permission or desktop-wide image capture.
 
 A Dock preview can omit a standard title bar. After capture, BetterTile
 checks for a title element and reads the position and size of that window's
@@ -161,10 +178,10 @@ They do not start a capture or change permission.
   Desktop Bar offers a separate review before applying a layout here.
   It identifies transfers from other displays. A changed target, layout
   or placement plan cancels the operation.
-- **Other Windows** can restore a minimized window after an explicit
-  selection. Restore There can visit another verified desktop. BetterTile
+- The window menu or Dock preview can restore a minimized window after
+  an explicit selection. Restore can visit a verified desktop. BetterTile
   checks the window, owner and current desktop again before the request.
-  **Show App** checks the original running app and launch date before
+  **Show** checks the original running app and launch date before
   unhiding it. This action can reveal all of that app’s windows. The picker
   reads no hidden window titles. A full-screen choice opens Mission Control
   without leaving full screen. None of these choices starts an app or

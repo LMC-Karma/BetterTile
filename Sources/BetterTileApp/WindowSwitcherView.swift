@@ -98,7 +98,7 @@ struct WindowSwitcherView: View {
                     VStack(spacing: 10) {
                         Text(session.query.isEmpty ? "No windows to switch to" : "No matching windows")
                         if session.query.isEmpty, let otherWindows {
-                            Button("Show Other Windows…", action: otherWindows)
+                            Button("Window Actions and Settings…", action: otherWindows)
                         }
                     }
                     .font(.body)
@@ -198,7 +198,7 @@ private struct WindowSwitcherButton: View {
             session.choose(row.id)
         } label: {
             Group {
-                if grid, let destination = row.destination {
+                if grid, let destination = row.destination, thumbnails?.hasTarget(row.id) != true {
                     RemoteWindowCard(image: appIcon, app: row.appName, title: row.detail,
                                      destination: destination, hovered: hovered, footer: Self.footer)
                         .padding(Self.inset)
@@ -222,7 +222,7 @@ private struct WindowSwitcherButton: View {
         return VStack(spacing: 6) {
             Group {
                 if let thumbnails {
-                    WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon, cornerRadius: 8)
+                    WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon, cornerRadius: 8, destination: row.destination)
                 } else {
                     appIcon.resizable().scaledToFit().frame(width: 52 * scale, height: 52 * scale)
                 }
@@ -230,7 +230,8 @@ private struct WindowSwitcherButton: View {
             .frame(height: height - Self.footer - 2 * Self.inset - 6)
 
             WindowCardLabel(icon: picture ? appIcon : nil, app: row.appName, title: row.detail,
-                            workspace: row.workspaceLabel, centered: !picture && !hovered)
+                            workspace: row.destination?.display ?? (row.destination == nil ? row.workspaceLabel : ""),
+                            centered: !picture && !hovered)
                 .padding(.horizontal, 2)
                 .padding(.trailing, actionSpace)
                 .frame(height: Self.footer)
@@ -300,8 +301,8 @@ struct WindowDestinationLabel: View {
     }
 }
 
-/// No screenshot is available on another desktop. Keep the icon, app
-/// and title together while the two actions appear beside the location.
+/// Without a picture, keep the icon, app and title together and put
+/// the two actions beside the desktop name.
 struct RemoteWindowCard: View {
     let image: Image
     let app: String

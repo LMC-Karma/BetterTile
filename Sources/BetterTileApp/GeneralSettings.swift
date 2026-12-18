@@ -50,6 +50,7 @@ struct GeneralSettings: View {
         }
         .font(SettingsFont.body)
         .controlSize(.regular)
+        .previewPermissionStatus(model.windowPreviews)
         .sheet(item: $shownLegalDocument) { LegalDocumentView(document: $0) }
         .onAppear {
             refreshLaunchAtLogin()
@@ -90,30 +91,42 @@ struct GeneralSettings: View {
         }
     }
 
-    /// The four status cards share the row in equal columns of at least 150 pt. Below 636 pt (four columns
-    /// and three gaps) they wrap into a 2 × 2 grid.
+    /// Keep the two permissions together. A narrow page puts them on the first
+    /// row and gives the other cards equal space below.
     private var statusCards: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: SettingsSpacing.s3) {
-                statusCard(0) { accessibilityCard }
-                statusCard(1) { defaultModeCard }
-                statusCard(2) { updatesCard }
-                statusCard(3) { shortcutsCard }
+                permissionCards
+                featureCards
             }
-            Grid(horizontalSpacing: SettingsSpacing.s3, verticalSpacing: SettingsSpacing.s3) {
-                GridRow {
-                    statusCard(0) { accessibilityCard }
-                    statusCard(1) { defaultModeCard }
-                }
-                GridRow {
-                    statusCard(2) { updatesCard }
-                    statusCard(3) { shortcutsCard }
-                }
+            VStack(spacing: SettingsSpacing.s3) {
+                HStack(alignment: .top, spacing: SettingsSpacing.s3) { permissionCards }
+                HStack(alignment: .top, spacing: SettingsSpacing.s3) { featureCards }
             }
         }
     }
 
-    static let statusCardMinWidth: CGFloat = 150
+    @ViewBuilder private var permissionCards: some View {
+        statusCard(0) { accessibilityCard }
+        statusCard(4) {
+            StatusCardLink(opens: "Window Previews", action: {
+                model.requestedSettingsDestination = .windowPreviews
+            }) {
+                let access = model.windowPreviews
+                StatusCard("Screen Recording", systemImage: "record.circle",
+                           value: access.status, caption: access.detail,
+                           tint: access.systemGrant == true ? SettingsColor.green : SettingsColor.pink)
+            }
+        }
+    }
+
+    @ViewBuilder private var featureCards: some View {
+        statusCard(1) { defaultModeCard }
+        statusCard(2) { updatesCard }
+        statusCard(3) { shortcutsCard }
+    }
+
+    static let statusCardMinWidth: CGFloat = 172
 
     private func statusCard(_ index: Int, @ViewBuilder card: () -> some View) -> some View {
         card()
@@ -329,7 +342,6 @@ struct GeneralSettings: View {
                         : "Optional. App icons and window titles work without Screen Recording.") {
                 Button("Window Previews") { model.requestedSettingsDestination = .windowPreviews }
             }
-            .onAppear { model.windowPreviews.refresh() }
             DisclosureGroup(isExpanded: $privacyExpanded) {
                 Text(
                     "BetterTile uses public Accessibility APIs. It observes global left-button "

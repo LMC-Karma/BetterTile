@@ -76,6 +76,10 @@ struct DockCompanionDrawer: View {
         let title: String
         var layout: SavedLayoutDocument? = nil
         var verb: String? = nil
+        var number: Int?
+        var caption: String?
+        var badge: String?
+        var current = false
         let perform: @MainActor () -> Void
     }
 
@@ -85,6 +89,7 @@ struct DockCompanionDrawer: View {
     var thumbnails: WindowThumbnails? = nil
     var grid = false
     var otherWindows: (() -> Void)? = nil
+    var addDesktop: (() -> Void)? = nil
     @State private var highlighted: WindowID?
     let focus: (WindowID) -> Void
 
@@ -94,7 +99,12 @@ struct DockCompanionDrawer: View {
     private static let actionHeight: CGFloat = 30
     private static let columns = 4
     private static let iconHeight: CGFloat = 60
+    private static let tileHeight: CGFloat = 48
+    private var showsAdd: Bool { grid && addDesktop != nil && !workspaces.isEmpty }
     private var windowHeight: CGFloat { thumbnails == nil ? Self.actionHeight : 66 }
+    private var desktopTitle: String {
+        workspaces.allSatisfy { $0.number != nil && $0.caption == nil } ? "Desktops" : "Workspaces"
+    }
 
     // An app preview needs its name only once. Keep the full label for
     // VoiceOver and help, even when all the window titles are identical.
@@ -118,9 +128,14 @@ struct DockCompanionDrawer: View {
         } else {
             height += CGFloat(windows.count) * (windowHeight + gap)
         }
-        for count in [workspaces.count, savedLayouts.count] where count > 0 {
+        for count in [workspaces.count + (showsAdd ? 1 : 0), savedLayouts.count] where count > 0 {
             height += 1 + 2 * gap + Self.headerHeight
-            height += CGFloat(count) * (Self.actionHeight + gap)
+            if grid {
+                let rows = (count + Self.columns - 1) / Self.columns
+                height += CGFloat(rows) * (Self.tileHeight + gap)
+            } else {
+                height += CGFloat(count) * (Self.actionHeight + gap)
+            }
         }
         return height
     }
@@ -143,11 +158,11 @@ struct DockCompanionDrawer: View {
                     HStack(spacing: 2) {
                         ForEach(shortcuts, id: \.self) { destination in
                             Button { proxy.scrollTo(destination, anchor: .top) } label: {
-                                Text(destination.rawValue).font(.callout.weight(.medium)).lineLimit(1)
+                                Text(destination == .workspaces ? desktopTitle : destination.rawValue).font(.callout.weight(.medium)).lineLimit(1)
                                     .frame(maxWidth: .infinity).frame(height: 26).contentShape(Rectangle())
                             }
                             .buttonStyle(DockButtonStyle())
-                            .accessibilityLabel("Show " + destination.rawValue)
+                            .accessibilityLabel("Show " + (destination == .workspaces ? desktopTitle : destination.rawValue))
                         }
                     }
                     .padding(3).background(.primary.opacity(0.07), in: Capsule())
@@ -176,7 +191,7 @@ struct DockCompanionDrawer: View {
         .id(Destination.windows)
         if windows.isEmpty {
             if let otherWindows {
-                Button("Show Other Windows…", action: otherWindows)
+                Button("Window Actions and Settings…", action: otherWindows)
                     .padding(.horizontal, 8).frame(height: Self.actionHeight)
             } else {
                 Label("No open windows", systemImage: "macwindow")
@@ -204,10 +219,10 @@ struct DockCompanionDrawer: View {
             }
         }
         if !workspaces.isEmpty {
-            actions(workspaces, title: "Workspaces", symbol: "rectangle.3.group", verb: "Open workspace")
+            actions(workspaces, destination: .workspaces, title: desktopTitle, symbol: "rectangle.3.group", verb: "Open workspace")
         }
         if !savedLayouts.isEmpty {
-            actions(savedLayouts, title: "Saved Layouts", symbol: "rectangle.split.2x1", verb: "Apply Saved Layout")
+            actions(savedLayouts, destination: .layouts, title: "Saved Layouts", symbol: "rectangle.split.2x1", verb: "Apply Saved Layout")
         }
     }
 
@@ -223,35 +238,97 @@ struct DockCompanionDrawer: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    @ViewBuilder private func actions(_ items: [Action], title: String, symbol: String, verb: String) -> some View {
+    @ViewBuilder private func actions(_ items: [Action], destination: Destination,
+                                      title: String, symbol: String, verb: String) -> some View {
         Divider().frame(height: 1).padding(.horizontal, 8)
-        heading(title, count: items.count).id(title == "Workspaces" ? Destination.workspaces : .layouts)
+        heading(title, count: items.count).id(destination)
+        if grid {
+            let alignment: Alignment = items.contains(where: { $0.caption != nil }) ? .top : .center
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: Self.columns),
+                      spacing: Self.spacing) {
+                actionButtons(items, symbol: symbol, verb: verb, alignment: alignment)
+                if destination == .workspaces, let addDesktop {
+                    Button(action: addDesktop) {
+                        Image(systemName: "plus").font(.title3.weight(.medium))
+                            .frame(width: 34, height: 30)
+                            .overlay(RoundedRectangle(cornerRadius: 9)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+                            .frame(maxWidth: .infinity).frame(height: Self.tileHeight, alignment: alignment)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(DockButtonStyle(radius: 13))
+                    .accessibilityLabel("Add a Desktop…")
+                    .help("Add a Desktop…")
+                }
+            }
+        } else {
+            actionButtons(items, symbol: symbol, verb: verb)
+        }
+    }
+
+    private func actionButtons(_ items: [Action], symbol: String, verb: String, alignment: Alignment = .center) -> some View {
         ForEach(items) { item in
             Button(action: item.perform) {
-                HStack(spacing: 9) {
-                    if let document = item.layout {
-                        Canvas { context, size in
-                            let panes = SavedLayoutMenuThumbnailMetrics.panes(of: document, in: size)
-                            for pane in panes {
-                                let rect = pane.frame.insetBy(dx: -1, dy: -1)
-                                guard rect.width > 0, rect.height > 0 else { continue }
-                                context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .foreground)
-                            }
+                if grid {
+                    VStack(spacing: 3) {
+                        if let number = item.number {
+                            Text(number, format: .number)
+                                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                                .foregroundStyle(item.current ? Color.white : Color.primary)
+                                .frame(width: 34, height: 30)
+                                .background(item.current ? Color.accentColor : Color.primary.opacity(0.08),
+                                            in: .rect(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.45), lineWidth: 1))
+                        } else {
+                            symbolView(item, symbol: symbol).frame(width: 33, height: 26)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if let badge = item.badge {
+                                        Image(systemName: badge)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, Color.accentColor)
+                                            .background(Circle().fill(Color.accentColor))
+                                            .offset(x: 4, y: 2)
+                                    }
+                                }
                         }
-                        .frame(width: 26, height: 20).opacity(0.8)
-                    } else {
-                        Image(systemName: symbol).foregroundStyle(.primary.opacity(0.80)).frame(width: 26)
+                        if let caption = item.caption ?? (item.number == nil ? item.title : nil) {
+                            Text(caption).font(.caption.weight(.medium))
+                                .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
+                        }
                     }
-                    Text(item.title).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity).frame(height: Self.tileHeight, alignment: alignment).contentShape(Rectangle())
+                } else {
+                    HStack(spacing: 9) {
+                        symbolView(item, symbol: symbol).frame(width: 26, height: 20)
+                        Text(item.title).lineLimit(1).truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: Self.actionHeight)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: Self.actionHeight)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(DockButtonStyle())
+            .buttonStyle(DockButtonStyle(radius: grid ? 13 : 8))
             .accessibilityLabel("\(item.verb ?? verb) \(item.title)")
+            .accessibilityAddTraits(item.current ? .isSelected : [])
             .help("\(item.verb ?? verb) \(item.title)")
+        }
+    }
+
+    @ViewBuilder private func symbolView(_ item: Action, symbol: String) -> some View {
+        if let document = item.layout {
+            Canvas { context, size in
+                let panes = SavedLayoutMenuThumbnailMetrics.panes(of: document, in: size)
+                for pane in panes {
+                    let rect = pane.frame.insetBy(dx: -1, dy: -1)
+                    guard rect.width > 0, rect.height > 0 else { continue }
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .foreground)
+                }
+            }
+            .opacity(0.86)
+        } else {
+            Image(systemName: symbol).resizable().scaledToFit().foregroundStyle(.primary.opacity(0.85))
         }
     }
 

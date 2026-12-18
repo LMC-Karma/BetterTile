@@ -118,10 +118,16 @@ struct SwitchingSettings: View {
             tips("Tap to switch back. Hold the shortcut to browse, then release to choose. Type to search and press Return to switch. Esc cancels.")
         }
         SettingsGroup {
-            SettingsRow("Window pictures", caption: "Add pictures to the switcher and Dock previews.") {
-                Button("Window Previews") { show(.windowPreviews) }
-            }
+            previewLink
         }
+    }
+
+    private var previewLink: some View {
+        let access = runtime.model.windowPreviews
+        return SettingsRow("Screen Recording · \(access.status)", caption: access.detail) {
+            Button("Window Previews") { show(.windowPreviews) }
+        }
+        .previewPermissionStatus(access)
     }
 
     @ViewBuilder private var previews: some View {
@@ -156,7 +162,19 @@ struct SwitchingSettings: View {
             sizePicker("Picture size", value: options.previewSize) { runtime.setPreviewSize($0) }
         }
         SettingsGroup("Window pictures") {
-            WindowPreviewControls(access: runtime.model.windowPreviews, inSettings: true)
+            let access = runtime.model.windowPreviews
+            WindowPreviewControls(access: access, inSettings: true)
+            SettingsRow("Pictures from other desktops", caption: options.remote
+                ? "Turn off to keep using names and icons for windows on other desktops."
+                : "Include windows on other desktops in Window Switcher to show their pictures.") {
+                if options.remote {
+                    Toggle("Pictures from other desktops", isOn: Binding(
+                        get: { access.includeOtherDesktops }, set: { access.setOtherDesktops($0) }
+                    )).labelsHidden().toggleStyle(.switch)
+                } else {
+                    Button("Window Switcher") { show(.windowSwitcher) }
+                }
+            }
         }
     }
 
@@ -175,7 +193,7 @@ struct SwitchingSettings: View {
                 barChoice(.compact, title: "Buttons")
             }
             .padding(SettingsRadius.group - SettingsRadius.tile)
-            SettingsRow("Appearance", caption: "Clear and Regular follow your Liquid Glass settings.") {
+            SettingsRow("Appearance", caption: "Applies to Desktop Bar and Dock previews.") {
                 Picker("Appearance", selection: Binding(get: { options.barFinish }, set: { runtime.setBarFinish($0) })) {
                     Text("Clear").tag(DesktopBarFinish.clear)
                     Text("Regular").tag(DesktopBarFinish.regular)
@@ -194,9 +212,7 @@ struct SwitchingSettings: View {
             tips("Use the list and grid buttons to open windows, workspaces and Saved Layouts. When space is tight, only the buttons appear.")
         }
         SettingsGroup {
-            SettingsRow("Dock app windows", caption: "Choose how windows appear when you hover over an app.") {
-                Button("Window Previews") { show(.windowPreviews) }
-            }
+            previewLink
         }
     }
 
@@ -448,7 +464,8 @@ private struct SwitchingExample: View {
             exampleList(grid: switcher == .grid, search: true)
                 .scaleEffect((switcher == .grid ? 0.76 : 0.61) * sizeScale(options?.switcherSize))
         case .previews:
-            WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular)
+            WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular,
+                                     finish: options?.barFinish ?? .clear)
                 .scaleEffect((axis == .horizontal ? 0.87 : 0.46) * sizeScale(options?.previewSize))
         case .desktopBar:
             exampleBar.scaleEffect(0.78)
@@ -471,7 +488,8 @@ private struct SwitchingExample: View {
                 exampleList(grid: switcher == .grid, search: true)
                     .scaleEffect(min(1.1, options?.switcherSize.scale ?? 1))
             case .previews:
-                WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular)
+                WindowPreviewExample(axis: axis, icon: icons.first ?? nil, style: options?.previewStyle ?? .regular,
+                                     finish: options?.barFinish ?? .clear)
                     .scaleEffect(min(1.1, options?.previewSize.scale ?? 1))
             case .desktopBar:
                 VStack(spacing: 14) {
@@ -483,7 +501,7 @@ private struct SwitchingExample: View {
                             DesktopDiagram(screen: screen, frames: items[selected].frames, icons: icons)
                                 .frame(width: 198, height: 132)
                         }
-                        .padding(14).workspaceGlass(radius: 20)
+                        .padding(14).dockGlass(appearance, radius: 20, finish: options?.barFinish ?? .clear)
                     }
                     exampleBar
                 }
