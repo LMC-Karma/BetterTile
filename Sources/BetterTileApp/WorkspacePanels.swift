@@ -195,9 +195,12 @@ import SwiftUI
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if keyboard, event.type == .keyDown, event.modifierFlags.contains(.command) {
+            // During Option-Tab, ask the current layout what Command alone
+            // would produce. The unmodified character may use another script.
             let optionHeld = event.modifierFlags.contains(.option)
                 && event.modifierFlags.isDisjoint(with: [.control, .shift])
-                && event.charactersIgnoringModifiers?.lowercased() == "f"
+                && (event.characters?.lowercased() == "f"
+                    || event.characters(byApplyingModifiers: .command)?.lowercased() == "f")
             if FindShortcutCatcher.isFindShortcut(event) || optionHeld {
                 if let field = initialFirstResponder as? PickerSearchField,
                    (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {

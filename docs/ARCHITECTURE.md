@@ -3218,8 +3218,11 @@ up to 6 ms for the main actor to check workspace availability and trust.
 This check reads no windows. A timeout or refusal leaves the whole sequence
 with macOS until Command lifts. A late reply cannot start a picker. Repeats
 and ordinary keys bypass the check. Once the picker is visible, AppKit
-matches Find using the active keyboard layout. The tap passes the key on
-without reading any characters. Recording a shortcut pauses switching.
+matches Find using the active keyboard layout, including when Option is held.
+The tap passes the key on without reading any characters. If another global
+shortcut takes the event before it reaches the panel, BetterTile dismisses
+the picker after 250 ms. Find or a click cancels that dismissal. A shortcut
+before presentation cancels the pending picker. Recording a shortcut pauses switching.
 Finishing recording or enabling shortcuts rechecks registration and conflicts.
 
 Window Switcher uses one sweep and its native desktop observation. Releasing

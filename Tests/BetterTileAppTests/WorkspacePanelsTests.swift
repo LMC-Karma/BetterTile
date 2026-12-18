@@ -5,6 +5,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BetterTileApp
+@testable import BetterTileMacOS
 
 @Suite(.appTestApplication, .serialized, .settingsUI) @MainActor
 struct WorkspacePanelsTests {
@@ -52,11 +53,51 @@ struct WorkspacePanelsTests {
         #expect(try panel.performKeyEquivalent(with: key(.command, ignoring: "φ")))
         #expect(searches == 1 && !cancelled)
         for flags: NSEvent.ModifierFlags in [.command, [.command, .option]] {
-            let handled = try panel.performKeyEquivalent(with: key(flags))
+            let handled = try panel.performKeyEquivalent(with: key(flags, ignoring: "φ"))
             #expect(handled && searches == 1 && !cancelled)
         }
         panel.cancelOperation(nil)
         #expect(cancelled)
+    }
+
+    @Test(arguments: [false, true])
+    func globalShortcutClosesThePickerUnlessFindTakesOver(search: Bool) async throws {
+        let fixture = Fixture()
+        let system = makeManualWindowSystem()
+        let model = makeOffscreenModel(system: system)
+        defer { model.shutdown() }
+        let runtime = WorkspaceRuntime(model: model, panels: fixture.makePanels())
+        defer { runtime.stop() }
+        var installed: CommandTabTap?
+        runtime.makeCommandShortcut = { notify in
+            CommandTabShortcut(onEvent: notify, isTrusted: { true }, install: { installed = $0; return true })
+        }
+        runtime.chooseShortcut(.command)
+        let tap = try #require(installed)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: 48))
+        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: 48))
+        try #require(await system.waitFor { !fixture.presented.isEmpty })
+        let panel = try #require(fixture.presented.last)
+        // A global shortcut can consume this event before AppKit sees it.
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: 3))
+        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: 3))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        await system.advance(by: .milliseconds(100))
+        try #require(panel.contentView != nil)
+        if search {
+            let field = PickerSearchField(text: "", prompt: "Search windows")
+            panel.contentView?.addSubview(field)
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "f",
+                charactersIgnoringModifiers: "φ", isARepeat: false, keyCode: 3))
+            #expect(panel.performKeyEquivalent(with: event))
+        }
+        await system.advance(by: .milliseconds(400))
+        #expect((panel.contentView != nil) == search)
+        #expect(system.raiseRequests.isEmpty)
     }
 
     @Test func aDifferentCommandCharacterCancelsOnlyAHeldPicker() throws {

@@ -65,7 +65,7 @@ import SwiftUI
 @MainActor final class WorkspaceRuntime: NSObject, NSMenuDelegate {
     enum Trigger: String, CaseIterable { case off = "Off", option = "Option-Tab", command = "Replace Command-Tab" }
     let model: BetterTileModel
-    let panels = WorkspacePanels()
+    let panels: WorkspacePanels
     var bindings = WorkspaceBindings()
     private var interruptedBindings: WorkspaceBindings?
     let switching = SwitchingPreferences()
@@ -85,7 +85,7 @@ import SwiftUI
     var makeCommandShortcut = CommandTabShortcut.init(onEvent:)
     private var thumbnails: WindowThumbnails?
     private var picker: WindowSwitcherSession?
-    private var hold: Task<Void, Never>?
+    private var pickerDelay: Task<Void, Never>?
     private var reservations: [WorkspaceID: WorkspaceReservation] = [:]
     private var automatic: Set<WorkspaceID> = []
     private var tracking: [WorkspaceID: Set<WindowID>] = [:]
@@ -122,8 +122,10 @@ import SwiftUI
     private var dockSchedule = DockProbeSchedule()
     private var lastDock: BTRect?
 
-    init(model: BetterTileModel, defaults: UserDefaults? = nil, store: WorkspaceStore? = nil) {
+    init(model: BetterTileModel, defaults: UserDefaults? = nil, store: WorkspaceStore? = nil,
+         panels: WorkspacePanels = WorkspacePanels()) {
         self.model = model
+        self.panels = panels
         self.defaults = defaults
         self.store = store
         if let value = defaults?.string(forKey: Self.styleKey), let style = DesktopBarStyle(rawValue: value) {
@@ -328,7 +330,7 @@ import SwiftUI
                 switch event {
                 case let .step(reverse): step(reverse: reverse)
                 case .release: release()
-                case .keyEquivalent: gesture = false
+                case .keyEquivalent: handOffKeyEquivalent()
                 case .cancel: if gesture { picker?.cancel() }
                 }
             }
@@ -344,6 +346,18 @@ import SwiftUI
             if shortcut.start() { command = shortcut; trigger = choice }
         }
         if interactive, trigger == .off { explain("The shortcut is unavailable. Check Accessibility and other window switchers.") }
+    }
+
+    /// A system-wide shortcut can take the key before it reaches our panel.
+    /// Let Find or a click take over, then dismiss an unclaimed picker.
+    private func handOffKeyEquivalent() {
+        guard gesture, let picker else { return }
+        gesture = false
+        guard pickerDelay == nil else { picker.cancel(); return }
+        pickerDelay = Task { [weak picker, clock = model.clock] in
+            do { try await clock.sleep(for: .milliseconds(250)) } catch { return }
+            if !Task.isCancelled { picker?.cancel() }
+        }
     }
 
     private func step(reverse: Bool) {
@@ -387,8 +401,8 @@ import SwiftUI
         let session = WindowSwitcherSession(rows: candidates, focusedID: source.focusedID,
                                            direction: reverse ? .reverse : .forward) { [weak self] id in
             guard let self else { return }
-            hold?.cancel()
-            hold = nil
+            pickerDelay?.cancel()
+            pickerDelay = nil
             picker = nil
             gesture = false
             clearThumbnails()
@@ -398,6 +412,7 @@ import SwiftUI
         picker = session
         let show = { [weak self, weak session] in
             guard let self, let session, picker === session else { return }
+            pickerDelay = nil
             guard model.workspaceAvailable, !suspended, !IsSecureEventInputEnabled() else { session.cancel(); return }
             let data = held ? switchingRows(source) : initial
             if held { session.updateRows(data.rows) }
@@ -409,7 +424,10 @@ import SwiftUI
                 .frame(width: 440, height: 396)
                 .workspaceGlass(model.configuration.overlayAppearance)
             let takeOver = { [weak self, weak session] in
-                guard let self, gesture, picker === session else { return }
+                guard let self, let session, picker === session else { return }
+                pickerDelay?.cancel()
+                pickerDelay = nil
+                guard gesture else { return }
                 // Keep the picker open when a click or Find takes over.
                 gesture = false
                 option?.cancel()
@@ -420,8 +438,8 @@ import SwiftUI
             if gesture, picker === session { command?.beginBrowsing() }
         }
         if held {
-            hold = Task {
-                do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            pickerDelay = Task { [clock = model.clock] in
+                do { try await clock.sleep(for: .milliseconds(140)) } catch { return }
                 show()
             }
         } else { show() }
