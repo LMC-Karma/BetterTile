@@ -21,11 +21,34 @@ enum SavedLayoutPositionMatching {
             if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
             return lhs.ranks.lexicographicallyPrecedes(rhs.ranks)
         }
+        static func += (lhs: inout Self, rhs: Self) {
+            for i in lhs.priorities.indices { lhs.priorities[i] += rhs.priorities[i] }
+            lhs.distance += rhs.distance
+            for i in lhs.ranks.indices { lhs.ranks[i] += rhs.ranks[i] }
+        }
+        static func -= (lhs: inout Self, rhs: Self) {
+            for i in lhs.priorities.indices { lhs.priorities[i] -= rhs.priorities[i] }
+            lhs.distance -= rhs.distance
+            for i in lhs.ranks.indices { lhs.ranks[i] -= rhs.ranks[i] }
+        }
         static func + (lhs: Self, rhs: Self) -> Self {
-            .init(priorities: zip(lhs.priorities, rhs.priorities).map(+), distance: lhs.distance + rhs.distance, ranks: zip(lhs.ranks, rhs.ranks).map(+))
+            var result = lhs
+            result += rhs
+            return result
         }
         static func - (lhs: Self, rhs: Self) -> Self {
-            .init(priorities: zip(lhs.priorities, rhs.priorities).map(-), distance: lhs.distance - rhs.distance, ranks: zip(lhs.ranks, rhs.ranks).map(-))
+            var result = lhs
+            result -= rhs
+            return result
+        }
+
+        // Reuse the scratch vectors for each edge in the search.
+        mutating func setReducedCost(_ edge: Self, row: Self, column: Self) {
+            for i in priorities.indices {
+                priorities[i] = edge.priorities[i] - row.priorities[i] - column.priorities[i]
+            }
+            distance = edge.distance - row.distance - column.distance
+            for i in ranks.indices { ranks[i] = edge.ranks[i] - row.ranks[i] - column.ranks[i] }
         }
     }
     /// Preferred edges contribute (-1, -oneHot(rank)); dummy edges contribute zero.
@@ -37,6 +60,8 @@ enum SavedLayoutPositionMatching {
                        preferences: [String: [String]]? = nil,
                        fillPriorities: [String: [Int]] = [:],
                        slotOrder: [String]? = nil) -> [String: WindowID] {
+        // With no app preferences every real edge loses to an empty slot.
+        if let preferences, slots.allSatisfy({ (preferences[$0.id] ?? []).isEmpty }) { return [:] }
         let order = Dictionary(uniqueKeysWithValues: (slotOrder ?? []).enumerated().map { ($0.element, $0.offset) })
         let rows = slots.sorted {
             if let a = order[$0.id], let b = order[$1.id], a != b { return a < b }
@@ -48,11 +73,15 @@ enum SavedLayoutPositionMatching {
         let priorityCount = preferences == nil ? (fillPriorities.values.first?.count ?? 0) : rankCount + 1
         let n = rows.count, m = preferences == nil ? max(n, columns.count) : columns.count + n
         let costs = rows.enumerated().map { row, slot in
-            (0..<m).map { column -> Cost in
-                var cost = Cost(priorities: Array(repeating: 0, count: priorityCount), distance: 0,
-                                ranks: Array(repeating: 0, count: n))
-                cost.ranks[row] = min(column, columns.count)
-                guard column < columns.count else { return cost }
+            // Empty columns are interchangeable within a row. Keep their indices
+            // for matching, but share their immutable priority and rank arrays.
+            var empty = Cost(priorities: Array(repeating: 0, count: priorityCount), distance: 0,
+                             ranks: Array(repeating: 0, count: n))
+            empty.ranks[row] = columns.count
+            return (0..<m).map { column -> Cost in
+                guard column < columns.count else { return empty }
+                var cost = empty
+                cost.ranks[row] = column
                 if let preferences {
                     guard let rank = preferences[slot.id]?.firstIndex(where: {
                         $0.caseInsensitiveCompare(columns[column].bundleID) == .orderedSame
@@ -117,6 +146,7 @@ enum SavedLayoutPositionMatching {
         let infinity = Cost(priorities: zero.priorities, distance: .infinity, ranks: zero.ranks)
         var u = Array(repeating: zero, count: n + 1), v = Array(repeating: zero, count: m + 1)
         var p = Array(repeating: 0, count: m + 1), way = p
+        var cost = zero
         for row in 1...n {
             p[0] = row
             var column = 0
@@ -129,13 +159,20 @@ enum SavedLayoutPositionMatching {
                 var next = 0
                 for candidate in 1...m where !used[candidate] {
                     let ranked = costs[currentRow - 1][candidate - 1]
-                    let cost = ranked - u[currentRow] - v[candidate]
-                    if cost < minimum[candidate] { minimum[candidate] = cost; way[candidate] = column }
+                    cost.setReducedCost(ranked, row: u[currentRow], column: v[candidate])
+                    if cost < minimum[candidate] {
+                        swap(&minimum[candidate], &cost)
+                        way[candidate] = column
+                    }
                     if minimum[candidate] < delta { delta = minimum[candidate]; next = candidate }
                 }
                 for candidate in 0...m {
-                    if used[candidate] { u[p[candidate]] = u[p[candidate]] + delta; v[candidate] = v[candidate] - delta }
-                    else { minimum[candidate] = minimum[candidate] - delta }
+                    if used[candidate] {
+                        u[p[candidate]] += delta
+                        v[candidate] -= delta
+                    } else {
+                        minimum[candidate] -= delta
+                    }
                 }
                 column = next
             } while p[column] != 0
@@ -164,12 +201,13 @@ enum SavedLayoutPositionMatching {
         let optimum = total(selected)
         let ceiling = optimum.distance + 1e-12
         var prefix: [Int] = [], available = Array(costs[0].indices)
+        var reduced = zero
         for row in costs.indices {
             for column in available {
                 if column == selected[row] { break }
                 // Hungarian dual potentials bound any assignment containing this edge.
                 // Its reduced cost is a lower bound on the excess over the optimum.
-                let reduced = costs[row][column] - rowPotentials[row] - columnPotentials[column]
+                reduced.setReducedCost(costs[row][column], row: rowPotentials[row], column: columnPotentials[column])
                 if zero.priorities.lexicographicallyPrecedes(reduced.priorities) ||
                     (reduced.priorities == zero.priorities && reduced.distance > 1e-12 + 1e-15) { continue }
                 let remaining = available.filter { $0 != column }

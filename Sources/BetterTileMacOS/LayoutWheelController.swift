@@ -101,9 +101,9 @@ public final class LayoutWheelController {
 
     public var configuration: BetterTileConfiguration {
         didSet {
-            presenter.setCaptureVisibility(showsInRecordings: configuration.showsOverlaysInScreenRecordings)
+            configurePresenter()
             if configuration.layoutWheel != oldValue.layoutWheel || configuration.overlayAppearance != oldValue.overlayAppearance {
-                presenter.prewarm(configuration: configuration.layoutWheel, appearance: configuration.overlayAppearance)
+                installedPresenter?.prewarm(configuration: configuration.layoutWheel, appearance: configuration.overlayAppearance)
             }
             guard configuration.layoutWheel != oldValue.layoutWheel else {
                 if configuration.overlayAppearance != oldValue.overlayAppearance, case let .open(session) = phase {
@@ -210,7 +210,15 @@ public final class LayoutWheelController {
         String(format: "%.0f", (now() - holdBeganAt) * 1000)
     }
 
-    private let presenter: LayoutWheelPresenting
+    private let makePresenter: @MainActor () -> LayoutWheelPresenting
+    private var installedPresenter: LayoutWheelPresenting?
+
+    /// Every gesture starts after configuration has installed a presenter.
+    private var presenter: LayoutWheelPresenting {
+        guard let installedPresenter else { preconditionFailure("Layout Wheel gesture without a presenter") }
+        return installedPresenter
+    }
+
     private let metrics: LayoutWheelMetrics
     private let activationDelay: Duration
     private let activationWait: @MainActor (Duration) async throws -> Void
@@ -254,13 +262,14 @@ public final class LayoutWheelController {
     private var localMouseDownMonitor: Any?
 
     public convenience init(configuration: BetterTileConfiguration) {
-        self.init(configuration: configuration, presenter: LayoutWheelLiquidAdapter.make(),
+        self.init(configuration: configuration, presenter: nil,
                   modifierFlagsProvider: { NSEvent.modifierFlags.rawValue })
     }
 
     init(
         configuration: BetterTileConfiguration,
-        presenter: LayoutWheelPresenting,
+        presenter: LayoutWheelPresenting?,
+        makePresenter: @escaping @MainActor () -> LayoutWheelPresenting = { LayoutWheelLiquidAdapter.make() },
         metrics: LayoutWheelMetrics = .standard,
         activationDelay: Duration = LayoutWheelController.activationDelay,
         activationWait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -289,7 +298,7 @@ public final class LayoutWheelController {
         middleClickMonitor: LayoutWheelMiddleClickMonitoring = LayoutWheelMiddleClickMonitor()
     ) {
         self.configuration = configuration
-        self.presenter = presenter
+        self.makePresenter = makePresenter
         self.metrics = metrics
         self.activationDelay = activationDelay
         self.activationWait = activationWait
@@ -300,8 +309,7 @@ public final class LayoutWheelController {
         self.removeMonitor = removeMonitor
         self.modifierFlagsProvider = modifierFlagsProvider
         self.middleClickMonitor = middleClickMonitor
-        presenter.setCaptureVisibility(showsInRecordings: configuration.showsOverlaysInScreenRecordings)
-        presenter.presentationFailureHandler = { [weak self] in self?.cancel(reason: .presenterFailed) }
+        configurePresenter(presenter)
         middleClickMonitor.eventHandler = { [weak self] event in
             self?.handleMiddleClick(event)
         }
@@ -335,8 +343,21 @@ public final class LayoutWheelController {
 
     // MARK: - Lifecycle
 
+    /// Creating the liquid presenter also builds the Metal pipeline. Do this
+    /// before monitoring starts, even when the first trigger is added later.
+    private func configurePresenter(_ injected: LayoutWheelPresenting? = nil) {
+        if installedPresenter == nil {
+            let wheel = configuration.layoutWheel
+            let hasTrigger = wheel.triggers.keyboardEnabled || wheel.triggers.mouse != .off
+            guard injected != nil || (wheel.isEnabled && hasTrigger) else { return }
+            installedPresenter = injected ?? makePresenter()
+            presenter.presentationFailureHandler = { [weak self] in self?.cancel(reason: .presenterFailed) }
+        }
+        presenter.setCaptureVisibility(showsInRecordings: configuration.showsOverlaysInScreenRecordings)
+    }
+
     public func start() {
-        presenter.prewarm(configuration: wheel, appearance: configuration.overlayAppearance)
+        installedPresenter?.prewarm(configuration: wheel, appearance: configuration.overlayAppearance)
         isStarted = true
         syncMonitoring()
     }

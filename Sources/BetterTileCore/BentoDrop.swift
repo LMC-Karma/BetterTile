@@ -190,7 +190,7 @@ public struct BentoDropPlanner: Sendable {
         bounds: BTRect
     ) -> BentoDropPlan? {
         guard sourceWindowID != targetWindowID,
-              state.root?.windowIDs.contains(targetWindowID) == true
+              state.root?.contains(windowID: targetWindowID) == true
         else { return nil }
         var next = state
         let treeIDs = Set(state.root?.windowIDs ?? [])

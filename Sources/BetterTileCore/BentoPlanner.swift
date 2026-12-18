@@ -161,7 +161,7 @@ public struct BentoPlanner: Sendable {
                 // A snapshot can resurrect departed occupants. Following restores
                 // through the same vacancy-first policy as a new arrival.
                 var result = plan(state: state, observation: observation, intent: .insert(windowID), followed: followed)
-                if result.state.layout.root?.windowIDs.contains(windowID) == true {
+                if result.state.layout.root?.contains(windowID: windowID) == true {
                     result.state.reinsertionAnchors.removeValue(forKey: windowID)
                 }
                 result.restoreWindowIDs.insert(windowID)
@@ -185,8 +185,8 @@ public struct BentoPlanner: Sendable {
         var source = sourceState
         var destination = destinationState
         let destinationCount = destination.layout.root?.windowIDs.count ?? 0
-        guard source.layout.root?.windowIDs.contains(sourceWindowID) == true,
-              destination.layout.root?.windowIDs.contains(targetWindowID) == true,
+        guard source.layout.root?.contains(windowID: sourceWindowID) == true,
+              destination.layout.root?.contains(windowID: targetWindowID) == true,
               position == .center || destinationCount < maximumManagedWindows
         else { return nil }
 
@@ -538,7 +538,7 @@ public struct BentoPlanner: Sendable {
         observation: BentoObservation
     ) -> BentoPlannerResult {
         guard result.writesFrames,
-              result.state.layout.root?.windowIDs.contains(windowID) == true,
+              result.state.layout.root?.contains(windowID: windowID) == true,
               let layout = BentoBalancer().balance(
                   state: result.state.layout,
                   in: observation.bounds,
@@ -703,11 +703,11 @@ public struct BentoPlanner: Sendable {
             return result
         }
         if let anchor = next.reinsertionAnchors.removeValue(forKey: windowID),
-           next.layout.root?.windowIDs.contains(anchor.neighborWindowID) == true {
+           next.layout.root?.contains(windowID: anchor.neighborWindowID) == true {
             _ = next.layout.reinsert(windowID, beside: anchor.neighborWindowID, edge: anchor.edge)
         } else {
             let target = observation.focusedWindowID
-                .flatMap { next.layout.root?.windowIDs.contains($0) == true ? $0 : nil }
+                .flatMap { next.layout.root?.contains(windowID: $0) == true ? $0 : nil }
             if let target {
                 next.layout.split(target, inserting: windowID, in: observation.bounds)
             } else {

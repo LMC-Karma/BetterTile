@@ -324,6 +324,10 @@ public struct LayoutSessionStore: Sendable {
 
     public init() {}
 
+    /// Includes displays with inactive Spaces. A confirmed disconnection
+    /// removes the display even when its sessions survive in the retired list.
+    public var storedDisplayIDs: Set<DisplayID> { Set(storedSessions.keys) }
+
     /// Active sessions only. Inactive desktops are intentionally unavailable
     /// to normal reconciliation and frame-writing paths.
     public var sessions: [DisplayID: LayoutSession] {
@@ -486,6 +490,17 @@ public struct LayoutSessionStore: Sendable {
         storedSessions[displayID, default: [:]][session.id] = session
         activeSessionIDs[displayID] = session.id
         return session
+    }
+
+    /// Returns whether any active session matches `matches`. It checks the
+    /// same sessions as `sessions` without building that dictionary. Inactive
+    /// and retired sessions never match. The visit order is unspecified, so
+    /// `matches` must not depend on order or have side effects.
+    public func containsActiveSession(where matches: (LayoutSession) -> Bool) -> Bool {
+        for (displayID, id) in activeSessionIDs {
+            if let session = storedSessions[displayID]?[id], matches(session) { return true }
+        }
+        return false
     }
 
     public func session(for displayID: DisplayID) -> LayoutSession? {
