@@ -304,6 +304,41 @@ private func pillActions() -> [ResultPillAction] {
     #expect(!panel.isPresented)
 }
 
+@MainActor @Test(.macOSTestApplication, .macOSUI)
+func resultPillReusesOnlyTheSameSymbolAndAccessibleMessage() throws {
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel)
+    defer { controller.hide() }
+    let display = layoutPillDisplay()
+    let log = PillLog()
+    func show(_ detail: String) {
+        let undo = ResultPillAction(title: "Undo", accessibilityLabel: "Undo") { log.entries.append(detail) }
+        controller.show(.layoutResult(title: "Desk applied", detail: detail, kind: .success, actions: [undo]), on: display)
+    }
+
+    show("2 placed")
+    let content = try #require(panel.contentView as? ResultPillContentView)
+    let stack = try #require(content.subviews.compactMap { $0 as? NSStackView }.first)
+    let icon = try #require(stack.arrangedSubviews.first as? NSImageView)
+    let first = try #require(icon.image)
+    show("3 placed")
+    #expect(icon.image === first)
+    let button = try #require(content.buttonRow?.subviews.first as? NSButton)
+    try performNativeClick(button)
+    #expect(log.entries == ["3 placed"])
+
+    controller.show(.success("Layout applied"), on: display)
+    let changed = try #require(icon.image)
+    #expect(changed.accessibilityDescription == "Layout applied")
+    controller.show(.failure(title: "Layout applied", detail: "One window refused its size."), on: display)
+    #expect(icon.image !== changed)
+    #expect(icon.contentTintColor == .systemRed)
+
+    icon.image = nil
+    controller.show(.failure(title: "Layout applied", detail: nil), on: display)
+    #expect(icon.image?.accessibilityDescription == "Layout applied")
+}
+
 @MainActor @Test(.macOSTestApplication) func pillButtonsAreRemovedWhenTheNextPillHasNone() throws {
     let panel = ResultPillTestPanel()
     let controller = ResultPillController(panel: panel)
