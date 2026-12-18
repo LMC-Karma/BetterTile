@@ -324,6 +324,10 @@ public struct LayoutSessionStore: Sendable {
 
     public init() {}
 
+    /// Includes displays with inactive Spaces. A confirmed disconnection
+    /// removes the display even when its sessions survive in the retired list.
+    public var storedDisplayIDs: Set<DisplayID> { Set(storedSessions.keys) }
+
     /// Active sessions only. Inactive desktops are intentionally unavailable
     /// to normal reconciliation and frame-writing paths.
     public var sessions: [DisplayID: LayoutSession] {

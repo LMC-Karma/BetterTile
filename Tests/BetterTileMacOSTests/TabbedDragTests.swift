@@ -736,3 +736,21 @@ func aBlockedDragFromAPressSelectedTabCarriesThePreviousSelection(settlesBeforeR
     #expect(drops.first?.id == f.ids[1])
     #expect(drops.first?.reselecting == f.ids[0])
 }
+
+@Test(.macOSTestApplication) @MainActor func lostReleaseRedrawsTheActiveOutlineDuringAPendingDrop() throws {
+    let f = try TabDragFixture()
+    defer { f.overlay.hide() }
+    f.overlay.onIntent = { _ in }
+    try f.start()
+    try f.drag(x: f.bounds.minX + 650)
+    f.ticks.fire()
+    try #require(f.overlay.isInteracting && f.view.active)
+    let content = f.view.content
+    content.layer?.displayIfNeeded()
+    let draws = content.drawCount
+    f.button.held = false
+    f.ticks.fire()
+    try #require(!f.overlay.isInteracting && f.overlay.isDropPending)
+    content.layer?.displayIfNeeded()
+    #expect(content.drawCount > draws)
+}

@@ -234,6 +234,11 @@ public struct WindowMinimumSizeLearner: Sendable {
         return true
     }
 
+    /// Another independent sample can confirm a smaller minimum or a pending clamp.
+    public func needsSizeConfirmation(for windowID: WindowID) -> Bool {
+        smallerSizeCandidates[windowID] != nil || clampCandidates[windowID] != nil
+    }
+
     /// Two consecutive stable smaller sizes disprove an old learned bound.
     /// Reported application minimums are still merged by the caller.
     @discardableResult

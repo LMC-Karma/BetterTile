@@ -494,7 +494,7 @@ enum DividerTestEnding: CaseIterable {
     config.resizeFeedbackMode = feedback
     config.bentoInnerGap = 12
     let coordinator = WindowCoordinator(system: system)
-    let displayTicks = ResizeDisplayLink(automatic: false)
+    let displayTicks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 })
     let controller = DividerOverlayController(
         coordinator: coordinator,
         configuration: config,
@@ -516,6 +516,7 @@ enum DividerTestEnding: CaseIterable {
         return
     }
     #expect(controller.isDragging)
+    #expect(displayTicks.cadence?.preferred == (feedback == .live ? 120 : nil))
     #expect(system.frameWriteCounts.isEmpty)
     let screen = try #require(NSScreen.screens.first)
     for delta in [20.0, 50.0] {
@@ -584,7 +585,11 @@ enum DividerTestEnding: CaseIterable {
     ]
     var configuration = BetterTileConfiguration()
     configuration.resizeFeedbackMode = .live
-    let displayTicks = ResizeDisplayLink(automatic: false)
+    var elapsed = 0.0
+    let displayTicks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 }, now: {
+        defer { elapsed += 0.012 }
+        return elapsed
+    })
     let controller = DividerOverlayController(
         coordinator: WindowCoordinator(system: system),
         configuration: configuration,
@@ -615,12 +620,14 @@ enum DividerTestEnding: CaseIterable {
 
     #expect(system.frameWriteCounts.isEmpty)
     displayTicks.fire()
+    #expect(displayTicks.cadence?.preferred == 120)
     // The shrinking window takes the sample first. The growing window
     // trails by one tick, so it never covers its neighbour.
     #expect(system.frameWriteCounts == [right: 1])
     #expect(system.windows.first(where: { $0.id == right })?.frame.minX == bounds.midX + 60)
     #expect((system.windows.first(where: { $0.id == left })?.frame.maxX ?? .infinity) <= bounds.midX + 60)
     displayTicks.fire()
+    #expect(displayTicks.cadence?.preferred == 60)
     #expect(system.frameWriteCounts == [left: 1, right: 1])
     #expect(system.windows.first(where: { $0.id == left })?.frame.maxX == bounds.midX + 60)
 
@@ -1319,7 +1326,10 @@ func ghostReleaseCheckLeavesAWindowTheUserMoved(resized: Bool) async throws {
     system.ignoredFrameWriteCounts[right] = 100
     var config = BetterTileConfiguration()
     config.resizeFeedbackMode = .live
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
+    system.roundsSizesAndReportsReadback = true
+    let ticks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 }, now: { 0 })
+    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system),
+                                              configuration: config, displayTicks: ticks)
     var willBegin = 0
     controller.gestureWillBeginHandler = { willBegin += 1 }
     let boundary = BoundaryDescriptor(
@@ -1338,8 +1348,10 @@ func ghostReleaseCheckLeavesAWindowTheUserMoved(resized: Bool) async throws {
     defer { controller.hideAndCancel() }
     #expect(willBegin == 1)
     drag(20)
+    #expect(ticks.cadence?.preferred == 120)
     #expect(!controller.dragLimit.isLimited)
     drag(90)
+    #expect(ticks.cadence?.preferred == 60)
     drag(100)
     #expect(!controller.dragLimit.isLimited)
     // Once writes work again the pane can shrink below its unchanged baseline.
@@ -1784,6 +1796,46 @@ func aLiveDragContinuesAfterAnApplicationStopsAnsweringForAWhile(midWrite: Bool)
 }
 
 
+@Test(.macOSTestApplication) @MainActor func distantPointerMovementDoesNotWakeDividerHover() throws {
+    _ = NSApplication.shared
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = DividerOverlayController(
+        coordinator: WindowCoordinator(system: FakeWindowSystem()), configuration: .init(),
+        displayTicks: ResizeDisplayLink(automatic: false), hoverTicks: ticks)
+    defer { controller.hideAndCancel() }
+    let main = try #require(NSScreen.screens.first?.frame)
+    let far = CGPoint(x: -9800, y: main.maxY + 9800)
+    let near = CGPoint(x: -9600, y: main.maxY + 9800)
+    controller.refresh(boundaries: [
+        boundary("a", axis: .vertical, coordinate: -9600, start: -10000, end: -9400),
+        boundary("b", axis: .horizontal, coordinate: -9600, start: -10000, end: -9400)
+    ])
+    for _ in 0..<1000 { controller.queueHover(at: far) }
+    #expect(!controller.isHoverPending)
+    ticks.fire()
+    controller.queueHover(at: near)
+    #expect(controller.isHoverPending)
+    controller.queueHover(at: far)
+    controller.flushHover()
+    #expect(controller.visibleHandleView == nil)
+    #expect(!controller.isHoverPending)
+    // Both axes of the junction accept its corner, outside either straight hit strip.
+    controller.queueHover(at: CGPoint(x: -9584, y: main.maxY + 9584))
+    #expect(controller.isHoverPending)
+    controller.hideAndCancel()
+    #expect(!controller.isHoverPending)
+
+    // Rebuild for a horizontal divider alone. The old vertical strip must
+    // neither wake the display link nor suppress the new horizontal one.
+    controller.refresh(boundaries: [
+        boundary("c", axis: .horizontal, coordinate: -9700, start: -10000, end: -9400)
+    ])
+    controller.queueHover(at: near)
+    #expect(!controller.isHoverPending)
+    controller.queueHover(at: CGPoint(x: -9800, y: main.maxY + 9700))
+    #expect(controller.isHoverPending)
+}
+
 @Test(.macOSTestApplication) @MainActor func dividerTrackingExitWaitsForTheLatestHoverTick() throws {
     _ = NSApplication.shared
     let system = FakeWindowSystem()
@@ -1967,4 +2019,33 @@ final class ManualDividerReleaseTests {
         #expect(controller.windowsHaveLanded(targets, baseline: [:]))
         #expect(controller.releaseVerificationTask == nil)
     }
+}
+
+@Test func liveResizePacesOnlyHighRefreshDisplays() {
+    for (maximum, expected) in [(0, 60), (48, 48), (60, 60), (90, 90), (120, 120), (165, 120)] {
+        var cadence = LiveResizeCadence(displayMaximum: maximum)
+        for _ in 0..<120 { cadence.observe(seconds: 0.003) }
+        #expect(cadence.preferred == expected)
+        cadence.observe(seconds: 0.012)
+        cadence.observe(seconds: 0.012)
+        #expect(cadence.preferred == min(expected, 60))
+        for _ in 0..<120 { cadence.observe(seconds: 0.003) }
+        #expect(cadence.preferred == min(expected, 60))
+    }
+    for work in [[0.008, 0.008], [0.012, 0.003]] {
+        var cadence = LiveResizeCadence(displayMaximum: 120)
+        for seconds in work { cadence.observe(seconds: seconds) }
+        #expect(cadence.preferred == 60)
+    }
+    var variable = LiveResizeCadence(displayMaximum: 144)
+    for _ in 0..<12 { variable.observe(seconds: 0.009, interval: 1.0 / 72) }
+    #expect(variable.preferred == 120)
+    variable.observe(seconds: 0.002, readbackLag: true)
+    variable.observe(seconds: 0.002, readbackLag: nil)
+    #expect(variable.preferred == 120)
+    variable.observe(seconds: 0.002, readbackLag: true)
+    #expect(variable.preferred == 60)
+    var stalled = LiveResizeCadence(displayMaximum: 120)
+    stalled.observe(seconds: 0.080)
+    #expect(stalled.preferred == 60)
 }

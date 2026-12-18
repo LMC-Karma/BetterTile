@@ -1,5 +1,6 @@
 import AppKit
 import BetterTileCore
+@testable import BetterTileMacOS
 import Testing
 @testable import BetterTileApp
 
@@ -663,4 +664,380 @@ func displayTransferTerminalFixtureDrivesRegisteredDeadlines() async throws {
     #expect(observed.contains(.milliseconds(1500)))
     #expect(observed.contains(.milliseconds(1550)))
     await operation.value
+}
+
+enum MonitorTransferTiming: CaseIterable {
+    case immediate, staleCache, staleSweep, peerCloses, closureOnly, heldDrag, unchangedOwner
+    case focusOnly, activationOnly, manualOverhang, secondDrag, fixedOverhang, omittedOnce, lateFocus, omittedFirst
+    case omittedFocus, omittedActivation, refreshedOverhang, omittedWithClosure
+}
+
+@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
+func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, timing: MonitorTransferTiming) async throws {
+    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    defer { model.shutdown() }
+    model.configuration.singleWindowPlacement = singlePlacement
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    var moved = system.windows[0]
+    moved.frame = StandardActionEngine().transferFrame(moved.frame, from: source, to: destination)
+    moved.displayID = destination.id
+    if timing != .immediate {
+        let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+        system.simulatesNativeClassification = true
+        system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+            knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+            windowMembership: [moved.id: [a], system.windows[1].id: [a]])
+        system.physicalDesktopObservation = system.desktopObservation
+        if timing == .staleCache { system.physicalDesktopObservation?.windowMembership[moved.id] = [b] }
+    }
+    if timing == .fixedOverhang {
+        system.windows[0].constraints.isResizable = false
+        moved.constraints.isResizable = false
+    }
+    let omittedFocus = timing == .omittedFocus || timing == .omittedActivation
+    let omitFirst = timing == .omittedFirst || timing == .omittedWithClosure || omittedFocus
+    let startsOverhanging = timing == .manualOverhang || timing == .lateFocus || timing == .refreshedOverhang
+    if startsOverhanging || timing == .fixedOverhang || omittedFocus || timing == .omittedWithClosure {
+        // Select Manual after establishing the native source identity.
+        model.setActiveMode(.manual)
+        try #require(model.activeMode(for: source.id) == .manual)
+        try #require(model.activeMode(for: destination.id) == .bento)
+    }
+    system.windows[0] = moved
+    let target = singlePlacement.flatMap {
+        StandardActionEngine().targetFrame(for: $0, window: moved, display: destination)
+    } ?? moved.frame
+    let initialSweeps = system.completeSweepCount
+    if timing == .peerCloses || timing == .closureOnly || timing == .omittedWithClosure {
+        let peer = system.windows.removeLast()
+        system.eventHandler?(.init(kind: .destroyed, windowID: peer.id, processIdentifier: peer.processIdentifier))
+    }
+    if timing == .fixedOverhang {
+        system.windows[0].displayID = source.id
+        for _ in 0..<4 {
+            system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier))
+            await system.advance(by: .milliseconds(200))
+        }
+        #expect(system.completeSweepCount == initialSweeps)
+        #expect(system.windows[0].frame == moved.frame)
+        return
+    }
+    if omitFirst {
+        let id = moved.id
+        system.onVisibleWindowSweep = { [weak system] _ in
+            system?.offscreenWindowIDs.insert(id)
+            system?.onVisibleWindowSweep = nil
+        }
+    }
+    switch timing {
+    case .focusOnly, .activationOnly, .omittedFocus, .omittedActivation:
+        // focusedWindow returns a fresh frame with the cached owner.
+        system.windows[0].displayID = source.id
+        if timing == .activationOnly || timing == .omittedActivation { model.handleApplicationActivation() }
+        else { system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier)) }
+    case .closureOnly: break
+    default:
+        system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+    }
+    await system.advance(by: .milliseconds(omittedFocus ? 80 : 200))
+    if omitFirst {
+        try #require(system.offscreenWindowIDs.remove(moved.id) != nil)
+        #expect(system.frameWriteCounts[moved.id] == nil)
+    }
+    if timing == .omittedOnce {
+        system.offscreenWindowIDs.insert(moved.id)
+        await system.advance(by: .milliseconds(120))
+        system.offscreenWindowIDs.remove(moved.id)
+        #expect(system.frameWriteCounts[moved.id] == nil)
+    }
+    if startsOverhanging {
+        await system.advance(by: .milliseconds(1200))
+        #expect(system.windows[0].frame == moved.frame)
+        let before = system.completeSweepCount
+        system.eventHandler?(.init(kind: .destroyed, windowID: WindowID(rawValue: "unrelated"), processIdentifier: 84))
+        await system.advance(by: .milliseconds(1500))
+        #expect(system.completeSweepCount - before <= 2)
+        #expect(system.windows[0].frame == moved.frame)
+        if timing == .lateFocus {
+            system.windows[0].displayID = source.id
+            let previous = system.completeSweepCount
+            for _ in 0..<3 {
+                system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier))
+                await system.advance(by: .milliseconds(100))
+            }
+            await system.advance(by: .milliseconds(1000))
+            #expect(system.completeSweepCount - previous <= 3)
+        }
+        // Ownership finally changes after the hold. AX reports the same
+        // frame, and only the complete inventory can see the new Space.
+        system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
+        if timing == .refreshedOverhang {
+            // Ownership is now current in the targeted read, but the
+            // complete sweep temporarily misses this same window.
+            _ = system.refreshNativeDesktopObservation()
+            system.windows[0].displayID = destination.id
+            let id = moved.id
+            system.onVisibleWindowSweep = { [weak system] _ in
+                system?.offscreenWindowIDs.insert(id)
+                system?.onVisibleWindowSweep = nil
+            }
+        }
+        if timing == .lateFocus {
+            system.windows[0].displayID = source.id
+            system.eventHandler?(.init(kind: .focused, windowID: moved.id, processIdentifier: moved.processIdentifier))
+        } else {
+            system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+        }
+        await system.advance(by: .milliseconds(200))
+        if timing == .refreshedOverhang {
+            try #require(system.offscreenWindowIDs.remove(moved.id) != nil)
+            await system.advance(by: .milliseconds(450))
+        }
+        #expect(system.desktopObservation?.windowMembership[moved.id] == [NativeSpaceID(rawValue: 22)])
+        #expect(system.windows[0].frame == target)
+        return
+    }
+    if timing == .heldDrag || timing == .secondDrag {
+        let peer = system.windows[1].id
+        try #require(model.beginBentoDrag(displayID: source.id, sourceID: peer))
+        let sweeps = system.completeSweepCount
+        await system.advance(by: .milliseconds(1100))
+        #expect(system.completeSweepCount == sweeps)
+        #expect(system.frameWriteCounts[moved.id] == nil)
+        if timing == .secondDrag {
+            model.finishBentoDrag(displayID: source.id, sourceID: peer, end: .restore)
+            try #require(model.beginBentoDrag(displayID: source.id, sourceID: peer))
+            model.finishBentoDrag(displayID: source.id, sourceID: peer, end: .restore)
+            await system.advance(by: .milliseconds(500))
+            #expect(system.windows[0].frame.center.x < destination.frame.minX)
+            return
+        }
+        system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
+        model.finishBentoDrag(displayID: source.id, sourceID: peer, end: .restore)
+        await system.advance(by: .milliseconds(500))
+        #expect(system.windows[0].frame == target)
+        return
+    }
+    if timing == .unchangedOwner {
+        // An overhanging window never changes ownership. Resume the
+        // ordinary frame policy after the last fresh ownership check.
+        await system.advance(by: .milliseconds(1200))
+        #expect(system.windows[0].frame.center.x < destination.frame.minX)
+        // One discovery, three retries, then divider and topology refreshes
+        // after the normal restore. No further polling once restored.
+        let sweeps = system.completeSweepCount - initialSweeps
+        #expect(sweeps <= 6)
+        await system.advance(by: .seconds(2))
+        #expect(system.completeSweepCount - initialSweeps == sweeps)
+        return
+    }
+    if timing != .immediate && timing != .staleCache {
+        #expect(system.windows[0].frame == moved.frame)
+        #expect(system.frameWriteCounts[moved.id] == nil)
+        system.windows[0].displayID = destination.id
+        system.physicalDesktopObservation?.windowMembership[moved.id] = [NativeSpaceID(rawValue: 22)]
+        await system.advance(by: .milliseconds(450))
+    }
+    if timing == .omittedWithClosure {
+        #expect(system.desktopObservation?.windowMembership[moved.id] == [NativeSpaceID(rawValue: 22)])
+        #expect(system.completeSweepCount - initialSweeps <= 4)
+    }
+    #expect(system.windows[0].frame == target)
+}
+
+@Test(.appTestApplication, arguments: [true, false]) @MainActor
+func anotherArrivalDoesNotEndPendingDisplayTransfer(ownerChanges: Bool) async throws {
+    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    defer { model.shutdown() }
+    model.configuration.singleWindowPlacement = .maximize
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    var moved = system.windows[0]
+    let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+    system.simulatesNativeClassification = true
+    system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+        knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+        windowMembership: [moved.id: [a], system.windows[1].id: [a]])
+    system.physicalDesktopObservation = system.desktopObservation
+    moved.frame = StandardActionEngine().transferFrame(moved.frame, from: source, to: destination)
+    moved.displayID = destination.id
+    system.windows[0] = moved
+    system.eventHandler?(.init(kind: .moved, windowID: moved.id, processIdentifier: moved.processIdentifier))
+    await system.advance(by: .milliseconds(150))
+    try #require(system.frameWriteCounts[moved.id] == nil)
+
+    // A different window fills the destination before ownership catches up.
+    let other = WindowSnapshot(id: WindowID(rawValue: "other"), processIdentifier: 88,
+        frame: moved.frame, displayID: destination.id, constraints: moved.constraints)
+    system.windows.append(other)
+    system.physicalDesktopObservation?.windowMembership[other.id] = [b]
+    system.eventHandler?(.init(kind: .restored, windowID: other.id, processIdentifier: other.processIdentifier))
+    await system.advance(by: .milliseconds(420))
+    try #require(system.windows.last?.frame == destination.visibleFrame)
+    #expect(system.frameWriteCounts[moved.id] == nil)
+    #expect(system.windows[0].frame == moved.frame)
+
+    if !ownerChanges {
+        await system.advance(by: .milliseconds(600))
+        #expect(source.visibleFrame.contains(system.windows[0].frame.center))
+        #expect(system.windows.last?.frame == destination.visibleFrame)
+        let sweeps = system.completeSweepCount
+        await system.advance(by: .seconds(2))
+        #expect(system.completeSweepCount == sweeps)
+        return
+    }
+    system.physicalDesktopObservation?.windowMembership[moved.id] = [b]
+    await system.advance(by: .milliseconds(600))
+    #expect(system.windows[1].frame == source.visibleFrame)
+    #expect(destination.visibleFrame.contains(system.windows[0].frame.center))
+    #expect(system.windows[0].frame != system.windows.last?.frame)
+}
+
+/// Hold a shared edge on a separate Manual display while the transfer
+/// expires. A background app launch can refresh all displays in that gap.
+@MainActor private func resizeDuringTransfer(
+    _ model: BetterTileModel, _ system: FakeAppWindowSystem, returning original: WindowSnapshot, launch: Bool
+) async throws {
+    let controller = try #require(Mirror(reflecting: model).children.first {
+        $0.label?.hasSuffix("linkedResize") == true
+    }?.value as? LinkedResizeController)
+    var configuration = model.configuration
+    configuration.linkedResizeEnabled = true
+    controller.configuration = configuration
+    controller.setUsesSharedGestureEvents(true)
+    model.primaryButtonIsPressed = { true }
+    let edge = BTPoint(x: system.windows[2].frame.maxX, y: 400)
+    func send(_ kind: GlobalGestureEventKind, _ time: UInt64) {
+        controller.handleSharedGestureEvent(.init(kind: kind, position: edge, button: 0, modifiers: [], timestamp: time))
+    }
+    send(.leftMouseDown, 1)
+    send(.leftMouseDragged, 2)
+    controller.displayTick()
+    system.windows[2].frame.size.width += 40
+    send(.leftMouseDragged, 3)
+    controller.displayTick()
+    try #require(controller.isResizing)
+    system.windows[0] = original
+    await system.advance(by: .seconds(1))
+    if launch {
+        model.handleApplicationLaunch(.init(processIdentifier: 92, isManaged: false))
+    }
+    try #require(controller.isResizing)
+    model.primaryButtonIsPressed = { false }
+    send(.leftMouseUp, 4)
+    #expect(!controller.isResizing)
+}
+
+@Test(.appTestApplication, arguments: [
+    "visible", "duringTransfer", "onReturn", "unrelatedDrag", "heldDragLaunch", "linkedLaunch", "linkedControl"
+]) @MainActor
+func aPeerSnapSurvivesAnOmittedTransferSample(omission: String) async throws {
+    let linked = omission == "linkedLaunch" || omission == "linkedControl"
+    let thirdDisplay = linked || omission == "unrelatedDrag" || omission == "heldDragLaunch"
+    let (system, model) = try await displayTransferFixture(count: thirdDisplay ? 3 : 2, destinationCount: 0)
+    defer { model.shutdown() }
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    let original = system.windows[0], peer = system.windows[1]
+    let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+    system.simulatesNativeClassification = true
+    system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+        knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+        windowMembership: [original.id: [a], peer.id: [a]])
+    if thirdDisplay {
+        let third = system.availableDisplays[2]
+        let c = NativeSpaceID(rawValue: 33)
+        system.desktopObservation?.currentSpaceByDisplay[third.id] = c
+        system.desktopObservation?.knownSpacesByDisplay[third.id] = [c]
+        for window in system.windows where window.displayID == third.id {
+            system.desktopObservation?.windowMembership[window.id] = [c]
+        }
+    }
+    system.physicalDesktopObservation = system.desktopObservation
+    model.setActiveMode(.bento)
+    await system.advance(by: .milliseconds(350))
+    if linked {
+        system.focusedID = system.windows[2].id
+        model.setActiveMode(.manual)
+        try #require(model.activeMode(for: system.availableDisplays[2].id) == .manual)
+        await system.advance(by: .milliseconds(350))
+    }
+    system.requestedFrames = [:]
+    // macOS reports a native snap in the same pass as a monitor crossing.
+    system.windows[0].frame = StandardActionEngine().transferFrame(original.frame, from: source, to: destination)
+    let left = try #require(StandardActionEngine().targetFrame(for: .leftHalf, window: peer, display: source))
+    system.windows[1].frame = left
+    for window in [original, peer] {
+        system.eventHandler?(.init(kind: .moved, windowID: window.id, processIdentifier: window.processIdentifier))
+    }
+    await system.advance(by: .milliseconds(200))
+    let beforeRetry = system.completeSweepCount
+    if omission == "unrelatedDrag" || omission == "heldDragLaunch" {
+        let other = system.windows[2]
+        try #require(model.beginBentoDrag(displayID: other.displayID, sourceID: other.id))
+        system.windows[0] = original
+        if omission == "heldDragLaunch" {
+            await system.advance(by: .seconds(1))
+            model.handleApplicationLaunch(.init(processIdentifier: 92, isManaged: false))
+        }
+        model.finishBentoDrag(displayID: other.displayID, sourceID: other.id, end: .restore)
+    }
+    if linked {
+        try await resizeDuringTransfer(model, system, returning: original, launch: omission == "linkedLaunch")
+    }
+    if omission == "onReturn" { system.windows[0] = original }
+    if omission == "duringTransfer" || omission == "onReturn" { system.offscreenWindowIDs.insert(peer.id) }
+    await system.advance(by: .milliseconds(120))
+    try #require(system.completeSweepCount > beforeRetry)
+    // The transfer already checks its missing peers. Replaying their
+    // frames must not start an independent arrival timer.
+    #expect(model.desktopArrivalTask == nil)
+    system.offscreenWindowIDs.remove(peer.id)
+    // The crossing is cancelled. The peer has no second notification.
+    if omission == "visible" || omission == "duringTransfer" { system.windows[0] = original }
+    await system.advance(by: .milliseconds(600))
+    #expect(system.windows[1].frame == left)
+    #expect(system.windows[0].frame.minX == left.maxX)
+    #expect(model.desktopArrivalTask == nil)
+}
+
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func aNewPeerMoveAtTransferExpiryKeepsItsOwnArrivalCheck(previouslyDeferred: Bool) async throws {
+    let (system, model) = try await displayTransferFixture(destinationCount: 0)
+    defer { model.shutdown() }
+    let source = system.availableDisplays[0], destination = system.availableDisplays[1]
+    let first = system.windows[0], peer = system.windows[1]
+    let a = NativeSpaceID(rawValue: 11), b = NativeSpaceID(rawValue: 22)
+    system.simulatesNativeClassification = true
+    system.desktopObservation = .init(currentSpaceByDisplay: [source.id: a, destination.id: b],
+        knownSpacesByDisplay: [source.id: [a], destination.id: [b]],
+        windowMembership: [first.id: [a], peer.id: [a]])
+    system.physicalDesktopObservation = system.desktopObservation
+    model.setActiveMode(.manual)
+    model.configuration.singleWindowPlacement = .maximize
+    try #require(model.activeMode(for: source.id) == .manual)
+    try #require(model.activeMode(for: destination.id) == .bento)
+    system.windows[0].frame = StandardActionEngine().transferFrame(first.frame, from: source, to: destination)
+    system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
+    let move = WindowSystemEvent(kind: .moved, windowID: peer.id, processIdentifier: peer.processIdentifier)
+    if previouslyDeferred { system.eventHandler?(move) }
+    model.processPendingWindowEvents()
+    try #require(model.desktopArrivalTask == nil)
+
+    // Deliver a fresh move just before expiry. Run the expiry pass
+    // synchronously so no earlier retry can consume this notification.
+    let clock = try #require(system.manualClock)
+    clock.advance(by: .milliseconds(800))
+    let sweeps = system.completeSweepCount
+    system.offscreenWindowIDs.insert(peer.id)
+    system.eventHandler?(move)
+    clock.advance(by: .milliseconds(50))
+    model.processPendingWindowEvents()
+    try #require(system.completeSweepCount > sweeps)
+    try #require(model.desktopArrivalTask != nil)
+    system.offscreenWindowIDs.remove(peer.id)
+    system.windows[1].displayID = destination.id
+    system.windows[1].frame = StandardActionEngine().transferFrame(peer.frame, from: source, to: destination)
+    system.physicalDesktopObservation?.windowMembership[peer.id] = [b]
+    await system.advance(by: .milliseconds(200))
+    #expect(system.windows[1].frame == destination.visibleFrame)
+    #expect(system.frameWriteCounts[first.id] == nil)
 }
