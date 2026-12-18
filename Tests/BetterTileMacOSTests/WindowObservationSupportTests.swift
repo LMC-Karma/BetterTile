@@ -225,6 +225,26 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
     #expect(cache.snapshots == nil)
 }
 
+@Test(.macOSTestApplication) func snapshotCachePreservesOrderAndLastValueAcrossBatches() {
+    func snapshot(_ name: String, x: Double = 0) -> WindowSnapshot {
+        WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: 1,
+                       frame: BTRect(x: x, y: 0, width: 400, height: 400), displayID: DisplayID(rawValue: "main"))
+    }
+
+    var cache = WindowSnapshotCache()
+    cache.recordFullSweep([snapshot("e"), snapshot("c"), snapshot("c", x: 1)])
+    let first = cache.merge([], expectedWindowIDs: [])
+    #expect(first == [snapshot("c", x: 1), snapshot("e")])
+    let changes = [snapshot("z"), snapshot("c", x: 2), snapshot("a"), snapshot("c", x: 3)]
+    let merged = cache.merge(changes, expectedWindowIDs: Set(changes.map(\.id)))
+    #expect(merged == [snapshot("a"), snapshot("c", x: 3), snapshot("e"), snapshot("z")])
+    let d = snapshot("d")
+    #expect(cache.merge([d], expectedWindowIDs: [d.id]) == [snapshot("a"), snapshot("c", x: 3), d, snapshot("e"), snapshot("z")])
+    #expect(first == [snapshot("c", x: 1), snapshot("e")])
+    #expect(cache.merge([snapshot("x")], expectedWindowIDs: [d.id]) == nil)
+    #expect(cache.snapshots == nil)
+}
+
 @Test(.macOSTestApplication) func aCreatedWindowIsAddedToTheCachedInventoryOnlyWhileItIsValid() throws {
     let displayID = DisplayID(rawValue: "display")
     func window(_ name: String) -> WindowSnapshot {
@@ -437,12 +457,23 @@ func hiddenApplicationLaunchRequiresPositiveCurrentEvidence(evidence: String) {
     let currentToken: UInt64? = ["unknown-current-launch", "both-launches-unknown"].contains(evidence) ? nil : 200
     let recordedToken: UInt64? = ["unknown-recorded-launch", "both-launches-unknown"].contains(evidence)
         ? nil : (evidence == "reused-pid" ? 100 : 200)
+    var visibilityReads = 0
+    var launchReads = 0
     let result = AccessibilityWindowSystem.hiddenApplicationLaunch(
-        isHidden: evidence != "visible",
-        launchToken: currentToken,
+        isHidden: {
+            visibilityReads += 1
+            return evidence != "visible"
+        },
+        launchToken: {
+            launchReads += 1
+            return currentToken
+        },
         recordedLaunch: evidence == "unrecorded" ? nil : (recordedToken, instance)
     )
     #expect(result == (evidence == "matching" ? instance : nil))
+    let hasRecord = evidence != "unrecorded" && recordedToken != nil
+    #expect(visibilityReads == (hasRecord ? 1 : 0))
+    #expect(launchReads == (hasRecord && evidence != "visible" ? 1 : 0))
 }
 
 @Test func hiddenApplicationWindowIdentitySelectionRequiresTheCurrentApplicationLaunch() {

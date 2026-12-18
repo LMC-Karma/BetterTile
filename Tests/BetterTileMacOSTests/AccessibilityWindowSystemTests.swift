@@ -33,6 +33,20 @@ import Testing
     #expect(!OnscreenWindowMatcher.matches(accessibilityFrame: full, windowServerFrame: thumbnail))
 }
 
+@Test(.macOSTestApplication) func windowSnapshotsKeepDisplayOrderAtEdgesAndOutsideTheScreens() {
+    typealias System = AccessibilityWindowSystem
+    let primary: System.SnapshotDisplay = (DisplayID(rawValue: "primary"), BTRect(x: 0, y: 0, width: 900, height: 600))
+    let above: System.SnapshotDisplay = (DisplayID(rawValue: "above"), BTRect(x: 0, y: -500, width: 900, height: 500))
+    let left: System.SnapshotDisplay = (DisplayID(rawValue: "left"), BTRect(x: -800, y: 0, width: 800, height: 600))
+    let screens = [primary, above, left].sorted(by: System.precedes)
+    #expect(screens.map(\.id) == [left.id, above.id, primary.id])
+    #expect(System.display(containing: BTPoint(x: 0, y: 10), in: screens)?.id == left.id)
+    #expect(System.display(containing: BTPoint(x: 450, y: 0), in: screens)?.id == above.id)
+    #expect(System.display(containing: BTPoint(x: 450, y: 340), in: screens)?.frame == primary.frame)
+    #expect(System.display(containing: BTPoint(x: 1200, y: 10), in: screens)?.id == left.id)
+    #expect(System.display(containing: BTPoint(x: 0, y: 0), in: []) == nil)
+}
+
 @Test(.macOSTestApplication) func windowSystemNeverManagesItsOwnApplicationWindows() {
     #expect(!AccessibilityWindowSystem.shouldManageApplication(
         processIdentifier: 42,
@@ -142,6 +156,22 @@ import Testing
     #expect(AccessibilityWindowSystem.targetedReadBundleIdentifier(
         recordInstance: earlier, recordBundleIdentifier: "com.example.Fixture", windowInstance: current,
         lookUp: { "com.example.Other" }) == "com.example.Other")
+}
+
+@Test(.macOSTestApplication) @MainActor
+func excludedOwnerNeedsAKnownLaunchBeforeCheckingWhetherItIsHidden() {
+    let system = AccessibilityWindowSystem()
+    let pid = pid_t(Int32.max - 8)
+    var requests: [pid_t] = []
+    system.runningApplicationLookup = { requests.append($0); return nil }
+    #expect(!system.isKnownApplicationHidden(pid))
+    system.recordLaunchForTesting(pid: pid, bundleIdentifier: "test.excluded")
+    #expect(!system.isKnownApplicationHidden(pid))
+    #expect(requests.isEmpty)
+
+    system.recordLaunchForTesting(pid: pid, bundleIdentifier: "test.excluded", launchToken: 77)
+    #expect(!system.isKnownApplicationHidden(pid))
+    #expect(requests == [pid])
 }
 
 /// The adapter's targeted-read entry point keeps the recorded name of a launch while
