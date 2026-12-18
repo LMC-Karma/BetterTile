@@ -1328,3 +1328,227 @@ func aWorkAreaRefreshStartsAfterCarriedDropCleanup(afterWrite: Bool) async throw
     #expect(fixture.session?.tabbedState?.windowIDs.contains(fixture.a1) == true)
     #expect(fixture.session?.automaticWritesSuspended == false)
 }
+
+/// Mission Control moved an existing window. Both stabilization reads on B
+/// happened before the window became visible, so no creation event follows.
+enum DesktopArrivalSignal: CaseIterable {
+    case focus, activation, move, resize, afterSuppression, membershipOnly, leavesBeforeRefresh
+    case unreadableFocus, earlyNotification, tabbedSource, duringSwitch, earlierDeparture, staleBurst, alreadyThere
+    case lateUnreadableFocus, lateFallbackFocus, focusBurst, lateUnreadableMove, beforeLastCheck, duringFinalSleep, lateTabbedFocus
+    case silentArrival, noNativeMembership, identityReturns, identityFollowsWindow, loneSource, newFocus, newActivation
+}
+
+@Test(.appTestApplication, arguments: LayoutMode.availableModes, DesktopArrivalSignal.allCases) @MainActor
+func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: DesktopArrivalSignal) async throws {
+    let system = makeManualWindowSystem()
+    let display = system.mainDisplay.id
+    system.availableDisplays = [.init(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
+    let first = window("first", pid: 41, x: 0, display: display)
+    let second = window("second", pid: 42, x: 500, display: display)
+    system.windows = signal == .loneSource ? [first] : [first, second]
+    system.focusedID = first.id
+    system.desktopObservation = .init(currentSpaceByDisplay: [display: spaceA],
+        knownSpacesByDisplay: [display: [spaceA, spaceB]],
+        windowMembership: [first.id: [spaceA], second.id: [spaceA]])
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.tabbedClock = system.clock
+    model.configuration.defaultLayoutMode = .bento
+    model.configuration.bentoInnerGap = 0
+    if signal == .loneSource { model.configuration.singleWindowPlacement = nil }
+    model.setActiveMode(signal == .tabbedSource || signal == .lateTabbedFocus ? .tabbed : .bento)
+    await system.advance(by: .milliseconds(350))
+    let tiled = try #require(system.windows.first { $0.id == first.id })
+    try #require(tiled.frame != bounds)
+
+    model.configuration.singleWindowPlacement = .maximize
+    model.configuration.defaultLayoutMode = destination
+    model.configuration.defaultTabbedPreset = .single
+    system.windows = []
+    system.focusedWindowIsAbsent = true
+    if signal == .earlierDeparture { model.watchdog() }
+    system.desktopObservation?.currentSpaceByDisplay[display] = spaceB
+    system.frameWriteCounts = [:]
+    if signal == .alreadyThere {
+        system.windows = [tiled]
+        system.focusedWindowIsAbsent = false
+    }
+    if signal == .membershipOnly || signal == .earlierDeparture || signal == .alreadyThere {
+        system.desktopObservation?.windowMembership[first.id] = [spaceB]
+    }
+    if signal == .noNativeMembership || signal == .identityReturns || signal == .identityFollowsWindow
+        || signal == .loneSource { system.desktopObservation = nil }
+    model.beginActiveSpaceStabilization()
+    if signal == .duringSwitch {
+        system.eventHandler?(.init(kind: .moved, windowID: first.id, processIdentifier: first.processIdentifier))
+    }
+    try #require(await system.waitFor { !model.isStabilizingSpace })
+    try #require(model.activeMode(for: display) == destination)
+    if signal != .alreadyThere { system.windows = [tiled] }
+    system.desktopObservation?.windowMembership[first.id] = [spaceB]
+    system.focusedWindowIsAbsent = false
+    switch signal {
+    case .lateUnreadableFocus, .lateFallbackFocus, .lateUnreadableMove, .beforeLastCheck, .duringFinalSleep, .lateTabbedFocus:
+        // A signal arrives near or after the last Space check. The
+        // window is still missing from the first scan after the signal.
+        system.windows = []
+        system.focusedWindowIsAbsent = true
+        let nearEnd = signal == .beforeLastCheck || signal == .duringFinalSleep
+        await system.advance(by: .milliseconds(nearEnd ? 820 : 1100))
+        let before = system.completeSweepCount
+        // Check for an immediate inventory before Tabbed's independent
+        // 80 ms stacking check can run.
+        if signal == .lateUnreadableFocus {
+            // An unrelated application has no missing member to recover.
+            system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: 66))
+            await system.advance(by: .milliseconds(50))
+            #expect(system.completeSweepCount == before)
+        }
+        if signal == .lateFallbackFocus {
+            // The AX adapter can fall back to another recent application.
+            // Ignore the old notification until the sender owns focus.
+            system.windows = [second]
+            system.offscreenWindowIDs.insert(second.id)
+            system.focusedWindowIsAbsent = false
+            for unknown in [false, true] {
+                system.frontmostIsUnknown = unknown
+                system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: first.processIdentifier))
+                await system.advance(by: .milliseconds(25))
+                #expect(system.completeSweepCount == before)
+            }
+            system.frontmostIsUnknown = false
+            system.frontmostOverride = first.processIdentifier
+        }
+        let focus = signal != .lateUnreadableMove
+        // The AX observer reports application focus without a window ID.
+        system.eventHandler?(.init(kind: focus ? .focused : .moved,
+                                   windowID: focus ? nil : first.id, processIdentifier: first.processIdentifier))
+        await system.advance(by: .milliseconds(focus ? 80 : 180))
+        if destination != .manual { try #require(system.completeSweepCount > before) }
+        #expect(system.frameWriteCounts.isEmpty)
+        system.windows = [tiled]
+        system.focusedWindowIsAbsent = false
+        if signal == .duringFinalSleep {
+            // Focus returns at 900 ms, but the next two inventories omit
+            // the window. It becomes visible at 950 ms with no new event.
+            system.offscreenWindowIDs.insert(first.id)
+            system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: first.processIdentifier))
+            await system.advance(by: .milliseconds(50))
+            #expect(system.frameWriteCounts.isEmpty)
+            system.offscreenWindowIDs.remove(first.id)
+        }
+    case .newFocus, .newActivation:
+        let new = window("new", pid: 66, x: 0, display: display)
+        system.windows = [new]
+        system.focusedID = new.id
+        let before = system.completeSweepCount
+        if signal == .newActivation { model.handleApplicationActivation() }
+        else { system.eventHandler?(.init(kind: .focused, windowID: new.id, processIdentifier: new.processIdentifier)) }
+        await system.advance(by: .milliseconds(16))
+        #expect(system.completeSweepCount - before == (signal == .newActivation ? 1 : 0))
+        #expect(system.frameWriteCounts.isEmpty)
+        system.eventHandler?(.init(kind: .created, windowID: new.id, processIdentifier: new.processIdentifier))
+        await system.advance(by: .milliseconds(200))
+        if destination == .bento { #expect(system.windows.first?.frame == bounds) }
+        if destination == .tabbed { #expect(model.activeTabbedState?.windowIDs == [new.id]) }
+        if destination == .manual { #expect(system.frameWriteCounts.isEmpty) }
+        return
+    case .activation:
+        model.handleApplicationActivation()
+    case .focus, .leavesBeforeRefresh, .unreadableFocus, .earlyNotification:
+        if signal == .unreadableFocus || signal == .earlyNotification { system.focusedWindowIsAbsent = true }
+        if signal == .unreadableFocus {
+            // A full inventory refreshes the stale Space membership.
+            system.onVisibleWindowSweep = { [weak system] _ in system?.focusedWindowIsAbsent = false }
+        }
+        if signal == .earlyNotification { system.windows = [] }
+        system.eventHandler?(.init(kind: .focused, windowID: first.id, processIdentifier: first.processIdentifier))
+        if signal == .earlyNotification {
+            await system.advance(by: .milliseconds(80))
+            system.windows = [tiled]
+            system.focusedWindowIsAbsent = false
+        }
+        if signal == .leavesBeforeRefresh {
+            system.windows = []
+            system.focusedWindowIsAbsent = true
+            system.desktopObservation?.windowMembership[first.id] = [spaceA]
+            await system.advance(by: .milliseconds(600))
+            #expect(system.frameWriteCounts.isEmpty)
+            return
+        }
+    case .move, .resize, .afterSuppression, .tabbedSource:
+        if signal == .afterSuppression { await system.advance(by: .milliseconds(350)) }
+        system.eventHandler?(.init(kind: signal == .resize ? .resized : .moved,
+                                   windowID: first.id, processIdentifier: first.processIdentifier))
+    case .silentArrival, .noNativeMembership, .identityReturns, .identityFollowsWindow, .loneSource:
+        // Both samples missed the window and no AX event follows.
+        system.windows = []
+        await system.advance(by: .milliseconds(160))
+        system.windows = [tiled]
+        if signal == .identityFollowsWindow || signal == .loneSource {
+            await system.advance(by: .milliseconds(300))
+            #expect(system.frameWriteCounts.isEmpty)
+        }
+        if signal == .identityReturns || signal == .identityFollowsWindow || signal == .loneSource {
+            system.desktopObservation = .init(currentSpaceByDisplay: [display: spaceB],
+                knownSpacesByDisplay: [display: [spaceA, spaceB]],
+                windowMembership: [first.id: [spaceB], second.id: [spaceA]])
+        }
+    case .staleBurst, .focusBurst:
+        system.windows = []
+        system.focusedWindowIsAbsent = true
+        system.desktopObservation?.windowMembership[first.id] = [spaceA]
+        if signal == .focusBurst { await system.advance(by: .milliseconds(1100)) }
+        let initial = system.completeSweepCount
+        for _ in 0..<12 {
+            system.eventHandler?(.init(kind: signal == .focusBurst ? .focused : .moved,
+                                       windowID: signal == .focusBurst ? nil : first.id,
+                                       processIdentifier: first.processIdentifier))
+            await system.advance(by: .milliseconds(5))
+        }
+        let immediate = system.completeSweepCount - initial
+        #expect(immediate <= 1)
+        await system.advance(by: .seconds(2))
+        // Tabbed also runs one delayed stacking check after the last focus.
+        let stacking = signal == .focusBurst && destination == .tabbed ? 1 : 0
+        let sweeps = system.completeSweepCount - initial
+        #expect(sweeps <= 4 + stacking)
+        if signal == .focusBurst {
+            #expect(immediate == (destination == .manual ? 0 : 1))
+            #expect(sweeps == (destination == .manual ? 0 : 4 + stacking))
+        }
+        #expect(system.frameWriteCounts.isEmpty)
+        return
+    case .membershipOnly, .earlierDeparture, .duringSwitch, .alreadyThere:
+        break
+    }
+    let delay = switch signal {
+    case .membershipOnly, .earlyNotification, .earlierDeparture, .duringSwitch, .silentArrival, .noNativeMembership, .identityReturns, .identityFollowsWindow, .loneSource: 600
+    case .afterSuppression, .lateUnreadableFocus, .lateFallbackFocus, .lateUnreadableMove, .beforeLastCheck, .duringFinalSleep, .lateTabbedFocus: 150
+    default: 16
+    }
+    await system.advance(by: .milliseconds(delay))
+    if signal == .noNativeMembership {
+        // Without a Space ID the existing overlap matcher recognises A's
+        // window. Discovery cannot assume it belongs to a new desktop.
+        if destination != .manual {
+            #expect(model.observedRuleWindows.map(\.id) == [first.id])
+            #expect(model.activeMode(for: display) == .bento)
+        }
+        #expect(system.frameWriteCounts.isEmpty)
+        return
+    }
+    switch destination {
+    case .manual, .linked:
+        await system.advance(by: .milliseconds(500))
+        #expect(system.frameWriteCounts.isEmpty)
+    case .bento:
+        #expect(system.windows.first?.frame == bounds)
+    case .tabbed:
+        let state = try #require(model.activeTabbedState)
+        #expect(state.windowIDs == [first.id])
+        let target = try #require(state.placements(in: bounds, windows: system.windows).first)
+        #expect(system.windows.first?.frame == target.frame)
+    }
+    #expect(system.frameWriteCounts[second.id] == nil)
+}
