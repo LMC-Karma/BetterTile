@@ -254,6 +254,35 @@ func tabbedPaneRedrawGlassTransparencyStaysFresh(change: String) throws {
     try fixture.expectFreshCache()
 }
 
+@Test(.macOSTestApplication) @MainActor func tabbedPaneRedrawUsesOneDisplayOptionsReadingPerRefresh() {
+    let fixture = PaneRedrawFixture(empty: false)
+    defer { fixture.window.close() }
+    let view = fixture.view
+    view.appearance = NSAppearance(named: .darkAqua)
+    view.setAutoHideCollapsed(true, at: 0, animated: false)
+    view.setChromeSize(NSSize(width: 800, height: 6))
+    fixture.flush()
+
+    for (reduce, contrast) in [(false, false), (true, false), (false, true), (false, false)] {
+        var reads = 0
+        view.displayOptions = {
+            reads += 1
+            return (reduce, contrast)
+        }
+        #expect(reads == 1)
+        let solid = reduce || contrast
+        #expect(view.showsGlass == !solid)
+        #expect((view.glass.plateOpacity == 1) == solid)
+        let alpha = view.glass.layer?.backgroundColor?.alpha ?? 0
+        #expect(abs(alpha - (solid ? 0 : 0.15)) < 0.001)
+
+        view.active.toggle()
+        #expect(reads == 2)
+        #expect(view.glass.alphaValue == (solid ? 1 : (view.active ? 0.75 : 0.60)))
+        #expect(view.glass.frame == view.indicatorFrame)
+    }
+}
+
 @Test(.macOSTestApplication) @MainActor func tabbedPaneRedrawAutoHideRevealCollapseStayFresh() throws {
     let fixture = PaneRedrawFixture(empty: false)
     defer { fixture.window.close() }
