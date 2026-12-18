@@ -151,7 +151,7 @@ public struct BentoSessionReducer: Sendable {
 
         while (runtime.layout.root?.windowIDs.count ?? 0) > maximumManagedWindows,
               let candidate = next.bentoInsertionOrder.reversed().first(where: {
-                  runtime.layout.root?.windowIDs.contains($0) == true
+                  runtime.layout.root?.contains(windowID: $0) == true
               }) {
             floatAutomatically(candidate, runtime: &runtime)
             next.automaticallyFloatingWindowIDs.insert(candidate)
@@ -167,7 +167,7 @@ public struct BentoSessionReducer: Sendable {
                 floatAutomatically(windowID, runtime: &runtime)
                 continue
             }
-            if runtime.layout.root?.windowIDs.contains(windowID) == true { continue }
+            if runtime.layout.root?.contains(windowID: windowID) == true { continue }
             if runtime.layout.floatingWindowIDs.contains(windowID),
                !next.automaticallyFloatingWindowIDs.contains(windowID) {
                 continue
@@ -184,7 +184,7 @@ public struct BentoSessionReducer: Sendable {
             }
             runtime = result.state
             reconcileRuntimeFollowing()
-            if runtime.layout.root?.windowIDs.contains(windowID) == true {
+            if runtime.layout.root?.contains(windowID: windowID) == true {
                 next.automaticallyFloatingWindowIDs.remove(windowID)
             } else if runtime.layout.floatingWindowIDs.contains(windowID) {
                 next.automaticallyFloatingWindowIDs.insert(windowID)
@@ -199,7 +199,7 @@ public struct BentoSessionReducer: Sendable {
                   constraints: observation.constraints
               ) == nil,
               let candidate = next.bentoInsertionOrder.reversed().first(where: {
-                  runtime.layout.root?.windowIDs.contains($0) == true
+                  runtime.layout.root?.contains(windowID: $0) == true
               }) {
             floatAutomatically(candidate, runtime: &runtime)
             next.automaticallyFloatingWindowIDs.insert(candidate)

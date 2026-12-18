@@ -133,7 +133,7 @@ struct SavedLayoutRequestedTransfer {
 
     static func isPaneMember(_ id: WindowID, in session: SavedLayoutSession?) -> Bool {
         switch session {
-        case let .bento(state): return state.root?.windowIDs.contains(id) == true
+        case let .bento(state): return state.root?.contains(windowID: id) == true
         case let .tabbed(state): return state.windowIDs.contains(id)
         case .manual, nil: return false
         }
