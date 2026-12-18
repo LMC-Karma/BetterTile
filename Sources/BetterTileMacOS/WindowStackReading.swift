@@ -35,7 +35,7 @@ public struct WindowServerPresence: Hashable, Sendable {
 /// Reads only the five public fields needed for seam coverage.
 enum SeamStackRecord {
     static func parseStack(
-        _ records: [[CFString: Any]], identities: WindowIdentityRegistry, labeling ids: Set<WindowID>
+        _ records: [NSDictionary], identities: WindowIdentityRegistry, labeling ids: Set<WindowID>
     ) -> [SeamStackEntry]? {
         // Without the exact join, a layout member looks like a foreign cover.
         guard ids.allSatisfy({ identities.exactWindowID(for: $0) != nil }) else { return nil }
@@ -56,7 +56,7 @@ enum SeamStackRecord {
         guard let number = value(kCGWindowNumber) as? NSNumber,
               let owner = value(kCGWindowOwnerPID) as? NSNumber,
               let layer = value(kCGWindowLayer) as? NSNumber,
-              let bounds = value(kCGWindowBounds) as? [String: Any],
+              let bounds = value(kCGWindowBounds) as? NSDictionary,
               let x = bounds["X"] as? Double, let y = bounds["Y"] as? Double,
               let width = bounds["Width"] as? Double, let height = bounds["Height"] as? Double,
               [x, y, width, height].allSatisfy(\.isFinite), width > 0, height > 0

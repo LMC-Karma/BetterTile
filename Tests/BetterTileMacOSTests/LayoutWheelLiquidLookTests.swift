@@ -64,8 +64,10 @@ import Testing
 
     /// Opt-in visual review: BT_LIQUID_SNAPSHOT_DIR=/some/dir writes PNGs of
     /// the look layouts (fan, cluster, names under icons, sizes).
-    @Test func writeReviewImages() throws {
-        guard let directory = ProcessInfo.processInfo.environment["BT_LIQUID_SNAPSHOT_DIR"] else { return }
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_LIQUID_SNAPSHOT_DIR"] != nil,
+                   "Set BT_LIQUID_SNAPSHOT_DIR to run this diagnostic."))
+    func writeReviewImages() throws {
+        let directory = try #require(ProcessInfo.processInfo.environment["BT_LIQUID_SNAPSHOT_DIR"])
         try #require(MTLCreateSystemDefaultDevice() != nil)
         let folder = URL(filePath: directory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

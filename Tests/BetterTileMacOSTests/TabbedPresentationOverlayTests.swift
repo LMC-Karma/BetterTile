@@ -809,10 +809,18 @@ func autoHideScheduledRevealUsesManualClockAndCancelsOnHide(cancelled: Bool) asy
     overlay.refresh(state: state, bounds: BTRect(x: 18000, y: 0, width: 800, height: 600), windows: [])
     let panel = try #require(NSApp.windows.first { overlay.windowNumbers.contains($0.windowNumber) && $0.contentView is TabbedPaneView })
     let view = try #require(panel.contentView as? TabbedPaneView)
+    let entered = timing.manual.now
     view.mouseEntered(with: try presentationEvent(panel))
     let reveal = try #require(overlay.visibilityTask)
+    // A busy main actor may not run the new task right away.
+    timing.manual.advance(by: .milliseconds(30))
     await timing.manual.waitForSleepers(count: 1)
-    timing.manual.advance(by: .milliseconds(79))
+    try #require(timing.manual.nextSleepDeadline == entered.advanced(by: .milliseconds(80)))
+    timing.manual.advance(by: .milliseconds(49))
+    // Reduce Motion changes ask the owner to advance even while the
+    // reveal is pending. Exercise that call without notifying other tests.
+    overlay.advanceBarVisibility()
+    #expect(!reveal.isCancelled)
     #expect(view.collapsed)
     if cancelled { overlay.hide() }
     timing.manual.advance(by: .milliseconds(1))
