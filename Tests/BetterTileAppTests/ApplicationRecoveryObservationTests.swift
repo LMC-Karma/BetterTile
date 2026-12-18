@@ -35,7 +35,11 @@ struct ApplicationRecoveryObservationTests {
         let model = makeModel(system: system)
         model.configuration.defaultLayoutMode = .manual
         model.configuration.singleWindowPlacement = nil
+        // Setup needs Adaptive, not its success pill. Recovery keeps the original setting.
+        let resultPills = model.configuration.resultPills
+        model.configuration.resultPills = .problemsOnly
         model.setActiveMode(.bento)
+        model.configuration.resultPills = resultPills
         if context.retainedEvent {
             system.eventHandler?(WindowSystemEvent(kind: .moved, windowID: system.windows[1].id, processIdentifier: 43))
             await system.joinWindowEvent(on: model)
