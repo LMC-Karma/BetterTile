@@ -3664,7 +3664,7 @@ final class BetterTileModel {
     var hasLaunchDiscovery: Bool { !launchDiscoveries.isEmpty }
 
     private var placesNewWindows: Bool {
-        sessionStore.sessions.values.contains { $0.mode == .bento || $0.mode == .tabbed }
+        sessionStore.containsActiveSession { $0.mode == .bento || $0.mode == .tabbed }
     }
 
     private nonisolated static func isOrdinary(_ window: WindowSnapshot) -> Bool { window.isEligible && !window.isFloating }
@@ -5100,7 +5100,7 @@ final class BetterTileModel {
             applicationRecoveryFrameEventPIDs[windowID] = event.processIdentifier
         }
         if event.kind == .created,
-           sessionStore.sessions.values.contains(where: { $0.mode == .bento || $0.mode == .tabbed }) {
+           placesNewWindows {
             if let index = pendingWindowArrivals.firstIndex(where: {
                 $0.processIdentifier == event.processIdentifier && $0.windowID == event.windowID
             }) {
@@ -7923,7 +7923,7 @@ final class BetterTileModel {
         var managedWindowIDs: [DisplayID: Set<WindowID>] = [:]
         var tabbedObscuringFrames: [BTRect] = []
         let chrome = allTabbedOverlays.reduce(into: Set<Int>()) { $0.formUnion($1.windowNumbers) }
-        let order = sessionStore.sessions.values.contains(where: { $0.mode == .tabbed })
+        let order = sessionStore.containsActiveSession(where: { $0.mode == .tabbed })
             ? (system as? any TabbedWindowSystem)?.stackingOrder(for: windows, excluding: chrome) : nil
         var displaysWithVerifiedOrder: Set<DisplayID> = []
         for (displayID, session) in sessionStore.sessions {
@@ -10162,14 +10162,14 @@ extension BetterTileModel {
     }
 
     private func isTabbedMember(_ id: WindowID) -> Bool {
-        sessionStore.sessions.values.contains { $0.mode == .tabbed && $0.tabbedState?.windowIDs.contains(id) == true }
+        sessionStore.containsActiveSession { $0.mode == .tabbed && $0.tabbedState?.windowIDs.contains(id) == true }
     }
 
     /// Runs after focus changes and application activation. A focused tab
     /// whose application is really in front becomes selected. Otherwise the
     /// stacking repair puts hidden tabs back behind their selected tabs.
     private func handleTabbedFocus() {
-        guard !isHoldingDisplayChange, !isStabilizingSpace, sessionStore.sessions.values.contains(where: { $0.mode == .tabbed }) else { return }
+        guard !isHoldingDisplayChange, !isStabilizingSpace, sessionStore.containsActiveSession(where: { $0.mode == .tabbed }) else { return }
         tabbedNeedsFocusRefresh = true
         tabbedFocusTask?.cancel()
         let clock = tabbedClock
