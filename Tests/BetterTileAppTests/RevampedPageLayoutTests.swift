@@ -160,9 +160,10 @@ import Testing
         return page
     }
 
-    /// The two permissions stay together. On a narrower page the other
-    /// cards wrap as a row. Account for the legacy scroll bar on CI.
-    @Test(arguments: [850.0, 1070, 600])
+    /// At 584 points, even an overlay scroll bar exercises the narrow layout
+    /// seen on a 600-point page with a persistent scroll bar. The five cards
+    /// first fit on one row at 956 points of usable width.
+    @Test(arguments: [584.0, 600, 850, 955, 956, 1070])
     func statusCardsFillTheRowInEqualColumns(width window: Double) throws {
         let model = makeOffscreenModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
@@ -180,14 +181,15 @@ import Testing
         #expect(width <= window && width >= window - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) - 1)
         let cards = try (0 ..< 5).map { try #require(probe.frames["status card \($0)"], "card \($0): \(probe.frames)") }
         let inset = SettingsSpacing.s6, gap = SettingsSpacing.s3
-        let single = width - inset * 2 >= 5 * GeneralSettings.statusCardMinWidth + 4 * gap
+        let single = width - inset * 2 >= 5 * GeneralSettings.statusCardIdealWidth + 4 * gap
         let rows = single ? [[0, 4, 1, 2, 3]] : [[0, 4], [1, 2, 3]]
         for row in rows {
             let expected = (width - inset * 2 - gap * Double(row.count - 1)) / Double(row.count)
             for (column, index) in row.enumerated() {
                 let card = cards[index]
                 #expect(abs(card.width - expected) < 1, "\(card.width) ≠ \(expected) at \(width)")
-                #expect(abs(card.minX - (inset + Double(column) * (expected + gap))) < 1)
+                let expectedX = inset + Double(column) * (expected + gap)
+                #expect(abs(card.minX - expectedX) < 1, "card \(index) at \(width) pt")
                 #expect(abs(card.minY - cards[row[0]].minY) < 1)
             }
         }

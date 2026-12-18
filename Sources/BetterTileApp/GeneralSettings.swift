@@ -126,11 +126,13 @@ struct GeneralSettings: View {
         statusCard(3) { shortcutsCard }
     }
 
-    static let statusCardMinWidth: CGFloat = 172
+    /// ViewThatFits uses the ideal width to choose a row. Once wrapped,
+    /// cards can shrink to leave room for a persistent scroll bar.
+    static let statusCardIdealWidth: CGFloat = 172
 
     private func statusCard(_ index: Int, @ViewBuilder card: () -> some View) -> some View {
         card()
-            .frame(minWidth: Self.statusCardMinWidth, idealWidth: Self.statusCardMinWidth, maxWidth: .infinity)
+            .frame(minWidth: 0, idealWidth: Self.statusCardIdealWidth, maxWidth: .infinity)
             .settingsFrameProbe("status card \(index)")
     }
 
