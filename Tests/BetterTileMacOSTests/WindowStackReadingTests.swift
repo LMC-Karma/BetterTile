@@ -18,7 +18,7 @@ import Testing
         return record[key]
     }, identities: identities, labeling: [id]))
     #expect(keys == [kCGWindowNumber, kCGWindowOwnerPID, kCGWindowLayer, kCGWindowAlpha, kCGWindowBounds])
-    #expect(SeamStackRecord.parseStack([record], identities: identities, labeling: [id]) == [entry])
+    #expect(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: [id]) == [entry])
     #expect(entry == SeamStackEntry(windowID: id, processIdentifier: 42, layer: 3, alpha: 0.5,
                                     frame: BTRect(x: -500, y: 20, width: 200, height: 100)))
     var mismatch = record
@@ -41,7 +41,7 @@ func seamUnavailableExactIdentitiesRetainLegacyHoverCoverage(partialIdentity: Bo
                                   exactWindowID: partialIdentity ? 101 : nil)
     let right = identities.resolve(application: owner, accessibilityHash: 2, exactWindowID: nil)
     let managed: Set<WindowID> = [left, right]
-    var records: [[CFString: Any]] = [
+    var records: [NSDictionary] = [
         [kCGWindowNumber: 101, kCGWindowOwnerPID: 42, kCGWindowLayer: 0,
          kCGWindowBounds: ["X": -20000.0, "Y": -20000.0, "Width": 500.0, "Height": 800.0]],
         [kCGWindowNumber: 102, kCGWindowOwnerPID: 42, kCGWindowLayer: 0,
@@ -83,19 +83,47 @@ func seamUnavailableExactIdentitiesRetainLegacyHoverCoverage(partialIdentity: Bo
     ]
     var other = record
     other[kCGWindowNumber] = 102
-    let stack = try #require(SeamStackRecord.parseStack([record, other], identities: identities, labeling: managed))
+    let stack = try #require(SeamStackRecord.parseStack([record as NSDictionary, other as NSDictionary], identities: identities, labeling: managed))
     #expect(Set(stack.compactMap(\.windowID)) == managed)
     // An inactive or recently closed tab with a retained exact identity may
     // be absent from the on-screen list. It cannot cover the current seam.
-    let visibleOnly = try #require(SeamStackRecord.parseStack([record], identities: identities, labeling: managed))
+    let visibleOnly = try #require(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: managed))
     #expect(visibleOnly.compactMap(\.windowID) == [first])
     other[kCGWindowOwnerPID] = 99
-    #expect(SeamStackRecord.parseStack([record, other], identities: identities, labeling: managed) == nil)
+    #expect(SeamStackRecord.parseStack([record as NSDictionary, other as NSDictionary], identities: identities, labeling: managed) == nil)
     other[kCGWindowOwnerPID] = 42
     other[kCGWindowBounds] = nil
-    #expect(SeamStackRecord.parseStack([record, other], identities: identities, labeling: managed) == nil)
+    #expect(SeamStackRecord.parseStack([record as NSDictionary, other as NSDictionary], identities: identities, labeling: managed) == nil)
     // A stale session ID falls back until the next boundary refresh removes it.
     identities.remove(second)
-    #expect(SeamStackRecord.parseStack([record], identities: identities, labeling: managed) == nil)
-    #expect(SeamStackRecord.parseStack([record], identities: identities, labeling: [first]) != nil)
+    #expect(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: managed) == nil)
+    #expect(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: [first]) != nil)
+}
+
+@Test func windowServerRecordsKeepOrderGeometryAndVisibilityDefaults() {
+    let bounds: NSDictionary = ["X": -800.5, "Y": 32, "Width": 300, "Height": 240.25]
+    let first: NSDictionary = [
+        kCGWindowNumber: 12, kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowBounds: bounds
+    ]
+    let second: NSDictionary = [
+        kCGWindowNumber: 7, kCGWindowOwnerPID: 44, kCGWindowLayer: 3, kCGWindowBounds: bounds,
+        kCGWindowIsOnscreen: false
+    ]
+    let third: NSDictionary = [
+        kCGWindowNumber: 11, kCGWindowOwnerPID: 46, kCGWindowLayer: 0, kCGWindowBounds: bounds,
+        kCGWindowIsOnscreen: true
+    ]
+    let malformed: NSDictionary = [
+        kCGWindowNumber: 8, kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowBounds: ["X": 0]
+    ]
+    let frame = BTRect(x: -800.5, y: 32, width: 300, height: 240.25)
+    for fallback in [true, false] {
+        let records = AccessibilityWindowSystem.windowServerRecords(
+            from: [first, malformed, second, third], defaultOnscreen: fallback)
+        #expect(records == [
+            WindowServerRecord(windowID: 12, processIdentifier: 42, layer: 0, frame: frame, isOnscreen: fallback),
+            WindowServerRecord(windowID: 7, processIdentifier: 44, layer: 3, frame: frame, isOnscreen: false),
+            WindowServerRecord(windowID: 11, processIdentifier: 46, layer: 0, frame: frame, isOnscreen: true)
+        ])
+    }
 }
