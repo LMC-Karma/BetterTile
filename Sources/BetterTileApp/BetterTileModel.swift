@@ -133,9 +133,7 @@ final class BetterTileModel {
     private var appGroupsLoadTask: Task<Void, Never>?
     let savedLayoutActions: SavedLayoutActions
     private let runsActionRegistration: Bool
-    var savedLayoutScreenNames: () -> [DisplayID: String] = {
-        Dictionary(uniqueKeysWithValues: DisplayFingerprintReader.current().map { ($0.id, $0.fingerprint.name) })
-    }
+    var savedLayoutScreenName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     private(set) var savedLayoutActionTargetName: String?
     private var userActionDisplayID: DisplayID?
     private(set) var savedLayoutShortcutFailures: Set<String> = []
@@ -550,8 +548,8 @@ final class BetterTileModel {
 
     /// Only managed focus observations and explicit BetterTile actions grant session provenance.
     /// Initialization, topology refresh and reconciliation must never call this method.
-    private func rememberUserActionDisplay(_ id: DisplayID) {
-        guard system.displays().contains(where: { $0.id == id }) else { return }
+    private func rememberUserActionDisplay(_ id: DisplayID, displays: [DisplaySnapshot]? = nil) {
+        guard (displays ?? system.displays()).contains(where: { $0.id == id }) else { return }
         userActionDisplayID = id
         activeDisplayID = id
     }
@@ -4742,9 +4740,11 @@ final class BetterTileModel {
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
         if recordsUserAction, prepareDesktopArrival(focused, onFocus: true) { discoverDesktopArrival() }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
-            rememberUserActionDisplay(focused.displayID)
-        } else { activeDisplayID = focused.displayID }
-        refreshSavedLayoutActionTarget()
+            refreshSavedLayoutActionTarget(remembering: focused.displayID)
+        } else {
+            activeDisplayID = focused.displayID
+            refreshSavedLayoutActionTarget()
+        }
         refreshDividerBoundaries()
     }
 
@@ -5222,8 +5222,7 @@ final class BetterTileModel {
                event.windowID == nil || event.windowID == focused.id,
                rule(for: focused).allowsDirectPlacement {
                 recordWorkspaceFocus(focused.id)
-                rememberUserActionDisplay(focused.displayID)
-                refreshSavedLayoutActionTarget()
+                refreshSavedLayoutActionTarget(remembering: focused.displayID)
             }
             handleTabbedFocus()
             layoutWheel.handleFocusedWindowChanged()
@@ -11343,10 +11342,19 @@ extension BetterTileModel {
 
     /// A menu/shortcut target is refreshed on events and on the click, never while rendering.
     func refreshSavedLayoutActionTarget() {
-        savedLayoutApplier?.updateUndoDesktops(system.nativeDesktopObservation(), displays: system.displays())
-        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true)
+        refreshSavedLayoutActionTarget(remembering: nil)
+    }
+
+    private func refreshSavedLayoutActionTarget(remembering displayID: DisplayID?) {
+        // Share the display list for this refresh only. Focus can move between
+        // the original event and the menu update, so read the window again.
+        let observation = system.nativeDesktopObservation()
+        let displays = system.displays()
+        if let displayID { rememberUserActionDisplay(displayID, displays: displays) }
+        savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
+        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, displays: displays)
         savedLayoutActionTargetName = savedLayoutFollowingDisplayID.flatMap { id in
-            savedLayoutScreenNames()[id] ?? "Selected screen"
+            savedLayoutScreenName(id) ?? "Selected screen"
         }
     }
 
@@ -11509,7 +11517,7 @@ extension BetterTileModel {
         applier.feedback = { [weak self] in self?.presentSavedLayoutResult($0) }
         applier.currentDisplayID = { [weak self] in self?.actionDisplayID() }
         applier.displayName = { [weak self] id, displays in
-            self?.savedLayoutScreenNames()[id] ?? savedLayoutDisplayName(id, among: displays)
+            self?.savedLayoutScreenName(id) ?? savedLayoutDisplayName(id, among: displays)
         }
         applier.reservesOtherOwnerWindow = { [weak self] window in self?.reservesPaneOwnerWindow(window) ?? true }
         applier.didFinish = { [weak self] in self?.schedulePendingWindowEvents() }
