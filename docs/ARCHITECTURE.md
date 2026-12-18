@@ -373,6 +373,28 @@ stops automatic writes until Repair, as for a degraded mutation.
 BetterTile operates on eligible on-screen windows exposed by its macOS integration layer. It refreshes the current window set immediately when apps, Spaces, or displays change. A validated native desktop observation selects one process-local runtime layout session for each display and Space pair. Missing or malformed native observations retain the public-API window-overlap matcher. Empty window membership remains unknown, windows reported on several Spaces float, and native fullscreen Spaces expose neither automatic layout writes nor dividers. With separate Spaces per display, a window's center can lie on a display whose current Space does not hold it, for example while the window is dragged across a shared edge. A window whose one Space is current on another display stays visible and is reported on that Space's display; only a window whose Space is current on no display is left out. BetterTile never assigns a window to a hidden Space. An explicit display transfer
 uses the destination display's current desktop.
 
+After a Space change, empty Adaptive and Tabbed desktops share inventory
+checks at about 100, 350 and 850 ms after stabilization. A known window
+can still be unreadable when macOS reports focus or a frame change. Those
+signals can start the same checks if the earlier ones have ended. A signal
+in the last 100 ms can add a check 100 ms after that signal. New evidence
+during that extra wait starts a fresh schedule for the waiting displays.
+AX reports focus for an application without a window identity. To recover
+unreadable focus, the application must own a previously observed window
+missing from the latest inventory. If the adapter returns another app's
+window, the sender must still own the foreground. Repeated unreadable
+focus events within 100 ms share the immediate inventory.
+Confirmed closures, minimizes and transfers with their own retry task do
+not start these extra checks. Placement still needs a complete inventory.
+The next Space change cancels the checks.
+
+Only an empty managed destination starts a display transfer hold. If another
+window arrives first, keep the hold until the crossing window returns, its
+Space ownership changes or the original 850 ms limit expires. A gesture can
+delay processing of a peer's native snap beyond that limit. A background
+refresh leaves the source layout unchanged until the next event pass can
+classify the buffered frames. This adds no transfer retries.
+
 When a display disappears, or Mission Control removes a native Space, its
 sessions move to an in-memory retirement list. Normal refresh retires them after
 the display hold. An explicit action during the hold can retire missing displays
@@ -940,6 +962,15 @@ after the user moved or resized it, ends the check. Undo history records the
 release once, after any correction. If a correction fails or is cancelled,
 every window returns to its frame from before the gesture.
 
+When a write needs a frame readback, the adapter asks for position and
+size in one Accessibility request. A malformed or unsupported response
+falls back to individual reads of both attributes. The adapter never mixes
+a partial result with another sample. A busy or unavailable application
+gets no second request after a messaging failure. A missing measurement
+leaves the write result intact. The same rule applies to a single window,
+a committed batch and intermediate drag frames. The separate position
+check for a possible size clamp still reads only the position.
+
 Frame batches share enhanced-accessibility setup per application. The
 coordinator keeps placement and rollback in one synchronous batch. The macOS
 adapter restores each application's original setting before the batch returns,
@@ -977,6 +1008,37 @@ application's main window. A focus change therefore selects a tab or corrects
 focus only when `TabbedWindowSystem.applicationFocus(of:)` confirms that the
 application reports that window as focused. A missing focused window or a
 failed read confirms nothing.
+
+Automatic Tabbed placement, including Automatic Apply, still updates frames
+when BetterTile Settings or an app excluded from tiling is in front. Before
+each raise, including retries, rollback and stacking repair, the model checks
+the frontmost process and its bundle ID together. Both enabled exclusion rules
+protect the foreground even if no window from that app appears in the inventory.
+Entering Tabbed while Settings or Setup is in front leaves that window in
+front. Direct tab selections and pane application requests keep their own
+focus rules. A repair that needs a blocked raise leaves the curtain order
+unverified. A focus change or the watchdog retries it on that display.
+Floating tab strips hide where they overlap the protected app, even when
+the order is unreadable. The app supplies its own visible Settings and
+Setup frames. Moving or resizing either updates floating strips without
+an Accessibility sweep. When the menu takes focus, automatic updates still
+check the current rule for the previous app until it quits or another app
+takes focus. Frame events for excluded windows also update floating strips
+without a new layout. An unknown protected frame hides unanchored strips
+on that display. Known hidden and minimized windows do not obscure strips.
+If the previous app restores a window while BetterTile still has focus,
+its frame stays unknown until that window returns to the inventory with a
+visible frame. A different window of the same app cannot supply it.
+Minimizing or closing the window ends the wait. A creation or focus change
+can identify another window, so a previous minimize no longer proves that
+all the app's windows are hidden. Hiding the app ends all pending restores.
+If the owner has no readable window, classification and placement share one
+check of that owner per full inventory. Its launch date must still match
+the recorded launch, even for a creation without a window ID. An app can
+unhide without activating. Each fresh inventory checks a hidden owner until
+its frames return. Confirmed minimization alone needs no such check. A Space
+change or a change of foreground owner discards pending restores for the old
+context.
 
 After a focus change, application activation, or tab selection,
 `TabbedLayoutState.sharedCurtainStackingRepair` compares the WindowServer
@@ -2411,9 +2473,12 @@ Cancel replaces native glass with opaque shapes before shrinking the whole
 presentation. Reduce Motion snaps presentation channels and exits immediately.
 The renderer owns no command callback, window observation or mutation path.
 
-`LayoutWheelController` selects the liquid presenter at launch through
-`LayoutWheelPresenting`. Only the Metal pipeline prepares at launch and on
-configuration changes while closed. Icons, names, the atlas and hidden panel
+`LayoutWheelController` creates the presenter and prepares the Metal pipeline
+at launch if the Layout Wheel is enabled with a keyboard or mouse trigger.
+Otherwise it waits for the first configuration change that meets both
+conditions. It applies the current capture setting and prewarms the presenter
+before installing input monitors. Disabling the wheel later keeps the
+presenter for reuse. Icons, names, the atlas and hidden panel content
 prepare when the trigger hold starts, within the existing 220 ms hold. An open
 wheel refreshes changed drawing content and appearance in place. Every cancelled hold releases its drawables. Opening uses the
 captured pointer and the content's full fan extent when clamping to the display.
@@ -2473,9 +2538,10 @@ failed preparation or open does not stay with the session: the start of every
 later gesture, whether a keyboard hold or a mouse button, tries the liquid
 renderer again, and a hold that ends before the wheel opens takes its fallback
 with it. One failure is different. When the Metal device or the shader library is
-missing at launch, the pipeline marks itself failed for the process, and the panel
-wheel serves the whole session. Neither the device nor the library can change
-while the app runs, and a retry would cost a failed pipeline build on every hold.
+missing on first preparation, the pipeline marks itself failed for the process.
+The panel wheel serves the whole session. Neither the device nor the library
+can change while the app runs. A retry would cost a failed pipeline build on
+every hold.
 
 What still differs is real:
 

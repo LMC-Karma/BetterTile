@@ -4,6 +4,26 @@ import Testing
 
 private let bentoBounds = BTRect(x: 0, y: 0, width: 1200, height: 800)
 
+@Test func bentoWindowLookupSkipsVacanciesAndPreservesLeafOrder() {
+    let a = WindowID(rawValue: "a")
+    let b = WindowID(rawValue: "b")
+    let c = WindowID(rawValue: "c")
+    let vacant = BentoNode.vacant(UUID())
+    let left = BentoNode.partition(.init(axis: .vertical, children: [.leaf(b), vacant, .leaf(a)]))
+    let right = BentoNode.partition(.init(axis: .vertical, children: [.leaf(c), .leaf(b)]))
+    let tree = BentoNode.partition(.init(axis: .horizontal, children: [vacant, left, right]))
+
+    // Even a repeated leaf in an unvalidated tree must reach the verifier.
+    #expect(tree.windowIDs == [b, a, c, b])
+    #expect(vacant.windowIDs.isEmpty)
+    #expect(BentoNode.leaf(a).windowIDs == [a])
+    for node in [tree, left, right, vacant, .leaf(c)] {
+        for id in [a, b, c, WindowID(rawValue: "missing")] {
+            #expect(node.contains(windowID: id) == node.windowIDs.contains(id))
+        }
+    }
+}
+
 @Test func bentoInsertionIsDeterministicAndGapless() {
     var first = BentoLayoutState()
     var second = BentoLayoutState()
