@@ -840,6 +840,71 @@ func changingToOnePaneReturnsAnAutomaticFloatAndKeepsUserFloats(floatIsFocused: 
     #expect(model.activeTabbedState?.floatingWindowIDs.isEmpty == true)
 }
 
+/// A Space notification can come while the user stays on the same Space,
+/// and the work area can grow at the same time. The first display read of
+/// that change can briefly omit a display that is still connected. The
+/// automatic float already used its one later check, so only the layout
+/// change can return it, and that change must still see the earlier layout.
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func aLargerWorkAreaAfterASpaceChangeReturnsAnAutomaticFloat(firstDisplayReadOmitsDisplay: Bool) async throws {
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    let displayID = system.mainDisplay.id
+    let space = NativeSpaceID(rawValue: 1)
+    system.availableDisplays[0].visibleFrame.size.width = 800
+    system.desktopObservation = NativeDesktopObservation(
+        currentSpaceByDisplay: [displayID: space],
+        knownSpacesByDisplay: [displayID: [space]],
+        windowMembership: Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, [space]) })
+    )
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.tabbedClock = system.clock
+    model.configuration.defaultTabbedPreset = .single
+    model.setActiveMode(.tabbed)
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 1 && !model.hasPendingTabbedPlacement })
+    model.tabbedAutomaticFloatRetryDelay = .seconds(1)
+    system.desktopObservation?.windowMembership[WindowID(rawValue: "wide")] = [space]
+    let wide = addWideWindow("wide", pid: 931_251, to: system)
+    try #require(await system.waitFor {
+        model.activeTabbedState?.automaticallyFloatingWindowIDs == [wide] && !model.hasPendingTabbedPlacement
+    })
+    // The one later check runs while the work area is still too small.
+    try #require(await system.waitFor(timeout: .seconds(5)) { model.tabbedAutomaticFloatChecksRun == 1 })
+    await system.advance(by: .seconds(1))
+    try #require(model.tabbedAutomaticFloatChecksRun == 1)
+    try #require(model.activeTabbedState?.automaticallyFloatingWindowIDs == [wide])
+    let session = try #require(storedSession(model, displayID))
+    try #require(session.nativeSpaceID == space)
+
+    system.focusedID = wide
+    system.availableDisplays[0].visibleFrame.size.width = 1000
+    let displays = system.availableDisplays
+    var reads = 0
+    system.onDisplays = { [unowned system] in
+        reads += 1
+        system.availableDisplays = firstDisplayReadOmitsDisplay && reads == 1 ? [] : displays
+    }
+    model.beginActiveSpaceStabilization()
+    // The display is back for the later reads of the same synchronous pass.
+    #expect(reads >= 2)
+    system.onDisplays = nil
+    system.availableDisplays = displays
+
+    #expect(await system.waitFor(timeout: .seconds(5)) {
+        model.activeTabbedState?.panes.first?.selected == wide && !model.hasPendingTabbedPlacement
+    }, "\(model.activeTabbedState?.panes.map(\.tabs) as Any)")
+    #expect(model.activeTabbedState?.floatingWindowIDs.isEmpty == true)
+    #expect(storedSession(model, displayID)?.id == session.id)
+    let content = TabbedLayoutState.contentFrame(system.availableDisplays[0].visibleFrame)
+    #expect(system.windows.first { $0.id == wide }?.frame == content)
+}
+
+@MainActor
+private func storedSession(_ model: BetterTileModel, _ displayID: DisplayID) -> LayoutSession? {
+    let store = Mirror(reflecting: model).children.first { $0.label?.hasSuffix("sessionStore") == true }?.value
+    return (store as? LayoutSessionStore)?.session(for: displayID)
+}
+
 /// A layout change that still leaves no room keeps the automatic float and
 /// says nothing: the user did not ask for the check.
 @Test(.appTestApplication) @MainActor func aLayoutChangeWithoutRoomKeepsTheFloatSilently() async throws {
