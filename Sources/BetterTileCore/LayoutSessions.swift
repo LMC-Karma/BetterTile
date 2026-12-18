@@ -488,6 +488,17 @@ public struct LayoutSessionStore: Sendable {
         return session
     }
 
+    /// Returns whether any active session matches `matches`. It checks the
+    /// same sessions as `sessions` without building that dictionary. Inactive
+    /// and retired sessions never match. The visit order is unspecified, so
+    /// `matches` must not depend on order or have side effects.
+    public func containsActiveSession(where matches: (LayoutSession) -> Bool) -> Bool {
+        for (displayID, id) in activeSessionIDs {
+            if let session = storedSessions[displayID]?[id], matches(session) { return true }
+        }
+        return false
+    }
+
     public func session(for displayID: DisplayID) -> LayoutSession? {
         guard let id = activeSessionIDs[displayID] else { return nil }
         return storedSessions[displayID]?[id]
