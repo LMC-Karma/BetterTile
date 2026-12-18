@@ -47,6 +47,14 @@ pointer stops away from the Dock, a temporary listener lets the bar sleep.
 It reads no event fields. It releases both local and global listeners on
 movement, a drag, dismissal or shutdown.
 
+The red × in Window Switcher requests a close on one visible window.
+It uses the same Accessibility close button as Tabbed. BetterTile checks the
+window identity, desktop and foreground application again before sending
+the request through WindowCoordinator. It skips hidden tabs, other desktops,
+minimized windows and full-screen windows. The switcher dismisses so the
+application can ask about unsaved work. BetterTile cannot answer that prompt.
+A click while holding Option waits for Option release or cancels with the panel.
+
 ### Optional window previews
 
 A still picture helps distinguish windows with similar titles. Setup and
@@ -73,6 +81,13 @@ cannot be verified, the row keeps its icon. Each batch requests at most
 no video or audio stream. It drops images when a row leaves the list,
 the panel closes or a permission check fails. Images stay in memory.
 They never enter files, diagnostics, traces or network requests.
+
+A Dock preview can omit a standard title bar. After capture, BetterTile
+reads the position and size of that window's Accessibility close button.
+If those bounds do not match a standard title bar, it keeps the whole image.
+This read runs off the main actor. Permission and identity checks still
+guard image delivery. Size and appearance choices stay in local preferences.
+They do not start a capture or change permission.
 
 ### Shortcuts, storage and desktop navigation
 

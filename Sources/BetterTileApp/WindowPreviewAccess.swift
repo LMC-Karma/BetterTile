@@ -151,24 +151,19 @@ struct WindowPreviewExample: View {
 
     var body: some View {
         let stack = axis == .horizontal ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 10))
-        VStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
-                    if let icon {
-                        Image(nsImage: icon).resizable().frame(width: 18, height: 18)
-                    } else {
-                        Image(systemName: "safari")
-                    }
-                    Text("Safari").font(.callout.weight(.semibold))
-                }
-                stack {
-                    picture("Field guide", symbol: "mountain.2.fill", color: .indigo)
-                    picture("Trip planner", symbol: "map.fill", color: .teal)
-                }
+        VStack(spacing: 12) {
+            stack {
+                picture("Field guide", symbol: "mountain.2.fill", color: .indigo)
+                picture("Trip planner", symbol: "map.fill", color: .teal)
             }
-            .padding(12)
+            .padding(7)
             .workspaceGlass(radius: 18)
-            Text("Sample windows").font(.caption).foregroundStyle(.primary.opacity(0.86))
+            HStack(spacing: 6) {
+                if let icon {
+                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                }
+                Text("Sample Safari windows").font(.caption).foregroundStyle(.primary.opacity(0.86))
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Two sample Safari windows, " + (axis == .horizontal ? "side by side" : "stacked"))
@@ -176,20 +171,11 @@ struct WindowPreviewExample: View {
 
     private func picture(_ title: String, symbol: String, color: Color) -> some View {
         VStack(spacing: 5) {
-            VStack(spacing: 0) {
-                HStack(spacing: 3) {
-                    ForEach(0..<3) { _ in Circle().frame(width: 4, height: 4) }
-                    Spacer()
-                }
-                .padding(4).background { Color.black.opacity(0.7) }
-                Image(systemName: symbol).font(.title)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background { Rectangle().fill(color.gradient) }
-            }
-            .foregroundStyle(.white)
-            .frame(width: axis == .horizontal ? 110 : 140, height: axis == .horizontal ? 72 : 86)
-            .clipShape(.rect(cornerRadius: 7))
+            Image(systemName: symbol).font(.title)
             Text(title).font(.caption.weight(.medium))
         }
+        .foregroundStyle(.white)
+        .frame(width: axis == .horizontal ? 110 : 168, height: axis == .horizontal ? 72 : 100)
+        .background(color.gradient, in: .rect(cornerRadius: 11))
     }
 }

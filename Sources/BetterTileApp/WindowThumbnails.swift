@@ -18,6 +18,7 @@ import SwiftUI
     private let access: WindowPreviewAccess
     private let verify: @MainActor (WindowID, Target) -> Bool
     private let capture: Capture?
+    @ObservationIgnored var titleBarHeight: (@MainActor (WindowID, CGRect) async -> CGFloat)?
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var visible: [WindowID: Int] = [:]
@@ -113,8 +114,17 @@ import SwiftUI
             if let capture {
                 await capture(batch, receive)
             } else {
+                let inset: (@MainActor (Target, CGRect) async -> CGFloat)?
+                if let titleBarHeight {
+                    inset = { target, frame in
+                        guard let id = current(target) else { return 0 }
+                        return await titleBarHeight(id, frame)
+                    }
+                } else {
+                    inset = nil
+                }
                 await WindowThumbnailProvider().images(for: batch, shouldCapture: { current($0) != nil },
-                                                       receive: receive)
+                                                       titleBarHeight: inset, receive: receive)
             }
             guard !Task.isCancelled, await access.refreshForCapture() else { return }
         }
@@ -146,16 +156,17 @@ struct WindowThumbnail: View {
     let id: WindowID
     let session: WindowThumbnails
     let fallback: Image
+    var cornerRadius: CGFloat = 5
     var body: some View {
         ZStack {
             if let image = session.images[id] {
                 Image(nsImage: image).resizable().scaledToFit()
+                    .clipShape(.rect(cornerRadius: cornerRadius))
             } else {
                 fallback.resizable().scaledToFit().frame(width: 28, height: 28)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
         .accessibilityHidden(true)
         .onScrollVisibilityChange(threshold: 0.1) { session.show(id, visible: $0) }
         .onDisappear { session.show(id, visible: false) }

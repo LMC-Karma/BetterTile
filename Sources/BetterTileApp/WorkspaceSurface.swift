@@ -6,20 +6,33 @@ import BetterTileCore
 import BetterTileMacOS
 import SwiftUI
 
+enum DesktopBarFinish: String, CaseIterable { case clear, regular, solid }
+
 /// Use one native material per window. Keep content inside the effect so the
 /// system can adapt foreground contrast when the window crosses a backdrop.
 private struct WorkspaceGlass: ViewModifier {
     let appearance: OverlayAppearance
     let radius: CGFloat
+    var bar: DesktopBarFinish?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     @ViewBuilder func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if !appearance.useLiquidGlass || reduceTransparency || contrast == .increased {
+        if !appearance.useLiquidGlass || reduceTransparency || contrast == .increased || bar == .solid {
             content.background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.65 : 0.2)).allowsHitTesting(false))
+        } else if let bar {
+            // The control never becomes key. Its native glass can lose the
+            // reflection along both edges when the front app changes.
+            let reflection = LinearGradient(colors: [
+                .white.opacity(0.32), .white.opacity(0.07), .clear, .white.opacity(0.07), .white.opacity(0.30)
+            ], startPoint: .top, endPoint: .bottom)
+            content
+                .glassEffect(bar == .clear ? .clear.tint(.black.opacity(0.03)) : .regular, in: shape)
+                .overlay(shape.strokeBorder(reflection, lineWidth: 1).blendMode(.overlay).allowsHitTesting(false))
+                .saturation(bar == .clear ? 1.18 : 1)
         } else {
             let dark = scheme == .dark
             let tint = dark ? Color(red: 0.08, green: 0.085, blue: 0.12) : Color.white
@@ -40,6 +53,11 @@ private struct WorkspaceGlass: ViewModifier {
 extension View {
     func workspaceGlass(_ appearance: OverlayAppearance = .init(), radius: CGFloat = 22) -> some View {
         modifier(WorkspaceGlass(appearance: appearance, radius: radius))
+    }
+
+    func desktopBarGlass(_ appearance: OverlayAppearance, bar: DesktopBarMetrics,
+                         finish: DesktopBarFinish) -> some View {
+        modifier(WorkspaceGlass(appearance: appearance, radius: bar.cornerRadius, bar: finish))
     }
 
     /// Extend just the glass behind the traffic lights. Text, controls and

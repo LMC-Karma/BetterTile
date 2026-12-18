@@ -12,13 +12,56 @@ struct DockCompanionPlacementTests {
         scaleFactor: 2
     )
 
+    @Test func barFollowsTheVisibleDockAndPicturesUseTheWholeCard() throws {
+        // At 2x the 72 pt Dock ends 5 pt from the edge. Its AX list ends 10 pt away.
+        let dock = BTRect(x: -1000, y: 618, width: 800, height: 72)
+        for style in DesktopBarStyle.allCases {
+            let plan = try #require(DockCompanionPlacement(dock: dock, edge: .bottom, display: display,
+                                                           desktopCount: 3, style: style))
+            #expect(plan.control.size.height == dock.size.height)
+            #expect(plan.control.maxY == display.frame.maxY - 5)
+        }
+        let area = try #require(DockPreviewArea(dock: dock, display: display))
+        let gallery = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center, windowCount: 3, pictures: true))
+        #expect(gallery.frame.size.height == gallery.pictureHeight + 2 * DockWindowPreviewLayout.inset)
+    }
+
+    @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right])
+    func matchDockTracksSizeAndCustomSizesKeepClearOfNativeControls(edge: DockCompanionPlacement.Edge) throws {
+        for thickness in [32.0, 48, 72, 96, 116] {
+            let bottom = edge == .bottom
+            let dock = bottom ? BTRect(x: -1070, y: 690 - thickness, width: 940, height: thickness)
+                : BTRect(x: edge == .left ? -1190 : -10 - thickness, y: 84, width: thickness, height: 452)
+            for custom: Double? in [nil, 38, 52, 68] {
+                let plan = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: display,
+                    desktopCount: 6, customThickness: custom))
+                #expect(plan.bar.thickness == (custom ?? thickness))
+                #expect(plan.bar.cornerRadius <= min(plan.bar.length, plan.bar.thickness) / 2)
+                #expect(plan.control.intersection(dock) == nil)
+                #expect(plan.control.intersection(display.frame) == plan.control)
+                #expect(plan.drawer.intersection(plan.control) == nil)
+                if custom == nil {
+                    switch edge {
+                    case .bottom: #expect(plan.control.maxY == display.frame.maxY - 5)
+                    case .left: #expect(plan.control.minX == display.frame.minX + 5)
+                    case .right: #expect(plan.control.maxX == display.frame.maxX - 5)
+                    }
+                }
+                for index in plan.bar.cellLengths.indices {
+                    let center = try #require(plan.desktopCenter(at: index))
+                    #expect(plan.desktopIndex(at: center) == index)
+                }
+            }
+        }
+    }
+
     @Test func bottomUsesLogicalPointsAndKeepsBothPanelsOffDock() throws {
         let dock = BTRect(x: -1000, y: 618, width: 800, height: 72)
         var reserved = display
         reserved.visibleFrame.size.height -= 78
         let plan = try #require(DockCompanionPlacement(dock: dock, edge: .bottom, display: reserved))
         #expect(!plan.isCollapsed)
-        #expect(plan.control == BTRect(x: -192, y: 638, width: 88, height: 32))
+        #expect(plan.control == BTRect(x: -192, y: 623, width: 88, height: 72))
         #expect(plan.drawer.maxY == dock.minY - 8)
         #expect(plan.drawer.intersection(reserved.visibleFrame) == plan.drawer)
     }
@@ -29,7 +72,7 @@ struct DockCompanionPlacementTests {
         let plan = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: display))
         #expect(!plan.isCollapsed)
         #expect(plan.control.maxY == dock.minY - 8)
-        #expect(plan.control.midX == dock.midX)
+        #expect(plan.control.midX == dock.midX + (edge == .left ? -3 : 3))
         #expect(plan.drawer.intersection(display.visibleFrame) == plan.drawer)
         if edge == .left {
             #expect(plan.drawer.minX == dock.maxX + 8)
@@ -42,7 +85,7 @@ struct DockCompanionPlacementTests {
         var dock = BTRect(x: -1180, y: 660, width: 1132, height: 40)
         let plan = try #require(DockCompanionPlacement(dock: dock, edge: .bottom, display: display))
         #expect(plan.isCollapsed)
-        #expect(plan.control == BTRect(x: -40, y: 660, width: 32, height: 32))
+        #expect(plan.control == BTRect(x: -40, y: 660, width: 32, height: 40))
         dock.size.width += 1
         #expect(DockCompanionPlacement(dock: dock, edge: .bottom, display: display) == nil)
     }

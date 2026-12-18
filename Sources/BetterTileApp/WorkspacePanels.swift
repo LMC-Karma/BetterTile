@@ -48,6 +48,7 @@ import SwiftUI
         }
         let panel = switcher ?? WorkspacePanel(keyboard: true)
         switcher = panel
+        panel.onOptionRelease = nil
         panel.onTakeover = onTakeover
         panel.heldModifier = heldModifier
         panel.onCancel = { [weak self] in
@@ -70,9 +71,19 @@ import SwiftUI
         panel?.dismiss()
     }
 
+    /// A few apps treat an Option-click on their close button as Close All.
+    /// Keep the request scoped to this panel until Option is up. A different
+    /// action, dismissal or loss of focus cancels it.
+    func closeAfterOptionRelease(flags: NSEvent.ModifierFlags = NSEvent.modifierFlags, _ action: @escaping () -> Void) {
+        guard let switcher else { return }
+        if flags.contains(.option) { switcher.onOptionRelease = action }
+        else { action() }
+    }
+
     func showControl(frame: NSRect, content: AnyView) {
         let panel = control ?? WorkspacePanel(keyboard: false)
         control = panel
+        panel.hasShadow = false
         panel.update(frame: frame, content: content)
         _ = present(panel)
     }
@@ -157,6 +168,7 @@ import SwiftUI
     private let keyboard: Bool
     var onCancel: (() -> Void)?
     var onTakeover: (() -> Void)?
+    var onOptionRelease: (() -> Void)?
     var heldModifier: NSEvent.ModifierFlags = []
     override var canBecomeKey: Bool { keyboard }
     override var canBecomeMain: Bool { false }
@@ -248,6 +260,17 @@ import SwiftUI
 
     override func sendEvent(_ event: NSEvent) {
         if keyboard {
+            if let action = onOptionRelease {
+                switch event.type {
+                case .flagsChanged where !event.modifierFlags.contains(.option):
+                    onOptionRelease = nil
+                    action()
+                    return
+                case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel:
+                    onOptionRelease = nil
+                default: break
+                }
+            }
             if event.type == .leftMouseDown {
                 heldModifier = []
                 takeOverGesture()
@@ -265,6 +288,7 @@ import SwiftUI
     func dismiss() {
         heldModifier = []
         onTakeover = nil
+        onOptionRelease = nil
         onCancel = nil
         if keyboard {
             endEditing(for: nil)

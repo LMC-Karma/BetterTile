@@ -2844,9 +2844,14 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
         try ensurePermission()
         guard let element = elements[id] ?? refreshElement(for: id) else { throw WindowSystemError.windowNotFound(id) }
         var button: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button) == .success,
-              let button, CFGetTypeID(button) == AXUIElementGetTypeID(),
-              AXUIElementPerformAction(unsafeDowncast(button, to: AXUIElement.self), kAXPressAction as CFString) == .success else {
+        guard Self.gatedCall(element, {
+            AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button)
+        }) == .success, let button, CFGetTypeID(button) == AXUIElementGetTypeID() else {
+            throw WindowSystemError.operationFailed("The window has no close button.")
+        }
+        let close = unsafeDowncast(button, to: AXUIElement.self)
+        guard value(kAXEnabledAttribute, from: close) == true,
+              Self.gatedCall(close, { AXUIElementPerformAction(close, kAXPressAction as CFString) }) == .success else {
             throw WindowSystemError.operationFailed("This window could not be closed. Use its application's close command.")
         }
     }
@@ -3031,6 +3036,46 @@ extension AccessibilityWindowSystem: ApplicationWindowRequesting {
 }
 
 extension AccessibilityWindowSystem {
+    /// Only a visible Dock picture needs this hint. Keep AX outside drawing
+    /// and off the main actor. Never guess the content inset of a custom toolbar.
+    public func dockTitleBarHeight(for id: WindowID, frame: CGRect) async -> CGFloat {
+        guard let window = elements[id], !Task.isCancelled else { return 0 }
+        let content = NSWindow.contentRect(forFrameRect: frame, styleMask: .titled)
+        let height = frame.height - content.height
+        guard let button = await CloseButtonRead(window: window).bounds() else { return 0 }
+        return Self.dockTitleBarHeight(frame: frame, close: button, standard: height)
+    }
+
+    nonisolated static func dockTitleBarHeight(frame: CGRect, close: CGRect, standard: CGFloat) -> CGFloat {
+        guard (20...44).contains(standard), frame.height >= standard * 4, frame.width >= 112,
+              frame.contains(close), (10...18).contains(close.width), (10...18).contains(close.height),
+              (10...25).contains(close.midX - frame.minX),
+              abs(close.midY - frame.minY - standard / 2) <= 1.5 else { return 0 }
+        return standard
+    }
+
+    // AX references are immutable. The job holds the exact element for this
+    // read only. It never changes its timeout or accesses the identity maps.
+    private struct CloseButtonRead: @unchecked Sendable {
+        let window: AXUIElement
+
+        @concurrent func bounds() async -> CGRect? {
+            var raw: CFTypeRef?
+            guard !Task.isCancelled, gatedCall(window, {
+                AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &raw)
+            }) == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            let button = unsafeDowncast(raw, to: AXUIElement.self)
+            var values: CFArray?
+            guard !Task.isCancelled, gatedCall(button, {
+                AXUIElementCopyMultipleAttributeValues(button, [kAXPositionAttribute, kAXSizeAttribute] as CFArray,
+                                                       [], &values)
+            }) == .success, let parts = values as? [Any], parts.count == 2,
+                  let origin: CGPoint = decodedAXValue(parts[0], type: .cgPoint),
+                  let size: CGSize = decodedAXValue(parts[1], type: .cgSize) else { return nil }
+            return CGRect(origin: origin, size: size)
+        }
+    }
+
     /// Require the same launch-bound identity and an on-screen, shareable window
     /// both before a thumbnail request and before publishing its result.
     public func permitsThumbnail(_ id: WindowID, number: UInt32, pid: Int32) -> Bool {

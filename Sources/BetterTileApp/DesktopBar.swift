@@ -125,13 +125,17 @@ struct DesktopBar: View {
         let horizontal = placement.edge == .bottom
         let width = horizontal ? length : metrics.lineThickness
         let height = horizontal ? metrics.lineThickness : length
-        let shape = RoundedRectangle(cornerRadius: miniature ? (metrics.wraps ? 6 : 9) : 14, style: .continuous)
+        let along = length - 4
+        let maximum = miniature ? 36 : min(36, along)
+        let across = min(metrics.lineThickness - 2, maximum, max(24, (metrics.lineThickness * 0.78).rounded()))
+        let radius = min(along, across) * (miniature ? 0.28 : 0.5)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return HStack(spacing: 5) {
             if miniature {
                 DesktopDiagram(screen: item.screen, frames: item.frames, small: true)
-                    .frame(width: min(42, width - 8), height: min(26, height - 6))
+                    .frame(width: min(46, width - 8), height: min(32, height - 6))
             } else {
-                Text("\(item.number)").font(.system(size: metrics.wraps ? 12 : 14, weight: .semibold, design: .rounded))
+                Text("\(item.number)").font(.system(size: min(16, max(12, across * 0.52)), weight: .semibold, design: .rounded))
                     .lineLimit(1).minimumScaleFactor(0.85)
                 if item.current && metrics.showsName, let name = item.name {
                     Text(name).font(SettingsFont.control.weight(.medium)).lineLimit(1).truncationMode(.middle)
@@ -139,7 +143,7 @@ struct DesktopBar: View {
             }
         }
         .padding(.horizontal, miniature || metrics.wraps ? 2 : 5)
-        .frame(width: width - 4, height: min(height - 2, miniature ? 32 : 29))
+        .frame(width: horizontal ? along : across, height: horizontal ? across : along)
         .background {
             if item.current {
                 shape.fill(Color.accentColor)

@@ -3219,7 +3219,9 @@ Setup and the Switching & Dock window share a guide for Window Switcher,
 Window Previews and Desktop Bar. The glass extends behind the native window
 buttons. Only the background ignores the safe area. Workspace dialogs,
 the switcher and Desktop Bar use a single outer glass surface per panel.
-The appearance setting controls the backing tint. Glass off, Reduce Transparency and Increase Contrast use an opaque
+The appearance setting controls the picker backing tint. Desktop Bar
+uses Clear or Regular glass without the picker backing, or a Solid finish.
+Glass off, Reduce Transparency and Increase Contrast use an opaque
 system background. The panel reveal uses a short Core Animation fade capped
 at the display refresh rate or 120 Hz, whichever is lower. Reduce Motion
 skips it. Dismissal and keyboard selection never wait for that animation.
@@ -3248,7 +3250,8 @@ icons. Browsing and filtering use immutable rows and cached icons. A panel
 reads only the screen labels it needs. It reuses each result, including a
 missing label, until dismissal. Display names never determine ownership.
 List and Grid share a session, recency order and search field. The panel
-sizes itself from the unfiltered inventory. Each row keeps its height
+sizes itself from the unfiltered inventory and the chosen switcher size.
+Each row keeps its height
 as pictures arrive. Selection scrolls only the clipped edge into view.
 The browsing responder handles arrows until the user starts editing.
 Typing, Find or a mouse press in the panel ends the held shortcut.
@@ -3265,6 +3268,15 @@ request activation for a remote window. An ambiguous destination uses
 the same fresh observation to plan a visit. Wait for a single Space
 transition, settlement and a matching target. Never retry with another window.
 
+Close is separate from selection. Hover exposes a sibling button for an
+on-screen row. The switcher also offers a named accessibility action.
+A held Option can make applications close all windows. The panel waits
+for its release and drops the pending action on dismissal or other input.
+The session checks the exact row against the filtered results and ends
+without a selection before the close request. The same targeted read
+as focus must still resolve to that window on screen. WindowCoordinator
+presses the window's own close button. The application handles any save sheet.
+
 Other Windows uses minimized and full-screen windows read by the picker
 sweep. They cannot enter quick switching or thumbnail requests. Hidden apps
 come from the running app list only when the user opens Other Windows.
@@ -3275,7 +3287,12 @@ owner and desktop order before a visit. It requires one settled transition
 and a new observation on arrival. It does not send a separate raise.
 An Adaptive Focus transition blocks individual restores.
 
-Desktop Bar uses the display containing the Dock. The numbered buttons and
+Desktop Bar uses the display containing the Dock. Match Dock size uses
+the full thickness of its Accessibility list, including in Buttons mode.
+The bar estimates the visible glass edge halfway between the outer list edge
+and the display edge. The corner radius scales with the shorter dimension.
+A manual size overrides the thickness and stays within the display.
+The numbered buttons and
 miniatures follow the same verified order as reconnection. They can wrap
 into two rows or columns. When they cannot fit, the list and grid controls
 remain if there is room. A desktop click checks the displayed identity and
@@ -3296,6 +3313,12 @@ button and the drawer on the list and grid controls. Each panel fits the
 visible display and clears the Dock. An app preview can still fit when
 the bar has no room. Side by Side and Stacked use the same ordered windows.
 A page holds up to four cards. Pages differ by at most one window.
+Only multiple pages reserve a row for navigation. Each picture fills its
+card at the original aspect ratio. An icon and title identify a window
+without a picture. The Dock alone requests a title bar measurement for
+a captured window. A close button centered in the standard title bar
+allows the provider to trim that inset from the scaled image. Other
+windows retain their full image. This adds no work to switcher browsing.
 The list and grid share one inventory for the open drawer. If the same
 Dock slides out across its display edge, the drawer or hovered card keeps
 its position. A clicked drawer also keeps its outside-click monitor.

@@ -16,19 +16,22 @@ struct WindowSwitcherLayout {
     let rowHeight: CGFloat
     let size: NSSize
 
-    init(style: WindowSwitcherStyle, count: Int, pictures: Bool, availableWidth: CGFloat = .infinity) {
+    init(style: WindowSwitcherStyle, count: Int, pictures: Bool, availableWidth: CGFloat = .infinity,
+         sizing: SwitchingSize = .medium) {
+        let scale = sizing.scale
         if style == .list {
             columns = 1
-            rowHeight = pictures ? 48 : 42
-            size = NSSize(width: 440, height: min(336, CGFloat(max(count, 2)) * rowHeight) + 60)
+            rowHeight = ((pictures ? 48 : 42) * scale).rounded()
+            let rows = min(pictures ? 7 : 8, max(count, 2))
+            size = NSSize(width: (440 * scale).rounded(), height: CGFloat(rows) * rowHeight + 60)
             return
         }
         let limit = min(max(1, count), pictures ? 3 : 4)
-        let minimum: CGFloat = pictures ? 142 : 106
+        let minimum: CGFloat = ((pictures ? 142 : 106) * scale).rounded()
         columns = (1...limit).last { CGFloat($0) * minimum + 16 <= availableWidth } ?? 1
-        rowHeight = pictures ? 168 : 112
+        rowHeight = ((pictures ? 168 : 112) * scale).rounded()
         let rows = min(pictures ? 2 : 3, max(1, (count + columns - 1) / columns))
-        size = NSSize(width: max(308, CGFloat(columns) * (pictures ? 202 : 138) + 16),
+        size = NSSize(width: max(308, CGFloat(columns) * ((pictures ? 202 : 138) * scale).rounded() + 16),
                       height: CGFloat(rows) * rowHeight + 60)
     }
 }
@@ -41,13 +44,15 @@ struct WindowSwitcherView: View {
     @Environment(\.controlActiveState) private var activeState
     let session: WindowSwitcherSession
     var style: WindowSwitcherStyle = .list
+    var sizing: SwitchingSize = .medium
     var availableWidth: CGFloat = .infinity
     var thumbnails: WindowThumbnails? = nil
     var otherWindows: (() -> Void)? = nil
+    var closeWindow: ((WindowID) -> Void)? = nil
     var icon: (WindowID) -> NSImage? = { _ in nil }
 
     var layout: WindowSwitcherLayout {
-        .init(style: style, count: session.windowCount, pictures: thumbnails != nil, availableWidth: availableWidth)
+        .init(style: style, count: session.windowCount, pictures: thumbnails != nil, availableWidth: availableWidth, sizing: sizing)
     }
 
     var body: some View {
@@ -110,7 +115,8 @@ struct WindowSwitcherView: View {
     private func results(_ layout: WindowSwitcherLayout) -> some View {
         ForEach(session.results) { row in
             WindowSwitcherButton(session: session, row: row, image: icon(row.id), thumbnails: thumbnails,
-                                 grid: style == .grid, height: layout.rowHeight)
+                                 grid: style == .grid, height: layout.rowHeight, scale: sizing.scale,
+                                 closeWindow: row.canClose ? closeWindow : nil)
         }
     }
 }
@@ -167,8 +173,37 @@ private struct WindowSwitcherButton: View {
 
     let grid: Bool
     let height: CGFloat
+    let scale: CGFloat
+    let closeWindow: ((WindowID) -> Void)?
+    @State private var hovered = false
 
     var body: some View {
+        if let closeWindow {
+            windowButton
+                .accessibilityAction(named: "Close window") { closeWindow(row.id) }
+                .overlay(alignment: .topLeading) {
+                    if hovered {
+                        Button {
+                            closeWindow(row.id)
+                        } label: {
+                            SwitcherCloseMark()
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .accessibilityLabel("Close \(row.accessibilityText)")
+                        .help("Close \(row.detail ?? row.appName)")
+                        .padding(grid ? 3 : 0)
+                    }
+                }
+                .onHover { hovered = $0 }
+        } else {
+            windowButton
+        }
+    }
+
+    private var windowButton: some View {
         Button {
             session.choose(row.id)
         } label: {
@@ -192,9 +227,9 @@ private struct WindowSwitcherButton: View {
         VStack(spacing: 5) {
             if let thumbnails {
                 WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon)
-                    .frame(height: 112)
+                    .frame(height: height - 56)
             } else {
-                appIcon.resizable().scaledToFit().frame(width: 52, height: 52)
+                appIcon.resizable().scaledToFit().frame(width: 52 * scale, height: 52 * scale)
             }
             HStack(spacing: 6) {
                 if thumbnails != nil {
@@ -219,11 +254,11 @@ private struct WindowSwitcherButton: View {
             if let thumbnails {
                 WindowThumbnail(id: row.id, session: thumbnails,
                                 fallback: image.map { Image(nsImage: $0) } ?? Image(systemName: "macwindow"))
-                    .frame(width: 66, height: 38)
+                    .frame(width: 66 * scale, height: height - 10)
             } else if let image {
-                Image(nsImage: image).resizable().scaledToFit().frame(width: 32, height: 32)
+                Image(nsImage: image).resizable().scaledToFit().frame(width: 32 * scale, height: 32 * scale)
             } else {
-                Image(systemName: "macwindow").font(.title2).frame(width: 32, height: 32)
+                Image(systemName: "macwindow").font(.title2).frame(width: 32 * scale, height: 32 * scale)
             }
 
             HStack(spacing: 7) {
@@ -242,6 +277,18 @@ private struct WindowSwitcherButton: View {
             }
         }
         .padding(.horizontal, 12)
+    }
+}
+
+struct SwitcherCloseMark: View {
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 17, height: 17)
+            .background(Color.red, in: Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 0.7))
+            .shadow(color: .black.opacity(0.20), radius: 1.5, y: 1)
     }
 }
 

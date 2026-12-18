@@ -33,6 +33,15 @@ struct WindowInventoryTests {
         )
     }
 
+    @Test func closeRequiresOnScreenEvidenceEvenOnTheCurrentDesktop() {
+        var a = window(selected)
+        let observation = desktop(home, membership: [home])
+        #expect(inventory(1, [a], desktop: observation).rows.first?.canClose == false)
+        #expect(inventory(2, [a], visible: [selected], desktop: observation).rows.first?.canClose == true)
+        a.isFullScreen = true
+        #expect(inventory(3, [a], visible: [selected], desktop: observation).rows.first?.canClose == false)
+    }
+
     @Test func sameAppAndTitleKeepDistinctRowsInObservedOrder() {
         let a = window(selected), b = window(neighbor)
         let shown = inventory(1, [b, a, b], visible: [selected, neighbor])

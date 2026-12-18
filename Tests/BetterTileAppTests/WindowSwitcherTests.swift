@@ -15,6 +15,27 @@ struct WindowSwitcherTests {
                                            title: "Draft", workspaceLabel: "Desktop 1")
     private var rows: [WindowSwitcherRow] { [current, previous, oldest] }
 
+    @Test func closeRequiresAnOfferedRowAndCancelsReleaseWithoutSelectingANeighbor() {
+        var finishes: [WindowID?] = []
+        var target = oldest
+        target.canClose = true
+        let session = WindowSwitcherSession(rows: [current, previous, target], focusedID: current.id) { finishes.append($0) }
+        #expect(!session.dismissForClose(target.id))
+        session.beginBrowsing()
+        #expect(!session.dismissForClose(previous.id))
+        session.search("Inbox")
+        #expect(!session.dismissForClose(target.id))
+        session.search("")
+        session.updateRows([current, previous])
+        #expect(!session.dismissForClose(target.id))
+        session.updateRows([current, previous, target])
+        #expect(session.selectedID != target.id)
+        #expect(session.dismissForClose(target.id))
+        session.commit()
+        #expect(!session.dismissForClose(target.id))
+        #expect(finishes == [nil])
+    }
+
     @Test func tapChoosesPreviousOnceWithoutBrowsing() {
         var finishes: [WindowID?] = []
         let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { finishes.append($0) }

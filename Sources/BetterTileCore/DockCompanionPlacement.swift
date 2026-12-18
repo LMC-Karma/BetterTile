@@ -12,6 +12,7 @@ public struct DesktopBarMetrics: Equatable, Sendable {
     public let style: DesktopBarStyle
     public let thickness: Double
     public let length: Double
+    public var cornerRadius: Double { min(length / 2, (thickness * 0.32).rounded()) }
     public let cellLengths: [Double]
     public let showsName: Bool
     public let wraps: Bool
@@ -23,7 +24,7 @@ public struct DesktopBarMetrics: Equatable, Sendable {
     public static let tools = 72.0
 
     init(space: Double, thickness: Double, count: Int, requested: DesktopBarStyle, namedIndex: Int?) {
-        let size = min(58, max(36, thickness - 4))
+        let size = thickness
         let padding = 2 * Self.inset + Self.separator + Self.tools
         for choice in (requested == .thumbnails ? [requested, .numbers] : [requested])
             where requested != .compact && (1...16).contains(count) {
@@ -65,9 +66,9 @@ public struct DesktopBarMetrics: Equatable, Sendable {
         }
         style = .compact
         wraps = false
-        self.thickness = 32
+        self.thickness = size
         isCollapsed = space < 88
-        length = isCollapsed ? 32 : 88
+        length = isCollapsed ? min(space, max(32, size)) : 88
         cellLengths = []
         showsName = false
     }
@@ -150,10 +151,10 @@ public struct DockPreviewArea: Equatable, Sendable {
 /// Give every preview a full hit target before its picture is ready.
 /// Extra windows use another page instead of shrinking to unreadable sizes.
 public struct DockWindowPreviewLayout: Equatable, Sendable {
-    public static let inset = 10.0
-    public static let spacing = 4.0
-    public static let header = 28.0
-    public static let caption = 28.0
+    public static let inset = 8.0
+    public static let spacing = 6.0
+    public static let pager = 24.0
+    public var footer: Double { pageCount > 1 ? Self.pager + Self.spacing : 0 }
     public enum Axis: String, CaseIterable, Sendable { case horizontal, vertical }
     public let axis: Axis
     public let columns: Int
@@ -166,35 +167,40 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
     public let frame: BTRect
 
     public init?(in area: DockPreviewArea, anchor: BTPoint, windowCount: Int, pictures: Bool,
-                 axis: Axis = .horizontal) {
+                 axis: Axis = .horizontal, scale: Double = 1) {
+        guard scale.isFinite, (0.75...1.5).contains(scale) else { return nil }
         let available = area.bounds.size.width - 2 * Self.inset
         let gap = Self.spacing
-        let fixed = 2 * Self.inset + Self.header + gap
-        let height = area.bounds.size.height - fixed
-        guard windowCount > 0, available >= 144, height >= Self.caption + 48 else { return nil }
+        let height = area.bounds.size.height - 2 * Self.inset
+        guard windowCount > 0, available >= 144, height >= 76 else { return nil }
         self.axis = axis
         count = windowCount
         let maximum = min(4, windowCount)
-        let capacity = (1...maximum).last { Double($0) * (164 + gap) - gap <= available } ?? 1
+        let minWidth = pictures ? max(144, (164 * scale).rounded()) : 164
+        let capacity = (1...maximum).last { Double($0) * (minWidth + gap) - gap <= available } ?? 1
         let horizontalPages = (windowCount - 1) / capacity + 1
         columns = axis == .horizontal ? (windowCount - 1) / horizontalPages + 1 : 1
-        let idealWidth = pictures ? (columns == 1 ? 260.0 : 224.0) : 172.0
+        let idealWidth = pictures ? ((columns == 1 ? 260.0 : 224.0) * scale).rounded() : 172.0
         cardWidth = min(idealWidth, ((available + gap) / Double(columns)).rounded(.down) - gap)
-        let idealHeight = pictures ? ((cardWidth - 12) * 0.625).rounded() : 54
-        // Preserve each picture's proportions. On a short display prefer
-        // another page over a column of tiny windows.
-        let minimum = (pictures ? min(114, idealHeight) : 54) + Self.caption
+        let idealHeight = pictures ? (cardWidth * 0.58).rounded() : 82
+        // Reserve a pager only when the cards cannot fit on a single page.
+        let minimum = pictures ? min(114 * scale, idealHeight) : 82
         if axis == .vertical {
-            let capacity = (1...maximum).last { Double($0) * (minimum + gap) - gap <= height } ?? 1
+            let capacity = (1...maximum).last { slots in
+                let footer = slots < windowCount ? Self.pager + gap : 0
+                return Double(slots) * (minimum + gap) - gap + footer <= height
+            } ?? 1
             pageCount = (windowCount - 1) / capacity + 1
             rows = (windowCount - 1) / pageCount + 1
         } else {
             pageCount = horizontalPages
             rows = 1
         }
-        pictureHeight = min(idealHeight, ((height + gap) / Double(rows)).rounded(.down) - Self.caption - gap)
+        let controls = pageCount > 1 ? Self.pager + gap : 0
+        pictureHeight = min(idealHeight, ((height - controls + gap) / Double(rows)).rounded(.down) - gap)
+        guard pictureHeight >= 76 else { return nil }
         let size = BTSize(width: Double(columns) * (cardWidth + gap) - gap + 2 * Self.inset,
-                          height: fixed + Double(rows) * (pictureHeight + Self.caption + gap) - gap)
+                          height: 2 * Self.inset + controls + Double(rows) * (pictureHeight + gap) - gap)
         guard let frame = area.frame(size: size, at: anchor) else { return nil }
         self.frame = frame
     }
@@ -244,7 +250,7 @@ public struct DockCompanionPlacement: Equatable, Sendable {
 
     /// Requires the currently shown Dock list, never a cached strip thickness.
     public init?(dock: BTRect?, edge: Edge, display: DisplaySnapshot, desktopCount: Int = 0,
-                 style: DesktopBarStyle = .numbers, namedIndex: Int? = nil) {
+                 style: DesktopBarStyle = .numbers, namedIndex: Int? = nil, customThickness: Double? = nil) {
         self.edge = edge
         displayID = display.id
         guard let dock, DockPreviewArea(dock: dock, display: display)?.edge == edge else { return nil }
@@ -260,16 +266,26 @@ public struct DockCompanionPlacement: Equatable, Sendable {
         guard space >= 32 else { return nil }
 
         // Prefer the trailing end, then the leading end, before collapsing.
-        bar = DesktopBarMetrics(space: space, thickness: horizontal ? dock.size.height : dock.size.width,
-                                count: desktopCount, requested: style, namedIndex: horizontal ? namedIndex : nil)
+        let size = customThickness ?? (horizontal ? dock.size.height : dock.size.width)
+        guard size.isFinite, size >= 24 else { return nil }
+        bar = DesktopBarMetrics(space: space, thickness: size, count: desktopCount,
+                                requested: style, namedIndex: horizontal ? namedIndex : nil)
         isCollapsed = bar.isCollapsed
         let length = bar.length
-        let buttonSize = bar.thickness
         let position = after + length <= end ? after : before - length
+        // The Dock exposes the icon list. Its glass sits closer to the
+        // display edge. Halve the observed outer gap, preserving a flush Dock.
+        let center: Double
+        switch edge {
+        case .bottom: center = dock.midY + (screen.maxY - dock.maxY) / 2
+        case .left: center = dock.midX - (dock.minX - screen.minX) / 2
+        case .right: center = dock.midX + (screen.maxX - dock.maxX) / 2
+        }
+        let origin = center - size / 2
         let button = horizontal
-            ? BTRect(x: position, y: dock.midY - buttonSize / 2, width: length, height: buttonSize)
-            : BTRect(x: dock.midX - buttonSize / 2, y: position, width: buttonSize, height: length)
-        control = button.clamped(to: bounds)
+            ? BTRect(x: position, y: origin, width: length, height: size)
+            : BTRect(x: origin, y: position, width: size, height: length)
+        control = button.clamped(to: screen)
 
         // The group stays in one place when switching between list and grid.
         let offset = bar.cellLengths.isEmpty ? length / 2 : length - DesktopBarMetrics.inset - bar.toolsLength / 2

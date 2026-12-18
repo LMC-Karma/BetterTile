@@ -138,7 +138,7 @@ func tabbedSelectionRaisesOnceUnlessOtherSelectionsNeedOrdering(orderOtherPane: 
 @Test(.macOSTestApplication) @MainActor func tabbedCloseRequestsClosureWithoutRemovingAnUnconfirmedWindow() {
     let system = FakeWindowSystem()
     let id = system.windows[0].id
-    #expect(WindowCoordinator(system: system).closeTabbedWindow(id).isApplied)
+    #expect(WindowCoordinator(system: system).closeWindow(id).isApplied)
     #expect(system.closedWindowRequests == [id])
     #expect(system.windows.count == 1)
 }

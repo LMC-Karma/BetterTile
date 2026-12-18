@@ -161,6 +161,29 @@ struct WorkspacePanelsTests {
         }
     }
 
+    @Test func optionReleaseIsScopedToOneClickInTheSameOpenPanel() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        panels.showSwitcher(content: content) {}
+        let panel = try #require(fixture.presented.last)
+        let up = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "",
+            charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58))
+        var closes = 0
+        panels.closeAfterOptionRelease(flags: .option) { closes += 1 }
+        #expect(closes == 0)
+        panel.sendEvent(up)
+        panel.sendEvent(up)
+        #expect(closes == 1)
+        panels.closeAfterOptionRelease(flags: .option) { closes += 1 }
+        panels.hideSwitcher()
+        panel.sendEvent(up)
+        #expect(closes == 1)
+        panels.showSwitcher(content: content) {}
+        panels.closeAfterOptionRelease(flags: .command) { closes += 1 }
+        #expect(closes == 2)
+    }
+
     @Test func switcherFailureAndExplicitCloseReleaseCallbacks() throws {
         let fixture = Fixture()
         let panels = fixture.makePanels()
@@ -194,6 +217,7 @@ struct WorkspacePanelsTests {
         panels.showDrawer(frame: drawerFrame, content: content)
         let drawer = try #require(fixture.presented.last)
         #expect(control !== drawer)
+        #expect(!control.hasShadow && drawer.hasShadow)
         #expect(control.frame == controlFrame && drawer.frame == drawerFrame)
         #expect(fixture.installs == 0)
         for panel in [control, drawer] {

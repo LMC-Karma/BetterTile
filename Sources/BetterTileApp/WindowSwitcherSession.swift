@@ -10,6 +10,7 @@ struct WindowSwitcherRow: Identifiable, Equatable, Sendable {
     let appName: String
     let title: String
     let workspaceLabel: String
+    var canClose = false
 
     var displayTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled window" : title
@@ -129,6 +130,14 @@ final class WindowSwitcherSession {
             if let old { highlights[old]?.selected = false }
             if let selectedID { highlights[selectedID]?.selected = true }
         }
+    }
+
+    /// A close belongs to the clicked window, even when another row has
+    /// the keyboard highlight. Never let a later modifier release choose it.
+    func dismissForClose(_ id: WindowID) -> Bool {
+        guard isBrowsing, !isFinished, results.contains(where: { $0.id == id && $0.canClose }) else { return false }
+        finish(nil)
+        return true
     }
 
     func commit() { finish(selectedID) }

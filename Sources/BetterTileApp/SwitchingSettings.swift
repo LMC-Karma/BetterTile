@@ -13,6 +13,26 @@ enum SwitchingPage: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+enum SwitchingSize: String, CaseIterable {
+    case small, medium, large
+
+    var scale: CGFloat {
+        switch self {
+        case .small: 0.84
+        case .medium: 1
+        case .large: 1.24
+        }
+    }
+
+    var barThickness: Double {
+        switch self {
+        case .small: 38
+        case .medium: 52
+        case .large: 68
+        }
+    }
+}
+
 /// Reflect registration separately from the saved choice. A suspended event tap
 /// or a collision must never look like an active shortcut in Settings.
 @MainActor @Observable final class SwitchingPreferences {
@@ -20,6 +40,12 @@ enum SwitchingPage: String, CaseIterable, Identifiable {
     var activeTrigger = WorkspaceRuntime.Trigger.off
     var shortcut = WorkspaceRuntime.Trigger.off
     var switcherStyle: WindowSwitcherStyle = .list
+    var switcherSize = SwitchingSize.medium
+    var previewSize = SwitchingSize.medium
+    var matchDockSize = true
+    var barSize = SwitchingSize.medium
+    var barFinish = DesktopBarFinish.clear
+    var customThickness: Double? { matchDockSize ? nil : barSize.barThickness }
     var remote = true
     var dock = false
     var hoverApps = true
@@ -34,13 +60,13 @@ struct SwitchingSettings: View {
     static func makeWindow(runtime: WorkspaceRuntime) -> NSWindow {
         SettingsWindowChrome.makeGuidedWindow(
             host: NSHostingController(rootView: Self(runtime: runtime)), title: "Switching & Dock",
-            minimum: .init(width: 680, height: 452), size: .init(width: 742, height: 462))
+            minimum: .init(width: 680, height: 452), size: .init(width: 758, height: 496))
     }
 
     var body: some View {
         @Bindable var options = runtime.switching
         ScrollView {
-            SwitchingGuide(runtime: runtime, page: $options.page)
+            SwitchingGuide(runtime: runtime, page: $options.page, customize: true)
                 .padding(.horizontal, 26)
                 .padding(.top, 10)
                 .padding(.bottom, 26)
@@ -58,6 +84,7 @@ struct SwitchingSettings: View {
 struct SwitchingGuide: View {
     let runtime: WorkspaceRuntime?
     @Binding var page: SwitchingPage
+    var customize = false
     @State private var exampleStyle = WindowSwitcherStyle.list
     @State private var exampleAxis = DockWindowPreviewLayout.Axis.horizontal
 
@@ -72,7 +99,8 @@ struct SwitchingGuide: View {
             .frame(maxWidth: 492)
 
             HStack(alignment: .center, spacing: 26) {
-                SwitchingExample(page: page, style: runtime?.barStyle ?? .numbers, switcher: style, axis: axis)
+                SwitchingExample(page: page, style: runtime?.barStyle ?? .numbers, switcher: style, axis: axis,
+                    options: runtime?.switching, appearance: runtime?.model.configuration.overlayAppearance ?? .init())
                 VStack(alignment: .leading, spacing: 11) {
                     switch page {
                     case .switcher:
@@ -86,7 +114,10 @@ struct SwitchingGuide: View {
                             choice("Grid", symbol: "square.grid.2x2", selected: style == .grid) { setStyle(.grid) }
                         }
                         .accessibilityElement(children: .contain).accessibilityLabel("Window Switcher view")
-                        Text("Add Shift to go back. Type to search, then press Return to switch. Esc cancels.")
+                        if customize, let runtime {
+                            sizePicker("Switcher size", value: runtime.switching.switcherSize) { runtime.setSwitcherSize($0) }
+                        }
+                        Text("Type to search. Shift goes back. Esc cancels. Hover over a window and click the red × to close it.")
                             .font(.callout).foregroundStyle(.primary.opacity(0.86))
                     case .previews:
                         Text("Window previews").font(.title.bold()).accessibilityAddTraits(.isHeader)
@@ -105,18 +136,23 @@ struct SwitchingGuide: View {
                         }
                         .accessibilityElement(children: .contain).accessibilityLabel("Dock preview layout")
                         if let runtime {
+                            if customize {
+                                sizePicker("Picture size", value: runtime.switching.previewSize) { runtime.setPreviewSize($0) }
+                            }
                             WindowPreviewControls(access: runtime.model.windowPreviews)
                         } else {
                             Text("Pictures are optional. macOS requires Screen Recording to show them. This example uses sample windows and never asks for access.")
                         }
                     case .desktopBar:
                         Text("Your desktops by the Dock").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Text("Hover to preview a desktop. Click to switch. Open the list or grid to choose a workspace or Saved Layout.")
+                        Text("Hover to preview a desktop. Click to switch. Use the list or grid for workspaces and Saved Layouts.")
                         if let runtime {
                             desktopBar(runtime)
                         }
-                        Text("The bar fits beside the Dock and shrinks to buttons when space is tight.")
-                            .foregroundStyle(.primary.opacity(0.86))
+                        if !customize {
+                            Text("When space is tight, the bar shrinks to buttons.")
+                                .foregroundStyle(.primary.opacity(0.86))
+                        }
                     }
                     if let problem = runtime?.switching.problem, page != .previews {
                         Label(problem, systemImage: "exclamationmark.triangle")
@@ -183,6 +219,15 @@ struct SwitchingGuide: View {
         }
     }
 
+    private func sizePicker(_ label: String, value: SwitchingSize, set: @escaping (SwitchingSize) -> Void) -> some View {
+        Picker(label, selection: Binding(get: { value }, set: { set($0) })) {
+            Text("Small").tag(SwitchingSize.small)
+            Text("Medium").tag(SwitchingSize.medium)
+            Text("Large").tag(SwitchingSize.large)
+        }
+        .pickerStyle(.segmented)
+    }
+
     private func desktopBar(_ runtime: WorkspaceRuntime) -> some View {
         let options = runtime.switching
         return VStack(alignment: .leading, spacing: 12) {
@@ -194,6 +239,20 @@ struct SwitchingGuide: View {
                 Text("Buttons").tag(DesktopBarStyle.compact)
             }
             .labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            if customize {
+                Toggle("Match Dock size", isOn: Binding(get: { options.matchDockSize }, set: { runtime.setMatchDockSize($0) }))
+                    .help("Follow the height or width of the Dock as it changes.")
+                if !options.matchDockSize {
+                    sizePicker("Bar size", value: options.barSize) { runtime.setBarSize($0) }
+                }
+                Picker("Appearance", selection: Binding(get: { options.barFinish }, set: { runtime.setBarFinish($0) })) {
+                    Text("Clear").tag(DesktopBarFinish.clear)
+                    Text("Regular").tag(DesktopBarFinish.regular)
+                    Text("Solid").tag(DesktopBarFinish.solid)
+                }
+                .pickerStyle(.segmented)
+                .help("Clear and Regular follow your Liquid Glass and accessibility settings.")
+            }
             Toggle("Show windows when I hover over a Dock app",
                    isOn: Binding(get: { options.hoverApps }, set: { runtime.setDockHover($0) }))
         }
@@ -207,6 +266,8 @@ private struct SwitchingExample: View {
     let style: DesktopBarStyle
     let switcher: WindowSwitcherStyle
     let axis: DockWindowPreviewLayout.Axis
+    let options: SwitchingPreferences?
+    let appearance: OverlayAppearance
     @State private var icons: [NSImage?] = []
     @State private var selected = 1
     @State private var grid: Bool?
@@ -220,8 +281,10 @@ private struct SwitchingExample: View {
             switch page {
             case .switcher:
                 exampleList(grid: switcher == .grid, search: true)
+                    .scaleEffect(min(1.1, options?.switcherSize.scale ?? 1))
             case .previews:
                 WindowPreviewExample(axis: axis, icon: icons.first ?? nil)
+                    .scaleEffect(min(1.1, options?.previewSize.scale ?? 1))
             case .desktopBar:
                 VStack(spacing: 14) {
                     if let grid {
@@ -298,6 +361,11 @@ private struct SwitchingExample: View {
                     .frame(maxWidth: .infinity)
                     .background((search || !grid) && index == selected ? Color.accentColor : .clear,
                                 in: .rect(cornerRadius: 11))
+                    .overlay(alignment: .topLeading) {
+                        if search, index == selected {
+                            SwitcherCloseMark().scaleEffect(0.8).accessibilityHidden(true)
+                        }
+                    }
                 }
             }
         }
@@ -322,13 +390,13 @@ private struct SwitchingExample: View {
         let display = DisplaySnapshot(id: .init(rawValue: "sample"), frame: screen, visibleFrame: screen, scaleFactor: 2)
         if let placement = DockCompanionPlacement(dock: .init(x: 300, y: 744, width: 600, height: 56),
                                                    edge: .bottom, display: display, desktopCount: 3,
-                                                   style: style, namedIndex: selected) {
+                                                   style: style, namedIndex: selected, customThickness: options?.customThickness) {
             DesktopBar(placement: placement, items: items, visit: { id in
                 if let index = items.firstIndex(where: { $0.id == id }) { selected = index }
                 grid = nil
             }, open: { value in grid = grid == value ? nil : value })
             .frame(width: placement.control.size.width, height: placement.control.size.height)
-            .workspaceGlass(radius: 19)
+            .desktopBarGlass(appearance, bar: placement.bar, finish: options?.barFinish ?? .clear)
         }
     }
 }

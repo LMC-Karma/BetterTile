@@ -33,7 +33,8 @@ to the wider editor. Applying Two Columns starts again from the template.
 ### Switch windows and desktops
 
 Open **Settings → General → Switching & Dock…** or **Desktop Workspaces →
-Switching & Dock Settings…**. These choices also appear in Setup.
+Switching & Dock Settings…**. Setup offers the main choices. Use Settings
+to adjust size and appearance.
 
 - **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
   shortcut. Choose Command-Tab to replace the macOS app switcher. Tap to
@@ -44,8 +45,15 @@ Switching & Dock Settings…**. These choices also appear in Setup.
   Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
   macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
   You can also open **Desktop Workspaces → Window Switcher…** directly.
+  **Switcher size** changes both List and Grid. Hover over a visible window
+  and click the red × to close it. If you hold Option, release it to finish.
+  The app can still ask you to save. Windows on another desktop and hidden
+  tabs have no close button.
 - **Window Previews**. Choose **Side by Side** or **Stacked** for the
-  windows of one Dock app. This choice is independent of List or Grid.
+  windows of one Dock app. Use **Picture size** to adjust the previews.
+  Dock previews show the window content without a separate title row.
+  Hover over a picture for its title or use the … button for other windows.
+  These choices are independent of List or Grid.
   Use app icons and titles, or choose **Enable Window Previews…** for
   still pictures. macOS asks for Screen Recording access.
   BetterTile keeps pictures in memory while you browse. **Turn Off Previews**
@@ -53,7 +61,10 @@ Switching & Dock Settings…**. These choices also appear in Setup.
   first. Previews start when access takes effect. Choose **Use Icons Only** to
   cancel the request. You can manage the macOS permission in System Settings.
 - **Desktop Bar**. Turn on **Show Desktop Bar**. Choose Numbers, Miniatures
-  or Buttons. Hover over a desktop to see its windows. Click to visit it.
+  or Buttons. **Match Dock size** follows the Dock as you resize it.
+  Turn it off to choose Small, Medium or Large. Choose Clear or Regular
+  for glass, or Solid for an opaque bar. Your accessibility settings
+  take priority. Hover over a desktop to see its windows. Click to visit it.
   Miniatures use window positions and work without Screen Recording.
   Hover over a Dock app to see its windows. Click one to focus it. Scroll
   or use the arrows for more windows. The list and grid buttons beside the

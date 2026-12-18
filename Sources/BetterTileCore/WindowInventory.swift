@@ -17,6 +17,11 @@ public struct WindowInventory: Sendable {
         public let spaces: Set<NativeSpaceID>
         public let location: Location
         public let isHiddenTab: Bool
+        fileprivate let isOnScreen: Bool
+
+        public var canClose: Bool {
+            location == .visible && isOnScreen && !isHiddenTab && !requiresManualSelection
+        }
         public let isMinimized: Bool
         public let isFullScreen: Bool
         public let isHidden: Bool
@@ -93,6 +98,7 @@ public struct WindowInventory: Sendable {
                 bundleIdentifier: window.bundleIdentifier, title: window.title,
                 displayID: display, spaces: spaces, location: location,
                 isHiddenTab: sessionID.flatMap { hidden[$0] }?.contains(window.id) == true,
+                isOnScreen: visibleWindowIDs.contains(window.id),
                 isMinimized: window.isMinimized, isFullScreen: window.isFullScreen || fullscreen, isHidden: window.isHidden,
                 sessionID: sessionID, currentSpace: current
             )

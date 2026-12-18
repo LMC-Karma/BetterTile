@@ -9736,7 +9736,7 @@ extension BetterTileModel {
             showTabbed(session: session, display: display, windows: windows)
             return
         case let .close(id):
-            let outcome = coordinator.closeTabbedWindow(id)
+            let outcome = coordinator.closeWindow(id)
             if !outcome.isApplied { statusMessage = outcome.failureReason }
             return
         // A tab drag whose press selected the dragged tab gives its source
@@ -12018,7 +12018,7 @@ extension BetterTileModel {
                                desktop: desktop, sessions: sessionStore)
     }
 
-    func thumbnails(for source: WorkspaceObservation, rows: [WindowSwitcherRow]) -> WindowThumbnails? {
+    func thumbnails(for source: WorkspaceObservation, rows: [WindowSwitcherRow], dockPreview: Bool = false) -> WindowThumbnails? {
         // Reserve a stable icon slot immediately. The first visible rows check
         // system access asynchronously before enumerating any capture sources.
         guard workspaceAvailable, windowPreviews.requested, let adapter = system as? AccessibilityWindowSystem,
@@ -12035,10 +12035,16 @@ extension BetterTileModel {
             targets[row.id] = .init(number: raw, pid: row.processIdentifier, bundleID: bundle)
         }
         guard !targets.isEmpty else { return nil }
-        return WindowThumbnails(access: windowPreviews, targets: targets) { [weak self, weak adapter] id, target in
+        let session = WindowThumbnails(access: windowPreviews, targets: targets) { [weak self, weak adapter] id, target in
             guard let self, workspaceAvailable, source.generation == spaceStabilizationGeneration else { return false }
             return adapter?.permitsThumbnail(id, number: target.number, pid: target.pid) == true
         }
+        if dockPreview {
+            session.titleBarHeight = { [weak adapter] id, frame in
+                await adapter?.dockTitleBarHeight(for: id, frame: frame) ?? 0
+            }
+        }
+        return session
     }
 
     /// Only the explicit Other Windows action asks for restoration choices.
@@ -12197,22 +12203,39 @@ extension BetterTileModel {
         }
     }
 
-    @discardableResult
-    func focusWorkspaceWindow(_ id: WindowID, from source: WorkspaceObservation) -> Bool {
+    /// Recheck only the exact clicked window. Neither focus nor close may
+    /// substitute another window from its application after a refresh.
+    private func verifiedWorkspaceTarget(_ id: WindowID, from source: WorkspaceObservation)
+        -> (WindowInventory.Row, NativeDesktopObservation?, WindowInventory.Decision)? {
         guard workspaceAvailable, source.generation == spaceStabilizationGeneration,
               let row = source.inventory.rows.first(where: { $0.id == id }), row.location == .visible,
               !nativeFullscreenDisplayIDs.contains(row.displayID), !isTabbedBusy(on: row.displayID),
               let tabs = system as? any TabbedWindowSystem, let foreground = source.frontmostPID,
               let window = try? system.windowSnapshots(ids: [id]).first, window.id == id,
               !tabs.isTransientPopup(window), !coordinator.popupHasFocus(), system.displays().contains(where: { $0.id == row.displayID })
-        else { return false }
+        else { return nil }
         let desktop = system.refreshNativeDesktopObservation()
         guard (desktop != nil) == (source.desktop != nil),
               desktop?.allowsAutomaticLayout(on: row.displayID) != false,
               workspaceAvailable, source.generation == spaceStabilizationGeneration,
-              tabs.frontmostProcessIdentifier == foreground else { return false }
+              tabs.frontmostProcessIdentifier == foreground else { return nil }
         let fresh = workspaceInventory([window], desktop: desktop)
-        switch source.inventory.resolve(id, in: fresh) {
+        guard let checked = fresh.rows.first else { return nil }
+        return (checked, desktop, source.inventory.resolve(id, in: fresh))
+    }
+
+    func closeWorkspaceWindow(_ id: WindowID, from source: WorkspaceObservation) -> Bool {
+        guard source.inventory.rows.contains(where: { $0.id == id && $0.canClose }),
+              let (row, _, decision) = verifiedWorkspaceTarget(id, from: source),
+              row.canClose, decision == .focus(id) else { return false }
+        invalidateMenuPanelFocusReplay()
+        return coordinator.closeWindow(id).isApplied
+    }
+
+    @discardableResult
+    func focusWorkspaceWindow(_ id: WindowID, from source: WorkspaceObservation) -> Bool {
+        guard let (row, desktop, decision) = verifiedWorkspaceTarget(id, from: source) else { return false }
+        switch decision {
         case .selectTab:
             guard let session = sessionStore.session(for: row.displayID), !session.automaticWritesSuspended,
                   session.tabbedState?.hiddenWindowIDs.contains(id) == true,

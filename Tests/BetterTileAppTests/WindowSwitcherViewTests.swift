@@ -10,6 +10,21 @@ import Testing
 
 @Suite(.appTestApplication, .serialized, .settingsUI) @MainActor
 struct WindowSwitcherViewTests {
+    @Test(arguments: WindowSwitcherStyle.allCases, [false, true])
+    func sizesScaleVisibleRowsAndFitNarrowScreens(style: WindowSwitcherStyle, pictures: Bool) {
+        var previous = NSSize.zero
+        for size in SwitchingSize.allCases {
+            let layout = WindowSwitcherLayout(style: style, count: 20, pictures: pictures, sizing: size)
+            #expect(layout.size.width > previous.width && layout.size.height > previous.height)
+            #expect(layout.rowHeight >= 35)
+            previous = layout.size
+            let narrow = WindowSwitcherLayout(style: style, count: 20, pictures: pictures,
+                                              availableWidth: 320, sizing: size)
+            #expect(narrow.columns <= 3 && narrow.columns > 0)
+            if style == .grid && pictures && size == .large { #expect(narrow.columns == 1) }
+        }
+    }
+
     @Test(arguments: [false, true])
     func reorderedSelectionStaysVisibleAndWrapsWithoutLosingFocus(previews: Bool) async throws {
         let rows = (0..<40).map {

@@ -14,6 +14,8 @@ struct DockWindowPreview: View {
     var otherWindows: (() -> Void)? = nil
     let focus: (WindowID) -> Void
     @State private var page: Int? = 0
+    @State private var hovering = false
+    @Environment(\.accessibilityEnabled) private var accessibilityEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pageCount: Int { layout.pageCount }
@@ -22,7 +24,6 @@ struct DockWindowPreview: View {
 
     var body: some View {
         VStack(spacing: Layout.spacing) {
-            header
             ScrollView(horizontal ? .horizontal : .vertical) {
                 if horizontal {
                     LazyHStack(spacing: 0) { pages }.scrollTargetLayout()
@@ -34,31 +35,27 @@ struct DockWindowPreview: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $page)
+            if pageCount > 1 {
+                HStack(spacing: 6) {
+                    arrow(forward: false)
+                    Text("\(current + 1)/\(pageCount)").font(.caption.monospacedDigit()).fixedSize()
+                        .accessibilityLabel("Page \(current + 1) of \(pageCount)")
+                    arrow(forward: true)
+                }
+                .frame(height: Layout.pager)
+            }
         }
         .padding(Layout.inset)
         .frame(width: layout.frame.size.width, height: layout.frame.size.height)
-    }
-
-    private var header: some View {
-        HStack(spacing: 5) {
-            if let window = windows.first {
-                window.image.resizable().scaledToFit().frame(width: 21, height: 21).accessibilityHidden(true)
-                Text(window.app).font(.headline).lineLimit(1).truncationMode(.middle)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            Spacer(minLength: 0)
-            if pageCount > 1 {
-                arrow(forward: false)
-                Text("\(current + 1)/\(pageCount)").font(.caption.monospacedDigit()).fixedSize()
-                    .accessibilityLabel("Page \(current + 1) of \(pageCount)")
-                arrow(forward: true)
-            }
-            if let otherWindows {
-                OtherWindowsButton(perform: otherWindows).frame(width: 24, height: 24)
+        .overlay(alignment: pageCount > 1 ? .bottomTrailing : .topTrailing) {
+            if let otherWindows, pageCount > 1 || hovering || accessibilityEnabled {
+                OtherWindowsButton(perform: otherWindows)
+                    .frame(width: 24, height: 24)
+                    .background(.regularMaterial, in: Circle())
+                    .padding(pageCount > 1 ? Layout.inset : Layout.inset + 4)
             }
         }
-        .padding(.horizontal, 5)
-        .frame(height: Layout.header)
+        .onHover { hovering = $0 }
     }
 
     private func arrow(forward: Bool) -> some View {
@@ -86,28 +83,9 @@ struct DockWindowPreview: View {
         return stack {
             ForEach(windows[layout.indices(on: page)]) { window in
                 Button { focus(window.id) } label: {
-                    VStack(spacing: 0) {
-                        Group {
-                            if let thumbnails {
-                                WindowThumbnail(id: window.id, session: thumbnails, fallback: window.image)
-                            } else {
-                                window.image.resizable().scaledToFit().frame(width: 42, height: 42)
-                            }
-                        }
-                        .padding(.top, 5)
-                        .frame(height: layout.pictureHeight)
-                        HStack(spacing: 6) {
-                            Text(window.name).font(.callout.weight(.medium))
-                            if !window.workspace.isEmpty {
-                                Text(window.workspace).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .lineLimit(1).truncationMode(.middle)
-                        .frame(height: Layout.caption)
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(width: layout.cardWidth)
-                    .contentShape(Rectangle())
+                    preview(window)
+                        .frame(width: layout.cardWidth, height: layout.pictureHeight)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(DockButtonStyle(radius: 12))
                 .accessibilityLabel("Focus \(window.label)")
@@ -115,6 +93,30 @@ struct DockWindowPreview: View {
             }
         }
         .frame(width: layout.frame.size.width - 2 * Layout.inset,
-               height: layout.frame.size.height - 2 * Layout.inset - Layout.header - Layout.spacing)
+               height: layout.frame.size.height - 2 * Layout.inset - layout.footer)
+    }
+
+    /// Keep the image view mounted through permission changes. The fallback
+    /// identifies each window even when capture is unavailable or still loading.
+    private func preview(_ window: DockCompanionDrawer.Window) -> some View {
+        let hasPicture = thumbnails?.images[window.id] != nil
+        return VStack(spacing: 0) {
+            if let thumbnails {
+                WindowThumbnail(id: window.id, session: thumbnails, fallback: window.image, cornerRadius: 12)
+            } else {
+                window.image.resizable().scaledToFit().frame(width: 42, height: 42)
+            }
+            if !hasPicture {
+                HStack(spacing: 5) {
+                    Text(window.name).font(.callout.weight(.medium))
+                    if !window.workspace.isEmpty {
+                        Text(window.workspace).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, 6)
+                .frame(height: 26)
+            }
+        }
     }
 }

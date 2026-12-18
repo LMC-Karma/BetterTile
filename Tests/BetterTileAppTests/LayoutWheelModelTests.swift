@@ -335,7 +335,8 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
             stack?.insert(entry, at: 0)
         }
     }
-    func requestCloseWindow(_ id: WindowID) throws {}
+    private(set) var closeRequests: [WindowID] = []
+    func requestCloseWindow(_ id: WindowID) throws { closeRequests.append(id) }
     var focusedWindowReadFails = false
     var focusedWindowIsAbsent = false
     var focusedWindowReadCount = 0

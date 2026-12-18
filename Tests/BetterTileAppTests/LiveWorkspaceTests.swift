@@ -121,6 +121,54 @@ import Testing
         #expect(f.system.frameWriteCounts.isEmpty)
     }
 
+    @Test func closeRequestsOnlyTheClickedWindowAndNeverChoosesItsSibling() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        var second = f.system.windows[0]
+        second.id = .init(rawValue: "42:1:2")
+        f.system.windows.append(second)
+        f.system.desktopObservation?.windowMembership[second.id] = [.init(rawValue: 2)]
+        let source = try #require(f.model.observeWorkspace())
+        let count = f.system.completeSweepCount
+        let rows = WorkspaceRows(source, bindings: .init(), loadMetadata: false).rows
+        #expect(rows.first(where: { $0.id == second.id })?.canClose == true)
+        #expect(f.model.closeWorkspaceWindow(second.id, from: source))
+        #expect(f.system.closeRequests == [second.id])
+        #expect(f.system.completeSweepCount == count)
+        #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
+        // The app may still be asking about unsaved changes.
+        #expect(f.system.windows.contains(where: { $0.id == second.id }))
+    }
+
+    @Test(arguments: ["missing", "popup", "foreground", "owner", "hidden", "permission", "desktop", "remote"])
+    func closeRefusesAnUnverifiedTarget(_ reason: String) throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let target = f.system.windows[0]
+        let home = NativeSpaceID(rawValue: 2)
+        let away = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation = .init(currentSpaceByDisplay: [target.displayID: home],
+            knownSpacesByDisplay: [target.displayID: [home, away]],
+            windowMembership: [target.id: [reason == "remote" ? away : home]])
+        let source = try #require(f.model.observeWorkspace())
+        switch reason {
+        case "missing": f.system.windows.removeAll()
+        case "popup": f.system.transientPopupIDs.insert(target.id)
+        case "foreground": f.system.frontmostOverride = target.processIdentifier + 100
+        case "owner": f.system.windows[0].processIdentifier += 1
+        case "hidden": f.system.windows[0].isMinimized = true
+        case "permission": f.model.hasAccessibilityPermission = false
+        case "desktop": f.system.desktopObservation?.currentSpaceByDisplay[target.displayID] = away
+        case "remote":
+            let rows = WorkspaceRows(source, bindings: .init(), loadMetadata: false).rows
+            #expect(rows.first?.canClose == false)
+        default: Issue.record("Unknown case")
+        }
+        #expect(!f.model.closeWorkspaceWindow(target.id, from: source))
+        #expect(f.system.closeRequests.isEmpty && f.system.raiseRequests.isEmpty)
+        #expect(f.system.applicationActivations.isEmpty && f.system.frameWriteCounts.isEmpty)
+    }
+
     @Test func explicitSwitchFromBetterTileCanChooseTheFallbackWindow() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -885,16 +933,32 @@ extension LiveWorkspaceTests {
         let reads = f.system.completeSweepCount
         let first = WorkspaceRuntime(model: f.model, defaults: defaults)
         #expect(first.switching.switcherStyle == .list && first.switching.previewAxis == .horizontal)
+        #expect(first.switching.matchDockSize && first.switching.customThickness == nil)
+        #expect(first.switching.barFinish == .clear)
+        first.setBarSize(.small)
+        first.setMatchDockSize(false)
+        first.setBarFinish(.regular)
+        first.setSwitcherSize(.large)
+        first.setPreviewSize(.small)
         first.setSwitcherStyle(.grid)
         #expect(first.switching.previewAxis == .horizontal)
         first.setDockPreviewAxis(.vertical)
         let second = WorkspaceRuntime(model: f.model, defaults: defaults)
         #expect(second.switching.switcherStyle == .grid && second.switching.previewAxis == .vertical)
+        #expect(second.switching.switcherSize == .large && second.switching.previewSize == .small)
+        #expect(!second.switching.matchDockSize && second.switching.customThickness == SwitchingSize.small.barThickness)
+        #expect(second.switching.barFinish == .regular)
+        second.setMatchDockSize(true)
         second.setSwitcherStyle(.list)
         #expect(second.switching.previewAxis == .vertical)
         defaults.set("future", forKey: "BetterTileWindowSwitcherStyle")
         defaults.set("future", forKey: "BetterTileDockPreviewAxis")
+        defaults.set("future", forKey: "BetterTileWindowSwitcherSize")
+        defaults.set("future", forKey: "BetterTileDockPreviewSize")
+        defaults.set("future", forKey: "BetterTileDesktopBarFinish")
         let third = WorkspaceRuntime(model: f.model, defaults: defaults)
+        #expect(third.switching.switcherSize == .medium && third.switching.previewSize == .medium)
+        #expect(third.switching.matchDockSize && third.switching.barSize == .small && third.switching.barFinish == .clear)
         #expect(third.switching.switcherStyle == .list && third.switching.previewAxis == .horizontal)
         #expect(!third.switching.dock && third.trigger == .off && !f.model.windowPreviews.requested)
         #expect(f.system.completeSweepCount == reads)

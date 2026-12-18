@@ -40,6 +40,7 @@ public final class WindowThumbnailProvider {
         let layer: Int
         let isOnScreen: Bool
         let size: CGSize
+        var origin: CGPoint = .zero
         let capture: @MainActor (SCStreamConfiguration) async throws -> CGImage
     }
 
@@ -79,6 +80,7 @@ public final class WindowThumbnailProvider {
     public func images(
         for targets: [Target],
         shouldCapture: @escaping @MainActor (Target) -> Bool,
+        titleBarHeight: (@MainActor (Target, CGRect) async -> CGFloat)? = nil,
         receive: @escaping @MainActor (Target, CGImage) -> Void
     ) async {
         var wanted = Set<Target>()
@@ -101,7 +103,12 @@ public final class WindowThumbnailProvider {
                     return
                 }
                 guard shouldCapture(window.target) else { continue }
-                let image = try? await window.capture(configuration)
+                var image = try? await window.capture(configuration)
+                if let titleBarHeight, let captured = image, !stopped, !Task.isCancelled {
+                    let frame = CGRect(origin: window.origin, size: window.size)
+                    let inset = await titleBarHeight(window.target, frame)
+                    image = Self.content(of: captured, height: window.size.height, inset: inset)
+                }
                 guard !stopped, await permitted(), !stopped else {
                     stopped = true
                     return
@@ -125,11 +132,21 @@ public final class WindowThumbnailProvider {
             let target = Target(number: window.windowID, pid: owner.processID, bundleID: owner.bundleIdentifier)
             guard wanted.contains(target) else { return nil }
             return Window(target: target, layer: window.windowLayer, isOnScreen: window.isOnScreen,
-                          size: window.frame.size) { configuration in
+                          size: window.frame.size, origin: window.frame.origin) { configuration in
                 let filter = SCContentFilter(desktopIndependentWindow: window)
                 return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
             }
         }
+    }
+
+    /// Convert a verified logical inset to the actual downscaled bitmap.
+    /// Rounding up removes the seam at the bottom of a native title bar.
+    static func content(of image: CGImage, height: CGFloat, inset: CGFloat) -> CGImage {
+        guard height.isFinite, inset.isFinite, inset > 0, inset <= height / 4 else { return image }
+        let top = (CGFloat(image.height) * (inset / height)).rounded(.up)
+        guard top < CGFloat(image.height) else { return image }
+        let rect = CGRect(x: 0, y: top, width: CGFloat(image.width), height: CGFloat(image.height) - top)
+        return image.cropping(to: rect) ?? image
     }
 
     private static func configuration(for size: CGSize) -> SCStreamConfiguration? {

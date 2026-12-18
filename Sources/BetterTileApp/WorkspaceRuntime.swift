@@ -48,7 +48,8 @@ import SwiftUI
                 }
                 label += " ↗"
             }
-            rows.append(.init(id: row.id, appName: name, title: row.title, workspaceLabel: label))
+            rows.append(.init(id: row.id, appName: name, title: row.title, workspaceLabel: label,
+                              canClose: row.canClose))
         }
     }
 
@@ -80,6 +81,11 @@ import SwiftUI
     private static let dockKey = "BetterTileDockCompanion"
     private static let shortcutKey = "BetterTileSwitcherShortcut"
     private static let switcherStyleKey = "BetterTileWindowSwitcherStyle"
+    private static let switcherSizeKey = "BetterTileWindowSwitcherSize"
+    private static let previewSizeKey = "BetterTileDockPreviewSize"
+    private static let matchDockKey = "BetterTileMatchDockSize"
+    private static let barSizeKey = "BetterTileDesktopBarSize"
+    private static let barFinishKey = "BetterTileDesktopBarFinish"
     private var option: WindowSwitcherShortcut?
     private var command: CommandTabShortcut?
     var makeCommandShortcut = CommandTabShortcut.init(onEvent:)
@@ -141,6 +147,15 @@ import SwiftUI
         switching.shortcut = defaults?.string(forKey: Self.shortcutKey).flatMap(Trigger.init(rawValue:)) ?? .off
         switching.switcherStyle = defaults?.string(forKey: Self.switcherStyleKey)
             .flatMap(WindowSwitcherStyle.init(rawValue:)) ?? .list
+        func size(_ key: String) -> SwitchingSize {
+            defaults?.string(forKey: key).flatMap(SwitchingSize.init(rawValue:)) ?? .medium
+        }
+        switching.switcherSize = size(Self.switcherSizeKey)
+        switching.previewSize = size(Self.previewSizeKey)
+        switching.matchDockSize = defaults?.object(forKey: Self.matchDockKey) as? Bool ?? true
+        switching.barSize = size(Self.barSizeKey)
+        switching.barFinish = defaults?.string(forKey: Self.barFinishKey)
+            .flatMap(DesktopBarFinish.init(rawValue:)) ?? .clear
         super.init()
         if defaults?.bool(forKey: Self.keepKey) == true, let store {
             let records = store.load()
@@ -439,9 +454,20 @@ import SwiftUI
             if held { session.updateRows(data.rows) }
             session.beginBrowsing()
             thumbnails = model.thumbnails(for: source, rows: data.rows)
-            let content = WindowSwitcherView(session: session, style: switching.switcherStyle,
+            let content = WindowSwitcherView(session: session, style: switching.switcherStyle, sizing: switching.switcherSize,
                 availableWidth: panels.availableWidth, thumbnails: thumbnails, otherWindows: { [weak self] in
                     self?.showOtherWindows(from: source)
+                }, closeWindow: { [weak self, weak session] id in
+                    guard let self, let session, picker === session else { return }
+                    panels.closeAfterOptionRelease { [weak self, weak session] in
+                        guard let self, let session, picker === session, !suspended,
+                              !IsSecureEventInputEnabled(), !NSEvent.modifierFlags.contains(.option),
+                              session.dismissForClose(id) else { return }
+                        option?.cancel()
+                        command?.cancel()
+                        // Dismiss before the press so the app can show its save sheet.
+                        if !model.closeWorkspaceWindow(id, from: source) { NSSound.beep() }
+                    }
                 }, icon: { data.icons[$0] })
             let view = content.workspaceGlass(model.configuration.overlayAppearance)
             let takeOver = { [weak self, weak session] in
@@ -1387,6 +1413,38 @@ import SwiftUI
         dismissDock()
     }
 
+    func setMatchDockSize(_ match: Bool) {
+        guard switching.matchDockSize != match else { return }
+        switching.matchDockSize = match
+        defaults?.set(match, forKey: Self.matchDockKey)
+        dismissDock()
+    }
+
+    func setBarSize(_ size: SwitchingSize) {
+        guard switching.barSize != size else { return }
+        switching.barSize = size
+        defaults?.set(size.rawValue, forKey: Self.barSizeKey)
+        if !switching.matchDockSize { dismissDock() }
+    }
+
+    func setBarFinish(_ finish: DesktopBarFinish) {
+        guard switching.barFinish != finish else { return }
+        switching.barFinish = finish
+        defaults?.set(finish.rawValue, forKey: Self.barFinishKey)
+        dismissDock()
+    }
+
+    func setSwitcherSize(_ size: SwitchingSize) {
+        switching.switcherSize = size
+        defaults?.set(size.rawValue, forKey: Self.switcherSizeKey)
+    }
+
+    func setPreviewSize(_ size: SwitchingSize) {
+        switching.previewSize = size
+        defaults?.set(size.rawValue, forKey: Self.previewSizeKey)
+        if case .preview(.application, _) = interaction { closeDrawer() }
+    }
+
     func setSwitcherStyle(_ style: WindowSwitcherStyle) {
         guard switching.switcherStyle != style else { return }
         switching.switcherStyle = style
@@ -1556,7 +1614,8 @@ import SwiftUI
         }
         let named = snapshot?.items.firstIndex { $0.current && $0.name != nil }
         let position = DockCompanionPlacement(dock: dock, edge: edge, display: display,
-            desktopCount: snapshot?.items.count ?? 0, style: barStyle, namedIndex: named)
+            desktopCount: snapshot?.items.count ?? 0, style: barStyle, namedIndex: named,
+            customThickness: switching.customThickness)
         guard position != nil || hoverApps else { return false }
         lastDock = dock
         barDisplay = display
@@ -1572,7 +1631,7 @@ import SwiftUI
         let control = DesktopBar(placement: position, items: snapshot?.items ?? []) { [weak self] id in
             if let snapshot, self?.bar?.navigation == snapshot.navigation { self?.visitDesktop(id, from: snapshot) }
         } open: { [weak self] grid in self?.toggleDrawer(grid: grid) }
-        .workspaceGlass(appearance, radius: min(20, position.bar.thickness / 2))
+        .desktopBarGlass(appearance, bar: position.bar, finish: switching.barFinish)
         panels.showControl(frame: CoordinateConverter.toAppKit(position.control, mainScreenFrame: main),
                            content: AnyView(control))
         return true
@@ -1595,9 +1654,12 @@ import SwiftUI
             frame = emptyFrame
             view = AnyView(empty)
         } else {
-            thumbnails = model.thumbnails(for: source, rows: data.rows)
+            thumbnails = model.thumbnails(for: source, rows: data.rows, dockPreview: true)
             guard let layout = DockWindowPreviewLayout(in: area, anchor: anchor, windowCount: data.rows.count,
-                pictures: thumbnails != nil, axis: switching.previewAxis) else { closeDrawer(); return }
+                pictures: thumbnails != nil, axis: switching.previewAxis, scale: switching.previewSize.scale) else {
+                closeDrawer()
+                return
+            }
             frame = layout.frame
             view = AnyView(DockWindowPreview(layout: layout, windows: data.drawer, thumbnails: thumbnails,
                 otherWindows: other, focus: { [weak self] id in self?.choose(id, from: source) }))
