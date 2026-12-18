@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import AppKit
+import SwiftUI
+
+/// Only the switcher borrows keyboard focus. Dock surfaces accept clicks while
+/// the user continues typing in the active application.
+@MainActor final class WorkspacePanels {
+    private var switcher: WorkspacePanel?
+    private var control: WorkspacePanel?
+    private var drawer: WorkspacePanel?
+    private var onDismiss: (() -> Void)?
+    private var stopObserving: (() -> Void)?
+    private let present: (NSPanel) -> Bool
+    private let switcherArea: () -> NSRect?
+    private let observeClicks: (@escaping @MainActor (NSPoint, TimeInterval) -> Void) -> () -> Void
+
+    convenience init() {
+        self.init(present: { panel in
+            if panel.canBecomeKey {
+                if !panel.isKeyWindow { panel.makeKeyAndOrderFront(nil) }
+                return panel.isKeyWindow
+            }
+            if !panel.isVisible || !panel.isOnActiveSpace { panel.orderFrontRegardless() }
+            return true
+        }, switcherArea: { NSScreen.main?.visibleFrame }, observeClicks: Self.observeMouseDown)
+    }
+
+    init(present: @escaping (NSPanel) -> Bool, switcherArea: @escaping () -> NSRect?,
+         observeClicks: @escaping (@escaping @MainActor (NSPoint, TimeInterval) -> Void) -> () -> Void) {
+        self.present = present
+        self.switcherArea = switcherArea
+        self.observeClicks = observeClicks
+    }
+
+    isolated deinit { hideAll() }
+
+    func showSwitcher(content: AnyView, onTakeover: (() -> Void)? = nil, onCancel: @escaping () -> Void) {
+        guard let area = switcherArea(), !area.isEmpty else {
+            hideSwitcher()
+            onCancel()
+            return
+        }
+        let panel = switcher ?? WorkspacePanel(keyboard: true)
+        switcher = panel
+        panel.onTakeover = onTakeover
+        panel.onCancel = { [weak self] in
+            self?.hideSwitcher()
+            onCancel()
+        }
+        // Keep the search field stationary as the number of matches changes.
+        let size = NSSize(width: min(440, area.width), height: min(396, area.height))
+        let frame = NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
+                           width: size.width, height: size.height)
+        panel.update(frame: frame, content: content)
+        let opening = !panel.isVisible
+        if !present(panel) { panel.onCancel?() }
+        else if opening { WorkspacePanelMotion.reveal(panel) }
+    }
+
+    func hideSwitcher() {
+        let panel = switcher
+        switcher = nil
+        panel?.dismiss()
+    }
+
+    func showControl(frame: NSRect, content: AnyView) {
+        let panel = control ?? WorkspacePanel(keyboard: false)
+        control = panel
+        panel.update(frame: frame, content: content)
+        _ = present(panel)
+    }
+
+    /// The owner tracks hover and dismisses previews when the pointer leaves.
+    func showDrawer(frame: NSRect, content: AnyView) {
+        stopWatchingDrawer()
+        updateDrawer(frame: frame, content: content)
+    }
+
+    private func updateDrawer(frame: NSRect, content: AnyView) {
+        let panel = drawer ?? WorkspacePanel(keyboard: false)
+        drawer = panel
+        let opening = !panel.isVisible
+        panel.update(frame: frame, content: content)
+        if present(panel), opening { WorkspacePanelMotion.reveal(panel) }
+    }
+
+    func showDrawer(frame: NSRect, content: AnyView, onDismiss: @escaping () -> Void) {
+        updateDrawer(frame: frame, content: content)
+        self.onDismiss = onDismiss
+        guard stopObserving == nil else { return }
+        let openedAt = ProcessInfo.processInfo.systemUptime
+        stopObserving = observeClicks { [weak self, weak drawer] point, timestamp in
+            // The control handles its own toggle. Dismissing on its mouse-down
+            // would reopen the drawer on mouse-up.
+            guard let self, let drawer, drawer === self.drawer, let onDismiss = self.onDismiss,
+                  timestamp == 0 || timestamp >= openedAt,
+                  !drawer.frame.contains(point), control?.frame.contains(point) != true else { return }
+            hideDrawer()
+            onDismiss()
+        }
+    }
+
+    private func stopWatchingDrawer() {
+        onDismiss = nil
+        stopObserving?()
+        stopObserving = nil
+    }
+
+    func hideDrawer() {
+        stopWatchingDrawer()
+        drawer?.dismiss()
+        drawer = nil
+    }
+
+    func hideControl() {
+        control?.dismiss()
+        control = nil
+    }
+
+    func hideDock() {
+        hideDrawer()
+        hideControl()
+    }
+
+    func hideAll() {
+        hideSwitcher()
+        hideDock()
+    }
+
+    private static func observeMouseDown(_ handle: @escaping @MainActor (NSPoint, TimeInterval) -> Void) -> () -> Void {
+        let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let local = NSEvent.addLocalMonitorForEvents(matching: buttons) { event in
+            MainActor.assumeIsolated {
+                let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+                handle(point, event.timestamp)
+            }
+            return event
+        }
+        let global = NSEvent.addGlobalMonitorForEvents(matching: buttons) { event in
+            MainActor.assumeIsolated { handle(event.locationInWindow, event.timestamp) }
+        }
+        return {
+            if let local { NSEvent.removeMonitor(local) }
+            if let global { NSEvent.removeMonitor(global) }
+        }
+    }
+}
+
+@MainActor private final class WorkspacePanel: NSPanel, NSWindowDelegate {
+    private let keyboard: Bool
+    var onCancel: (() -> Void)?
+    var onTakeover: (() -> Void)?
+    override var canBecomeKey: Bool { keyboard }
+    override var canBecomeMain: Bool { false }
+
+    init(keyboard: Bool) {
+        self.keyboard = keyboard
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        if keyboard { delegate = self }
+        isReleasedWhenClosed = false
+        isFloatingPanel = true
+        level = keyboard ? .popUpMenu : .statusBar
+        collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = !keyboard
+        isOpaque = false
+        backgroundColor = .clear
+        animationBehavior = .none
+        hasShadow = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func update(frame: NSRect, content: AnyView) {
+        if self.frame != frame { setFrame(frame, display: false) }
+        if let host = contentView as? WorkspaceHostingView {
+            host.rootView = content
+        } else {
+            let host = WorkspaceHostingView(rootView: content)
+            host.sizingOptions = []
+            host.frame = NSRect(origin: .zero, size: frame.size)
+            contentView = host
+        }
+    }
+
+    // A click or Find takes over before releasing the modifier can commit
+    // a different row. No global keyboard monitor is needed.
+    private func takeOverGesture() {
+        let action = onTakeover
+        onTakeover = nil
+        action?()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if keyboard, event.type == .keyDown, event.modifierFlags.contains(.command),
+           event.modifierFlags.isDisjoint(with: [.control, .shift]),
+           event.charactersIgnoringModifiers == "f", let field = initialFirstResponder as? PickerSearchField,
+           (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+            takeOverGesture()
+            field.selectText(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if keyboard, event.type == .leftMouseDown, onTakeover != nil {
+            takeOverGesture()
+        }
+        super.sendEvent(event)
+    }
+
+    func windowDidResignKey(_ notification: Notification) { onCancel?() }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+
+    func dismiss() {
+        onTakeover = nil
+        onCancel = nil
+        if keyboard {
+            endEditing(for: nil)
+            makeFirstResponder(nil)
+        }
+        orderOut(nil)
+        contentView = nil
+    }
+}
+
+@MainActor private final class WorkspaceHostingView: NSHostingView<AnyView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Animate only presentation. Selection, hit testing and dismissal are immediate.
+@MainActor enum WorkspacePanelMotion {
+    static func reveal(_ panel: NSPanel) {
+        guard panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let screen = panel.screen, let layer = panel.contentView?.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.68
+        fade.toValue = 1
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.duration = 0.12
+        fade.preferredFrameRateRange = range(maximum: screen.maximumFramesPerSecond)
+        layer.add(fade, forKey: "BetterTileWorkspaceReveal")
+    }
+
+    static func range(maximum: Int) -> CAFrameRateRange {
+        let rate = Float(maximum > 0 ? min(maximum, 120) : 60)
+        return .init(minimum: min(60, rate), maximum: rate, preferred: rate)
+    }
+}

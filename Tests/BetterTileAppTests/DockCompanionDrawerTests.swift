@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import AppKit
+import BetterTileCore
+import SwiftUI
+import Testing
+@testable import BetterTileApp
+
+@MainActor @Suite(.appTestApplication, .serialized, .settingsUI)
+struct DockCompanionDrawerTests {
+    @Test(arguments: [false, true])
+    func buttonsKeepWindowIdentityAndSeparateWorkspaceFromApply(grid: Bool) async throws {
+        let first = WindowID(rawValue: "one")
+        let second = WindowID(rawValue: "two")
+        var focused: [WindowID] = []
+        var actions: [String] = []
+        let drawer = DockCompanionDrawer(
+            windows: [first, second].map { .init(id: $0, appName: "Notes", title: "  ") },
+            workspaces: [.init(id: "desk", title: "Desk") { actions.append("open") }],
+            savedLayouts: [.init(id: "desk", title: "Desk") { actions.append("apply") }],
+            grid: grid, focus: { focused.append($0) }
+        )
+        // Offscreen SwiftUI scroll areas can omit their accessibility children.
+        let view = VStack { drawer.rows }.frame(width: 288, height: 320)
+        try await withButtons(in: view, count: 4) { buttons in
+            let notes = buttons.filter { AXProbe.label($0) == "Focus Notes — Untitled window" }
+            try #require(notes.count == 2)
+            #expect(AXProbe.press(notes[1]))
+            #expect(focused == [second])
+            #expect(actions.isEmpty)
+            let open = try #require(buttons.first { AXProbe.label($0) == "Open workspace Desk" })
+            let apply = try #require(buttons.first { AXProbe.label($0) == "Apply Saved Layout Desk" })
+            #expect(AXProbe.press(open))
+            #expect(AXProbe.press(apply))
+            #expect(actions == ["open", "apply"])
+            #expect(focused == [second])
+        }
+    }
+}
+
+extension DockCompanionDrawerTests {
+    @Test(arguments: [false, true])
+    func fittingHeightMatchesTheActualRows(grid: Bool) {
+        let id = WindowID(rawValue: "1:2:3")
+        let windows = [DockCompanionDrawer.Window(id: id, appName: "Notes", title: "A long note title that can wrap", workspace: "Writing")]
+        let session = WindowThumbnails(access: .init(), targets: [:], verify: { _, _ in false })
+        defer { session.close() }
+        for pictures in [false, true] {
+            for step in 0...3 {
+                var drawer = DockCompanionDrawer(windows: step == 0 ? [] : windows, thumbnails: pictures ? session : nil, grid: grid) { _ in }
+                if step >= 2 { drawer.workspaces = [.init(id: "w", title: "Writing", perform: {})] }
+                if step == 3 { drawer.savedLayouts = [.init(id: "l", title: "Columns", perform: {})] }
+                let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 4) { drawer.rows }
+                    .padding(10).frame(width: 288))
+                #expect(host.fittingSize.height == drawer.contentHeight)
+                #expect(drawer.contentHeight < 320)
+            }
+        }
+    }
+
+    @Test(arguments: [1, 4, 5, 16, 17, 33])
+    func gridFitsPartialRowsAndScrollsBeyondThePanel(count: Int) {
+        let windows = (0..<count).map {
+            DockCompanionDrawer.Window(id: .init(rawValue: "window-\($0)"), appName: "Notes", title: "Draft \($0)")
+        }
+        let drawer = DockCompanionDrawer(windows: windows, grid: true) { _ in }
+        let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 4) { drawer.rows }
+            .padding(10).frame(width: 288))
+        #expect(host.fittingSize.height == drawer.contentHeight)
+        #expect((drawer.contentHeight > 320) == (count > 16))
+    }
+
+    @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right], [false, true])
+    func controlFitsTheAvailableSpace(edge: DockCompanionPlacement.Edge, collapsed: Bool) async throws {
+        let frame = BTRect(x: 0, y: 0, width: 1200, height: 800)
+        let display = DisplaySnapshot(id: .init(rawValue: "test"), frame: frame, visibleFrame: frame, scaleFactor: 2)
+        let gap = collapsed ? 60.0 : 120.0
+        let dock = edge == .bottom ? BTRect(x: gap, y: 720, width: 1200 - 2 * gap, height: 80)
+            : BTRect(x: edge == .left ? 0 : 1120, y: gap, width: 80, height: 800 - 2 * gap)
+        let placement = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: display))
+        try #require(placement.isCollapsed == collapsed)
+        var choices: [Bool] = []
+        let size = placement.control.size
+        let control = DockCompanionControl(placement: placement) { choices.append($0) }
+            .frame(width: size.width, height: size.height)
+        try await withButtons(in: control, count: collapsed ? 1 : 2) { buttons in
+            let list = try #require(buttons.first { AXProbe.label($0) == "Show windows as a list" })
+            #expect(AXProbe.press(list))
+            if !collapsed {
+                let grid = try #require(buttons.first { AXProbe.label($0) == "Show windows as icons" })
+                #expect(AXProbe.press(grid))
+            }
+            #expect(choices == (collapsed ? [false] : [false, true]))
+        }
+    }
+
+    private func withButtons(in view: some View, count: Int, check: ([NSObject]) throws -> Void) async throws {
+        let host = NSHostingView(rootView: view.environment(\.accessibilityEnabled, true))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = OffscreenTestWindow(contentRect: host.frame,
+                                         styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        var buttons: [NSObject] = []
+        try await waitForSettingsUI("the Dock buttons", in: host) {
+            buttons = AXProbe.all(under: host).filter { AXProbe.role($0) == NSAccessibility.Role.button.rawValue }
+            return buttons.count >= count
+        }
+        #expect(buttons.count == count)
+        try check(buttons)
+    }
+}
+
+extension DockCompanionDrawerTests {
+    @Test func longDrawersKeepDirectAccessToPopulatedSections() {
+        let windows = (0..<32).map {
+            DockCompanionDrawer.Window(id: .init(rawValue: "1:1:\($0)"), appName: "Notes", title: "Draft")
+        }
+        var drawer = DockCompanionDrawer(windows: windows) { _ in }
+        #expect(drawer.shortcuts.isEmpty)
+        drawer.savedLayouts = [.init(id: "sample", title: "Writing", perform: {})]
+        #expect(drawer.shortcuts == [.windows, .layouts])
+        drawer.workspaces = [.init(id: "w", title: "Study", perform: {})]
+        #expect(drawer.shortcuts == [.windows, .workspaces, .layouts])
+    }
+}

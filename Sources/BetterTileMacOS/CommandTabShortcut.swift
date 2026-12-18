@@ -1,0 +1,258 @@
+import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+import Synchronization
+
+/// A session-only reservation. The app owns opt-in and decides when to stop it.
+@MainActor
+public final class CommandTabShortcut {
+    public enum Event: Equatable, Sendable {
+        case step(reverse: Bool)
+        case release
+        case cancel
+    }
+
+    private let onEvent: @MainActor (Event) -> Void
+    private let isTrusted: () -> Bool
+    private let install: (CommandTabTap) -> Bool
+    private var tap: CommandTabTap?
+    private var isSwitching = false
+    /// A permanent OS tap failure gives Command-Tab back to macOS. Keep the
+    /// saved choice intact while allowing Settings to offer a retry.
+    public var onInterruption: (@MainActor () -> Void)?
+
+    public convenience init(onEvent: @escaping @MainActor (Event) -> Void) {
+        self.init(onEvent: onEvent, isTrusted: { AXIsProcessTrusted() }, install: { $0.install() })
+    }
+
+    init(
+        onEvent: @escaping @MainActor (Event) -> Void,
+        isTrusted: @escaping () -> Bool,
+        install: @escaping (CommandTabTap) -> Bool
+    ) {
+        self.onEvent = onEvent
+        self.isTrusted = isTrusted
+        self.install = install
+    }
+
+    isolated deinit { stop() }
+
+    @discardableResult
+    public func start() -> Bool {
+        guard isTrusted() else {
+            stop()
+            return false
+        }
+        if let tap, tap.isRunning { return true }
+        stop()
+        let candidate = CommandTabTap { [weak self] source, generation, event in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.tap === source else { return }
+                guard source.isRunning else {
+                    self.stop()
+                    self.onInterruption?()
+                    return
+                }
+                guard generation == source.generation else { return }
+                self.isSwitching = if case .step = event { true } else { false }
+                self.onEvent(event)
+            }
+        }
+        guard install(candidate) else {
+            candidate.stop()
+            return false
+        }
+        tap = candidate
+        return true
+    }
+
+    public func stop() {
+        tap?.stop()
+        tap = nil
+        cancel()
+    }
+
+    /// Drop pending events too, including a release queued before cancellation.
+    public func cancel() {
+        tap?.cancel()
+        guard isSwitching else { return }
+        isSwitching = false
+        onEvent(.cancel)
+    }
+}
+
+/// One instance per installation. Only the tap thread touches key state.
+/// Generation zero stops capture. A new generation invalidates the current
+/// chord without making the tap thread wait for the main actor.
+final class CommandTabTap: @unchecked Sendable {
+    typealias Event = CommandTabShortcut.Event
+    private let deliver: @Sendable (CommandTabTap, UInt, Event) -> Void
+    private let epoch = Atomic<UInt>(1)
+    var generation: UInt { epoch.load(ordering: .acquiring) }
+    var isRunning: Bool { generation != 0 }
+
+    private var active: UInt?
+    private var tabDown = false
+    private var escapeDown = false
+    // Assigned before the thread starts and held through the last callback.
+    private var port: CFMachPort?
+    private var source: CFRunLoopSource?
+    private let loopLock = NSLock()
+    private var loop: CFRunLoop?
+
+    init(deliver: @escaping @Sendable (CommandTabTap, UInt, Event) -> Void) {
+        self.deliver = deliver
+    }
+
+    func cancel() {
+        // A concurrent failure must never be able to restart a stopped tap.
+        let previous = generation
+        guard previous != 0 else { return }
+        _ = epoch.compareExchange(expected: previous, desired: previous &+ 1, ordering: .acquiringAndReleasing)
+    }
+
+    func stop() {
+        epoch.store(0, ordering: .releasing)
+        guard let loop = loopLock.withLock({ loop }) else { return }
+        // A direct stop can be lost between publishing the loop and entering it.
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) {
+            CFRunLoopStop(CFRunLoopGetCurrent())
+        }
+        CFRunLoopWakeUp(loop)
+    }
+
+    fileprivate func install() -> Bool {
+        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
+            $0 | (CGEventMask(1) << $1.rawValue)
+        }
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: Self.callback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return false }
+        guard CGEvent.tapIsEnabled(tap: port),
+              let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
+            CFMachPortInvalidate(port)
+            return false
+        }
+        self.port = port
+        self.source = source
+        let thread = Thread { [self] in run() }
+        thread.name = "BetterTile Command-Tab"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        return true
+    }
+
+    private func run() {
+        guard let port, let source else { return }
+        let loop: CFRunLoop = CFRunLoopGetCurrent()
+        loopLock.withLock { self.loop = loop }
+        CFRunLoopAddSource(loop, source, .defaultMode)
+        if isRunning { CFRunLoopRun() }
+        loopLock.withLock { self.loop = nil }
+        CFRunLoopRemoveSource(loop, source, .defaultMode)
+        CFMachPortInvalidate(port)
+        if isRunning { fail() }
+    }
+
+    private func fail() {
+        stop()
+        deliver(self, 0, .cancel)
+    }
+
+    private static let callback: CGEventTapCallBack = { _, type, event, context in
+        guard let context else { return Unmanaged.passUnretained(event) }
+        let tap = Unmanaged<CommandTabTap>.fromOpaque(context).takeUnretainedValue()
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            tap.disabled {
+                guard let port = tap.port else { return false }
+                CGEvent.tapEnable(tap: port, enable: true)
+                return CGEvent.tapIsEnabled(tap: port)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+        let consumed = tap.consume(
+            type,
+            flags: event.flags,
+            keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+            repeating: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+            secureInput: IsSecureEventInputEnabled()
+        )
+        return consumed ? nil : Unmanaged.passUnretained(event)
+    }
+
+    func disabled(recover: () -> Bool) {
+        let current = generation
+        guard current != 0 else { return }
+        tabDown = false
+        escapeDown = false
+        if active == current { deliver(self, current, .cancel) }
+        active = nil
+        if !recover() { fail() }
+    }
+
+    /// Read a key code only for a candidate shortcut or its matching key-up.
+    func consume(
+        _ type: CGEventType,
+        flags: CGEventFlags,
+        keyCode: @autoclosure () -> Int64,
+        repeating: @autoclosure () -> Bool = false,
+        secureInput: @autoclosure () -> Bool = false
+    ) -> Bool {
+        let current = generation
+        guard current != 0 else { return false }
+        if (active != nil || flags.contains(.maskCommand)) && secureInput() {
+            if active == current { deliver(self, current, .cancel) }
+            active = nil
+            tabDown = false
+            escapeDown = false
+            return false
+        }
+        if !flags.contains(.maskCommand) {
+            tabDown = false
+            escapeDown = false
+            if active == current {
+                deliver(self, current, type == .flagsChanged ? .release : .cancel)
+            }
+            active = nil
+            return false
+        }
+        if type == .keyUp {
+            guard tabDown || escapeDown else { return false }
+            switch keyCode() {
+            case Int64(kVK_Tab) where tabDown: tabDown = false
+            case Int64(kVK_Escape) where escapeDown: escapeDown = false
+            default: return false
+            }
+            return true
+        }
+        guard type == .keyDown else { return false }
+        if flags.isDisjoint(with: [.maskAlternate, .maskControl, .maskSecondaryFn, .maskHelp, .maskNumericPad]) {
+            switch keyCode() {
+            case Int64(kVK_Tab):
+                // A repeat belongs to its original press, even if the user
+                // cancels and starts another gesture before releasing Command.
+                if repeating(), !tabDown || active != current { return tabDown }
+                tabDown = true
+                active = current
+                deliver(self, current, .step(reverse: flags.contains(.maskShift)))
+                return true
+            case Int64(kVK_Escape) where active == current || escapeDown:
+                if repeating() { return escapeDown }
+                escapeDown = true
+                if active == current { deliver(self, current, .cancel) }
+                active = nil
+                return true
+            default: break
+            }
+        }
+        // Let another shortcut through without committing the current selection.
+        if active == current { deliver(self, current, .cancel) }
+        active = nil
+        return false
+    }
+}

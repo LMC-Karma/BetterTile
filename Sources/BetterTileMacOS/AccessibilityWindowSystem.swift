@@ -449,7 +449,25 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return try visibleWindows(recoveryPIDs: &recoveryPIDs)
     }
 
-    private func visibleWindows(recoveryPIDs: inout Set<Int32>?) throws -> [WindowSnapshot] {
+    /// Include only windows read in this sweep. Older metadata cannot authorize a focus.
+    public func pickerWindows() throws -> [WindowSnapshot] {
+        var pids: Set<Int32>?
+        var observed: [WindowSnapshot] = []
+        let local = try visibleWindows(recoveryPIDs: &pids, observed: { observed.append($0) })
+        // The picker also offers an explicit restore action. Retain a
+        // minimized window only when this sweep read its exact desktop.
+        guard let desktop = nativeDesktopObservation() else { return local }
+        let seen = Set(local.map(\.id))
+        let additional = observed.filter { window in
+            guard !seen.contains(window.id), let spaces = desktop.windowMembership[window.id],
+                  spaces.count == 1, let space = spaces.first else { return false }
+            return window.isMinimized || window.isFullScreen || !desktop.currentSpaceByDisplay.values.contains(space)
+        }
+        return local + additional
+    }
+
+    private func visibleWindows(recoveryPIDs: inout Set<Int32>?,
+                                observed: ((WindowSnapshot) -> Void)? = nil) throws -> [WindowSnapshot] {
         let interval = Self.signposter.beginInterval("completeSweep")
         defer { Self.signposter.endInterval("completeSweep", interval) }
         try ensurePermission()
@@ -518,6 +536,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     bundleIdentifier: application.bundleIdentifier,
                     displays: availableDisplays
                 ) else { continue }
+                if let observed {
+                    observed(snapshot)
+                    // Keep the AX element for an exact, targeted recheck on
+                    // Restore. It never enters the visible-window cache.
+                    if snapshot.isMinimized, !snapshot.isFullScreen {
+                        refreshedElements[snapshot.id] = window
+                    }
+                }
                 let isFirstSeen = metadata.knownSnapshots[snapshot.id] == nil
                 metadata.knownSnapshots[snapshot.id] = snapshot
                 if let windowServer,
@@ -954,6 +980,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         displays().max {
             ($0.frame.intersection(frame)?.area ?? 0) < ($1.frame.intersection(frame)?.area ?? 0)
         }?.visibleFrame.size
+    }
+
+    /// Mission Control needs only the display topology, never a window sweep.
+    public func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation? {
+        nativeDesktopProvider.observation(displays: displays, exactWindowIDs: [:])
     }
 
     /// Returns nil whenever the native topology is unavailable or rejected.
@@ -2936,5 +2967,24 @@ extension AccessibilityWindowSystem: ApplicationWindowRequesting {
         } : nil
         return .init(title: title, role: role, enabled: enabled, actions: actions ?? [],
                      commandCharacter: character, commandModifiers: modifiers)
+    }
+}
+
+extension AccessibilityWindowSystem {
+    /// Require the same launch-bound identity and an on-screen, shareable window
+    /// both before a thumbnail request and before publishing its result.
+    public func permitsThumbnail(_ id: WindowID, number: UInt32, pid: Int32) -> Bool {
+        guard !privateAPIsDisabled, pid != getpid(), number != 0,
+              identities.exactWindowID(for: id) == number,
+              identities.records[id]?.application.processIdentifier == pid,
+              let records = CGWindowListCreateDescriptionFromArray(makeWindowServerIDArray([number])) as? [[CFString: Any]],
+              records.count == 1, let info = records.first,
+              (info[kCGWindowNumber] as? NSNumber)?.uint32Value == number,
+              (info[kCGWindowOwnerPID] as? NSNumber)?.int32Value == pid,
+              (info[kCGWindowIsOnscreen] as? NSNumber)?.boolValue == true,
+              (info[kCGWindowLayer] as? NSNumber)?.intValue == 0,
+              let sharing = (info[kCGWindowSharingState] as? NSNumber)?.uint32Value,
+              sharing != CGWindowSharingType.none.rawValue else { return false }
+        return true
     }
 }

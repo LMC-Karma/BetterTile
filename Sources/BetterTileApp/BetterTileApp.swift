@@ -2,6 +2,7 @@
 // Copyright (C) 2026 LMC-Karma
 
 import AppKit
+import Carbon.HIToolbox
 import BetterTileCore
 import BetterTileMacOS
 import CryptoKit
@@ -716,6 +717,12 @@ enum BetterTileApplication {
     static func main() {
         let application = NSApplication.shared
 #if DEBUG
+        if CommandLine.arguments.contains("--preview-workspaces") {
+            let preview = WorkspacePreviewDelegate()
+            application.delegate = preview
+            withExtendedLifetime(preview) { application.run() }
+            return
+        }
         if CommandLine.arguments.contains("--preview-setup") {
             let preview = SetupPreviewDelegate()
             application.delegate = preview
@@ -751,6 +758,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     )
     private var mainUpdateMenuItem: NSMenuItem?
 #endif
+    private lazy var workspaces = WorkspaceRuntime(model: model, defaults: .standard, store: WorkspaceStore(
+        url: model.savedLayoutActions.files.directory.deletingLastPathComponent().appendingPathComponent("Workspaces.json")
+    ))
     private var modelStarted = false
     private var menuPanel: MenuPanelController<BetterTileMenuPanel>?
     private var statusItem: NSStatusItem!
@@ -760,6 +770,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var renderedMenuBarUpdateMark: MenuBarUpdateMark = .defaultMark
     private var menuBarIconStyleObserver: (any NSObjectProtocol)?
     private var settingsWindow: NSWindow?
+    private var switchingWindow: NSWindow?
     private var setupWindow: NSWindow?
     private var globalDismissMonitor: Any?
     private var localDismissMonitor: Any?
@@ -782,9 +793,10 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         guard quitRunningSiblingIfNeeded() else { return }
         modelStarted = true
         model.openSettings = { [weak self] in self?.showSettings() }
+        model.showSwitchingOptions = { [weak self] page in self?.showSwitchingOptions(page) }
         model.ownWindowFrames = { [weak self] in
             guard let self, let screen = NSScreen.screens.first else { return nil }
-            return [settingsWindow, setupWindow].compactMap { window in
+            return [settingsWindow, switchingWindow, setupWindow].compactMap { window in
                 guard let window, window.isVisible, !window.isMiniaturized, window.isOnActiveSpace else { return nil }
                 return CoordinateConverter.toTopLeft(window.frame, mainScreenFrame: screen.frame)
             }
@@ -829,7 +841,17 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             return
         }
 #endif
-        showSetupAtLaunchIfNeeded()
+        workspaces.resumePreferences()
+        // Decide synchronously. The window is built on the next run-loop turn,
+        // so a nil setupWindow here does not mean it is safe to open Mission Control.
+        if let page = SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion,
+                                         granted: model.hasAccessibilityPermission) {
+            DispatchQueue.main.async { [weak self] in self?.presentSetupAssistant(page: page) }
+        } else {
+            let launch = NSAppleEventManager.shared().currentAppleEvent
+            workspaces.reviewLogin(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
+                launch?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -857,6 +879,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if modelStarted { workspaces.finishBeforeQuit() }
         if modelStarted { model.shutdown() }
     }
 
@@ -1113,7 +1136,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                     eventWindow: event.window,
                     isKeyDown: event.type == .keyDown,
                     keyWindow: NSApp.keyWindow,
-                    excludedWindows: [self.settingsWindow, self.setupWindow].compactMap { $0 })
+                    excludedWindows: [self.settingsWindow, self.switchingWindow, self.setupWindow].compactMap { $0 })
                 let overStatusItem = event.type != .keyDown && self.pointerIsOverStatusItem()
                 routed = panel.route(event, isExcludedWindow: excluded, isOverStatusItem: overStatusItem)
             }
@@ -1190,6 +1213,21 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
     }
 
+    private func showSwitchingOptions(_ page: SwitchingPage) {
+        closePopover(reason: .settings)
+        workspaces.switching.page = page
+        workspaces.switching.problem = nil
+        if switchingWindow == nil {
+            let window = SwitchingSettings.makeWindow(runtime: workspaces)
+            window.delegate = self
+            window.center()
+            switchingWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        if switchingWindow?.isMiniaturized == true { switchingWindow?.deminiaturize(nil) }
+        switchingWindow?.makeKeyAndOrderFront(nil)
+    }
+
     @objc private func showSettings() {
         let interval = Self.signposter.beginInterval("showSettings")
         defer { Self.signposter.endInterval("showSettings", interval) }
@@ -1230,19 +1268,6 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
     }
 
-    private func showSetupAtLaunchIfNeeded() {
-        let page: SetupPage?
-        if model.configuration.setupCompletionVersion < SetupAssistantView.currentVersion {
-            page = .welcome
-        } else if !model.hasAccessibilityPermission {
-            page = .accessibility
-        } else {
-            page = nil
-        }
-        guard let page else { return }
-        DispatchQueue.main.async { [weak self] in self?.presentSetupAssistant(page: page) }
-    }
-
     @objc private func showSetupAssistant() {
         presentSetupAssistant(page: .welcome)
     }
@@ -1251,18 +1276,11 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         closePopover(reason: .command)
         let created = setupWindow == nil
         if setupWindow == nil {
-            let host = NSHostingController(rootView: SetupAssistantView(
-                model: model,
-                initialPage: page,
+            _ = workspaces // Diagnostic launches can go straight to Setup.
+            let window = SetupAssistantView(
+                model: model, initialPage: page,
                 close: { [weak self] in self?.setupWindow?.performClose(nil) }
-            ))
-            let window = NSWindow(contentViewController: host)
-            window.title = "\(BetterTileVariant.displayName) Setup"
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.contentMinSize = NSSize(width: 680, height: 560)
-            window.setContentSize(NSSize(width: 760, height: 680))
-            window.isReleasedWhenClosed = false
-            ApplicationWindowPresentation.configure(window)
+            ).makeWindow(title: "\(BetterTileVariant.displayName) Setup")
             window.setFrameAutosaveName("BetterTileSetupWindow")
             window.delegate = self
             setupWindow = window
@@ -1283,13 +1301,14 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
-              window === settingsWindow || window === setupWindow
+              window === settingsWindow || window === setupWindow || window === switchingWindow
         else { return }
         let interval = Self.signposter.beginInterval("closeWindow")
         defer { Self.signposter.endInterval("closeWindow", interval) }
         model.flushConfiguration()
         // Read visibility after AppKit has finished closing the window.
         Task { @MainActor [weak self] in self?.model.ownWindowGeometryChanged() }
+        if window === switchingWindow { switchingWindow = nil }
         if window === setupWindow {
             // A new request starts at its requested page. Retaining the closed
             // hosting controller would retain the previous SwiftUI page state.
@@ -1457,6 +1476,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         addItem("Setup Assistant…", action: #selector(showSetupAssistant))
         addItem("Settings…", action: #selector(showSettings), keyEquivalent: ",")
         addItem("Show Tab Bar", action: #selector(showTabBar))
+        let workspaceItem = NSMenuItem(title: "Desktop Workspaces", action: nil, keyEquivalent: "")
+        workspaceItem.submenu = workspaces.makeMenu()
+        menu.addItem(workspaceItem)
         var updateItem: NSMenuItem?
 #if !DEBUG
         updateItem = addItem("Check for Updates…", action: #selector(checkForUpdates(_:)))

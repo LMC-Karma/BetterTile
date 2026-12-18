@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import AppKit
+import BetterTileCore
+import Testing
+@testable import BetterTileApp
+
+@MainActor @Suite(.appTestApplication)
+struct OtherWindowsTests {
+    @Test func panelArrowsReachSelectionsBeyondTheVisibleRows() throws {
+        let prompt = WorkspacePrompt("Other Windows", detail: "", icon: "macwindow", action: "Restore")
+        prompt.choices = (0..<9).map { index in
+            .init(title: "Test", detail: "Window \(index + 1)", action: index == 8 ? "Restore There" : "Restore Window")
+        }
+        let panel = prompt.makePanel(.init())
+        defer { panel.close() }
+        func arrow(_ down: Bool) throws {
+            let key = down ? "\u{F701}" : "\u{F700}"
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+                keyCode: down ? 125 : 126))
+            panel.sendEvent(event)
+        }
+        for _ in 0..<9 { try arrow(true) }
+        #expect(prompt.selection == 8)
+        #expect(prompt.action == "Restore There")
+        try arrow(false)
+        #expect(prompt.selection == 7)
+        #expect(prompt.action == "Restore Window")
+    }
+
+    @Test func onlyExplicitRestoreUnminimizesTheChosenWindow() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.windows[0].isMinimized = true
+        f.system.windows[0].title = "Outline"
+        let id = f.system.windows[0].id
+        let baseline = f.system.completeSweepCount
+        let source = try #require(f.model.observeWorkspace())
+        let runtime = WorkspaceRuntime(model: f.model)
+        #expect(runtime.switchingRows(source).rows.isEmpty)
+        #expect(runtime.switchingRows(source).drawer.isEmpty)
+        #expect(f.model.otherWindows(from: source, app: "com.example.Unrelated", running: { [] }).isEmpty)
+        let choices = f.model.otherWindows(from: source, running: { [] })
+        let selection = try #require(choices.first)
+        #expect(choices.count == 1)
+        let prompt = OtherWindow.prompt(choices)
+        #expect(prompt.choices.first?.title == "Outline")
+        #expect(prompt.action == "Restore Window")
+        #expect(f.system.restoreRequests.isEmpty)
+        #expect(await f.model.restoreOtherWindow(selection, generation: source.generation))
+        #expect(await !f.model.restoreOtherWindow(selection, generation: source.generation))
+        #expect(f.system.restoreRequests == [id])
+        #expect(f.system.completeSweepCount == baseline + 1)
+        #expect(f.system.frameWriteCounts.isEmpty)
+        #expect(f.system.raiseRequests.isEmpty)
+        #expect(f.system.applicationActivations.isEmpty)
+    }
+
+    @Test func changingTheOwnerSpaceOrWindowNeverRestoresANeighbor() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.windows[0].isMinimized = true
+        let original = f.system.windows[0]
+        let source = try #require(f.model.observeWorkspace())
+        let choice = try #require(f.model.otherWindows(from: source, running: { [] }).first)
+        func refused() async {
+            #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation))
+            #expect(f.system.restoreRequests.isEmpty)
+        }
+        f.system.windows[0].processIdentifier += 1
+        await refused()
+        f.system.windows[0] = original
+        f.system.windows[0].isFullScreen = true
+        await refused()
+        f.system.windows[0] = original
+        f.system.windows[0].id = .init(rawValue: "42:2:1")
+        await refused()
+        f.system.windows[0] = original
+        f.system.desktopObservation?.windowMembership[original.id] = [.init(rawValue: 2), .init(rawValue: 99)]
+        await refused()
+        f.system.desktopObservation = nil
+        await refused()
+        f.system.desktopObservation = source.desktop
+        #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation + 1))
+        f.model.hasAccessibilityPermission = false
+        await refused()
+    }
+
+    @Test func fullScreenOnlyOffersMissionControlAndUnknownMembershipHidesRows() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.windows[0].isFullScreen = true
+        f.system.windows[0].isMinimized = true
+        let source = try #require(f.model.observeWorkspace())
+        let choices = f.model.otherWindows(from: source, running: { [] })
+        #expect(OtherWindow.prompt(choices).action == "Mission Control")
+        let fullScreen = try #require(choices.first)
+        #expect(await !f.model.restoreOtherWindow(fullScreen, generation: source.generation))
+        #expect(f.system.restoreRequests.isEmpty)
+        f.system.desktopObservation?.windowMembership = [:]
+        let unknown = try #require(f.model.observeWorkspace())
+        #expect(f.model.otherWindows(from: unknown, running: { [] }).isEmpty)
+        #expect(!OtherWindow.prompt([]).isValid)
+    }
+
+    @Test func aMinimizedWindowOnAnotherDesktopNeverRestoresHere() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.windows[0].isMinimized = true
+        let window = f.system.windows[0]
+        let here = NativeSpaceID(rawValue: 2)
+        let remote = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [here, remote]
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [here, remote]
+        f.system.desktopObservation?.windowMembership[window.id] = [remote]
+        let source = try #require(f.model.observeWorkspace())
+        #expect(f.model.otherWindows(from: source, includeRemote: false, running: { [] }).isEmpty)
+        let choices = f.model.otherWindows(from: source, running: { [] })
+        let choice = try #require(choices.first)
+        #expect(OtherWindow.prompt(choices).action == "Restore There")
+        let origin = try #require(f.model.restoreVisitOrigin(choice, generation: source.generation))
+        #expect(origin == SavedLayoutDesktop(displayID: f.other.id, spaceID: here))
+        #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation))
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [remote, here]
+        #expect(f.model.restoreVisitOrigin(choice, generation: source.generation) == nil)
+        f.system.desktopObservation = source.desktop
+        f.system.windows[0].processIdentifier += 1
+        #expect(f.model.restoreVisitOrigin(choice, generation: source.generation) == nil)
+        #expect(f.system.restoreRequests.isEmpty)
+        #expect(f.system.applicationActivations.isEmpty)
+    }
+
+    @Test func nativeFullScreenMembershipStaysOutOfQuickSwitching() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.desktopObservation?.fullscreenSpaceIDs = [.init(rawValue: 2)]
+        let source = try #require(f.model.observeWorkspace())
+        #expect(WorkspaceRows(source, bindings: .init()).rows.isEmpty)
+        let choices = f.model.otherWindows(from: source, running: { [] })
+        #expect(choices.count == 1)
+        #expect(OtherWindow.prompt(choices).action == "Mission Control")
+    }
+
+    @Test func rejectedRestoreDoesNotActivateOrRepositionAnApp() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let id = f.system.windows[0].id
+        f.system.failedRestoreWindowIDs = [id]
+        f.system.windows[0].isMinimized = true
+        let source = try #require(f.model.observeWorkspace())
+        let choice = try #require(f.model.otherWindows(from: source, running: { [] }).first)
+        #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation))
+        #expect(f.system.restoreRequests == [id])
+        #expect(f.system.windows[0].isMinimized)
+        #expect(f.system.applicationActivations.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+}

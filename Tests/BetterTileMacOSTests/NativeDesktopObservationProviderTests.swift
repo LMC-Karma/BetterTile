@@ -121,3 +121,17 @@ private func managedDisplay(
         },
     ]
 }
+
+@Test(.macOSTestApplication) func navigationRequiresOrdinaryIndependentDesktopsInReportedOrder() throws {
+    let main = managedDisplay("Main", current: 11, spaces: [(11, 0), (5, 0)])
+    let second = managedDisplay("SECOND", current: 21, spaces: [(21, 0), (23, 4)])
+    let observation = try #require(NativeDesktopObservationParser.topology(
+        from: [main, second], expectedDisplayIDs: [nativeMainDisplay, nativeSecondDisplay],
+        displayAliases: ["Main": nativeMainDisplay, "SECOND": nativeSecondDisplay]))
+    #expect(observation.desktopOrder[nativeMainDisplay]?.map(\.rawValue) == [11, 5])
+    #expect(observation.desktopOrder[nativeSecondDisplay] == nil)
+    let shared = try #require(NativeDesktopObservationParser.topology(
+        from: [main], expectedDisplayIDs: [nativeMainDisplay, nativeSecondDisplay],
+        displayAliases: ["Main": nativeMainDisplay]))
+    #expect(shared.desktopOrder.isEmpty)
+}

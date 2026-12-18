@@ -9,6 +9,7 @@ before release.
 ## Contents
 
 - [Configuration load failure](#configuration-load-failure)
+- [Desktop Workspaces](#desktop-workspaces)
 - [Debug arrival diagnostics](#debug-arrival-diagnostics)
 - [Private window observations](#private-window-observations)
 - [Network disclosure](#network-disclosure)
@@ -28,6 +29,125 @@ explains the failure. Changes still apply for the session. To resume saving,
 restore a valid configuration file, then quit and reopen BetterTile. Only a
 confirmed missing file permits defaults with normal saving. BetterTile creates
 no recovery copy and does not automatically retry a failed load.
+
+## Desktop Workspaces
+
+Window Switcher and Desktop Bar use Accessibility to identify eligible
+windows. Both lists include verified windows on other desktops by default.
+Turn off **Include windows on other desktops** in Window Switcher to limit
+both lists. Hovering over the Dock can expose window titles and, with previews
+enabled, window content to people nearby. Turn off **Show Desktop Bar**
+when sharing sensitive work. BetterTile reads the Dock bounds and the app
+under the pointer. Its panel is separate from the Dock. It installs no
+Dock plug-in. The numbered controls and miniature diagrams use the existing
+desktop order, window positions and app icons. They need no capture access.
+Desktop hover cards discard window identities when dismissed.
+
+### Optional window previews
+
+A still picture helps distinguish windows with similar titles. Setup and
+**Settings → General → Switching & Dock… → Window Previews** explain
+Screen Recording before the **Enable Window Previews…** button can
+request it. Opening the settings window or changing pages never requests
+access. The guide uses sample data.
+Skipping, denying or revoking access leaves icons and titles available.
+The local preference is separate from the system grant. **Turn Off
+Previews** clears the preference and displayed pictures. Revoke the
+system grant in System Settings. The overlay visibility preference does
+not grant capture access.
+
+After opt-in, BetterTile checks authorization before using ScreenCaptureKit.
+It requests still images for visible rows and desktop hover cards with
+verified on-screen window numbers, processes and bundle IDs. It excludes its own process,
+nonshareable windows, hidden tabs and full-screen windows. If an identity
+cannot be verified, the row keeps its icon. Each batch requests at most
+12 windows, two at a time, at up to 360 by 220 pixels. BetterTile starts
+no video or audio stream. It drops images when a row leaves the list,
+the panel closes or a permission check fails. Images stay in memory.
+They never enter files, diagnostics, traces or network requests.
+
+### Shortcuts, storage and desktop navigation
+
+- **Option-Tab** and **Command-Tab** are opt-in choices. Replacement
+  uses a session event tap to handle the shortcut, release and cancellation.
+  It can suppress the native switcher. It records no keystrokes. Choose
+  **Off** to release it. A failed event tap returns control to macOS.
+  The switcher handles ⌘F in its own window. Shortcut, desktop inclusion,
+  bar style and Dock hover preferences use local defaults.
+- Workspace names and checkpoints start in memory. **Keep Workspaces on
+  This Mac** saves a versioned, owner-only (0600) `Workspaces.json` beside
+  the Saved Layouts folder in Application Support. Records contain a UUID,
+  name, optional default layout filename and reminder choice. Optional
+  fields store a display UUID and desktop number for reconnection at
+  sign-in and a flag for **Keep arrangement updated**. Older records
+  enable neither.
+  Checkpoints contain app bundle IDs, generated roles, layout structure and
+  positions. This can reveal which apps you use. Automatic remembering
+  updates geometry for the same live windows after a capture or restore.
+  Records contain no window titles, document paths, pictures, process IDs,
+  window IDs, transient display IDs or Space IDs. Invalid or externally
+  changed files block saving. **Forget All Workspaces** clears records
+  and disables storage. Saved Layout files and macOS desktops remain intact.
+- **Import Workspace Setup…** reads one selected regular JSON file up to
+  1 MiB. Review names, app preferences and defaults before importing. It
+  creates new Saved Layout files. Imported workspace names last until quit
+  unless storage is enabled. A login request in this file enables a reminder
+  only. Import cannot reserve a desktop, run commands, grant permissions,
+  start an app or replace a layout.
+- **Remind Me** lists workspaces at sign-in. A reminder cannot authorize
+  an assignment or an addition, even if a reconnect request was pending.
+  **Reconnect to Desktop** saves the position you choose in Workspace Continuity. It uses the
+  current occupant of that position even after a reorder. It can add one
+  desktop per missing workspace in Mission Control. **Reconnect Desktops
+  Now** runs the same check on demand. BetterTile verifies each addition
+  and returns to the original desktop. You enable Launch at login and
+  request app launches or window placement separately. Choose **Do Nothing**
+  to remove a reservation. After a lock or sleep, the app verifies the
+  original display and desktop before reusing any in-memory link. Loss of
+  Accessibility access discards these links.
+- An explicit visit can activate a verified running app or use Mission
+  Control to select a desktop. BetterTile checks arrival and the exact
+  window again. A stale selection cannot switch to a substitute window.
+  Desktop Bar offers a separate review before applying a layout here.
+  It identifies transfers from other displays. A changed target, layout
+  or placement plan cancels the operation.
+- **Other Windows** can restore a minimized window after an explicit
+  selection. Restore There can visit another verified desktop. BetterTile
+  checks the window, owner and current desktop again before the request.
+  **Show App** checks the original running app and launch date before
+  unhiding it. This action can reveal all of that app’s windows. The picker
+  reads no hidden window titles. A full-screen choice opens Mission Control
+  without leaving full screen. None of these choices starts an app or
+  requests Screen Recording.
+- **Open Apps…** in a layout preview shows the names of installed apps
+  for empty positions. It requires separate confirmation. Before each
+  launch, BetterTile checks the desktop, layout file, app identity and
+  running apps again. It uses the same local launcher as **Reopen Apps**.
+  Each app controls which documents it opens. This action does not apply
+  the layout or place a window.
+- **Add a Desktop…** and **Create Desktop for…** require a display choice
+  and confirmation. They open Mission Control and use Accessibility to
+  press Add once. An explicit workspace or window visit can also select
+  a desktop through Mission Control when app activation is ambiguous.
+  BetterTile reads the Spaces bar from the Dock on macOS 26 and from
+  WindowManager on macOS 27. It checks the display frame, control roles,
+  button count and ordered desktop IDs from the existing read-only
+  observation. No new private symbol or permission is required. No window
+  titles are needed to identify the buttons. It never posts navigation
+  keystrokes or removes desktops.
+  A system UI change, full-screen Space on that display, shared Spaces
+  across displays or unavailable observation requires manual selection.
+  A timed-out request may have added a desktop. Check before trying again.
+  A visit can expose the contents of another desktop on a shared screen.
+- **Reopen Missing Apps…** lists installed apps from the remembered roles
+  and asks for confirmation. The launcher checks the bundle again and skips
+  running apps. It passes no document paths. Apps control their own restored
+  documents. **Reopen Apps** only launches apps. **Reopen & Restore** can
+  also place verified windows on the original desktop. It waits for two
+  stable matches with the launched processes. An ambiguous result requires
+  manual Restore. During preparation and pending restore, BetterTile checks
+  time since clicks, scrolls or key presses to stop on user input. This
+  check reads no key values and needs no Input Monitoring permission.
 
 ## Debug arrival diagnostics
 
@@ -454,7 +574,8 @@ daemon, agent, privileged component or permission. macOS stores the state and
 may ask the user to allow it in System Settings › General › Login Items; the
 switch then offers that pane. BetterTile's configuration does not store it.
 
-Accessibility is the only macOS permission BetterTile requests. A new
+Accessibility is required to manage windows. Screen Recording is optional
+and used only for [window previews](#desktop-workspaces). A new
 permission or privileged component requires an explicit design review,
 least-privilege justification, repository documentation, and an in-product
 explanation before the system prompt appears.

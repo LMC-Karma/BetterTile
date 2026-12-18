@@ -173,10 +173,108 @@ Denied, or Granted. In Missing, drag the app row into the sample list.
 The preview accepts only its own app URL. Use Replay to repeat the three
 bounces. Reduce Motion suppresses them. The system setting also takes
 precedence. Choose Simulate Grant to test mode selection and the tour.
-Starting a mode exits the preview without saving or moving windows.
+Choose Continue to see the sample window previews. Start Without Previews
+exits the preview without requesting access, saving or moving windows.
 
 This checks the guide and its drag data. Test the actual System Settings
 drop, confirmation and floating panel placement separately.
+
+### Try Desktop Workspaces with real windows
+
+Right-click the BetterTile menu bar icon and choose **Desktop Workspaces**.
+Use a normal Debug build with test windows. These commands affect real apps.
+
+- Open **Window Switcher…**. Type a title, then press Return or Escape.
+  A ↗ marks a window on another desktop. macOS can omit windows on
+  other Spaces. Try two windows of the same app on separate desktops.
+  Verify the chosen window again after a desktop visit.
+- Open **Switching & Dock Settings…**. Choose Option-Tab or Command-Tab.
+  Tap to go back or hold to browse. Shift reverses direction. Release to
+  select. Press ⌘F or click Search, release the modifier, then type.
+  Check that Escape leaves focus unchanged. Check **Include windows on
+  other desktops** in the menu and keyboard pickers. Turn the shortcut off.
+- Turn on **Show Desktop Bar**. Try Numbers, Miniatures and Buttons. Verify
+  a six-desktop bar beside a 72 pt Dock with 148 pt available. Check each
+  row, the gap between the Dock and bar, and the list and grid buttons.
+  Check hover on a desktop and a Dock app. A native Dock click must still
+  reach macOS. Confirm a disabled hover preference leaves desktop cards usable.
+- Skip previews in Setup. Verify icons and titles still work. In **Window
+  Previews**, choose **Enable Window Previews…**, deny access and check
+  again. Grant access, reopen if required, then scroll, filter and dismiss
+  the list. Check that revoking access drops pictures. Test Debug and Release
+  separately because macOS tracks their grants separately.
+- Choose **Name This Desktop…**. Choose a default layout and save.
+  Apply it once, visit another desktop and choose the layout in Desktop Bar.
+  Verify **Go to Desktop** returns without moving windows. Verify **Apply
+  Here…** shows a review before any changes. Cancel and check the old
+  window positions. Repeat with two verified destinations.
+- Choose **Remember Arrangement**. Move a window and choose **Restore
+  Arrangement**. Quit a remembered app. Choose **Reopen Missing Apps…**
+  and review the list. After windows appear, restore again. A missing
+  or ambiguous match must not move a different window. **Forget
+  Arrangement** clears only the checkpoint.
+- Enable **Keep Workspaces on This Mac**. Choose **Remind Me** under **At sign-in** for
+  one workspace. Check that a normal restart skips login review. Use
+  **Use This Desktop for…** on the intended desktop before restoring. **Forget All Workspaces**
+  clears the catalog and keeps the Saved Layout library.
+- Import [the example](examples/WorkspaceSetup.json) in a test profile.
+  Cancel first. Confirm once, then check that a repeat import refuses the
+  duplicate names. Check both default layouts. Verify no apps opened.
+- Choose **Reconnect to Desktop 2** in Workspace Continuity. Check a normal launch
+  and a login launch. With the position present, verify no new desktop.
+  With the position missing, verify exactly one new desktop and the same
+  active desktop. Run **Reconnect Desktops Now** again. Check interruptions,
+  missing displays, reordered desktops and clearing the reservation.
+- Enable **Keep arrangement updated**. Resize, settle and quit a test
+  app. Check **Reopen & Restore** and interrupt it with a click on a second
+  run. A replaced window must not overwrite the remembered arrangement.
+- Open **Switching & Dock…** from Settings and the menu. Check that both
+  entrances reuse one window. Choices take effect immediately. Cancel a
+  Workspace Continuity edit and verify it leaves the workspace intact. Compare
+  the switcher, Dock, Setup and creation panels over light and dark
+  backgrounds. Repeat with Reduce Motion, Reduce Transparency, Increase
+  Contrast and the glass setting off.
+- Choose **Add a Desktop…**, select the second display, then cancel.
+  No Space should change. Confirm once and check that exactly one new
+  desktop opens on that display. Visit an empty named desktop from the
+  Dock. After a relaunch, choose **Create Desktop for…** for an unpaired
+  workspace and verify its default remains available without applying it.
+  With private observations disabled, check the manual Mission Control
+  instructions. If interrupted, check the desktop count before retrying.
+
+For a live check use two desktops with different windows of the same app.
+Check quick release, reverse, Escape, an app quit during browsing and
+switching Spaces during Apply. Check the Dock at the bottom and both sides,
+with auto-hide and magnification. Check shortcut conflicts, unlocking,
+permission loss and quitting with the panel visible. Confirm the normal
+macOS switcher returns when the replacement is off.
+
+### Preview Desktop Workspaces in Debug
+
+Pass `--preview-workspaces` to the Debug app instead of `--preview-setup`.
+The preview runs before the app delegate starts. Its windows, desktop
+associations and Saved Layouts are examples held in memory. It does not
+install event monitors, start the updater, launch other apps or access
+the user's window manager settings.
+
+1. In Drafting, choose **Apply Default**. Notes takes more room.
+2. Visit Research, then return to Drafting. Choose **Undo Apply**.
+   The previous split returns. Applying another arrangement that changes
+   the same display replaces the previous Undo.
+3. Choose **Switch Windows** (Command-K), search for Field guide and press
+   Return. Research opens and reveals the tab. The other Safari window
+   stays in Drafting.
+4. Choose **Simulate Reopen**. The preview gives the returning windows
+   new identities and reverses the order of arrival. Check that Field guide
+   stays selected. This discards the old Undo and window identities.
+5. Close the workspace drawer and hover over Safari. Both Safari windows
+   appear with their workspace names. Select References to return to Drafting.
+6. Change the default layout without applying it. The windows stay in place.
+   Choose a layout in the drawer to apply it without changing the default.
+
+This exercises layout planning and recovery with simulated windows.
+Test real Space changes, permission loss, app relaunches and monitor
+reconnection separately.
 
 ---
 

@@ -1,0 +1,182 @@
+import CoreGraphics
+import Foundation
+import ScreenCaptureKit
+import Testing
+@testable import BetterTileMacOS
+
+@MainActor @Suite(.macOSTestApplication)
+struct WindowThumbnailProviderTests {
+    private typealias Target = WindowThumbnailProvider.Target
+    private typealias Window = WindowThumbnailProvider.Window
+
+    private func target(_ number: UInt32, pid: Int32 = 100_000, bundle: String = "test.app") -> Target {
+        Target(number: number, pid: pid, bundleID: bundle)
+    }
+
+    @MainActor private final class Fake {
+        var allowed = true
+        var queries = 0
+        var captures: [Target] = []
+        var received: [Target] = []
+        var onQuery: () throws -> Void = {}
+        var onCapture: @MainActor (Target, SCStreamConfiguration) async throws -> Void = { _, _ in }
+
+        func window(_ target: Target, layer: Int = 0, onScreen: Bool = true,
+                    size: CGSize = CGSize(width: 1200, height: 600)) -> Window {
+            Window(target: target, layer: layer, isOnScreen: onScreen, size: size) { configuration in
+                self.captures.append(target)
+                try await self.onCapture(target, configuration)
+                let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                return try #require(context?.makeImage())
+            }
+        }
+
+        func run(_ targets: [Target], windows: [Window]) async {
+            let provider = WindowThumbnailProvider(hasAccess: { self.allowed }) { _ in
+                self.queries += 1
+                try self.onQuery()
+                return windows
+            }
+            await provider.images(for: targets) { target, _ in self.received.append(target) }
+        }
+    }
+
+    @Test func skipsEnumerationWithoutAccessOrValidTargets() async {
+        let fake = Fake()
+        await fake.run([], windows: [])
+        await fake.run([target(0), target(1, pid: getpid()), target(2, pid: 0), target(3, bundle: "")], windows: [])
+        let cancelled = Task { await fake.run([target(1)], windows: [fake.window(target(1))]) }
+        cancelled.cancel()
+        await cancelled.value
+        fake.allowed = false
+        await fake.run([target(1)], windows: [fake.window(target(1))])
+        #expect(fake.queries == 0)
+        #expect(fake.captures.isEmpty)
+    }
+
+    @Test func matchesOnlyRequestedVisibleNormalWindowsWithTheSameOwner() async {
+        let fake = Fake()
+        let targets = (1...7).map { target($0) }
+        await fake.run(targets + [target(1)], windows: [
+            fake.window(target(2, pid: 123)),
+            fake.window(target(3, bundle: "different.app")),
+            fake.window(target(4), layer: 1),
+            fake.window(target(5), onScreen: false),
+            fake.window(target(6), size: .zero),
+            // Window 7 is missing. Window 8 was never requested.
+            fake.window(target(8)),
+            fake.window(target(1)),
+        ])
+        #expect(fake.queries == 1)
+        #expect(fake.captures == [target(1)])
+        #expect(fake.received == [target(1)])
+    }
+
+    @Test func skipsRowsThatLeaveDuringEnumerationOrEarlierScreenshots() async {
+        let fake = Fake()
+        let targets = (1...5).map { target($0) }
+        var visible = Set(targets)
+        let provider = WindowThumbnailProvider(hasAccess: { true }) { _ in
+            visible.remove(targets[0])
+            return targets.map { fake.window($0) }
+        }
+        fake.onCapture = { _, _ in
+            visible.remove(targets[3])
+        }
+        await provider.images(for: targets, shouldCapture: { visible.contains($0) }) { target, _ in
+            fake.received.append(target)
+        }
+        #expect(Set(fake.captures) == Set([targets[1], targets[2], targets[4]]))
+        #expect(Set(fake.received) == Set(fake.captures))
+    }
+
+    @Test func fitsOneWindowWithoutCursorChildWindowsOrAudio() async {
+        let fake = Fake()
+        fake.onCapture = { target, configuration in
+            #expect(configuration.width == (target.number == 1 ? 360 : 110))
+            #expect(configuration.height == (target.number == 1 ? 180 : 220))
+            #expect(configuration.preservesAspectRatio)
+            #expect(configuration.ignoreShadowsSingleWindow)
+            #expect(!configuration.includeChildWindows)
+            #expect(!configuration.showsCursor)
+            #expect(!configuration.showMouseClicks)
+            #expect(!configuration.capturesAudio)
+            #expect(!configuration.captureMicrophone)
+        }
+        await fake.run([target(1), target(2)], windows: [
+            fake.window(target(1)),
+            fake.window(target(2), size: CGSize(width: 500, height: 1000)),
+        ])
+        #expect(fake.received.count == 2)
+    }
+
+    @Test func oneQueryFeedsAtMostTwelveCapturesAndTwoWorkers() async {
+        let fake = Fake()
+        let targets = (1...15).map { target($0) }
+        var inFlight = 0
+        var peak = 0
+        var first: CheckedContinuation<Void, Never>?
+        fake.onCapture = { target, _ in
+            inFlight += 1
+            peak = max(peak, inFlight)
+            if target.number == 1 {
+                await withCheckedContinuation { first = $0 }
+            } else {
+                first?.resume()
+                first = nil
+                await Task.yield()
+            }
+            inFlight -= 1
+        }
+        await fake.run(targets, windows: targets.reversed().map { fake.window($0) })
+        #expect(fake.queries == 1)
+        #expect(peak == 2)
+        #expect(fake.captures.count == 12)
+        #expect(Set(fake.received) == Set(targets.prefix(12)))
+    }
+
+    @Test func failedQueryStopsAndFailedScreenshotSkipsOnlyItsWindow() async {
+        let fake = Fake()
+        let targets = [target(1), target(2)]
+        let windows = targets.map { fake.window($0) }
+        fake.onQuery = { throw CocoaError(.fileReadUnknown) }
+        await fake.run(targets, windows: windows)
+        #expect(fake.captures.isEmpty)
+        fake.onQuery = {}
+        fake.onCapture = { target, _ in
+            if target.number == 1 { throw CocoaError(.fileReadUnknown) }
+        }
+        await fake.run(targets, windows: windows)
+        #expect(fake.queries == 2)
+        #expect(fake.received == [target(2)])
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationOrRevocationDuringQueryPreventsCapture(cancel: Bool) async {
+        let fake = Fake()
+        let batch = Task { await fake.run([target(1)], windows: [fake.window(target(1))]) }
+        fake.onQuery = { [unowned fake] in
+            if cancel { batch.cancel() }
+            else { fake.allowed = false }
+        }
+        await batch.value
+        #expect(fake.queries == 1)
+        #expect(fake.captures.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationOrRevocationDiscardsInFlightImagesAndStopsTheBatch(cancel: Bool) async {
+        let fake = Fake()
+        let targets = (1...5).map { target($0) }
+        let batch = Task { await fake.run(targets, windows: targets.map { fake.window($0) }) }
+        fake.onCapture = { [unowned fake] _, _ in
+            if cancel { batch.cancel() }
+            else { fake.allowed = false }
+        }
+        await batch.value
+        #expect(fake.captures.count == 1)
+        #expect(fake.received.isEmpty)
+    }
+}

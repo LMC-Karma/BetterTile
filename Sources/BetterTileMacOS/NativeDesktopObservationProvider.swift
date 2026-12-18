@@ -17,6 +17,7 @@ enum NativeDesktopObservationParser {
         guard let rawDisplays = rawValue as? [Any] else { return nil }
         var currentSpaceByDisplay: [DisplayID: NativeSpaceID] = [:]
         var knownSpacesByDisplay: [DisplayID: Set<NativeSpaceID>] = [:]
+        var desktopOrder: [DisplayID: [NativeSpaceID]] = [:]
         var fullscreenSpaceIDs: Set<NativeSpaceID> = []
 
         for rawDisplay in rawDisplays {
@@ -31,15 +32,18 @@ enum NativeDesktopObservationParser {
             else { return nil }
 
             var knownSpaceIDs: Set<NativeSpaceID> = []
+            var ordinary: [NativeSpaceID] = []
             for rawSpace in rawSpaces {
                 guard let space = rawSpace as? [String: Any],
                       let spaceID = spaceID(from: space["id64"]),
                       knownSpaceIDs.insert(spaceID).inserted,
                       let type = integer(from: space["type"])
                 else { return nil }
+                if type == 0 { ordinary.append(spaceID) }
                 if type == 4 { fullscreenSpaceIDs.insert(spaceID) }
             }
             guard knownSpaceIDs.contains(currentSpaceID) else { return nil }
+            if ordinary.count == rawSpaces.count { desktopOrder[displayID] = ordinary }
             currentSpaceByDisplay[displayID] = currentSpaceID
             knownSpacesByDisplay[displayID] = knownSpaceIDs
         }
@@ -61,11 +65,13 @@ enum NativeDesktopObservationParser {
         guard Set(currentSpaceByDisplay.keys) == expectedDisplayIDs,
               Set(knownSpacesByDisplay.keys) == expectedDisplayIDs
         else { return nil }
-        return NativeDesktopObservation(
+        var result = NativeDesktopObservation(
             currentSpaceByDisplay: currentSpaceByDisplay,
             knownSpacesByDisplay: knownSpacesByDisplay,
             fullscreenSpaceIDs: fullscreenSpaceIDs
         )
+        if rawDisplays.count == expectedDisplayIDs.count { result.desktopOrder = desktopOrder }
+        return result
     }
 
     static func membership(

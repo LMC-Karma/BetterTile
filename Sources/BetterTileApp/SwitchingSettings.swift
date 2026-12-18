@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import AppKit
+import BetterTileCore
+import Observation
+import SwiftUI
+
+enum SwitchingPage: String, CaseIterable, Identifiable {
+    case switcher = "Window Switcher"
+    case previews = "Window Previews"
+    case desktopBar = "Desktop Bar"
+    var id: Self { self }
+}
+
+/// Reflect registration separately from the saved choice. A suspended event tap
+/// or a collision must never look like an active shortcut in Settings.
+@MainActor @Observable final class SwitchingPreferences {
+    var page = SwitchingPage.switcher
+    var activeTrigger = WorkspaceRuntime.Trigger.off
+    var shortcut = WorkspaceRuntime.Trigger.off
+    var remote = true
+    var dock = false
+    var hoverApps = true
+    var style = DesktopBarStyle.numbers
+    var problem: String?
+}
+
+struct SwitchingSettings: View {
+    let runtime: WorkspaceRuntime
+
+    static func makeWindow(runtime: WorkspaceRuntime) -> NSWindow {
+        SettingsWindowChrome.makeGuidedWindow(
+            host: NSHostingController(rootView: Self(runtime: runtime)), title: "Switching & Dock",
+            minimum: .init(width: 680, height: 452), size: .init(width: 742, height: 462))
+    }
+
+    var body: some View {
+        @Bindable var options = runtime.switching
+        ScrollView {
+            SwitchingGuide(runtime: runtime, page: $options.page)
+                .padding(.horizontal, 26)
+                .padding(.top, 10)
+                .padding(.bottom, 26)
+                .frame(maxWidth: 860)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(minWidth: 680, minHeight: 420)
+        .guidedWindowBackground(runtime.model.configuration.overlayAppearance)
+    }
+}
+
+/// Both entry points use the same actions. The example never observes the
+/// desktop or asks for Screen Recording, including in the setup preview.
+struct SwitchingGuide: View {
+    let runtime: WorkspaceRuntime?
+    @Binding var page: SwitchingPage
+
+    var body: some View {
+        VStack(spacing: 26) {
+            Picker("Switching & Dock", selection: $page) {
+                ForEach(SwitchingPage.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            .frame(maxWidth: 492)
+
+            HStack(alignment: .center, spacing: 26) {
+                SwitchingExample(page: page, style: runtime?.barStyle ?? .numbers)
+                VStack(alignment: .leading, spacing: 14) {
+                    switch page {
+                    case .switcher:
+                        Text("Switch between windows").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Text("Tap the shortcut to return to the last window. Hold it to browse and release to switch.")
+                        if let runtime {
+                            switcher(runtime)
+                        }
+                        Text("Add Shift to go back. Click Search or press ⌘F, then release the shortcut and type. Esc cancels.")
+                            .foregroundStyle(.primary.opacity(0.86))
+                    case .previews:
+                        Text("Recognize your windows").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        if let runtime {
+                            WindowPreviewControls(access: runtime.model.windowPreviews)
+                        } else {
+                            Text("Pictures are optional. macOS requires Screen Recording to show them. This example uses sample windows and never asks for access.")
+                        }
+                    case .desktopBar:
+                        Text("Your desktops by the Dock").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Text("Hover over a desktop to see its windows. Click to switch. Use the list or grid to open a workspace or choose a Saved Layout.")
+                        if let runtime {
+                            desktopBar(runtime)
+                        }
+                        Text("The bar fits beside the Dock and shrinks to buttons when space is tight.")
+                            .foregroundStyle(.primary.opacity(0.86))
+                    }
+                    if let problem = runtime?.switching.problem, page != .previews {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                    }
+                }
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 332)
+        }
+        .onChange(of: page) { runtime?.switching.problem = nil }
+    }
+
+    @ViewBuilder private func switcher(_ runtime: WorkspaceRuntime) -> some View {
+        let options = runtime.switching
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Shortcut", selection: Binding(get: { options.shortcut }, set: runtime.chooseShortcut)) {
+                Text("Off").tag(WorkspaceRuntime.Trigger.off)
+                Text("Option-Tab").tag(WorkspaceRuntime.Trigger.option)
+                Text("Command-Tab").tag(WorkspaceRuntime.Trigger.command)
+            }
+            .pickerStyle(.segmented).labelsHidden().controlSize(.large)
+            Text("Command-Tab replaces the macOS app switcher while BetterTile is running.")
+                .font(.callout).foregroundStyle(.primary.opacity(0.86))
+            if options.shortcut != .off && options.activeTrigger == .off {
+                HStack {
+                    Text("Shortcut paused").font(.callout.weight(.medium))
+                    Button("Try Again") { runtime.chooseShortcut(options.shortcut) }
+                }
+            }
+            Toggle("Include windows on other desktops",
+                   isOn: Binding(get: { options.remote }, set: runtime.setIncludeOtherDesktops))
+                .help("Applies to Window Switcher and the window list in Desktop Bar.")
+        }
+    }
+
+    private func desktopBar(_ runtime: WorkspaceRuntime) -> some View {
+        let options = runtime.switching
+        return VStack(alignment: .leading, spacing: 12) {
+            Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: runtime.setDesktopBarEnabled))
+                .toggleStyle(.switch)
+            Picker("Desktop style", selection: Binding(get: { options.style }, set: runtime.setDesktopBarStyle)) {
+                Text("Numbers").tag(DesktopBarStyle.numbers)
+                Text("Miniatures").tag(DesktopBarStyle.thumbnails)
+                Text("Buttons").tag(DesktopBarStyle.compact)
+            }
+            .labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            Toggle("Show windows when I hover over a Dock app",
+                   isOn: Binding(get: { options.hoverApps }, set: runtime.setDockHover))
+        }
+    }
+}
+
+/// The illustration uses the production bar with local sample actions only.
+/// App icons are resolved when the example appears and released with the view.
+private struct SwitchingExample: View {
+    let page: SwitchingPage
+    let style: DesktopBarStyle
+    @State private var icons: [NSImage?] = []
+    @State private var selected = 1
+    @State private var grid: Bool?
+    private let titles = ["Research", "Writing", "Planning"]
+    private let apps = ["Safari", "Notes", "Calendar"]
+    private let screen = BTRect(x: 0, y: 0, width: 1200, height: 800)
+
+    var body: some View {
+        ZStack {
+            backdrop
+            switch page {
+            case .switcher:
+                exampleList(grid: false)
+            case .previews:
+                WindowPreviewExample()
+            case .desktopBar:
+                VStack(spacing: 14) {
+                    if let grid {
+                        exampleList(grid: grid)
+                    } else {
+                        VStack(spacing: 10) {
+                            Text(titles[selected]).font(.headline)
+                            DesktopDiagram(screen: screen, frames: items[selected].frames, icons: icons)
+                                .frame(width: 198, height: 132)
+                        }
+                        .padding(14).workspaceGlass(radius: 20)
+                    }
+                    exampleBar
+                }
+            }
+        }
+        .frame(width: 288, height: 322)
+        .clipShape(.rect(cornerRadius: 24))
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Example of \(page.rawValue)")
+        .onAppear {
+            guard icons.isEmpty else { return }
+            icons = ["com.apple.Safari", "com.apple.Notes", "com.apple.iCal"].map { bundle in
+                NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle).map {
+                    NSWorkspace.shared.icon(forFile: $0.path)
+                }
+            }
+        }
+    }
+
+    private var backdrop: some View {
+        let teal = page == .desktopBar
+        return ZStack {
+            LinearGradient(colors: teal ? [Color(red: 0.04, green: 0.13, blue: 0.15), .teal] :
+                            [Color(red: 0.05, green: 0.06, blue: 0.17), .indigo],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Ellipse().stroke(.white.opacity(0.38), lineWidth: 2)
+                .frame(width: 540, height: 238).rotationEffect(.degrees(-44)).offset(x: 28, y: -40)
+            Ellipse().fill(.white.opacity(0.20))
+                .frame(width: 500, height: 90).rotationEffect(.degrees(-42)).offset(x: 42, y: 64)
+        }
+        .frame(width: 288, height: 322)
+        .accessibilityHidden(true)
+    }
+
+    private func exampleList(grid: Bool) -> some View {
+        let layout = grid ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 2))
+        return layout {
+            ForEach(apps.indices, id: \.self) { index in
+                HStack(spacing: 9) {
+                    if icons.indices.contains(index), let icon = icons[index] {
+                        Image(nsImage: icon).resizable().frame(width: grid ? 40 : 26, height: grid ? 40 : 26)
+                    } else {
+                        Image(systemName: "app").frame(width: 26, height: 26)
+                    }
+                    if !grid {
+                        Text(apps[index]).fontWeight(.medium)
+                        Text(titles[index]).foregroundStyle(.primary.opacity(0.86))
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(9)
+                .background(!grid && index == selected ? Color.accentColor : .clear, in: .rect(cornerRadius: 11))
+            }
+        }
+        .padding(9)
+        .frame(width: 232)
+        .workspaceGlass(radius: 20)
+    }
+
+    private var items: [DesktopBarItem] {
+        let half = BTRect(x: 0, y: 0, width: 600, height: 800)
+        let arrangements = [[screen], [half, BTRect(x: 600, y: 0, width: 600, height: 800)],
+                            [half, BTRect(x: 600, y: 0, width: 600, height: 400),
+                             BTRect(x: 600, y: 400, width: 600, height: 400)]]
+        return titles.indices.map { index in
+            DesktopBarItem(desktop: .init(displayID: .init(rawValue: "sample"), spaceID: .init(rawValue: UInt64(index + 1))),
+                           number: index + 1, name: titles[index], current: index == selected,
+                           mode: nil, screen: screen, frames: arrangements[index])
+        }
+    }
+
+    @ViewBuilder private var exampleBar: some View {
+        let display = DisplaySnapshot(id: .init(rawValue: "sample"), frame: screen, visibleFrame: screen, scaleFactor: 2)
+        if let placement = DockCompanionPlacement(dock: .init(x: 300, y: 744, width: 600, height: 56),
+                                                   edge: .bottom, display: display, desktopCount: 3,
+                                                   style: style, namedIndex: selected) {
+            DesktopBar(placement: placement, items: items, visit: { id in
+                if let index = items.firstIndex(where: { $0.id == id }) { selected = index }
+                grid = nil
+            }, open: { value in grid = grid == value ? nil : value })
+            .frame(width: placement.control.size.width, height: placement.control.size.height)
+            .workspaceGlass(radius: 19)
+        }
+    }
+}

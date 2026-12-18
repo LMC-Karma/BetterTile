@@ -239,17 +239,19 @@ import Testing
         }
         func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
         appearance.performAsCurrentDrawingAppearance {
+            let tint = NSColor.textBackgroundColor.withAlphaComponent(
+                PickerMaterial.searchOpacity(reduceTransparency: false, increaseContrast: false))
             for background in dark ? [0.117, 0.122, 0.168] : [0.367, 0.347, 0.251] {
                 let browse = ratio(luminance(PickerText.browseLabelColor, over: background), background)
                 #expect(browse >= 4.5, "Browse: \(browse):1 on \(background)")
+                let field = luminance(tint, over: background)
+                let placeholder = ratio(luminance(PickerText.searchPlaceholderColor(in: appearance), over: field), field)
+                let typed = ratio(luminance(PickerText.searchLabelColor(in: appearance), over: field), field)
+                #expect(placeholder >= 4.5 && typed > placeholder)
                 if ProcessInfo.processInfo.environment["BT_GLASS_CONTRAST_REPORT"] == "1" {
                     print("Contrast model \(dark ? "Dark" : "Light"), background \(background): Browse \(browse)")
                 }
             }
-            let field = luminance(.textBackgroundColor, over: 0)
-            let placeholder = ratio(luminance(PickerText.searchPlaceholderColor(in: appearance), over: field), field)
-            let typed = ratio(luminance(PickerText.searchLabelColor(in: appearance), over: field), field)
-            #expect(placeholder >= 4.5 && typed > placeholder)
             let selection = luminance(PickerText.selectionBackgroundColor, over: 0)
             for text in [PickerText.selectedLabelColor, PickerText.selectedSecondaryLabelColor] {
                 let contrast = ratio(luminance(text, over: selection), selection)

@@ -311,3 +311,49 @@ struct SettingsPickerConfirmButton: NSViewRepresentable {
         }
     }
 }
+
+/// The popup host supplies the only glass surface. Rows and search draw directly over it.
+enum PickerMaterial {
+    static let rowHeight = SettingsSpacing.s8
+    static let iconSize = SettingsSpacing.s6
+    static let inset = SettingsSpacing.s2
+    static let controlRadius = SettingsRadius.control
+    static let searchHeight = SettingsMetrics.controlHeight
+
+    static func searchOpacity(reduceTransparency: Bool, increaseContrast: Bool) -> CGFloat {
+        reduceTransparency || increaseContrast ? 1 : 0.74
+    }
+}
+
+/// The caller owns selection and keyboard navigation. Hover never moves the selection.
+struct PickerMaterialRow<Icon: View, Content: View>: View {
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let icon: Icon
+    @ViewBuilder let content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: PickerMaterial.inset) {
+                icon.frame(width: PickerMaterial.iconSize, height: PickerMaterial.iconSize)
+                    .accessibilityHidden(true)
+                content
+            }
+            .font(SettingsFont.body)
+            .foregroundStyle(selected ? AnyShapeStyle(Color(nsColor: PickerText.selectedLabelColor)) : AnyShapeStyle(.primary))
+            .padding(.horizontal, PickerMaterial.inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: PickerMaterial.rowHeight)
+            .background {
+                RoundedRectangle.settings(PickerMaterial.controlRadius)
+                    .fill(selected ? AnyShapeStyle(Color(nsColor: PickerText.selectionBackgroundColor))
+                          : hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}

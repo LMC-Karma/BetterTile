@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import AppKit
+import BetterTileCore
+import SwiftUI
+import Testing
+@testable import BetterTileApp
+
+@MainActor @Suite(.appTestApplication) struct DesktopBarTests {
+    @Test func barUsesTheDockDisplayWithoutAnInventoryReadAndRejectsStaleClicks() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let secondary = f.other.id
+        let here = NativeSpaceID(rawValue: 2), remote = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[secondary] = [here, remote]
+        f.system.desktopObservation?.desktopOrder[secondary] = [here, remote]
+        let runtime = WorkspaceRuntime(model: f.model)
+        let count = f.system.completeSweepCount
+        let observation = try #require(f.model.desktopBarTopology(displays: f.system.availableDisplays))
+        let desktop = SavedLayoutDesktop(displayID: secondary, spaceID: here)
+        let assigned = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        _ = try #require(assigned)
+        let bar = try #require(DesktopBarSnapshot(display: f.other, observation: observation,
+            bindings: runtime.bindings, sessions: [], thumbnails: false))
+        #expect(bar.items.map(\.title) == ["Writing", "Desktop 2"])
+        #expect(bar.items.map(\.current) == [true, false])
+        #expect(bar.destination(here, in: bar.navigation) == nil)
+        #expect(bar.destination(remote, in: bar.navigation) == remote)
+        f.system.desktopObservation?.desktopOrder[secondary] = [remote, here]
+        let changed = try #require(f.model.navigationOrigin(on: secondary))
+        #expect(bar.destination(remote, in: changed.1) == nil)
+        runtime.visitDesktop(remote, from: bar)
+        #expect(f.system.completeSweepCount == count)
+        #expect(f.system.raiseRequests.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty)
+        #expect(f.system.applicationActivations.isEmpty)
+        #expect(f.model.savedLayoutApplier?.lastRun == nil)
+    }
+
+    @Test func hoverVerifiesOwnershipAndOnlyDrawsFramesOnThatDesktop() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let space = NativeSpaceID(rawValue: 2), remote = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [space, remote]
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [space, remote]
+        let original = f.system.windows[0]
+        for index in 1...4 {
+            var extra = original
+            extra.id = .init(rawValue: "42:1:\(index + 1)")
+            if index == 4 { extra.isMinimized = true }
+            f.system.windows.append(extra)
+            if index != 3 {
+                f.system.desktopObservation?.windowMembership[extra.id] = index == 1 ? [remote]
+                    : index == 2 ? [space, remote] : [space]
+            }
+        }
+        let desktop = try #require(f.system.desktopObservation)
+        let bar = try #require(DesktopBarSnapshot(display: f.other, observation: desktop, bindings: .init(),
+                                                  sessions: [], thumbnails: true))
+        let count = f.system.completeSweepCount
+        let source = try #require(f.model.observeWorkspace())
+        let content = try #require(DesktopPreviewContent(space, bar: bar, source: source))
+        #expect(content.members.map(\.id) == [original.id])
+        #expect(content.item.frames == [original.frame])
+        #expect(DesktopPreviewContent(remote, bar: bar, source: source)?.members.map(\.id) == [f.system.windows[1].id])
+        #expect(f.system.completeSweepCount == count + 1)
+        #expect(f.system.raiseRequests.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty)
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [remote, space]
+        let changed = try #require(f.model.observeWorkspace())
+        #expect(DesktopPreviewContent(remote, bar: bar, source: changed) == nil)
+    }
+
+    @Test func pickerDrawerAndAppHoverShareScopeAndResolveDisplayNamesOnce() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let defaults = MemoryDefaults()
+        let runtime = WorkspaceRuntime(model: f.model, defaults: defaults)
+        let current = NativeSpaceID(rawValue: 2), remote = NativeSpaceID(rawValue: 9)
+        let display = f.other.id
+        for sequence in 2...3 {
+            var window = f.system.windows[0]
+            window.id = .init(rawValue: "42:1:\(sequence)")
+            f.system.windows.append(window)
+            f.system.desktopObservation?.windowMembership[window.id] = [remote]
+        }
+        f.system.desktopObservation?.knownSpacesByDisplay[display] = [current, remote]
+        f.system.desktopObservation?.desktopOrder[display] = [current, remote]
+        var reads = 0
+        f.model.savedLayoutScreenNames = {
+            reads += 1
+            return [display: "External"]
+        }
+        let source = try #require(f.model.observeWorkspace())
+        let bundle = try #require(f.system.windows.first?.bundleIdentifier)
+        let before = f.system.completeSweepCount
+        let quick = runtime.switchingRows(source, loadMetadata: false)
+        #expect(quick.rows.count == 3)
+        #expect(reads == 0)
+        let picker = runtime.switchingRows(source)
+        #expect(picker.rows.map(\.id) == quick.rows.map(\.id))
+        #expect(reads == 1)
+        let hover = runtime.switchingRows(source, app: bundle)
+        #expect(hover.drawer.map(\.id) == picker.rows.map(\.id))
+        #expect(hover.drawer.last?.workspace == "Desktop 2 · External ↗")
+        #expect(reads == 2)
+        runtime.setIncludeOtherDesktops(false)
+        #expect(runtime.switchingRows(source).rows.map(\.id) == [f.system.windows[0].id])
+        #expect(runtime.switchingRows(source, app: bundle).drawer.count == 1)
+        let restarted = WorkspaceRuntime(model: f.model, defaults: defaults)
+        #expect(restarted.switchingRows(source).rows.count == 1)
+        #expect(reads == 2)
+        #expect(f.system.completeSweepCount == before)
+        #expect(f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func quickTapAndFilteredRowsDoNotLoadUnusedIcons() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let remote = NativeSpaceID(rawValue: 3)
+        var hidden = f.system.windows[0]
+        hidden.id = .init(rawValue: "44:1:2")
+        hidden.processIdentifier = 44
+        f.system.windows.append(hidden)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [.init(rawValue: 2), remote]
+        f.system.desktopObservation?.windowMembership[hidden.id] = [remote]
+        let source = try #require(f.model.observeWorkspace())
+        var loaded: [Int32] = []
+        let rows = WorkspaceRows(source, bindings: .init(), loadMetadata: false) { loaded.append($0); return ("Test", nil) }
+        #expect(rows.rows.count == 2)
+        #expect(loaded.isEmpty)
+        let local = WorkspaceRows(source, bindings: .init(), localOnly: true) { loaded.append($0); return ("Test", nil) }
+        #expect(local.rows.map(\.id) == [f.system.windows[0].id])
+        #expect(loaded == [f.system.windows[0].processIdentifier])
+    }
+}

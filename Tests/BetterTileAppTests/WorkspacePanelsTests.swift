@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import AppKit
+import SwiftUI
+import Testing
+@testable import BetterTileApp
+
+@Suite(.appTestApplication, .serialized, .settingsUI) @MainActor
+struct WorkspacePanelsTests {
+    private let controlFrame = OffscreenTestWindows.frame(NSRect(x: -55, y: 3, width: 44, height: 44))
+    private let drawerFrame = OffscreenTestWindows.frame(NSRect(x: -300, y: 60, width: 300, height: 240))
+    private let content = AnyView(Text("Window"))
+
+    @Test func switcherKeepsItsHostAndCancelsOnceOnFocusLoss() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        var cancellations = 0
+        panels.showSwitcher(content: content) { Issue.record("Replaced cancellation") }
+        let panel = try #require(fixture.presented.last)
+        let host = try #require(panel.contentView)
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.canBecomeKey && !panel.canBecomeMain)
+        #expect(panel.frame.midX == fixture.area.midX && panel.frame.midY == fixture.area.midY)
+        panels.showSwitcher(content: AnyView(Text("New window"))) { cancellations += 1 }
+        #expect(fixture.presented.last === panel)
+        #expect(panel.contentView === host)
+        #expect(fixture.mouseDown == nil)
+        let loss = Notification(name: NSWindow.didResignKeyNotification, object: panel)
+        panel.delegate?.windowDidResignKey?(loss)
+        panel.delegate?.windowDidResignKey?(loss)
+        #expect(cancellations == 1)
+        #expect(panel.contentView == nil)
+    }
+
+    @Test func findTransfersTheHeldShortcutToSearchOnlyOnce() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        var searches = 0
+        var cancelled = false
+        panels.showSwitcher(content: content, onTakeover: { searches += 1 }) { cancelled = true }
+        let panel = try #require(fixture.presented.last)
+        let field = PickerSearchField(text: "", prompt: "Search windows")
+        panel.contentView?.addSubview(field)
+        func key(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "f",
+                charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
+        }
+        _ = try panel.performKeyEquivalent(with: key([]))
+        #expect(searches == 0)
+        for flags: NSEvent.ModifierFlags in [.command, [.command, .option]] {
+            let handled = try panel.performKeyEquivalent(with: key(flags))
+            #expect(handled && searches == 1 && !cancelled)
+        }
+        panel.cancelOperation(nil)
+        #expect(cancelled)
+    }
+
+    @Test func mouseDownTakesOverTheHeldShortcutBeforeAnyRowCanCommit() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        defer { panels.hideAll() }
+        var transfers = 0
+        panels.showSwitcher(content: content, onTakeover: { transfers += 1 }) {}
+        let panel = try #require(fixture.presented.last)
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: .init(x: 100, y: 120), modifierFlags: .command,
+                timestamp: 1, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        for _ in 0..<2 {
+            try panel.sendEvent(mouse(.leftMouseDown))
+            #expect(transfers == 1)
+            try panel.sendEvent(mouse(.leftMouseUp))
+        }
+    }
+
+    @Test func switcherFailureAndExplicitCloseReleaseCallbacks() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        fixture.presentationSucceeds = false
+        var cancellations = 0
+        panels.showSwitcher(content: content) { cancellations += 1 }
+        #expect(cancellations == 1)
+        #expect(fixture.presented.last?.contentView == nil)
+
+        fixture.presentationSucceeds = true
+        weak var held: NSObject?
+        do {
+            let token = NSObject()
+            held = token
+            panels.showSwitcher(content: content) { _ = token; cancellations += 1 }
+        }
+        #expect(held != nil)
+        let panel = try #require(fixture.presented.last)
+        panels.hideSwitcher()
+        panels.hideSwitcher()
+        panel.cancelOperation(nil)
+        #expect(held == nil)
+        #expect(cancellations == 1)
+    }
+
+    @Test func previewAndControlTakeFirstClickWithoutRequestingFocusOrMonitoring() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        panels.showControl(frame: controlFrame, content: content)
+        let control = try #require(fixture.presented.last)
+        panels.showDrawer(frame: drawerFrame, content: content)
+        let drawer = try #require(fixture.presented.last)
+        #expect(control !== drawer)
+        #expect(control.frame == controlFrame && drawer.frame == drawerFrame)
+        #expect(fixture.installs == 0)
+        for panel in [control, drawer] {
+            #expect(panel.styleMask.contains(.nonactivatingPanel))
+            #expect(!panel.canBecomeKey && !panel.canBecomeMain)
+            #expect(panel.contentView?.acceptsFirstMouse(for: nil) == true)
+        }
+        panels.hideDrawer()
+        #expect(drawer.contentView == nil && control.contentView != nil)
+        panels.hideDock()
+        #expect(control.contentView == nil)
+    }
+
+    @Test func hidingOnlyTheControlKeepsTheClickedDrawerUntilAnOutsideClick() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        var dismissals = 0
+        panels.showControl(frame: controlFrame, content: content)
+        let control = try #require(fixture.presented.last)
+        panels.showDrawer(frame: drawerFrame, content: content) { dismissals += 1 }
+        let drawer = try #require(fixture.presented.last)
+        let click = try #require(fixture.mouseDown)
+        panels.hideControl()
+        click(.init(x: drawerFrame.midX, y: drawerFrame.midY), 0)
+        #expect(control.contentView == nil)
+        #expect(drawer.contentView != nil && drawer.frame == drawerFrame)
+        #expect(dismissals == 0 && fixture.removals == 0)
+        click(.init(x: controlFrame.midX, y: controlFrame.midY), 0)
+        #expect(dismissals == 1 && fixture.removals == 1)
+        #expect(drawer.contentView == nil)
+    }
+
+    @Test func outsideClickDismissesOnlyTheCurrentDrawerAndLeavesTheToggleAlone() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        var dismissals = 0
+        panels.showControl(frame: controlFrame, content: content)
+        panels.showDrawer(frame: drawerFrame, content: content) { Issue.record("Replaced callback") }
+        let click = try #require(fixture.mouseDown)
+        let moved = drawerFrame.offsetBy(dx: 450, dy: 0)
+        panels.showDrawer(frame: moved, content: content) { dismissals += 1 }
+        #expect(fixture.installs == 1)
+        click(.zero, .leastNonzeroMagnitude)
+        click(NSPoint(x: moved.midX, y: moved.midY), .greatestFiniteMagnitude)
+        click(NSPoint(x: controlFrame.midX, y: controlFrame.midY), .greatestFiniteMagnitude)
+        #expect(dismissals == 0)
+        click(NSPoint(x: drawerFrame.midX, y: drawerFrame.midY), .greatestFiniteMagnitude)
+        #expect(dismissals == 1 && fixture.removals == 1)
+        #expect(fixture.presented.last?.contentView == nil)
+
+        panels.showDrawer(frame: drawerFrame, content: content) { dismissals += 1 }
+        click(.zero, .greatestFiniteMagnitude)
+        panels.hideAll()
+        panels.hideAll()
+        #expect(dismissals == 1 && fixture.removals == 2)
+        #expect(fixture.presented.allSatisfy { $0.contentView == nil })
+    }
+
+    @Test func revertingToPreviewAndTeardownReleaseTheDrawerObserverAndCallback() {
+        let fixture = Fixture()
+        weak var held: NSObject?
+        do {
+            let panels = fixture.makePanels()
+            do {
+                let token = NSObject()
+                held = token
+                panels.showDrawer(frame: drawerFrame, content: content) { _ = token }
+            }
+            #expect(held != nil)
+            panels.showDrawer(frame: drawerFrame, content: content)
+            #expect(held == nil && fixture.removals == 1)
+            panels.showDrawer(frame: drawerFrame, content: content) { Issue.record("Owner teardown") }
+        }
+        #expect(fixture.removals == 2 && fixture.mouseDown == nil)
+        #expect(fixture.presented.last?.contentView == nil)
+    }
+
+    /// Configure real, unordered AppKit panels. Never request focus or observe live input.
+    @MainActor private final class Fixture {
+        let area = OffscreenTestWindows.frame(NSRect(x: -800, y: 20, width: 800, height: 600))
+        var presented: [NSPanel] = []
+        var presentationSucceeds = true
+        var mouseDown: (@MainActor (NSPoint, TimeInterval) -> Void)?
+        var installs = 0
+        var removals = 0
+
+        func makePanels() -> WorkspacePanels {
+            WorkspacePanels(present: { [self] panel in
+                OffscreenTestWindows.check(panel)
+                presented.append(panel)
+                return presentationSucceeds
+            }, switcherArea: { self.area }, observeClicks: { [self] handler in
+                installs += 1
+                mouseDown = handler
+                return { [self] in
+                    removals += 1
+                    mouseDown = nil
+                }
+            })
+        }
+    }
+}
+
+extension WorkspacePanelsTests {
+    @Test(arguments: [0, 30, 60, 90, 120, 144])
+    func revealRespectsTheHostingDisplay(_ maximum: Int) {
+        let request = WorkspacePanelMotion.range(maximum: maximum)
+        let target = Float(maximum > 0 ? min(120, maximum) : 60)
+        #expect(request.minimum <= request.maximum)
+        #expect(request.maximum == target)
+        #expect(request.preferred == target)
+    }
+}

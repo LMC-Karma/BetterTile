@@ -7,22 +7,33 @@ import BetterTileMacOS
 import SwiftUI
 
 enum SetupPage: String {
-    case welcome, accessibility, mode, features
+    case welcome, accessibility, mode, features, previews
 
     init?(diagnosticName: String) {
         let name = diagnosticName.lowercased()
         self.init(rawValue: name == "compatibility" ? "mode" : name)
     }
 
+    @MainActor static func atLaunch(completionVersion: Int, granted: Bool) -> Self? {
+        if completionVersion < SetupAssistantView.currentVersion { return .welcome }
+        return granted ? nil : .accessibility
+    }
+
     func afterPermissionChange(granted: Bool) -> Self {
         if granted && self == .accessibility { return .mode }
-        if !granted && self == .mode { return .accessibility }
+        if !granted && (self == .mode || self == .previews) { return .accessibility }
         return self
     }
 }
 
 struct SetupAssistantView: View {
     static let currentVersion = 1
+
+    func makeWindow(title: String) -> NSWindow {
+        SettingsWindowChrome.makeGuidedWindow(
+            host: NSHostingController(rootView: self), title: title,
+            minimum: .init(width: 680, height: 592), size: .init(width: 760, height: 712))
+    }
 
     private let model: BetterTileModel?
     private var granted: Bool {
@@ -55,6 +66,7 @@ struct SetupAssistantView: View {
     @State private var page: SetupPage
     @State private var startingMode: LayoutMode
     @State private var feature: SetupFeature = .snap
+    @State private var switchingPage = SwitchingPage.previews
     @State private var showCompatibility = false
     @State private var guideRequested = false
     @State private var guide: NSPanel?
@@ -98,6 +110,7 @@ struct SetupAssistantView: View {
 #endif
                     case .mode: modes
                     case .features: tour
+                    case .previews: previewPermission
                     }
                 }
                 .frame(maxWidth: 850)
@@ -109,7 +122,7 @@ struct SetupAssistantView: View {
             navigation.padding(18)
         }
         .frame(minWidth: 680, minHeight: 560)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .guidedWindowBackground(model?.configuration.overlayAppearance ?? .init())
         .onChange(of: granted, initial: true) {
             if granted { dismissGuide() }
             page = page.afterPermissionChange(granted: granted)
@@ -302,9 +315,20 @@ struct SetupAssistantView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private var previewPermission: some View {
+        VStack(spacing: 16) {
+            Text("Make switching your own").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            SwitchingGuide(runtime: model?.workspaceRuntime, page: $switchingPage)
+            Text("All three features are optional. Change them later in Settings → General → Switching & Dock.")
+                .font(.callout).foregroundStyle(.primary.opacity(0.86))
+        }
+    }
+
     private var navigation: some View {
         HStack(spacing: 10) {
-            if page == .features {
+            if page == .previews {
+                Button("Back to Modes") { page = .mode }
+            } else if page == .features {
                 Button(granted ? "Back to Modes" : "Back") {
                     page = granted ? .mode : .welcome
                 }
@@ -340,10 +364,12 @@ struct SetupAssistantView: View {
 #endif
                 } else if page == .welcome {
                     Button("Choose Starting Mode") { page = .mode }
+                } else if page != .previews {
+                    Button(page == .features && feature.next != nil ? "Skip Tour" : "Continue") { page = .previews }
                 } else {
-                    Button(page == .features && feature.next != nil
-                           ? "Skip Tour and Start in \(startingMode.title)" : "Start in \(startingMode.title)") {
+                    Button(model?.windowPreviews.enabled == true ? "Start in \(startingMode.title)" : "Start Without Previews") {
                         guard let model else { close(); return }
+                        if !model.windowPreviews.enabled { model.windowPreviews.disable() }
                         Self.finish(model: model, mode: startingMode, close: close)
                     }
                 }
@@ -423,13 +449,9 @@ enum SetupPermissionPreview: String, CaseIterable {
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let host = NSHostingController(rootView: SetupAssistantView(previewClose: { NSApp.terminate(nil) }))
-        let window = NSWindow(contentViewController: host)
-        window.title = "BetterTile Debug — Setup Preview"
-        window.styleMask = [.titled, .closable, .resizable]
-        window.isReleasedWhenClosed = false
+        let window = SetupAssistantView(previewClose: { NSApp.terminate(nil) })
+            .makeWindow(title: "BetterTile Debug — Setup Preview")
         window.delegate = self
-        window.setContentSize(NSSize(width: 760, height: 680))
         window.center()
         self.window = window
         NSApp.activate()

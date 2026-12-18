@@ -245,6 +245,11 @@ struct GeneralSettings: View {
 
     private var keyboard: some View {
         SettingsGroup("Keyboard") {
+            if let configure = model.showSwitchingOptions {
+                SettingsRow("Switching & Dock", caption: "Window Switcher, Window Previews and Desktop Bar.") {
+                    Button("Switching & Dock…") { configure(.switcher) }
+                }
+            }
             SettingsRow("Setup Assistant", caption: "Review permissions and window controls.") {
                 Button("Open Setup Assistant…", action: openSetup)
             }
@@ -324,14 +329,22 @@ struct GeneralSettings: View {
 
     private var privacy: some View {
         SettingsGroup("Privacy") {
+            SettingsRow("Window Previews", caption: model.windowPreviews.enabled
+                        ? "On. Pictures stay in memory while you browse."
+                        : "Optional. App icons and window titles work without Screen Recording.") {
+                if let configure = model.showSwitchingOptions {
+                    Button("Window Previews…") { configure(.previews) }
+                }
+            }
+            .onAppear { model.windowPreviews.refresh() }
             DisclosureGroup(isExpanded: $privacyExpanded) {
                 Text(
                     "BetterTile uses public Accessibility APIs. It observes global left-button "
                         + "ordering for snapping and linked resizing. Layout Wheel observes its "
                         + "configured modifiers and limited gesture input. Its optional Middle "
                         + "Click trigger reserves the chosen plain or Option–middle click system-wide while "
-                        + "enabled. BetterTile requests no Screen Recording, Input Monitoring, "
-                        + "or private entitlement."
+                        + "enabled. Only optional window previews use Screen Recording. BetterTile does not request "
+                        + "Input Monitoring."
                 )
                 .font(SettingsFont.caption)
                 .foregroundStyle(SettingsColor.text2)

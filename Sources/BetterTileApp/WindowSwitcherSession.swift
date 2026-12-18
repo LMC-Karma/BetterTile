@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import BetterTileCore
+import Foundation
+import Observation
+
+struct WindowSwitcherRow: Identifiable, Equatable, Sendable {
+    let id: WindowID
+    let appName: String
+    let title: String
+    let workspaceLabel: String
+
+    var displayTitle: String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled window" : title
+    }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || appName.localizedStandardContains(query)
+            || displayTitle.localizedStandardContains(query) || workspaceLabel.localizedStandardContains(query)
+    }
+}
+
+/// One shortcut gesture. Supply rows most recent first and a fresh session on each press.
+/// On a tap, commit before presenting anything. On hold, call beginBrowsing() and present
+/// the view. Repeated shortcuts call move(_:). Release and Return share commit().
+@MainActor @Observable
+final class WindowSwitcherSession {
+    enum Direction { case forward, reverse }
+
+    // The index makes each repeat constant-time. A refresh rebinds by ID
+    // and the view scrolls again if the same window moved to a different row.
+    struct Selection: Equatable {
+        let index: Int
+        let row: WindowSwitcherRow
+    }
+
+    // Each mounted row observes only its own highlight. Key repeat changes
+    // the previous and next rows without invalidating the whole viewport.
+    @MainActor @Observable final class Highlight {
+        var selected: Bool
+        init(selected: Bool) { self.selected = selected }
+    }
+    @ObservationIgnored private var highlights: [WindowID: Highlight] = [:]
+
+    func highlight(for id: WindowID) -> Highlight {
+        if let value = highlights[id] { return value }
+        let value = Highlight(selected: selectedID == id)
+        highlights[id] = value
+        return value
+    }
+
+    private var rows: [WindowSwitcherRow]
+    private let focusedID: WindowID?
+    private var onFinish: ((WindowID?) -> Void)?
+
+    private(set) var results: [WindowSwitcherRow]
+    private(set) var selection: Selection?
+    var selectedID: WindowID? { selection?.row.id }
+    private(set) var query = ""
+    private(set) var isBrowsing = false
+    var isFinished: Bool { onFinish == nil }
+
+    init(rows: [WindowSwitcherRow], focusedID: WindowID?, direction: Direction = .forward,
+         onFinish: @escaping (WindowID?) -> Void) {
+        let rows = Self.unique(rows)
+        self.rows = rows
+        self.results = rows
+        self.focusedID = focusedID
+        self.onFinish = onFinish
+        select(direction == .forward
+            ? rows.firstIndex { $0.id != focusedID }
+            : rows.lastIndex { $0.id != focusedID })
+    }
+
+    func beginBrowsing() {
+        guard !isFinished else { return }
+        isBrowsing = true
+    }
+
+    func move(_ direction: Direction) {
+        let count = results.count
+        guard !isFinished, count > 0 else { return }
+        if !isBrowsing { isBrowsing = true }
+        switch direction {
+        case .forward: select(((selection?.index ?? -1) + 1) % count)
+        case .reverse: select(((selection?.index ?? 0) + count - 1) % count)
+        }
+    }
+
+    func search(_ text: String) {
+        guard !isFinished, query != text else { return }
+        beginBrowsing()
+        query = text
+        filterRows()
+        select(results.indices.first)
+    }
+
+    /// Only explicit input can pick a replacement. A disappearing row can also
+    /// be a renamed window that no longer matches the current search.
+    func updateRows(_ rows: [WindowSwitcherRow]) {
+        guard !isFinished else { return }
+        self.rows = Self.unique(rows)
+        filterRows()
+        if let selectedID {
+            select(results.firstIndex { $0.id == selectedID })
+        }
+        let valid = Set(self.rows.map(\.id))
+        highlights = highlights.filter { valid.contains($0.key) }
+    }
+
+    private func select(_ index: Int?) {
+        let old = selectedID
+        selection = index.map { Selection(index: $0, row: results[$0]) }
+        if selectedID != old {
+            if let old { highlights[old]?.selected = false }
+            if let selectedID { highlights[selectedID]?.selected = true }
+        }
+    }
+
+    func commit() { finish(selectedID) }
+    func choose(_ id: WindowID) { finish(id) }
+    func cancel() { finish(nil) }
+
+    private func finish(_ id: WindowID?) {
+        guard let onFinish else { return }
+        self.onFinish = nil
+        isBrowsing = false
+        guard let id, id != focusedID, results.contains(where: { $0.id == id }) else {
+            onFinish(nil)
+            return
+        }
+        onFinish(id)
+    }
+
+    private func filterRows() {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        results = term.isEmpty ? rows : rows.filter { $0.matches(term) }
+    }
+
+    private static func unique(_ rows: [WindowSwitcherRow]) -> [WindowSwitcherRow] {
+        var seen = Set<WindowID>()
+        return rows.filter { seen.insert($0.id).inserted }
+    }
+}

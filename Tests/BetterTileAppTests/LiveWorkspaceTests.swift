@@ -1,0 +1,631 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 LMC-Karma
+
+import AppKit
+import Foundation
+import BetterTileCore
+import Testing
+@testable import BetterTileApp
+
+@MainActor @Suite(.appTestApplication) struct LiveWorkspaceTests {
+    @Test func openingReadsOnceAndOnlyCommitRaisesTheChosenWindow() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        var second = f.system.windows[0]
+        second.id = .init(rawValue: "42:1:2")
+        second.title = "Field guide"
+        f.system.windows.append(second)
+        f.system.desktopObservation?.windowMembership[second.id] = [.init(rawValue: 2)]
+        let count = f.system.completeSweepCount
+        let source = try #require(f.model.observeWorkspace())
+        let rows = source.inventory.rows.map {
+            WindowSwitcherRow(id: $0.id, appName: "Safari", title: $0.title, workspaceLabel: "Writing")
+        }
+        let session = WindowSwitcherSession(rows: rows, focusedID: source.focusedID) { id in
+            if let id { #expect(f.model.focusWorkspaceWindow(id, from: source)) }
+        }
+        let focusReads = f.system.focusedWindowReadCount
+        for _ in 0..<20 { session.move(.reverse); session.search("Field") }
+        #expect(f.system.focusedWindowReadCount == focusReads)
+        #expect(f.system.raiseRequests.isEmpty)
+        session.commit()
+        #expect(f.system.completeSweepCount == count + 1)
+        #expect(f.system.raiseRequests.map(\.0) == [second.id])
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func explicitSwitchFromBetterTileCanChooseTheFallbackWindow() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let previous = f.system.windows[0]
+        f.system.frontmostOverride = getpid()
+        f.system.focusedID = previous.id
+        let source = try #require(f.model.observeWorkspace())
+        #expect(source.focusedID == nil)
+        let picker = WindowSwitcherSession(rows: [
+            .init(id: previous.id, appName: "Notes", title: "Draft", workspaceLabel: "")
+        ], focusedID: source.focusedID) { id in
+            if let id { #expect(f.model.focusWorkspaceWindow(id, from: source)) }
+        }
+        #expect(picker.selectedID == previous.id)
+        picker.commit()
+        #expect(f.system.raiseRequests.map(\.0) == [previous.id])
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func foregroundChangeOrPopupWhileBrowsingCancelsTheRaise() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let target = f.system.windows[0]
+        let source = try #require(f.model.observeWorkspace())
+        f.system.frontmostOverride = target.processIdentifier + 100
+        #expect(!f.model.focusWorkspaceWindow(target.id, from: source))
+        f.system.frontmostOverride = nil
+        f.system.transientPopupIDs.insert(target.id)
+        #expect(!f.model.focusWorkspaceWindow(target.id, from: source))
+        #expect(f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func foregroundChangeBeforeARemoteChoiceCancelsTheVisit() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let target = f.system.windows[0]
+        let home = NativeSpaceID(rawValue: 2)
+        let away = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation = .init(currentSpaceByDisplay: [target.displayID: home],
+            knownSpacesByDisplay: [target.displayID: [home, away]], windowMembership: [target.id: [away]])
+        let source = try #require(f.model.observeWorkspace())
+        #expect(source.inventory.rows.first?.location == .remote)
+        f.system.frontmostOverride = target.processIdentifier + 100
+        guard case .unavailable = f.model.requestWorkspaceVisit(target.id, from: source) else {
+            Issue.record("Another application took focus before the user released the shortcut.")
+            return
+        }
+        #expect(f.system.applicationActivations.isEmpty)
+    }
+
+    @Test func permissionLossChangedOwnerOrLostObservationRejectTheOriginalChoice() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let source = try #require(f.model.observeWorkspace())
+        let id = f.system.windows[0].id
+        f.system.windows[0].processIdentifier += 1
+        #expect(!f.model.focusWorkspaceWindow(id, from: source))
+        f.system.windows[0].processIdentifier -= 1
+        let desktop = f.system.desktopObservation
+        f.system.desktopObservation = nil
+        #expect(!f.model.focusWorkspaceWindow(id, from: source))
+        f.system.desktopObservation = desktop
+        f.model.hasAccessibilityPermission = false
+        #expect(!f.model.focusWorkspaceWindow(id, from: source))
+        #expect(f.model.observeWorkspace() == nil)
+        #expect(f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func staleDrawerCannotApplyOrFocusOnTheNextDesktop() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let source = try #require(f.model.observeWorkspace())
+        let desktop = try #require(source.target)
+        f.system.desktopObservation?.currentSpaceByDisplay[desktop.displayID] = .init(rawValue: 8)
+        #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent, on: desktop))
+        #expect(!f.model.focusWorkspaceWindow(f.system.windows[0].id, from: source))
+        #expect(f.system.raiseRequests.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty)
+        #expect(f.model.savedLayoutApplier?.lastRun == nil)
+    }
+
+    @Test func unavailableInventoryNeverUsesRememberedWindows() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let first = try #require(f.model.observeWorkspace())
+        f.system.failedVisibleWindowSweeps.insert(f.system.completeSweepCount + 1)
+        #expect(f.model.observeWorkspace() == nil)
+        f.system.windows = []
+        let selected = try #require(first.inventory.rows.first)
+        #expect(!f.model.focusWorkspaceWindow(selected.id, from: first))
+        #expect(f.system.raiseRequests.isEmpty)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func queuedApplyRejectsSpaceChangeDuringPreparation() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let applier = try #require(f.model.savedLayoutApplier)
+        let desktop = try #require(f.model.workspaceDesktop()?.0)
+        applier.prepareAppGroups = {
+            let other = NativeSpaceID(rawValue: 9)
+            f.system.desktopObservation?.currentSpaceByDisplay[desktop.displayID] = other
+            f.system.desktopObservation?.knownSpacesByDisplay[desktop.displayID] = [desktop.spaceID, other]
+            f.system.desktopObservation?.windowMembership[f.system.windows[0].id] = [other]
+        }
+        #expect(f.model.applySavedLayoutAction(f.url.lastPathComponent, on: desktop))
+        await f.finish()
+        #expect(f.system.frameWriteCounts.isEmpty)
+        #expect(f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func recoveryUsesNewIdentityWithoutEditingTheLibrary() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Research", to: desktop, observation: observation)
+        let owner = try #require(assigned)
+        let old = f.system.windows[0]
+        let before = try f.files.read(f.url)
+        #expect(runtime.remember(owner, on: desktop))
+        f.system.windows[0].id = .init(rawValue: "42:2:1")
+        f.system.windows[0].frame = .init(x: 1000, y: 0, width: 400, height: 340)
+        f.system.desktopObservation?.windowMembership = [f.system.windows[0].id: [desktop.spaceID]]
+        #expect(runtime.restore(owner, on: desktop))
+        await f.finish()
+        #expect(f.system.windows[0].frame == old.frame)
+        #expect(f.system.frameWriteCounts[old.id] == nil)
+        #expect(try f.files.read(f.url) == before)
+    }
+
+    @Test func sameAppRowsUseOneIconAndNeverGuessAnAmbiguousRecovery() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Work", to: desktop, observation: observation)
+        let owner = try #require(assigned)
+        #expect(runtime.remember(owner, on: desktop))
+        var second = f.system.windows[0]
+        second.id = .init(rawValue: "42:1:7")
+        f.system.windows.append(second)
+        f.system.desktopObservation?.windowMembership[second.id] = [desktop.spaceID]
+        let source = try #require(f.model.observeWorkspace())
+        var count = 0
+        let data = WorkspaceRows(source, bindings: runtime.bindings, app: second.bundleIdentifier) { _ in
+            count += 1
+            return ("Example", nil)
+        }
+        #expect(data.drawer.map(\.id) == data.rows.map(\.id))
+        #expect(data.drawer.map(\.workspace) == ["Work", "Work"])
+        #expect(count == 1)
+        #expect(!runtime.restore(owner, on: desktop))
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func restartPreservesOnlyOptedInDataAndRequiresPairingBeforeRestore() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let defaults = MemoryDefaults()
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        func launch() -> WorkspaceRuntime {
+            WorkspaceRuntime(model: f.model, defaults: defaults, store: WorkspaceStore(url: url))
+        }
+        let runtime = launch()
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        let file = f.url.lastPathComponent
+        let changed = runtime.bindings.setDefault(file, for: id, library: [file])
+        #expect(changed)
+        #expect(runtime.remember(id, on: desktop))
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(runtime.setPersistence(true))
+        runtime.bindings.setSignInReminder(true, for: id)
+        #expect(runtime.saveWorkspaces())
+        let restored = launch()
+        #expect(restored.keepsWorkspaces)
+        #expect(restored.bindings.catalog.entries.first?.defaultLayoutFile == file)
+        #expect(restored.bindings.catalog.entries.first?.remindAtSignIn == true)
+        #expect(restored.bindings.desktop(for: id) == nil)
+        #expect(!restored.restore(id, on: desktop))
+        #expect(f.system.frameWriteCounts.isEmpty)
+        let rebound = restored.bindings.rebind(id, to: desktop, observation: observation)
+        #expect(rebound)
+        #expect(restored.restore(id, on: desktop))
+        await f.finish()
+        #expect(restored.setPersistence(false))
+        #expect(launch().bindings.catalog.entries.isEmpty)
+        #expect(WorkspaceStore(url: url).load().isEmpty)
+        #expect(FileManager.default.fileExists(atPath: f.url.path))
+    }
+
+    @Test(arguments: ["same", "changed", "unreadable", "revoked"])
+    func wakeOnlyResumesTheSameVerifiedDesktop(_ condition: String) throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Research", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        let start = f.system.completeSweepCount
+        f.model.workspaceInterrupted?(true)
+        f.model.workspaceInterrupted?(true)
+        #expect(runtime.bindings.desktop(for: id) == nil)
+        switch condition {
+        case "changed":
+            let replacement = NativeSpaceID(rawValue: 4)
+            f.system.desktopObservation?.knownSpacesByDisplay[desktop.displayID] = [replacement]
+            f.system.desktopObservation?.currentSpaceByDisplay[desktop.displayID] = replacement
+        case "unreadable": f.system.desktopObservation = nil
+        case "revoked":
+            f.model.hasAccessibilityPermission = false
+            f.model.workspaceInterrupted?(true)
+            f.model.hasAccessibilityPermission = true
+        default: break
+        }
+        f.model.workspaceResumed?()
+        f.system.desktopObservation = observation
+        f.model.workspaceResumed?()
+        #expect(runtime.bindings.desktop(for: id) == (condition == "same" ? desktop : nil))
+        #expect(runtime.bindings.catalog.entries.first?.name == "Research")
+        #expect(f.system.completeSweepCount == start)
+        #expect(f.system.applicationActivations.isEmpty)
+        #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func aSecondWindowRequiresVerifiedDesktopNavigationAndOneRecheck() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let id = f.system.windows[0].id
+        let remote = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [.init(rawValue: 2), remote]
+        f.system.desktopObservation?.windowMembership[id] = [remote]
+        let source = try #require(f.model.observeWorkspace())
+        #expect(source.inventory.rows.first?.location == .remote)
+        var local = f.system.windows[0]
+        local.id = .init(rawValue: "42:1:2")
+        f.system.windows.append(local)
+        f.system.desktopObservation?.windowMembership[local.id] = [.init(rawValue: 2)]
+        if case .unavailable = f.model.requestWorkspaceVisit(id, from: source) {} else {
+            Issue.record("Without a verified desktop order, this choice should stop.")
+        }
+        let here = NativeSpaceID(rawValue: 2)
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [here, remote]
+        let reads = f.system.completeSweepCount
+        guard case let .navigate(origin, target) = f.model.requestWorkspaceVisit(id, from: source) else {
+            Issue.record("Two windows in one app require a direct desktop visit.")
+            return
+        }
+        #expect(origin == SavedLayoutDesktop(displayID: f.other.id, spaceID: here))
+        #expect(target == remote)
+        #expect(f.system.completeSweepCount == reads + 1)
+        #expect(f.system.applicationActivations.isEmpty)
+
+        f.system.windows[0].processIdentifier += 1
+        if case .unavailable = f.model.requestWorkspaceVisit(id, from: source) {} else {
+            Issue.record("A changed owner must not request a fallback visit.")
+        }
+        #expect(f.system.applicationActivations.isEmpty)
+        f.system.windows[0].processIdentifier -= 1
+        f.system.windows.removeLast()
+        guard case let .activated(baseline) = f.model.requestWorkspaceVisit(id, from: source) else {
+            Issue.record("A unique verified window should activate its app.")
+            return
+        }
+        #expect(f.system.applicationActivations == [local.processIdentifier])
+        #expect(f.model.verifyWorkspaceVisit(id, from: baseline) == .waiting)
+        f.model.hasAccessibilityPermission = false
+        #expect(f.model.verifyWorkspaceVisit(id, from: baseline) == .cancelled)
+        #expect(f.system.raiseRequests.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func emptyDesktopCanBeNamedOnOneDisplayWithoutGuessingAcrossDisplays() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.windows = []
+        var displayReads = 0
+        f.system.onDisplays = { displayReads += 1 }
+        #expect(f.model.workspaceDesktop() == nil)
+        #expect(displayReads == 1)
+        f.system.availableDisplays = [f.system.mainDisplay]
+        displayReads = 0
+        #expect(f.model.workspaceDesktop()?.0.displayID == f.system.mainDisplay.id)
+        #expect(displayReads == 1)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func reopenOnlyOffersInstalledMissingAppsOnThePairedDesktop() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Desk", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        #expect(runtime.remember(id, on: desktop))
+        let bundle = try #require(f.system.windows.first?.bundleIdentifier)
+        let app = ApplicationChoice(bundleIdentifier: bundle, name: "Editor", url: f.root.appendingPathComponent("Editor.app"))
+        f.model.savedLayoutApplier?.application = { _ in app }
+        #expect(runtime.missingApps(id, on: desktop, running: []) == [app])
+        #expect(runtime.missingApps(id, on: desktop, running: [bundle.lowercased()]).isEmpty)
+        f.model.savedLayoutApplier?.application = { _ in nil }
+        #expect(runtime.missingApps(id, on: desktop, running: []).isEmpty)
+        f.model.savedLayoutApplier?.application = { _ in app }
+        f.system.desktopObservation?.currentSpaceByDisplay[desktop.displayID] = .init(rawValue: 99)
+        #expect(runtime.missingApps(id, on: desktop, running: []).isEmpty)
+        #expect(f.system.applicationActivations.isEmpty)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func reviewRequiresDistinctCurrentWindowsAndRechecksAfterTheSheet() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Desk", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        var second = f.system.windows[0]
+        second.id = .init(rawValue: "42:1:2")
+        second.frame = .init(x: 1600, y: 0, width: 350, height: 400)
+        f.system.windows.append(second)
+        f.system.desktopObservation?.windowMembership[second.id] = [desktop.spaceID]
+        #expect(runtime.remember(id, on: desktop))
+        let a = WindowID(rawValue: "42:2:1")
+        let b = WindowID(rawValue: "42:2:2")
+        f.system.windows[0].id = a
+        f.system.windows[1].id = b
+        f.system.desktopObservation?.windowMembership = [a: [desktop.spaceID], b: [desktop.spaceID]]
+        var reviews = 0
+        let cancel = runtime.restore(id, on: desktop, review: { _, candidates in
+            reviews += 1
+            #expect(candidates.count == 2)
+            return nil
+        })
+        #expect(cancel && reviews == 1)
+        #expect(!runtime.restore(id, on: desktop, choices: ["slot-1": a, "slot-2": a]))
+        let stale = runtime.restore(id, on: desktop, review: { _, _ in
+            f.system.desktopObservation?.currentSpaceByDisplay[desktop.displayID] = .init(rawValue: 8)
+            return ["slot-1": b, "slot-2": a]
+        })
+        #expect(!stale)
+        #expect(f.system.frameWriteCounts.isEmpty)
+        f.system.desktopObservation?.currentSpaceByDisplay[desktop.displayID] = desktop.spaceID
+        let valid = runtime.restore(id, on: desktop, review: { _, _ in ["slot-1": b, "slot-2": a] })
+        #expect(valid)
+        await f.finish()
+        #expect(f.model.savedLayoutApplier?.lastPlan?.assignments == ["slot-1": b, "slot-2": a])
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test(arguments: [false, true])
+    func aVisitAcceptsOnlyTheRequestedWindowAfterOneSettledSpaceChange(interrupted: Bool) async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let display = system.mainDisplay.id
+        let home = NativeSpaceID(rawValue: 10)
+        let away = NativeSpaceID(rawValue: 11)
+        let target = system.windows[0].id
+        system.desktopObservation = .init(currentSpaceByDisplay: [display: home],
+            knownSpacesByDisplay: [display: [home, away]], windowMembership: [target: [away]])
+        let model = makeModel(system: system)
+        defer { model.shutdown() }
+        model.configuration.defaultLayoutMode = .manual
+        let source = try #require(model.observeWorkspace())
+        guard case let .activated(baseline) = model.requestWorkspaceVisit(target, from: source) else {
+            Issue.record("Expected one verified activation.")
+            return
+        }
+        system.desktopObservation?.currentSpaceByDisplay[display] = away
+        system.focusedID = target
+        model.beginActiveSpaceStabilization()
+        #expect(model.verifyWorkspaceVisit(target, from: baseline) == .waiting)
+        if interrupted {
+            system.desktopObservation?.currentSpaceByDisplay[display] = home
+            model.beginActiveSpaceStabilization()
+        }
+        await system.advance(by: .milliseconds(350))
+        try #require(await system.waitFor { !model.isStabilizingSpace })
+        let decision = model.verifyWorkspaceVisit(target, from: baseline)
+        #expect(decision == (interrupted ? .cancelled : .arrived))
+        #expect(system.applicationActivations == [42])
+        #expect(system.raiseRequests.isEmpty)
+        #expect(system.frameWriteCounts.isEmpty)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func desktopCreationOffersAnExplicitDisplayAndKeepsUnboundDefaults() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        var entry = WorkspaceCatalog.Entry(name: "Writing")
+        let file = f.url.lastPathComponent
+        let assigned = entry.setDefaultLayoutFile(file, in: [file])
+        #expect(assigned)
+        runtime.bindings = WorkspaceBindings(entries: [entry])
+        let menu = runtime.makeMenu()
+        runtime.menuNeedsUpdate(menu)
+        #expect(menu.item(withTitle: "Create Desktop for “Writing”…")?.isEnabled == true)
+        let prompt = WorkspacePrompt.creation(workspaceName: entry.name,
+            displayNames: ["Monitor", "Monitor"], preferredIndex: 1)
+        #expect(prompt.choices.map(\.title) == ["Monitor", "Monitor"])
+        #expect(prompt.selection == 1)
+        #expect(prompt.action == "Create Desktop")
+        #expect(prompt.title.contains("Writing"))
+        #expect(prompt.isValid)
+        prompt.selection = 2
+        #expect(!prompt.isValid)
+        #expect(!WorkspacePrompt.creation(workspaceName: nil, displayNames: [], preferredIndex: 0).isValid)
+        #expect(runtime.bindings.desktop(for: entry.id) == nil)
+        #expect(runtime.bindings.catalog.entries.first?.defaultLayoutFile == file)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func preparingAReservedPositionSurvivesRestartWithoutAVisitOrApply() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let defaults = MemoryDefaults()
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        let uuid = UUID()
+        let index = try #require(f.system.availableDisplays.firstIndex(where: { $0.id == f.other.id }))
+        f.system.availableDisplays[index].persistentIdentifier = uuid.uuidString
+        func launch() -> WorkspaceRuntime {
+            WorkspaceRuntime(model: f.model, defaults: defaults, store: WorkspaceStore(url: url))
+        }
+        let original = launch()
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = original.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        #expect(original.setPersistence(true))
+        #expect(original.setReservation(.init(display: uuid, position: 2), for: id))
+        let restored = launch()
+        restored.reviewLogin(launchedAtLogin: false)
+        #expect(restored.bindings.desktop(for: id) == nil)
+        let target = NativeSpaceID(rawValue: 65)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [desktop.spaceID, target]
+        await restored.prepareReservedWorkspaces()
+        #expect(restored.bindings.desktop(for: id) == nil)
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [desktop.spaceID, target]
+        await restored.prepareReservedWorkspaces()
+        #expect(restored.bindings.desktop(for: id)?.spaceID == target)
+        #expect(f.system.frameWriteCounts.isEmpty)
+        #expect(f.system.applicationActivations.isEmpty)
+        #expect(f.system.raiseRequests.isEmpty)
+        #expect(restored.setReservation(nil, for: id))
+        let stopped = launch()
+        await stopped.prepareReservedWorkspaces()
+        #expect(stopped.bindings.desktop(for: id) == nil)
+    }
+
+    @Test func automaticMemoryTracksChangesButKeepsLastGoodGeometryOnReplacement() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        #expect(runtime.setAutomatic(true, for: id, on: desktop))
+        let wanted = BTRect(x: 1080, y: 40, width: 520, height: 560)
+        f.system.windows[0].frame = wanted
+        runtime.captureSettledChanges()
+        f.system.windows[0].id = .init(rawValue: "42:8:9")
+        f.system.windows[0].frame = .init(x: 1000, y: 0, width: 300, height: 300)
+        f.system.desktopObservation?.windowMembership = [f.system.windows[0].id: [desktop.spaceID]]
+        runtime.captureSettledChanges()
+        #expect(f.system.frameWriteCounts.isEmpty)
+        #expect(runtime.restore(id, on: desktop))
+        await f.finish()
+        #expect(f.system.windows[0].frame == wanted)
+        let updated = BTRect(x: 1100, y: 90, width: 400, height: 450)
+        f.system.windows[0].frame = updated
+        runtime.captureSettledChanges()
+        f.system.windows[0].frame = wanted
+        #expect(runtime.restore(id, on: desktop))
+        await f.finish()
+        #expect(f.system.windows[0].frame == updated)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test(arguments: ["arrival", "input", "replacement", "differentDesktop"])
+    func reopeningWaitsForStableRolesAndCancelsUnsafeArrivals(_ kind: String) async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        #expect(runtime.remember(id, on: desktop))
+        var window = f.system.windows[0]
+        let wanted = window.frame
+        window.id = .init(rawValue: "42:8:4")
+        window.frame = .init(x: 1020, y: 40, width: 380, height: 310)
+        f.system.windows = []
+        var turn = 0
+        let restored = await runtime.restoreWhenReady(id, on: desktop, before: [],
+            launched: [kind == "replacement" ? 100 : window.processIdentifier], pause: {
+                turn += 1
+                if turn == 2 {
+                    f.system.windows = [window]
+                    f.system.desktopObservation?.windowMembership[window.id] = [desktop.spaceID]
+                }
+                if kind == "differentDesktop" && turn == 3 {
+                    f.system.desktopObservation?.currentSpaceByDisplay[desktop.displayID] = .init(rawValue: 90)
+                }
+            }, continuing: { kind != "input" || turn < 3 })
+        #expect(restored == (kind == "arrival"))
+        await f.finish()
+        if restored {
+            #expect(f.system.windows[0].frame == wanted)
+            #expect(turn >= 3)
+        } else {
+            #expect(f.system.frameWriteCounts.isEmpty)
+        }
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func cancelledRestoreCannotReplaceTheCheckpointWithUnrestoredWindows() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model)
+        let (desktop, observation) = try #require(f.model.workspaceDesktop())
+        let assigned = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
+        let id = try #require(assigned)
+        let wanted = f.system.windows[0].frame
+        #expect(runtime.setAutomatic(true, for: id, on: desktop))
+        f.system.windows[0].id = .init(rawValue: "42:8:5")
+        f.system.desktopObservation?.windowMembership = [f.system.windows[0].id: [desktop.spaceID]]
+        f.system.windows[0].frame = .init(x: 1050, y: 20, width: 390, height: 315)
+        #expect(runtime.restore(id, on: desktop))
+        f.model.savedLayoutApplier?.cancel()
+        await f.finish()
+        runtime.captureSettledChanges()
+        #expect(runtime.restore(id, on: desktop))
+        await f.finish()
+        #expect(f.system.windows[0].frame == wanted)
+    }
+}
+
+extension LiveWorkspaceTests {
+    @Test func desktopCreationSupportsAnonymousSpacesAndChecksNamesBeforePressingAdd() {
+        let prompt = WorkspacePrompt.creation(workspaceName: nil, displayNames: ["Left", "Right"], preferredIndex: 8)
+        #expect(prompt.selection == 0)
+        #expect(prompt.isValid)
+        prompt.existingNames = ["Research"]
+        prompt.name = "  Réséarch "
+        #expect(!prompt.isValid)
+        prompt.name = "Design\nReview"
+        #expect(!prompt.isValid)
+        prompt.name = String(repeating: "a", count: 257)
+        #expect(!prompt.isValid)
+        prompt.name = "  Drafts  "
+        #expect(prompt.isValid)
+        #expect(prompt.trimmedName == "Drafts")
+    }
+
+    @Test func switchingSettingsAreInertUntilAnExplicitChoice() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let defaults = MemoryDefaults()
+        let runtime = WorkspaceRuntime(model: f.model, defaults: defaults)
+        let menu = runtime.makeMenu()
+        runtime.menuNeedsUpdate(menu)
+        #expect(menu.item(withTitle: "Switching & Dock Settings…")?.isEnabled == true)
+        let before = f.system.completeSweepCount
+        let window = SwitchingSettings.makeWindow(runtime: runtime)
+        defer { window.close() }
+        #expect(window.canBecomeKey)
+        // A hidden AppKit window reports canBecomeMain == false until ordered in.
+        #expect(window.styleMask.contains([.titled, .closable, .resizable, .fullSizeContentView]))
+        #expect(window.titlebarAppearsTransparent)
+        #expect(window.titleVisibility == .hidden)
+        #expect(!window.isOpaque)
+        #expect(!(window is NSPanel))
+        #expect(window.level == .normal)
+        #expect(!window.isVisible)
+        for page in SwitchingPage.allCases {
+            runtime.switching.page = page
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        #expect(f.system.completeSweepCount == before)
+        #expect(runtime.trigger == .off)
+        #expect(!f.model.windowPreviews.requested)
+        #expect(!defaults.bool(forKey: "BetterTileDockCompanion"))
+    }
+}

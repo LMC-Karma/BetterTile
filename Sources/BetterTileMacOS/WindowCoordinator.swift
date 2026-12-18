@@ -1874,8 +1874,18 @@ extension WindowCoordinator {
 
     /// Raises a selected tab and gives it keyboard focus.
     public func focusTabbedWindow(_ id: WindowID) -> WindowMutationOutcome {
+        focusWindow(id)
+    }
+
+    public func popupHasFocus() -> Bool {
+        guard let tabs = system as? any TabbedWindowSystem else { return false }
+        return popupHoldingProcess(in: tabs) != nil
+    }
+
+    /// Focus one revalidated window, never a substitute from the same app.
+    public func focusWindow(_ id: WindowID) -> WindowMutationOutcome {
         guard let tabSystem = system as? any TabbedWindowSystem else {
-            return .failed(reason: "This window system does not support Tabbed actions.")
+            return .failed(reason: "This window system does not support window focus.")
         }
         do {
             try tabSystem.raiseWindow(id, activate: true)

@@ -118,7 +118,8 @@
 <p align="center">
   Save a desktop's arrangement and bring it back with one click. <strong>Undo Apply</strong> puts the windows back.<br>
   Each pane can prefer apps or an <strong>App Group</strong>. Bind a layout to a set of displays to apply it when they connect.<br>
-  Apply never opens an app or takes a window from another desktop.
+  Apply never opens an app or takes a window from another desktop.<br>
+  <a href="docs/SAVED_LAYOUTS.md#desktop-workspaces">Desktop Workspaces</a> lets you name a Space, set its default and remember a different arrangement.
 </p>
 
 <p align="center">
@@ -210,7 +211,10 @@ a title bar maximizes the window.
 ## What you need
 
 - An Apple silicon Mac with macOS 26 or later. Intel Macs are not supported by current releases.
-- Accessibility permission. This is the only macOS permission BetterTile requests.
+- Accessibility permission to manage windows.
+- Optional Screen Recording access for **Window Previews**. Window Switcher
+  and Desktop Bar also work with icons and titles. Choose your shortcut,
+  previews and Dock controls in **Settings → General → Switching & Dock…**.
 - To build from source: Xcode 26 with the Swift 6.3 toolchain or later. The package declares Swift tools 6.2, and the app builds in Swift 6 language mode. See [Development setup](docs/DEVELOPMENT.md).
 
 ## Install
@@ -439,6 +443,8 @@ defaults delete com.lmckarma.BetterTile disablePrivateAPIs
 - Configuration: `~/Library/Application Support/BetterTile/configuration.json`.
 - Saved Layouts, App Groups, and display bindings: other files in
   `~/Library/Application Support/BetterTile/`.
+- If you enable **Keep Workspaces on This Mac**, BetterTile stores
+  `Workspaces.json` alongside the Saved Layouts folder.
 - Some preferences: the `com.lmckarma.BetterTile` defaults domain, in
   `~/Library/Preferences/com.lmckarma.BetterTile.plist`.
 
@@ -462,6 +468,9 @@ tccutil reset Accessibility com.lmckarma.BetterTile
 
 To reset the permission without uninstalling, run the same command, then open
 BetterTile and grant permission again.
+
+If you enabled window previews, you can also turn off BetterTile in
+**System Settings → Privacy & Security → Screen & System Audio Recording**.
 
 ### Where do I get help or report a bug?
 

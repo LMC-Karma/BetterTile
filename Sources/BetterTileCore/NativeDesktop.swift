@@ -14,6 +14,9 @@ public struct NativeSpaceID: RawRepresentable, Hashable, Sendable, Comparable {
 public struct NativeDesktopObservation: Hashable, Sendable {
     public var currentSpaceByDisplay: [DisplayID: NativeSpaceID]
     public var knownSpacesByDisplay: [DisplayID: Set<NativeSpaceID>]
+    /// Only available for displays with an ordered list of ordinary desktops.
+    /// A set of IDs alone cannot identify a Mission Control button.
+    public var desktopOrder: [DisplayID: [NativeSpaceID]] = [:]
     /// Missing entries mean unknown. Empty memberships are never stored.
     public var windowMembership: [WindowID: Set<NativeSpaceID>]
     public var fullscreenSpaceIDs: Set<NativeSpaceID>
