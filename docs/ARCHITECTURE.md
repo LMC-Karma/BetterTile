@@ -373,6 +373,28 @@ stops automatic writes until Repair, as for a degraded mutation.
 BetterTile operates on eligible on-screen windows exposed by its macOS integration layer. It refreshes the current window set immediately when apps, Spaces, or displays change. A validated native desktop observation selects one process-local runtime layout session for each display and Space pair. Missing or malformed native observations retain the public-API window-overlap matcher. Empty window membership remains unknown, windows reported on several Spaces float, and native fullscreen Spaces expose neither automatic layout writes nor dividers. With separate Spaces per display, a window's center can lie on a display whose current Space does not hold it, for example while the window is dragged across a shared edge. A window whose one Space is current on another display stays visible and is reported on that Space's display; only a window whose Space is current on no display is left out. BetterTile never assigns a window to a hidden Space. An explicit display transfer
 uses the destination display's current desktop.
 
+After a Space change, empty Adaptive and Tabbed desktops share inventory
+checks at about 100, 350 and 850 ms after stabilization. A known window
+can still be unreadable when macOS reports focus or a frame change. Those
+signals can start the same checks if the earlier ones have ended. A signal
+in the last 100 ms can add a check 100 ms after that signal. New evidence
+during that extra wait starts a fresh schedule for the waiting displays.
+AX reports focus for an application without a window identity. To recover
+unreadable focus, the application must own a previously observed window
+missing from the latest inventory. If the adapter returns another app's
+window, the sender must still own the foreground. Repeated unreadable
+focus events within 100 ms share the immediate inventory.
+Confirmed closures, minimizes and transfers with their own retry task do
+not start these extra checks. Placement still needs a complete inventory.
+The next Space change cancels the checks.
+
+Only an empty managed destination starts a display transfer hold. If another
+window arrives first, keep the hold until the crossing window returns, its
+Space ownership changes or the original 850 ms limit expires. A gesture can
+delay processing of a peer's native snap beyond that limit. A background
+refresh leaves the source layout unchanged until the next event pass can
+classify the buffered frames. This adds no transfer retries.
+
 When a display disappears, or Mission Control removes a native Space, its
 sessions move to an in-memory retirement list. Normal refresh retires them after
 the display hold. An explicit action during the hold can retire missing displays
@@ -873,9 +895,25 @@ path. The Layout Wheel previews the destination placement from the same plan.
 
 Continuous resize gestures keep only the newest pointer or observed-window
 sample and consume it on an AppKit display-link tick. Live Accessibility batches
-run at no more than 60 Hz; ghost-only feedback may follow the display's native
-rate. Intermediate ticks reuse one frame transaction, skip unchanged targets,
-and avoid repeated participant sweeps. They also skip the trailing
+request the display rate up to 120 Hz. Linked resize keeps the previous
+60 Hz limit through its first successful shared-edge write. It hides the
+hover handles until release, including during application activation.
+A pending topology pass can refresh the handles on the next main-actor
+turn without a separate inventory. If launch discovery ends during the
+resize, that pass checks for the new window. A lost mouse-up event is
+detected on an idle tick, which runs the same final validation. A new press before that tick ends the
+old gesture without writing to the new target. An expired application
+recovery waits for release instead of waking repeatedly during a resize.
+Two consecutive samples that average at least 70% of the frame interval
+reduce the request to at most 60 Hz for that gesture. Two consecutive
+measured batches more than two points from the frames sent do the same.
+A sample with no measured frames preserves the previous result. This can
+also happen when an application clamps or rounds the requested size.
+One sample taking at least 1/60 second also lowers the request. macOS
+chooses the actual rate. Each gesture starts fresh. Idle ticks and the
+exact release bypass this budget. Ghost feedback follows the display's
+native rate. Intermediate ticks reuse one frame transaction, skip unchanged
+targets, and avoid repeated participant sweeps. They also skip the trailing
 clamp-correcting size write; the next tick or the release corrects a clamp.
 Live ticks read each written window back but never send a position nudge;
 only a final write does, for a kept size the learned minimum does not already
