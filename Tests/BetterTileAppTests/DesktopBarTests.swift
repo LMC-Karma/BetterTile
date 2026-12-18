@@ -8,6 +8,30 @@ import Testing
 @testable import BetterTileApp
 
 @MainActor @Suite(.appTestApplication) struct DesktopBarTests {
+    @Test func growingFullDockDismissesAnOverlappingPreviewWithoutAnotherWindowSweep() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        var panel: NSPanel?
+        let panels = WorkspacePanels(present: { panel = $0; return false }, switcherArea: { nil },
+                                     observeClicks: { _ in {} })
+        let runtime = WorkspaceRuntime(model: f.model, panels: panels)
+        let main = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let dock = BTRect(x: 1008, y: 740, width: 984, height: 60)
+        let area = try #require(DockPreviewArea(dock: dock, display: f.other))
+        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: true))
+        #expect(panel == nil)
+        runtime.showAppPreview("com.example.Test", in: area, anchor: dock.center, main: main)
+        let preview = try #require(panel)
+        let sweeps = f.system.completeSweepCount
+        #expect(preview.contentView != nil)
+        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: false))
+        #expect(preview.contentView != nil)
+        let enlarged = BTRect(x: 1008, y: 688, width: 984, height: 112)
+        #expect(runtime.placeDesktopBar(dock: enlarged, main: main, refresh: false))
+        #expect(preview.contentView == nil)
+        #expect(f.system.completeSweepCount == sweeps)
+    }
+
     @Test func barUsesTheDockDisplayWithoutAnInventoryReadAndRejectsStaleClicks() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

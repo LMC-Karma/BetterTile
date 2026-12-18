@@ -55,6 +55,29 @@ struct DockCompanionPlacementTests {
         }
     }
 
+    @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right])
+    func thinDockKeepsControlsAndRoomForTwoDigits(edge: DockCompanionPlacement.Edge) throws {
+        for thickness in [24.0, 32, 16, 23] {
+            let dock = edge == .bottom
+                ? BTRect(x: -740, y: display.frame.maxY - thickness, width: 280, height: thickness)
+                : BTRect(x: edge == .left ? display.frame.minX : -thickness, y: 400, width: thickness, height: 220)
+            let plan = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: display,
+                                                          desktopCount: 10, style: .numbers))
+            #expect(plan.bar.thickness == thickness)
+            #expect(!plan.isCollapsed)
+            #expect(plan.control.intersection(dock) == nil)
+            if thickness < 24 {
+                #expect(plan.bar.style == .compact)
+                #expect(plan.bar.cellLengths.isEmpty)
+            } else {
+                #expect(plan.bar.style == .numbers)
+                #expect(plan.bar.lineThickness >= 20)
+                let center = try #require(plan.desktopCenter(at: 9))
+                #expect(plan.desktopIndex(at: center) == 9)
+            }
+        }
+    }
+
     @Test func bottomUsesLogicalPointsAndKeepsBothPanelsOffDock() throws {
         let dock = BTRect(x: -1000, y: 618, width: 800, height: 72)
         var reserved = display

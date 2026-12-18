@@ -1591,7 +1591,7 @@ import SwiftUI
         return .milliseconds(115)
     }
 
-    private func placeDesktopBar(dock: BTRect, main: NSRect, refresh: Bool) -> Bool {
+    func placeDesktopBar(dock: BTRect, main: NSRect, refresh: Bool) -> Bool {
         let display: DisplaySnapshot
         let edge: DockCompanionPlacement.Edge
         let snapshot: DesktopBarSnapshot?
@@ -1623,10 +1623,12 @@ import SwiftUI
         lastDock = dock
         barDisplay = display
         let appearance = model.configuration.overlayAppearance
-        guard position != placement || snapshot != bar || barAppearance != appearance else { return true }
+        // A full Dock can grow into a preview even when neither geometry
+        // has room for the bar. Retire that preview before reusing the bar.
         if position != placement || snapshot?.navigation != bar?.navigation || drawerFrame?.intersection(dock) != nil {
             closeDrawer()
         }
+        guard position != placement || snapshot != bar || barAppearance != appearance else { return true }
         placement = position
         bar = snapshot
         barAppearance = appearance
@@ -1640,7 +1642,7 @@ import SwiftUI
         return true
     }
 
-    private func showAppPreview(_ app: String, in area: DockPreviewArea, anchor: BTPoint, main: NSRect) {
+    func showAppPreview(_ app: String, in area: DockPreviewArea, anchor: BTPoint, main: NSRect) {
         guard let source = model.observeWorkspace() else { closeDrawer(); return }
         bindings.reconcile(source.desktop)
         let data = switchingRows(source, app: app)

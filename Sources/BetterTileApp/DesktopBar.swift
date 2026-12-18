@@ -91,7 +91,8 @@ struct DesktopBar: View {
                     .frame(width: horizontal ? metrics.toolsLength : nil,
                            height: horizontal ? nil : metrics.toolsLength)
             }
-            .padding(DesktopBarMetrics.inset)
+            .padding(horizontal ? .horizontal : .vertical, DesktopBarMetrics.inset)
+            .padding(horizontal ? .vertical : .horizontal, metrics.crossInset)
         }
     }
 
@@ -142,7 +143,7 @@ struct DesktopBar: View {
                 }
             }
         }
-        .padding(.horizontal, miniature || metrics.wraps ? 2 : 5)
+        .padding(.horizontal, miniature || metrics.wraps ? 2 : horizontal ? 5 : 1)
         .frame(width: horizontal ? along : across, height: horizontal ? across : along)
         .background {
             if item.current {

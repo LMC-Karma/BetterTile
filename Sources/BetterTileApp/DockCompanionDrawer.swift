@@ -21,10 +21,11 @@ struct DockCompanionControl: View {
         } else {
             let horizontal = (placement.edge == .bottom) != placement.bar.wraps
             let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let divider = min(16, placement.bar.thickness - 6)
             layout {
                 button(grid: false)
                 Rectangle().fill(.separator)
-                    .frame(width: horizontal ? 1 : 16, height: horizontal ? 16 : 1)
+                    .frame(width: horizontal ? 1 : divider, height: horizontal ? divider : 1)
                     .accessibilityHidden(true)
                 button(grid: true)
             }
@@ -35,7 +36,7 @@ struct DockCompanionControl: View {
         let label = grid ? "Show windows as icons" : "Show windows as a list"
         return Button { open(grid) } label: {
             Image(systemName: grid ? "square.grid.2x2.fill" : "list.bullet")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: min(14, placement.bar.thickness - 5), weight: .medium))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }

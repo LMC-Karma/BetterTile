@@ -3276,6 +3276,10 @@ The session checks the exact row against the filtered results and ends
 without a selection before the close request. The same targeted read
 as focus must still resolve to that window on screen. WindowCoordinator
 presses the window's own close button. The application handles any save sheet.
+A Save dialog can delay the reply to the press. BetterTile limits that wait
+to 50 ms when the button accepts a timeout. It neither retries the press
+nor treats a late reply as proof that the application stalled or the window
+closed. The reads before the press still respect the responsiveness check.
 
 Other Windows uses minimized and full-screen windows read by the picker
 sweep. They cannot enter quick switching or thumbnail requests. Hidden apps
@@ -3292,8 +3296,9 @@ the full thickness of its Accessibility list, including in Buttons mode.
 The bar estimates the visible glass edge halfway between the outer list edge
 and the display edge. The corner radius scales with the shorter dimension.
 A manual size overrides the thickness and stays within the display.
-The numbered buttons and
-miniatures follow the same verified order as reconnection. They can wrap
+At thicknesses below 24 points the bar keeps the drawer controls. At
+24 points or more it leaves room for two digits on a side Dock. Numbers
+and miniatures follow the same verified order as reconnection. They can wrap
 into two rows or columns. When they cannot fit, the list and grid controls
 remain if there is room. A desktop click checks the displayed identity and
 order again before a visit. It cannot add a desktop. Miniatures use session
@@ -3311,14 +3316,16 @@ lets the pointer cross the gap or the other row of a wrapped bar.
 Dock app previews center on the app tile, desktop cards on the desktop
 button and the drawer on the list and grid controls. Each panel fits the
 visible display and clears the Dock. An app preview can still fit when
-the bar has no room. Side by Side and Stacked use the same ordered windows.
+the bar has no room. A Dock that grows into the panel dismisses it even
+when the bar is hidden. Side by Side and Stacked use the same ordered windows.
 A page holds up to four cards. Pages differ by at most one window.
 Only multiple pages reserve a row for navigation. Each picture fills its
 card at the original aspect ratio. An icon and title identify a window
 without a picture. The Dock alone requests a title bar measurement for
-a captured window. A close button centered in the standard title bar
-allows the provider to trim that inset from the scaled image. Other
-windows retain their full image. This adds no work to switcher browsing.
+a captured window. The provider trims a standard title bar only when
+the app exposes a title element and a close button at the expected position.
+A hidden title bar can put real content under those buttons. It keeps the
+full image. This adds no work to switcher browsing.
 The list and grid share one inventory for the open drawer. If the same
 Dock slides out across its display edge, the drawer or hovered card keeps
 its position. A clicked drawer also keeps its outside-click monitor.

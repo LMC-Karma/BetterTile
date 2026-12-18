@@ -27,7 +27,7 @@ public struct DesktopBarMetrics: Equatable, Sendable {
         let size = thickness
         let padding = 2 * Self.inset + Self.separator + Self.tools
         for choice in (requested == .thumbnails ? [requested, .numbers] : [requested])
-            where requested != .compact && (1...16).contains(count) {
+            where requested != .compact && size >= 24 && (1...16).contains(count) {
             let cell = choice == .thumbnails ? 54.0 : 34.0
             let minimum = Double(count) * cell + padding
             if minimum > space {
@@ -74,12 +74,15 @@ public struct DesktopBarMetrics: Equatable, Sendable {
     }
 
     public var cellsPerLine: Int { wraps ? (cellLengths.count + 1) / 2 : cellLengths.count }
-    public var lineThickness: Double { (thickness - 2 * Self.inset) / (wraps ? 2 : 1) }
+    /// Retain a readable 20 pt row on small Docks. Below 24 pt only
+    /// the two drawer controls are shown, without the desktop strip.
+    public var crossInset: Double { min(Self.inset, max(0, (thickness - 20) / 2)) }
+    public var lineThickness: Double { (thickness - 2 * crossInset) / (wraps ? 2 : 1) }
 
     public func index(at offset: Double, across: Double? = nil) -> Int? {
         guard !wraps || across != nil else { return nil }
-        let cross = (across ?? thickness / 2) - Self.inset
-        guard cross >= 0, cross < thickness - 2 * Self.inset else { return nil }
+        let cross = (across ?? thickness / 2) - crossInset
+        guard cross >= 0, cross < thickness - 2 * crossInset else { return nil }
         let first = wraps && cross >= lineThickness ? cellsPerLine : 0
         var start = Self.inset
         for index in first ..< min(first + cellsPerLine, cellLengths.count) {
@@ -267,7 +270,7 @@ public struct DockCompanionPlacement: Equatable, Sendable {
 
         // Prefer the trailing end, then the leading end, before collapsing.
         let size = customThickness ?? (horizontal ? dock.size.height : dock.size.width)
-        guard size.isFinite, size >= 24 else { return nil }
+        guard size.isFinite, size >= 16 else { return nil }
         bar = DesktopBarMetrics(space: space, thickness: size, count: desktopCount,
                                 requested: style, namedIndex: horizontal ? namedIndex : nil)
         isCollapsed = bar.isCollapsed
@@ -304,7 +307,7 @@ public struct DockCompanionPlacement: Equatable, Sendable {
         let row = index / bar.cellsPerLine
         let start = row * bar.cellsPerLine
         let along = DesktopBarMetrics.inset + bar.cellLengths[start..<index].reduce(0, +) + bar.cellLengths[index] / 2
-        let across = DesktopBarMetrics.inset + (Double(row) + 0.5) * bar.lineThickness
+        let across = bar.crossInset + (Double(row) + 0.5) * bar.lineThickness
         return edge == .bottom ? BTPoint(x: control.minX + along, y: control.minY + across)
             : BTPoint(x: control.minX + across, y: control.minY + along)
     }

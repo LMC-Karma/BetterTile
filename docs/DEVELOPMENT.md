@@ -207,12 +207,15 @@ Use a normal Debug build with test windows. These commands affect real apps.
   row, the gap between the Dock and bar, and the list and grid buttons.
   Compare both glass edges with **Match Dock size** on. Try a manual
   size, return to matching, then check the manual choice persists.
-  Compare Clear, Regular, Solid and Reduce Transparency.
+  Compare Clear, Regular, Solid and Reduce Transparency. Try a thin Dock
+  on each edge and a two-digit desktop number. When the Dock fills its edge,
+  grow it into an open preview and verify that the preview dismisses.
   Check hover on a desktop and a Dock app. A native Dock click must still
   reach macOS. Confirm a disabled hover preference leaves desktop cards usable.
   Compare Side by Side and Stacked with one, two and five windows of one app.
   Check all picture sizes. Compare a standard title bar, a custom toolbar
-  and an untitled window. Check that the pictures retain their proportions.
+  and a window with a hidden title bar. Verify that the picture keeps
+  content under a hidden title bar and preserves its proportions.
   On the last page, click the last window and verify its identity. Repeat
   with previews off, a side Dock, auto-hide and a crowded Dock.
 - Skip previews in Setup. Verify icons and titles still work. In **Window
