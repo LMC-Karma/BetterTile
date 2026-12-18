@@ -4474,10 +4474,15 @@ final class BetterTileModel {
             nativeFullscreenDisplayIDs.removeAll()
             return
         }
-        savedLayoutApplier?.updateUndoDesktops(observation, displays: system.displays())
-        sessionStore.observeDisplays(system.displays())
+        // Use one display list for this observation. Overlay selection and the
+        // refresh after stabilization each read the displays again.
+        let displays = system.displays()
+        savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
+        sessionStore.observeDisplays(displays)
         sessionStore.removeMissingNativeSpaces(observation.knownSpacesByDisplay, at: displayChangeTime)
-        forgetEndedTabbedSessions(displayIDs: system.displays().map(\.id))
+        // The first screen list can omit a connected display. Clean up
+        // confirmed Space removals now. The settled refresh retires displays.
+        forgetEndedTabbedSessions(displayIDs: sessionStore.storedDisplayIDs)
         for (displayID, nativeSpaceID) in observation.currentSpaceByDisplay {
             // Keep a recovering inferred owner until stable membership can establish overlap.
             if let inferred = sessionStore.session(for: displayID), inferred.nativeSpaceID == nil,
