@@ -414,25 +414,48 @@ enum CachedPeerVisibility {
 }
 
 struct WindowSnapshotCache {
-    private(set) var snapshots: [WindowID: WindowSnapshot]?
+    private(set) var snapshots: [WindowSnapshot]?
 
+    /// A sweep already sorts by ID and Space classification preserves order.
+    /// Share that array unless aliases produced duplicate IDs or the input is unordered.
     mutating func recordFullSweep(_ windows: [WindowSnapshot]) {
-        snapshots = windows.reduce(into: [:]) { $0[$1.id] = $1 }
+        snapshots = Self.ordered(windows)
     }
 
     mutating func merge(
         _ refreshed: [WindowSnapshot],
         expectedWindowIDs: Set<WindowID>
     ) -> [WindowSnapshot]? {
-        guard var snapshots,
-              Set(refreshed.map(\.id)) == expectedWindowIDs
-        else {
+        let updates = Self.ordered(refreshed)
+        guard var current = snapshots, updates.count == expectedWindowIDs.count,
+              updates.allSatisfy({ expectedWindowIDs.contains($0.id) }) else {
             invalidate()
             return nil
         }
-        for window in refreshed { snapshots[window.id] = window }
-        self.snapshots = snapshots
-        return snapshots.values.sorted { $0.id < $1.id }
+        // Both lists are ordered. Visit each cached entry at most once,
+        // and sort again only when the refresh introduced a new window.
+        let end = current.endIndex
+        var index = current.startIndex
+        for window in updates {
+            while index < end, current[index].id < window.id { index += 1 }
+            if index < end, current[index].id == window.id {
+                current[index] = window
+                index += 1
+            } else {
+                current.append(window)
+            }
+        }
+        if current.endIndex != end { current.sort { $0.id < $1.id } }
+        snapshots = current
+        return current
+    }
+
+    private static func ordered(_ windows: [WindowSnapshot]) -> [WindowSnapshot] {
+        for index in windows.indices.dropFirst() where windows[index - 1].id >= windows[index].id {
+            let unique = windows.reduce(into: [WindowID: WindowSnapshot]()) { $0[$1.id] = $1 }
+            return unique.values.sorted { $0.id < $1.id }
+        }
+        return windows
     }
 
     mutating func invalidate() {

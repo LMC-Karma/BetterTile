@@ -475,6 +475,99 @@ private func committedOutcome(_ end: LayoutDragEnd?) -> BentoDragOutcome? {
     #expect(!controller.hasPendingDragSample)
 }
 
+@MainActor private final class DragPacingPanel: NSPanel {
+    override func orderFrontRegardless() {}
+}
+
+@MainActor private func beginPacedDrag(_ system: FakeWindowSystem, ticks: ResizeDisplayLink) -> DragSnapController {
+    let controller = DragSnapController(
+        coordinator: WindowCoordinator(system: system), configuration: .init(), displayTicks: ticks,
+        previewPanelFactory: {
+            DragPacingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        }
+    )
+    controller.primaryButtonIsPressed = { true }
+    controller.addGlobalMonitor = { _, _ in nil }
+    controller.setUsesSharedGestureEvents(true)
+    send(controller, .leftMouseDown, x: 300, y: 220)
+    system.windows[0].frame.origin.x += 3
+    send(controller, .leftMouseDragged, x: 400)
+    return controller
+}
+
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func dragPacingReadsDisplaysOncePerEvaluation(crossesEdge: Bool) {
+    let (system, first, second) = sideBySideDisplays()
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = beginPacedDrag(system, ticks: ticks)
+    defer { controller.cancel() }
+    #expect(controller.pacingDisplayID == first)
+    for i in 0..<100 {
+        let onSecond = crossesEdge && i % 2 == 1
+        send(controller, .leftMouseDragged, x: onSecond ? 1000 : 999.5)
+        #expect(controller.pacingDisplayID == (onSecond ? second : first))
+    }
+    #expect(system.displayReads == 1)
+    #expect(controller.dropTarget == nil)
+    ticks.fire()
+    #expect(system.displayReads == 2)
+    #expect(controller.dropTarget?.displayID == (crossesEdge ? second : first))
+    #expect(!controller.hasPendingDragSample)
+}
+
+@Test(.macOSTestApplication) @MainActor func dragPacingRefreshesDisplayOwnershipAtPreview() {
+    let (system, first, second) = sideBySideDisplays()
+    let added = system.availableDisplays.removeLast()
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = beginPacedDrag(system, ticks: ticks)
+    system.availableDisplays.append(added)
+    // Moving outside the previous bounds finds the new display immediately.
+    send(controller, .leftMouseDragged, x: 1500)
+    #expect(controller.pacingDisplayID == second)
+    send(controller, .leftMouseDragged, x: 1000)
+    #expect(controller.pacingDisplayID == second)
+    system.availableDisplays.removeLast()
+    ticks.fire()
+    #expect(controller.pacingDisplayID == first)
+    #expect(controller.dropTarget?.displayID == first)
+    send(controller, .leftMouseUp, x: 400)
+    #expect(controller.pacingDisplayID == nil)
+    #expect(system.windows[0].frame == BTRect(x: 500, y: 0, width: 500, height: 800))
+}
+
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func dragPacingDiscardsDisplaysOnSuspensionOrCancellation(suspend: Bool) {
+    let (system, first, _) = sideBySideDisplays()
+    let ticks = ResizeDisplayLink(automatic: false)
+    let controller = beginPacedDrag(system, ticks: ticks)
+    defer { controller.cancel() }
+    send(controller, .leftMouseDragged, x: 1000, modifiers: .option)
+    if suspend { controller.suspendForDesktopChange() } else { controller.cancel() }
+    ticks.fire()
+    #expect(controller.pacingDisplayID == nil)
+    #expect(!controller.hasPendingDragSample)
+    system.availableDisplays.removeLast()
+    // Neither a suppressed sample nor an exposed drag evaluates a preview yet.
+    if suspend {
+        controller.resumeAfterDesktopChange()
+    } else {
+        controller.beginExposedWindowDrag(with: system.windows[0])
+        send(controller, .leftMouseDragged, x: 1000)
+    }
+    #expect(controller.pacingDisplayID == first)
+    #expect(system.frameWriteCounts.isEmpty)
+}
+
+@Test(.macOSTestApplication) @MainActor func dragPacingDoesNotSupplyTheWorkAreaForAFlick() {
+    let system = FakeWindowSystem()
+    let controller = beginPacedDrag(system, ticks: ResizeDisplayLink(automatic: false))
+    send(controller, .leftMouseDragged, x: 1)
+    system.availableDisplays[0].visibleFrame = BTRect(x: 0, y: 20, width: 1000, height: 780)
+    send(controller, .leftMouseUp, x: 1)
+    #expect(system.windows[0].frame == BTRect(x: 0, y: 20, width: 500, height: 780))
+    #expect(controller.pacingDisplayID == nil)
+}
+
 @Test(.macOSTestApplication) @MainActor func dragPacingFollowsTheDisplayUnderThePointer() {
     let system = FakeWindowSystem()
     let secondaryID = DisplayID(rawValue: "secondary")
