@@ -943,7 +943,13 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let number: NSNumber?
 
         func workArea(mainFrame: CGRect, dock: DockFootprint?) -> BTRect {
-            let visible = CoordinateConverter.toTopLeft(screen.visibleFrame, mainScreenFrame: mainFrame)
+            Self.workArea(in: bounds, visibleFrame: screen.visibleFrame, mainFrame: mainFrame, dock: dock)
+        }
+
+        static func workArea(
+            in bounds: SnapshotDisplay, visibleFrame: CGRect, mainFrame: CGRect, dock: DockFootprint?
+        ) -> BTRect {
+            let visible = CoordinateConverter.toTopLeft(visibleFrame, mainScreenFrame: mainFrame)
             guard let dock, dock.displayID == bounds.id else { return visible }
             return dock.workArea(fullFrame: bounds.frame, appKitVisibleFrame: visible)
         }

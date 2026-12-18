@@ -1193,15 +1193,15 @@ public final class WindowCoordinator {
                     expect(placement.frame, for: placement.windowID, generation: generation)
                 }
                 var passes = [ordered]
-                if let transfer, let display = system.display(id: transfer.displayID) {
+                if let transfer, let workArea = system.workArea(for: transfer.displayID) {
                     // Make room before crossing, then close the source gap.
                     // A transfer can shrink too, so shrink-first alone cannot
                     // order it safely against destination applications.
                     let peers = ordered.filter { $0.windowID != transfer.sourceWindowID }
                     passes = [
-                        peers.filter { PlacementBounds.isContained($0.frame, in: display.visibleFrame) },
+                        peers.filter { PlacementBounds.isContained($0.frame, in: workArea) },
                         ordered.filter { $0.windowID == transfer.sourceWindowID },
-                        peers.filter { !PlacementBounds.isContained($0.frame, in: display.visibleFrame) }
+                        peers.filter { !PlacementBounds.isContained($0.frame, in: workArea) }
                     ]
                 }
                 // Only callers with changing ownership opt into serial dispatch.

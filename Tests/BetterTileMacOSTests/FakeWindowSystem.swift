@@ -211,7 +211,11 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
         let read = windows.filter { ids.contains($0.id) && !unreadableWindowIDs.contains($0.id) }
         return nativeObservation?.windowsOnCurrentSpaces(read) ?? read
     }
-    func displays() -> [DisplaySnapshot] { availableDisplays }
+    private(set) var displayReads = 0
+    func displays() -> [DisplaySnapshot] {
+        displayReads += 1
+        return availableDisplays
+    }
     func setWindowEventHandler(_ handler: (@MainActor (WindowSystemEvent) -> Void)?) { eventHandler = handler }
     func startWindowObservation() {}
     func stopWindowObservation() {}

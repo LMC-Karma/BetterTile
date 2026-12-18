@@ -2296,7 +2296,7 @@ final class BetterTileModel {
         guard activeBentoDrag == nil, !tabbedExiting.contains(displayID),
               var layoutSession = sessionStore.session(for: displayID),
               layoutSession.mode == .bento || layoutSession.mode == .tabbed,
-              let display = system.display(id: displayID),
+              let workArea = system.workArea(for: displayID),
               let windows = try? observeVisibleWindows()
         else { return false }
         // Dragging one tab of a group moves only that window.
@@ -2352,7 +2352,7 @@ final class BetterTileModel {
                   sourceWindowID: sourceID,
                   state: layoutSession.bentoState,
                   windows: windows,
-                  workArea: display.visibleFrame
+                  workArea: workArea
               ),
               case let .started(transaction) = coordinator.beginTransaction(windowIDs: dragSession.managedWindowIDs)
         else { return false }
@@ -10039,7 +10039,7 @@ extension BetterTileModel {
               tabbedTasks[session.displayID] == nil,
               let state = session.tabbedState,
               let overlay = tabbedOverlays[session.displayID],
-              let display = system.display(id: session.displayID),
+              let workArea = system.workArea(for: session.displayID),
               let windows = try? system.windowSnapshots(ids: Set(state.selectedWindowIDs))
         else { return }
         lastTabbedNativeResizePreview = tabbedClock.now
@@ -10048,9 +10048,9 @@ extension BetterTileModel {
         guard let adopted = state.adoptingResize(
             of: [windowID], frames: frames,
             constraints: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.constraints) }),
-            in: display.visibleFrame, tolerance: configuration.adjacencyTolerance
+            in: workArea, tolerance: configuration.adjacencyTolerance
         ) else { return }
-        overlay.refreshResize(state: adopted, bounds: display.visibleFrame)
+        overlay.refreshResize(state: adopted, bounds: workArea)
     }
 
     /// Tab strips and curtains follow a divider during its drag. Hidden tabs
@@ -10617,13 +10617,13 @@ extension BetterTileModel {
               let session = sessionStore.session(for: displayID), session.mode == .tabbed,
               !session.automaticWritesSuspended, tabbedEntryBaselines[session.id] == nil,
               let state = session.tabbedState, let index = state.panes.firstIndex(where: { $0.id == paneID }),
-              let display = system.display(id: displayID) else { return nil }
+              let workArea = system.workArea(for: displayID) else { return nil }
         let observation = system.refreshNativeDesktopObservation()
         guard observation?.allowsAutomaticLayout(on: displayID) != false,
               observation == nil || session.nativeSpaceID == observation?.currentSpace(on: displayID) else { return nil }
         let request = PaneApplicationRequest(paneID: paneID, paneNumber: index + 1, displayID: displayID,
             sessionID: session.id, spaceID: observation?.currentSpace(on: displayID), generation: spaceStabilizationGeneration,
-            workArea: display.visibleFrame)
+            workArea: workArea)
         paneApplicationRequest = request
         request.windowAtPoint = { [weak self] point in
             try? self?.system.window(at: point)
