@@ -1599,6 +1599,15 @@ final class BentoDropCueView: DragPreviewSurface {
     private var label: String?
     private var lastTint: CGColor?
 
+    private var keepsSeparateSwapBadge = false
+
+    // A large pane saves pixels with a separate badge. On a narrower pane
+    // one upper strip can reopen faster. Use different widths for entering
+    // and leaving the split so small resizes keep the same drawings.
+    private var usesSeparateSwapBadge: Bool {
+        bounds.width >= 1280 || (keepsSeparateSwapBadge && bounds.width >= 1024)
+    }
+
     override var isOpaque: Bool { false }
 
     func update(
@@ -1608,6 +1617,10 @@ final class BentoDropCueView: DragPreviewSurface {
         sourceFrame: BTRect?,
         label: String? = nil
     ) {
+        // The controller updates the cue before it resizes the panel.
+        // Only a visible cue in this drag can contribute its previous size.
+        let visible = window?.isVisible == true
+        keepsSeparateSwapBadge = visible && self.position == .center && usesSeparateSwapBadge
         let rawSeamFraction: Double? = sourceFrame.flatMap { sourceFrame in
             switch position {
             case .left:
@@ -1630,7 +1643,7 @@ final class BentoDropCueView: DragPreviewSurface {
             tint = (phase == .invalid ? NSColor.systemRed : NSColor.controlAccentColor).cgColor
         }
         guard self.position != position || self.phase != phase || self.label != label
-                || seamFraction != fraction || lastTint != tint || window?.isVisible != true else { return }
+                || seamFraction != fraction || lastTint != tint || !visible else { return }
         self.position = position
         self.phase = phase
         self.label = label
@@ -1646,9 +1659,13 @@ final class BentoDropCueView: DragPreviewSurface {
         guard w * h > 384 * 384, w > 128, h > 160, bounds.integral == bounds else { return [bounds] }
         if position == .center {
             // The swap badge sits at the top. A label sits at the center.
-            // Include the shadow and keep the bands disjoint.
-            guard label != nil else { return outlineRegions(top: 128) }
-            return outlineRegions() + [CGRect(x: 20, y: floor(bounds.midY) - 56, width: w - 40, height: 112)]
+            if let label {
+                let width = max(swapBadgeWidth, labelText(label).size().width + 32)
+                return outlineRegions() + [badgeRegion(width: width, y: floor(bounds.midY) - 56)]
+            }
+            guard usesSeparateSwapBadge else { return outlineRegions(top: 128) }
+            // The top edge already draws the first 20 points of the shadow.
+            return outlineRegions() + [badgeRegion(width: swapBadgeWidth, y: bounds.maxY - 132)]
         }
         // An armed rail and its ticks extend 37 points from the edge.
         // Only the seam can extend into the remaining transparent area.
@@ -1752,6 +1769,21 @@ final class BentoDropCueView: DragPreviewSurface {
         path.stroke()
     }
 
+    private var swapBadgeWidth: CGFloat { min(116, max(88, bounds.width - 36)) }
+
+    /// Leave 40 points for the badge shadow and stop at the two side
+    /// regions. Round outward so each seam falls on a whole point.
+    /// A short label and a swap badge reuse the same drawing size.
+    private func badgeRegion(width: CGFloat, y: CGFloat) -> NSRect {
+        let inset = max(20, floor((bounds.width - width) / 2) - 40)
+        return CGRect(x: bounds.minX + inset, y: y, width: bounds.width - 2 * inset, height: 112)
+    }
+
+    private func needsBadge(_ badge: NSRect) -> Bool {
+        guard let clip = NSGraphicsContext.current?.cgContext.boundingBoxOfClipPath else { return true }
+        return clip.intersects(badge.insetBy(dx: -40, dy: -40))
+    }
+
     private func drawSwapCue(color: NSColor) {
         let innerInset = BentoPreviewMetrics.screenInset - BentoPreviewMetrics.cuePanelInset
         let outline = bounds.insetBy(dx: innerInset, dy: innerInset)
@@ -1772,7 +1804,7 @@ final class BentoDropCueView: DragPreviewSurface {
             return
         }
 
-        let badgeWidth = min(116, max(88, bounds.width - 36))
+        let badgeWidth = swapBadgeWidth
         let badgeHeight = min(68, max(56, bounds.height - 36))
         let badge = CGRect(
             x: bounds.midX - badgeWidth / 2,
@@ -1780,6 +1812,9 @@ final class BentoDropCueView: DragPreviewSurface {
             width: badgeWidth,
             height: badgeHeight
         )
+        // The other edge regions only need the outline. Keep the full
+        // shadow on any region that can intersect it.
+        guard needsBadge(badge) else { return }
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
         shadow.shadowBlurRadius = 8
@@ -1835,14 +1870,19 @@ final class BentoDropCueView: DragPreviewSurface {
         )
     }
 
-    private func drawLabelBadge(_ label: String, color: NSColor) {
-        let text = NSAttributedString(string: label, attributes: [
+    private func labelText(_ label: String) -> NSAttributedString {
+        NSAttributedString(string: label, attributes: [
             .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
             .foregroundColor: NSColor.white,
         ])
+    }
+
+    private func drawLabelBadge(_ label: String, color: NSColor) {
+        let text = labelText(label)
         let size = text.size()
         let width = min(bounds.width - 16, size.width + 32)
         let badge = CGRect(x: bounds.midX - width / 2, y: bounds.midY - 22, width: width, height: 44)
+        guard size.height > badge.height || needsBadge(badge) else { return }
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
         shadow.shadowBlurRadius = 8

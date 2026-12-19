@@ -1878,7 +1878,7 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
         #expect(view.bounds.size == frame.size)
         let painted = view.subviews.filter { !$0.wantsUpdateLayer }.map(\.frame)
         try #require(!painted.isEmpty)
-        #expect(painted.reduce(0) { $0 + $1.width * $1.height } < frame.width * frame.height / 5)
+        #expect(painted.reduce(0) { $0 + $1.width * $1.height } < frame.width * frame.height / 10)
         for (index, region) in painted.enumerated() {
             #expect(view.bounds.contains(region))
             #expect(!painted.prefix(index).contains { $0.intersects(region) })
@@ -1981,7 +1981,10 @@ func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
     let samples: [(CGFloat, CGFloat, BentoPaneDropPosition, Int)] = [
         (400, 300, .left, 1), (400, 300, .center, 1), (400, 300, .right, 1),
         (384, 384, .left, 1), (385, 384, .center, 4), (385, 384, .left, 2), (384, 384, .center, 1),
+        (1279, 384, .center, 4), (1280, 384, .center, 5), (1281, 384, .center, 5), (1279, 384, .center, 5),
+        (1024, 384, .center, 5), (1023, 384, .center, 4), (1024, 384, .center, 4), (1280, 384, .center, 5),
     ]
+    var wideBadge: NSView?
     for (width, height, position, count) in samples {
         let target = BTRect(x: 0, y: 0, width: width, height: height)
         view.update(position: position, phase: .armed, targetFrame: target,
@@ -1992,7 +1995,33 @@ func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
         #expect(view.subviews.count == count)
         #expect(view.subviews.map(\.frame) == view.detailFrames())
         if count == 1 { #expect(view.subviews.first?.frame == view.bounds) }
+        if count == 5 {
+            if let wideBadge { #expect(view.subviews.last === wideBadge) }
+            wideBadge = view.subviews.last
+        } else {
+            wideBadge = nil
+        }
+        if width == 1281 {
+            // A short label can reuse the badge's backing at a different position.
+            let badge = view.subviews.last
+            let prior = badge?.frame
+            view.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil, label: "Tab")
+            view.layoutSubtreeIfNeeded()
+            #expect(view.subviews.last === badge)
+            #expect(badge?.frame.size == prior?.size)
+            #expect(badge?.frame.origin != prior?.origin)
+        }
     }
+
+    // A new drag starts with the drawing size for its own pane.
+    panel.orderOut(nil)
+    let target = BTRect(x: 0, y: 0, width: 1279, height: 384)
+    view.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil)
+    panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: 1279, height: 384), display: true)
+    panel.orderFrontRegardless()
+    view.layoutSubtreeIfNeeded()
+    #expect(view.subviews.count == 4)
+    #expect(view.subviews.map(\.frame) == view.detailFrames())
 }
 
 /// Draw the same paths in a single backing store to catch gaps, overlapping
@@ -2005,16 +2034,24 @@ func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
 @Test(.macOSTestApplication, .macOSUI) @MainActor
 func dragPreviewRegionsMatchWholePathDrawing() throws {
     let frame = NSRect(x: previewOffscreenX, y: 0, width: 633, height: 447)
-    let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: true)
-    defer { panel.orderOut(nil) }
-    panel.backgroundColor = .clear
-    panel.isOpaque = false
-    panel.hasShadow = false
+    func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: true)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        return panel
+    }
+    // Leave the cue attached between updates so it can reuse its drawing views.
+    let panel = makePanel()
+    let reference = makePanel()
+    defer {
+        panel.orderOut(nil)
+        reference.orderOut(nil)
+    }
     let whole = FullDragPreview()
+    reference.contentView = whole
     func pixels(_ view: NSView) throws -> Data {
-        panel.contentView = view
-        panel.orderFrontRegardless()
         view.layoutSubtreeIfNeeded()
         let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: image)
@@ -2022,7 +2059,12 @@ func dragPreviewRegionsMatchWholePathDrawing() throws {
         return Data(bytes: bytes, count: image.pixelsHigh * image.bytesPerRow)
     }
     func compare(_ preview: DragPreviewSurface) throws {
+        if panel.contentView !== preview { panel.contentView = preview }
+        panel.orderFrontRegardless()
         whole.preview = preview
+        whole.needsDisplay = true
+        reference.setFrame(panel.frame, display: true)
+        reference.orderFrontRegardless()
         let actual = try pixels(preview)
         #expect(preview.detailFrames() != [preview.bounds])
         let expected = try pixels(whole)
@@ -2045,6 +2087,26 @@ func dragPreviewRegionsMatchWholePathDrawing() throws {
     try compare(cue)
     cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
     try compare(cue)
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil,
+               label: String(repeating: "Window ", count: 30))
+    try compare(cue)
+    cue.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil)
+    try compare(cue)
+
+    // Match showCue. It updates the cue before resizing the visible panel.
+    let sizes: [(CGFloat, Int)] = [
+        (1279, 4), (1280, 5), (1281, 5), (1279, 5), (1024, 5), (1023, 4), (1024, 4),
+    ]
+    for (width, count) in sizes {
+        #expect(cue.window === panel)
+        let pane = BTRect(x: 0, y: 0, width: width, height: 246)
+        cue.update(position: .center, phase: .armed, targetFrame: pane, sourceFrame: nil)
+        panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: width, height: 246), display: true)
+        try compare(cue)
+        #expect(cue.subviews.count == count)
+        cue.update(position: .center, phase: .invalid, targetFrame: pane, sourceFrame: nil, label: "Add as tab")
+        try compare(cue)
+    }
 }
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor
