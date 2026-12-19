@@ -27,7 +27,13 @@ struct MissionControlNavigation {
         var selected = false
         for _ in 0..<45 {
             do { try await pause() } catch { return nil }
-            guard !Task.isCancelled, let live = snapshot() else { return nil }
+            guard !Task.isCancelled else { return nil }
+            // macOS can omit the current Space during the animation. Once
+            // selection has been issued we only observe, never press again.
+            guard let live = snapshot() else {
+                if selected { continue }
+                return nil
+            }
             if selected, let target {
                 if expected.arrived(at: target, in: live) { return target }
                 guard live == expected else { return nil }
@@ -43,7 +49,7 @@ struct MissionControlNavigation {
             guard live == expected else { return nil }
             let button: Button
             if let target {
-                guard let index = live.order.firstIndex(of: target) else { return nil }
+                guard let index = live.missionControlOrder.firstIndex(of: target) else { return nil }
                 button = .desktop(index)
             } else { button = .add }
             switch press(button, live) {
@@ -145,9 +151,9 @@ extension WindowCoordinator {
             return DesktopNavigation(topology, display: display.id)
         }
         guard allowed() else { return nil }
-        return MissionControlNavigation(snapshot: read, open: controls.open) { button, expected in
+        return MissionControlNavigation(snapshot: read, open: { allowed() && controls.open() }) { button, expected in
             guard allowed() else { return .cancelled }
-            guard let element = controls.button(button, count: expected.order.count) else { return .loading }
+            guard let element = controls.button(button, count: expected.missionControlOrder.count) else { return .loading }
             guard read() == expected, !Task.isCancelled, allowed() else { return .cancelled }
             // Even a messaging timeout counts as an attempt.
             _ = AXUIElementPerformAction(element, kAXPressAction as CFString)
@@ -162,37 +168,38 @@ extension WindowCoordinator {
 @MainActor
 private struct MissionControlControls {
     let frame: BTRect
-    let owner: NSRunningApplication
-    let application: AXUIElement
-    let separateOwner: Bool
+    private let owners: [(process: NSRunningApplication, application: AXUIElement)]
 
     init?(frame: BTRect) {
-        let separate = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-        let bundle = separate ? "com.apple.WindowManager" : "com.apple.dock"
-        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
-        guard matches.count == 1, let owner = matches.first, !owner.isTerminated,
-              owner.bundleURL?.standardizedFileURL.path.hasPrefix("/System/Library/CoreServices/") == true
-        else { return nil }
+        // Both the owner and the position of mc.display in its tree can
+        // change independently of the macOS version. Inspect only Apple's
+        // two system processes and require one matching display.
+        owners = ["com.apple.WindowManager", "com.apple.dock"].compactMap { bundle in
+            let matches = NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+            guard matches.count == 1, let owner = matches.first, !owner.isTerminated,
+                  owner.bundleURL?.standardizedFileURL.path.hasPrefix("/System/Library/CoreServices/") == true
+            else { return nil }
+            return (owner, AXUIElementCreateApplication(owner.processIdentifier))
+        }
+        guard !owners.isEmpty else { return nil }
         self.frame = frame
-        self.owner = owner
-        separateOwner = separate
-        application = AXUIElementCreateApplication(owner.processIdentifier)
+    }
+
+    private var roots: [[AXUIElement]] {
+        owners.compactMap { $0.process.isTerminated ? nil : children($0.application) }
     }
 
     func open() -> Bool {
-        guard !owner.isTerminated, let children = children(application),
-              !children.contains(where: { ["mc", "mc.display"].contains(identifier($0)) }) else { return false }
+        let current = roots
+        guard !current.isEmpty, !current.joined().contains(where: { ["mc", "mc.display"].contains(identifier($0)) })
+        else { return false }
         return NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
     }
 
     func button(_ button: MissionControlNavigation.Button, count: Int) -> AXUIElement? {
-        guard !owner.isTerminated, let root = children(application) else { return nil }
-        let displays: [AXUIElement]
-        if separateOwner { displays = root }
-        else {
-            guard let group = single(root, id: "mc", role: kAXGroupRole),
-                  let groups = children(group) else { return nil }
-            displays = groups
+        let displays = roots.flatMap { root -> [AXUIElement] in
+            if let group = single(root, id: "mc", role: kAXGroupRole) { return children(group) ?? [] }
+            return root
         }
         let matches = displays.filter {
             identifier($0) == "mc.display" && role($0) == kAXGroupRole && matchesFrame($0)

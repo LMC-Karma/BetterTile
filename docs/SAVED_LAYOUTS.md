@@ -42,10 +42,13 @@ to these three pages take effect immediately.
 
 - **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
   shortcut. Choose Command-Tab to replace the macOS app switcher.
-  Tap once to switch back. To browse, keep Command or Option down and
-  press Tab again. Add Shift to go back. Move the pointer to highlight a
+  Tap once to switch back. Each Tab selects one window, including other
+  windows of the same app. Hold Command or Option to browse. A second Tab
+  opens the picker immediately. Add Shift to go back. Move the pointer to highlight a
   window. Release the key to switch to the highlighted window.
-  Choose **List** for titles or **Grid** for larger tiles. Both start with a
+  Grid is the starting view. Choose **List** for a vertical list of titles
+  and small previews. The picker centers on the focused window’s display.
+  If that display is unknown, it uses the pointer’s display. Both views start with a
   window selected. Type to search by app, title or workspace, even while
   holding the shortcut. Search stays open when you release the key.
   Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
@@ -73,8 +76,10 @@ to these three pages take effect immediately.
   Turn it off to choose Small, Medium or Large. Choose Clear or Regular
   for glass, or Solid for an opaque background. This choice also applies
   to Dock previews. Your accessibility settings take priority. Hover over a desktop to see its windows. Click to visit it.
-  Miniatures use window positions and work without Screen Recording.
-  Hover over a Dock app to see its windows. Click one to focus it. Scroll
+  Miniatures show the desktop number and window positions. They work
+  without Screen Recording. Full-screen apps do not get a desktop number.
+  Hover over a Dock app to see its windows. Click one to focus it. A
+  minimized window has a separate **Restore** action. Scroll
   or use the arrows for more windows. The list and grid buttons beside the
   Dock open all windows, desktops and Saved Layouts. A name replaces its
   desktop number in the list. The grid keeps the number above the name.
@@ -87,8 +92,11 @@ Window Switcher to show only windows on the current desktops.
 To see pictures of windows on other desktops, allow Screen Recording and
 turn on **Pictures from other desktops** in **Window Previews**. If you
 enabled previews before this option was added, it starts off. Leave it
-off to keep seeing icons and titles for those windows. macOS can omit
-windows. Use Mission Control if BetterTile cannot verify the destination.
+off to keep seeing icons and labels for those windows. Local pictures
+stay visible. macOS can omit the title until you visit a desktop. In
+that case, BetterTile can show a numbered window and its destination.
+Selecting it visits the desktop and checks the exact window again. If a
+desktop or window changes, reopen the picker to see the latest choices.
 
 In the switcher and Dock previews, hover over a window to see **×** (close)
 and **−** (minimize). These buttons act on that one window, even on another
@@ -106,8 +114,10 @@ stay out of quick switching. Hovering never restores a window.
 
 Choose the list or grid button beside the Dock for windows, workspaces and
 Saved Layouts. Long lists have shortcuts to each section. When space is tight,
-the bar uses two rows or smaller controls. Control-click a single button for
-the icon view. The bar and hover previews hide with the Dock. A list or grid
+the bar can wrap or move inward from the Dock. If BetterTile cannot
+verify the desktop order, Settings explains why the numbers are missing.
+The style returns when the order is available. Control-click a single button
+for the icon view. The bar and hover previews hide with the Dock. A list or grid
 you clicked stays open until you choose an item or click outside.
 
 If the layout is already in use, you can resume work without moving anything.

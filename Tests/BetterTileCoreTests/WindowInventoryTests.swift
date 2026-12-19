@@ -8,6 +8,23 @@ struct WindowInventoryTests {
     private let selected = WindowID(rawValue: "42:1:1")
     private let neighbor = WindowID(rawValue: "42:1:2")
 
+    @Test func firstVisitRequiresAnAccessibilityWindowBeforeFocusOrDestructiveActions() throws {
+        func read(_ revision: UInt64, current: NativeSpaceID, awaitingAX: Bool) -> WindowInventory {
+            let local = current == away
+            return WindowInventory(revision: revision, verifiedWindows: [window(selected)],
+                visibleWindowIDs: local ? [selected] : [], confirmedOffscreenIDs: local ? [] : [selected],
+                visitOnlyIDs: awaitingAX ? [selected] : [], desktop: desktop(current, membership: [away]))
+        }
+        let source = read(1, current: home, awaitingAX: true)
+        let row = try #require(source.rows.first)
+        #expect(row.location == .remote && row.canShowPicture && !row.canCloseOrMinimize)
+        #expect(source.resolve(selected, in: read(2, current: home, awaitingAX: true))
+            == .visitAndRecheck(displayID: display, spaceID: away))
+        let unverified = read(3, current: away, awaitingAX: true)
+        #expect(source.resolve(selected, in: unverified, afterVisit: true) == .cancel)
+        #expect(source.resolve(selected, in: read(4, current: away, awaitingAX: false), afterVisit: true) == .focus(selected))
+    }
+
     private func window(_ id: WindowID) -> WindowSnapshot {
         WindowSnapshot(
             id: id, processIdentifier: 42, bundleIdentifier: "test.editor", title: "Untitled",

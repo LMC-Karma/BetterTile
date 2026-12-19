@@ -72,6 +72,16 @@ foreground application must still be active. Hidden tabs, hidden apps,
 minimized windows and full-screen windows are excluded. A remote window
 can use its app icon and title without capturing the desktop.
 
+Before the first visit, an app may report no Accessibility window on
+another desktop. The picker can then use the normal-layer window number,
+owner, visibility, opacity and bounds already returned by WindowServer. It requires
+a successful Accessibility list read, a known app launch and one verified
+inactive desktop. It reads no WindowServer titles. A temporary identifier
+ties the card to that launch and number. The card cannot close, minimize
+or move the window. Selecting it visits the desktop and requires an exact
+Accessibility match before focus. A changed or missing identity cancels
+the action. No new private API, permission or persistent record is involved.
+
 ### Optional window previews
 
 A still picture helps distinguish windows with similar titles. Setup and
@@ -114,7 +124,9 @@ are discarded. BetterTile uses the existing read-only Space membership
 query to check the exact inactive desktop. It also checks the launch,
 process, sharing state and offscreen status before capture and again before
 delivery. Unverified windows keep an icon. This adds no private symbols,
-new system permission or desktop-wide image capture.
+new system permission or desktop-wide image capture. Turning off pictures
+from other desktops discards their pending and displayed images. Local
+pictures remain available while permission and opt-in still apply.
 
 A Dock preview can omit a standard title bar. After capture, BetterTile
 checks for a title element and reads the position and size of that window's
@@ -131,7 +143,8 @@ They do not start a capture or change permission.
   uses a session event tap to handle the shortcut, release and cancellation.
   It can suppress the native switcher. It records no keystrokes. Choose
   **Off** to release it. A failed event tap returns control to macOS.
-  Busy periods, permission loss and workspace dialogs leave a new
+  The first press requires a positive reply within 12 ms. A refusal
+  returns immediately. A busy app, permission loss and workspace dialogs leave a new
   Command-Tab sequence with macOS. The tap passes navigation and text
   events to the visible switcher. It identifies arrow keys during the
   gesture but reads no characters. Only the key panel handles typing.
@@ -179,7 +192,9 @@ They do not start a capture or change permission.
   It identifies transfers from other displays. A changed target, layout
   or placement plan cancels the operation.
 - The window menu or Dock preview can restore a minimized window after
-  an explicit selection. Restore can visit a verified desktop. BetterTile
+  an explicit selection. A Dock preview can show Restore beside open
+  windows. Minimized windows use a separate desktop membership check
+  and remain outside automatic layout. Restore can visit a verified desktop. BetterTile
   checks the window, owner and current desktop again before the request.
   **Show** checks the original running app and launch date before
   unhiding it. This action can reveal all of that app’s windows. The picker
@@ -195,15 +210,19 @@ They do not start a capture or change permission.
 - **Add a Desktop…** and **Create Desktop for…** require a display choice
   and confirmation. They open Mission Control and use Accessibility to
   press Add once. An explicit workspace or window visit can also select
-  a desktop through Mission Control when app activation is ambiguous.
-  BetterTile reads the Spaces bar from the Dock on macOS 26 and from
-  WindowManager on macOS 27. It checks the display frame, control roles,
+  a desktop through Mission Control when app activation is ambiguous,
+  declined or leaves the original desktop active. Before a delayed visit,
+  BetterTile checks for new input, the foreground app, the original window
+  and the desktop order again. It inspects the Spaces bar only in the
+  system Dock and WindowManager. It checks the display frame, control roles,
   button count and ordered desktop IDs from the existing read-only
   observation. No new private symbol or permission is required. No window
   titles are needed to identify the buttons. It never posts navigation
   keystrokes or removes desktops.
-  A system UI change, full-screen Space on that display, shared Spaces
-  across displays or unavailable observation requires manual selection.
+  Full-screen Spaces count toward button positions but cannot be selected
+  by number. They prevent automatic creation on that display. An unknown
+  control layout, shared Spaces across displays or unavailable observation
+  requires manual selection.
   A timed-out request may have added a desktop. Check before trying again.
   A visit can expose the contents of another desktop on a shared screen.
 - **Reopen Missing Apps…** lists installed apps from the remembered roles

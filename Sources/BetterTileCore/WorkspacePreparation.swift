@@ -24,7 +24,8 @@ public struct WorkspacePreparation: Sendable {
         var available = Set(baseline.order)
         var existing: [WorkspaceID: NativeSpaceID] = [:]
         var missing: [WorkspaceID] = []
-        guard !positions.isEmpty, Set(positions.values).count == positions.count else { return nil }
+        guard baseline.order == baseline.missionControlOrder, !positions.isEmpty,
+              Set(positions.values).count == positions.count else { return nil }
         for (id, position) in positions.sorted(by: { $0.value < $1.value }) {
             guard (1...16).contains(position),
                   bindings.catalog.entries.contains(where: { $0.id == id && !$0.remindAtSignIn }) else { return nil }

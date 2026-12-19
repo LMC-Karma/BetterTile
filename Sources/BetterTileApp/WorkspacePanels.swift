@@ -2,6 +2,7 @@
 // Copyright (C) 2026 LMC-Karma
 
 import AppKit
+import BetterTileCore
 import SwiftUI
 
 /// Only the switcher borrows keyboard focus. Dock surfaces accept clicks while
@@ -13,7 +14,7 @@ import SwiftUI
     private var onDismiss: (() -> Void)?
     private var stopObserving: (() -> Void)?
     private let present: (NSPanel) -> Bool
-    private let switcherArea: () -> NSRect?
+    let switcherArea: (DisplayID?) -> NSRect?
     private let observeClicks: (@escaping @MainActor (NSPoint, TimeInterval) -> Void) -> () -> Void
 
     convenience init() {
@@ -24,10 +25,26 @@ import SwiftUI
             }
             if !panel.isVisible || !panel.isOnActiveSpace { panel.orderFrontRegardless() }
             return true
-        }, switcherArea: { NSScreen.main?.visibleFrame }, observeClicks: Self.observeMouseDown)
+        }, switcherArea: { focused in
+            let screens = NSScreen.screens.map { screen in
+                let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+                    .map { DisplayID(rawValue: $0.stringValue) }
+                return (id, screen.frame, screen.visibleFrame)
+            }
+            return Self.preferredArea(focused: focused, pointer: NSEvent.mouseLocation, screens: screens)
+        }, observeClicks: Self.observeMouseDown)
     }
 
-    init(present: @escaping (NSPanel) -> Bool, switcherArea: @escaping () -> NSRect?,
+    /// NSScreen.main can still name the last BetterTile panel's display.
+    /// The front window owns a keyboard gesture, even with a parked pointer.
+    static func preferredArea(focused: DisplayID?, pointer: NSPoint,
+                              screens: [(id: DisplayID?, frame: NSRect, visible: NSRect)]) -> NSRect? {
+        let usable = screens.filter { !$0.visible.isEmpty }
+        if let focused, let area = usable.first(where: { $0.id == focused }) { return area.visible }
+        return usable.first(where: { $0.frame.contains(pointer) })?.visible ?? usable.first?.visible
+    }
+
+    init(present: @escaping (NSPanel) -> Bool, switcherArea: @escaping (DisplayID?) -> NSRect?,
          observeClicks: @escaping (@escaping @MainActor (NSPoint, TimeInterval) -> Void) -> () -> Void) {
         self.present = present
         self.switcherArea = switcherArea
@@ -36,12 +53,11 @@ import SwiftUI
 
     isolated deinit { hideAll() }
 
-    var availableWidth: CGFloat { switcherArea()?.width ?? 0 }
-
     func showSwitcher(content: AnyView, preferredSize: NSSize = .init(width: 440, height: 396),
+                      in resolvedArea: NSRect? = nil,
                       heldModifier: NSEvent.ModifierFlags = [], onTakeover: (() -> Void)? = nil,
                       onCancel: @escaping () -> Void) {
-        guard let area = switcherArea(), !area.isEmpty else {
+        guard let area = resolvedArea ?? switcherArea(nil), !area.isEmpty else {
             hideSwitcher()
             onCancel()
             return

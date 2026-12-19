@@ -32,18 +32,18 @@ enum NativeDesktopObservationParser {
             else { return nil }
 
             var knownSpaceIDs: Set<NativeSpaceID> = []
-            var ordinary: [NativeSpaceID] = []
+            var ordered: [NativeSpaceID] = []
             for rawSpace in rawSpaces {
                 guard let space = rawSpace as? [String: Any],
                       let spaceID = spaceID(from: space["id64"]),
                       knownSpaceIDs.insert(spaceID).inserted,
                       let type = integer(from: space["type"])
                 else { return nil }
-                if type == 0 { ordinary.append(spaceID) }
+                if type == 0 || type == 4 { ordered.append(spaceID) }
                 if type == 4 { fullscreenSpaceIDs.insert(spaceID) }
             }
             guard knownSpaceIDs.contains(currentSpaceID) else { return nil }
-            if ordinary.count == rawSpaces.count { desktopOrder[displayID] = ordinary }
+            if ordered.count == rawSpaces.count { desktopOrder[displayID] = ordered }
             currentSpaceByDisplay[displayID] = currentSpaceID
             knownSpacesByDisplay[displayID] = knownSpaceIDs
         }

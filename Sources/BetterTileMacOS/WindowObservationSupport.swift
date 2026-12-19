@@ -50,10 +50,32 @@ struct WindowIdentityRegistry {
     private(set) var records: [WindowID: WindowIdentityRecord] = [:]
     private var elementIDs: [ElementKey: WindowID] = [:]
     private var exactIDs: [ExactKey: WindowID] = [:]
+    // Reserve only an opaque ID. This is deliberately outside the layout,
+    // mutation and Accessibility lookup tables until an exact AX match.
+    private var visits: [ExactKey: WindowID] = [:]
     private var nextWindowSequence: UInt64 = 0
     // One value per presentation pins every row without duplicating the registry.
     // Survives removeAll(), like the window sequence.
     private(set) var bindingRevision: UInt64 = 0
+
+    mutating func reserveVisit(application: ApplicationLaunchInstance, number: CGWindowID) -> WindowID? {
+        let key = ExactKey(application: application, exactWindowID: number)
+        guard number != 0, exactIDs[key] == nil else { return nil }
+        if let existing = visits[key] { return existing }
+        let id = nextID(application)
+        visits[key] = id
+        bindingRevision &+= 1
+        return id
+    }
+
+    func hasReservation(_ id: WindowID, application: ApplicationLaunchInstance, number: CGWindowID) -> Bool {
+        visits[ExactKey(application: application, exactWindowID: number)] == id
+    }
+
+    private mutating func nextID(_ application: ApplicationLaunchInstance) -> WindowID {
+        nextWindowSequence &+= 1
+        return WindowID(rawValue: "\(application.processIdentifier):\(application.generation):\(nextWindowSequence)")
+    }
 
     func pickerRecord(for id: WindowID, asOf revision: UInt64) -> WindowIdentityRecord? {
         guard let record = records[id], let number = record.exactWindowID, number != 0,
@@ -89,10 +111,10 @@ struct WindowIdentityRegistry {
             return existing
         }
 
-        nextWindowSequence &+= 1
-        let windowID = WindowID(
-            rawValue: "\(application.processIdentifier):\(application.generation):\(nextWindowSequence)"
-        )
+        let reserved = exactWindowID.flatMap {
+            visits.removeValue(forKey: ExactKey(application: application, exactWindowID: $0))
+        }
+        let windowID = reserved ?? nextID(application)
         records[windowID] = WindowIdentityRecord(
             windowID: windowID,
             application: application,
@@ -147,12 +169,14 @@ struct WindowIdentityRegistry {
     }
 
     mutating func remove(processIdentifier: pid_t) -> [WindowIdentityRecord] {
+        visits = visits.filter { $0.key.application.processIdentifier != processIdentifier }
         let removed = records.values.filter { $0.application.processIdentifier == processIdentifier }
         for record in removed { remove(record.windowID) }
         return removed
     }
 
     mutating func removeAll() {
+        visits.removeAll()
         records.removeAll()
         elementIDs.removeAll()
         exactIDs.removeAll()
@@ -166,6 +190,11 @@ struct WindowIdentityRegistry {
         windowServer: WindowServerIndex?,
         accessibilityStatus: (WindowID) -> AXError? = { _ in nil }
     ) -> [WindowIdentityRecord] {
+        if let windowServer, !visits.isEmpty {
+            visits = visits.filter { key, _ in
+                windowServer.containsIdentity(key.exactWindowID, processIdentifier: key.application.processIdentifier)
+            }
+        }
         let removed = records.values.filter { record in
             guard let hashes = observedApplications[record.application],
                   record.accessibilityHashes.isDisjoint(with: hashes)
@@ -184,6 +213,7 @@ struct WindowIdentityRegistry {
         guard let exactWindowID, var record = records[windowID] else { return }
         if record.exactWindowID == exactWindowID, record.pickerReference != nil || reference == nil { return }
         let key = ExactKey(application: record.application, exactWindowID: exactWindowID)
+        visits.removeValue(forKey: key)
         guard exactIDs[key] == nil || exactIDs[key] == windowID else {
             // This AX hash now points to another registered window. Never
             // authorize a card using the old number, even if it returns.
@@ -276,6 +306,25 @@ struct WindowServerRecord: Equatable {
     var layer: Int
     var frame: BTRect
     var isOnscreen: Bool
+    var alpha: Double?
+
+    /// A normal offscreen layer may also be a menu bar, shadow or a
+    /// palette. Exclude small or malformed frames before looking up Spaces.
+    var isVisitCandidate: Bool {
+        windowID != 0 && processIdentifier > 0 && layer == 0 && !isOnscreen
+            && alpha.map { $0 > 0 && $0 <= 1 } == true
+            && frame.size.width >= 80 && frame.size.height >= 48
+            && frame.minX.isFinite && frame.minY.isFinite && frame.maxX.isFinite && frame.maxY.isFinite
+    }
+
+    func destination(in desktop: NativeDesktopObservation, spaces: Set<NativeSpaceID>) -> SavedLayoutDesktop? {
+        guard isVisitCandidate, spaces.count == 1, let space = spaces.first,
+              !desktop.currentSpaceByDisplay.values.contains(space),
+              let display = desktop.knownSpacesByDisplay.first(where: { $0.value.contains(space) })?.key,
+              let navigation = DesktopNavigation(desktop, display: display),
+              navigation.order.contains(space) else { return nil }
+        return SavedLayoutDesktop(displayID: display, spaceID: space)
+    }
 }
 
 struct WindowServerIndex {
@@ -283,8 +332,10 @@ struct WindowServerIndex {
     private enum Visibility { case onScreen, offScreen, otherLayer }
     private var recordsByID: [CGWindowID: (processIdentifier: pid_t, visibility: Visibility)] = [:]
     private var framesByPID: [pid_t: [BTRect]] = [:]
+    private(set) var visitCandidates: [WindowServerRecord] = []
 
-    init(records: [WindowServerRecord]) {
+    init(records: [WindowServerRecord], collectVisits: Bool = false) {
+        var duplicates = Set<CGWindowID>()
         for record in records {
             let visibility: Visibility = if record.layer != 0 {
                 .otherLayer
@@ -295,11 +346,15 @@ struct WindowServerIndex {
             // matching still considers every visible normal-layer record.
             if recordsByID[record.windowID] == nil {
                 recordsByID[record.windowID] = (record.processIdentifier, visibility)
+                if collectVisits && record.isVisitCandidate { visitCandidates.append(record) }
+            } else if collectVisits {
+                duplicates.insert(record.windowID)
             }
             if visibility == .onScreen {
                 framesByPID[record.processIdentifier, default: []].append(record.frame)
             }
         }
+        if !duplicates.isEmpty { visitCandidates.removeAll { duplicates.contains($0.windowID) } }
     }
 
     var isEmpty: Bool { framesByPID.isEmpty }

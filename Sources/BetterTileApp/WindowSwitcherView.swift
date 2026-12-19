@@ -17,22 +17,29 @@ struct WindowSwitcherLayout {
     let size: NSSize
 
     init(style: WindowSwitcherStyle, count: Int, pictures: Bool, availableWidth: CGFloat = .infinity,
-         sizing: SwitchingSize = .medium) {
+         availableHeight: CGFloat = .infinity, sizing: SwitchingSize = .medium) {
         let scale = sizing.scale
+        func height(_ rows: Int, _ row: CGFloat) -> CGFloat {
+            let fitting = (1...rows).last { CGFloat($0) * row + 60 <= availableHeight } ?? 1
+            return min(availableHeight, CGFloat(fitting) * row + 60)
+        }
         if style == .list {
             columns = 1
-            rowHeight = ((pictures ? 48 : 42) * scale).rounded()
+            rowHeight = ((pictures ? 64 : 42) * scale).rounded()
             let rows = min(pictures ? 7 : 8, max(count, 2))
-            size = NSSize(width: (440 * scale).rounded(), height: CGFloat(rows) * rowHeight + 60)
+            size = NSSize(width: min(availableWidth, ((pictures ? 500 : 440) * scale).rounded()),
+                          height: height(rows, rowHeight))
             return
         }
-        let limit = min(max(1, count), pictures ? 3 : 4)
+        let limit = min(max(1, count), pictures ? 5 : 6)
         let minimum: CGFloat = ((pictures ? 142 : 106) * scale).rounded()
-        columns = (1...limit).last { CGFloat($0) * minimum + 16 <= availableWidth } ?? 1
+        let capacity = (1...limit).last { CGFloat($0) * minimum + 16 <= availableWidth } ?? 1
+        // Balance short grids so six pictures form two rows of three.
+        let rows = max(1, (count + capacity - 1) / capacity)
+        columns = max(1, (count + rows - 1) / rows)
         rowHeight = ((pictures ? 168 : 112) * scale).rounded()
-        let rows = min(pictures ? 2 : 3, max(1, (count + columns - 1) / columns))
-        size = NSSize(width: max(308, CGFloat(columns) * ((pictures ? 202 : 138) * scale).rounded() + 16),
-                      height: CGFloat(rows) * rowHeight + 60)
+        let width = max(308, CGFloat(columns) * ((pictures ? 202 : 138) * scale).rounded() + 16)
+        size = NSSize(width: min(availableWidth, width), height: height(min(3, rows), rowHeight))
     }
 }
 
@@ -46,13 +53,15 @@ struct WindowSwitcherView: View {
     var style: WindowSwitcherStyle = .list
     var sizing: SwitchingSize = .medium
     var availableWidth: CGFloat = .infinity
+    var availableHeight: CGFloat = .infinity
     var thumbnails: WindowThumbnails? = nil
     var otherWindows: (() -> Void)? = nil
     var windowAction: ((WindowSwitcherAction, WindowID) -> Void)? = nil
     var icon: (WindowID) -> NSImage? = { _ in nil }
 
     var layout: WindowSwitcherLayout {
-        .init(style: style, count: session.windowCount, pictures: thumbnails != nil, availableWidth: availableWidth, sizing: sizing)
+        .init(style: style, count: session.windowCount, pictures: thumbnails != nil,
+              availableWidth: availableWidth, availableHeight: availableHeight, sizing: sizing)
     }
 
     var body: some View {
@@ -245,12 +254,12 @@ private struct WindowSwitcherButton: View {
                 // Reserve the name's leading edge even before a picture arrives.
                 HStack(spacing: 6) {
                     WindowThumbnail(id: row.id, session: thumbnails, fallback: appIcon)
-                        .frame(width: 66 * scale, height: height - 10)
+                        .frame(width: 88 * scale, height: height - 10)
                     if thumbnails.images[row.id] != nil {
                         appIcon.resizable().scaledToFit().frame(width: 22, height: 22)
                     }
                 }
-                .frame(width: 66 * scale + 28)
+                .frame(width: 88 * scale + 28)
             } else if let image {
                 Image(nsImage: image).resizable().scaledToFit().frame(width: 32 * scale, height: 32 * scale)
             } else {

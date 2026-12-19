@@ -4,6 +4,79 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
+@Test func aTransparentHelperCannotBecomeAFirstVisitCard() throws {
+    let info: NSDictionary = [
+        kCGWindowNumber: 91, kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowAlpha: 0.0,
+        kCGWindowBounds: ["X": 100, "Y": 100, "Width": 410, "Height": 325]
+    ]
+    let rows = AccessibilityWindowSystem.windowServerRecords(from: [info], defaultOnscreen: false)
+    let helper = try #require(rows.first)
+    #expect(!helper.isVisitCandidate)
+    #expect(WindowServerIndex(records: rows).containsIdentity(91, processIdentifier: 42))
+}
+
+@Test(.macOSTestApplication) func aFirstVisitRequiresOneInactiveOrdinaryDesktopAndANormalWindow() {
+    let display = DisplayID(rawValue: "primary")
+    let home = NativeSpaceID(rawValue: 1), away = NativeSpaceID(rawValue: 2)
+    var desktop = NativeDesktopObservation(currentSpaceByDisplay: [display: home],
+                                           knownSpacesByDisplay: [display: [home, away]])
+    var row = WindowServerRecord(windowID: 80, processIdentifier: 7, layer: 0,
+                                 frame: .init(x: 60, y: 40, width: 380, height: 300), isOnscreen: false, alpha: 1)
+    #expect(row.destination(in: desktop, spaces: [away]) == nil)
+    desktop.desktopOrder[display] = [home, away]
+    #expect(row.destination(in: desktop, spaces: [away]) == .init(displayID: display, spaceID: away))
+    #expect(WindowServerIndex(records: [row]).visitCandidates.isEmpty)
+    #expect(WindowServerIndex(records: [row], collectVisits: true).visitCandidates == [row])
+    var conflict = row
+    conflict.isOnscreen = true
+    #expect(WindowServerIndex(records: [row, conflict], collectVisits: true).visitCandidates.isEmpty)
+    #expect(WindowServerIndex(records: [conflict, row], collectVisits: true).visitCandidates.isEmpty)
+    #expect(row.destination(in: desktop, spaces: [home]) == nil)
+    #expect(row.destination(in: desktop, spaces: [home, away]) == nil)
+    #expect(row.destination(in: desktop, spaces: []) == nil)
+    desktop.fullscreenSpaceIDs = [away]
+    #expect(row.destination(in: desktop, spaces: [away]) == nil)
+    desktop.fullscreenSpaceIDs = []
+    row.isOnscreen = true
+    #expect(!row.isVisitCandidate)
+    row.isOnscreen = false
+    row.layer = 1
+    #expect(!row.isVisitCandidate)
+    row.layer = 0
+    row.frame.size.height = 30
+    #expect(!row.isVisitCandidate)
+    row.frame.size.height = .infinity
+    #expect(!row.isVisitCandidate)
+}
+
+@Test(.macOSTestApplication) func aFirstVisitDoesNotInventAnAccessibilityIdentity() throws {
+    var registry = WindowIdentityRegistry()
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    let firstReservation = registry.reserveVisit(application: launch, number: 81)
+    let first = try #require(firstReservation)
+    let originalRevision = registry.bindingRevision
+    #expect(registry.reserveVisit(application: launch, number: 81) == first)
+    #expect(registry.records.isEmpty)
+    #expect(registry.pickerRecord(for: first, asOf: originalRevision) == nil)
+    #expect(registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 99) != first)
+    #expect(registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 81) == first)
+    #expect(registry.pickerRecord(for: first, asOf: originalRevision) == nil)
+    #expect(registry.reserveVisit(application: launch, number: 81) == nil)
+    let nextReservation = registry.reserveVisit(application: launch, number: 82)
+    let next = try #require(nextReservation)
+    _ = registry.removeClosedWindowsAfterSweep(observedApplications: [launch: []],
+                                               windowServer: WindowServerIndex(records: []))
+    #expect(registry.resolve(application: launch, accessibilityHash: 3, exactWindowID: 82) != next)
+    let staleReservation = registry.reserveVisit(application: launch, number: 83)
+    let stale = try #require(staleReservation)
+    _ = registry.remove(processIdentifier: 42)
+    #expect(registry.resolve(application: launch, accessibilityHash: 4, exactWindowID: 83) != stale)
+    let replacedReservation = registry.reserveVisit(application: launch, number: 84)
+    let replaced = try #require(replacedReservation)
+    let relaunched = ApplicationLaunchInstance(processIdentifier: 42, generation: 2)
+    #expect(registry.resolve(application: relaunched, accessibilityHash: 1, exactWindowID: 84) != replaced)
+}
+
 @Test(.macOSTestApplication) func provisionalWindowIdentityBindsExactIDWithoutChangingCoreID() throws {
     var registry = WindowIdentityRegistry()
     let application = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)

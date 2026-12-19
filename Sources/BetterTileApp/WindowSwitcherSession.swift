@@ -112,9 +112,10 @@ final class WindowSwitcherSession {
         select(index)
     }
 
-    func move(_ direction: Direction) {
+    func move(_ direction: Direction, pointer: CGPoint? = nil) {
         let count = results.count
         guard !isFinished, count > 0 else { return }
+        if let pointer { pointerAnchor = pointer }
         if !isBrowsing { isBrowsing = true }
         switch direction {
         case .forward: select(((selection?.index ?? -1) + 1) % count)

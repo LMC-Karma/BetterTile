@@ -123,6 +123,17 @@ struct DesktopBar: View {
                 if miniature {
                     DesktopDiagram(screen: item.screen, frames: item.frames, small: true)
                         .frame(width: min(46, width - 8), height: min(32, height - 6))
+                        .overlay(alignment: item.frames.isEmpty ? .center : .bottomTrailing) {
+                            Text(String(item.number))
+                                .font(.system(size: item.frames.isEmpty ? 12 : 10, weight: .bold, design: .rounded))
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                                .padding(.horizontal, item.frames.isEmpty ? 0 : 3)
+                                .background {
+                                    if !item.frames.isEmpty {
+                                        Capsule().fill(item.current ? Color.accentColor : Color(nsColor: .windowBackgroundColor))
+                                    }
+                                }
+                        }
                 } else {
                     Text("\(item.number)").font(.system(size: min(16, max(12, across * 0.52)), weight: .semibold, design: .rounded))
                         .lineLimit(1).minimumScaleFactor(0.85)
@@ -131,7 +142,7 @@ struct DesktopBar: View {
                     }
                 }
             }
-            .padding(.horizontal, miniature || metrics.wraps ? 2 : horizontal ? 5 : 1)
+            .padding(.horizontal, miniature || metrics.wraps || length < 34 ? 2 : horizontal ? 5 : 1)
             .frame(width: size.width, height: size.height)
             .foregroundStyle(item.current ? Color.white : .primary)
             .frame(width: width, height: height)

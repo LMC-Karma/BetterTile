@@ -186,7 +186,7 @@ import Testing
         let here = NativeSpaceID(rawValue: 2), there = NativeSpaceID(rawValue: 3)
         f.system.desktopObservation?.knownSpacesByDisplay[sibling.displayID] = [here, there]
         f.system.desktopObservation?.windowMembership[remote.id] = [there]
-        let panels = WorkspacePanels(present: { _ in true }, switcherArea: { nil }, observeClicks: { _ in {} })
+        let panels = WorkspacePanels(present: { _ in true }, switcherArea: { _ in nil }, observeClicks: { _ in {} })
         let runtime = WorkspaceRuntime(model: f.model, panels: panels)
         defer { runtime.stop() }
         let dock = BTRect(x: 1200, y: 730, width: 600, height: 70)
@@ -226,7 +226,7 @@ import Testing
         defer { f.close() }
         var presented = 0
         let panels = WorkspacePanels(present: { _ in presented += 1; return true },
-                                     switcherArea: { nil }, observeClicks: { _ in {} })
+                                     switcherArea: { _ in nil }, observeClicks: { _ in {} })
         let runtime = WorkspaceRuntime(model: f.model, panels: panels)
         defer { runtime.stop() }
         let dock = BTRect(x: 1200, y: 730, width: 600, height: 70)
@@ -240,6 +240,52 @@ import Testing
         hover(try #require(f.system.windows[0].bundleIdentifier))
         #expect(presented == 1 && runtime.drawerRows?.rows.isEmpty == true)
         #expect(f.system.restoreRequests.isEmpty && f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func hoveringAMixedAppReservesACardForEachMinimizedWindowWithoutRestoringIt() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        var minimized = f.system.windows[0]
+        minimized.id = .init(rawValue: "42:1:91")
+        minimized.isMinimized = true
+        minimized.title = "Outline"
+        f.system.windows.append(minimized)
+        f.system.desktopObservation?.windowMembership[minimized.id] = [.init(rawValue: 2)]
+        var size: NSSize?
+        let panels = WorkspacePanels(present: { size = $0.frame.size; return true },
+                                     switcherArea: { _ in nil }, observeClicks: { _ in {} })
+        let runtime = WorkspaceRuntime(model: f.model, panels: panels)
+        defer { runtime.stop() }
+        let dock = BTRect(x: 1200, y: 730, width: 600, height: 70)
+        let area = try #require(DockPreviewArea(dock: dock, display: f.other))
+        let expected = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center,
+                                                           windowCount: 2, pictures: false))
+        runtime.showAppPreview(try #require(minimized.bundleIdentifier), in: area, anchor: dock.center,
+                               main: NSRect(x: 0, y: 0, width: 1000, height: 800))
+        #expect(size == NSSize(width: expected.frame.size.width, height: expected.frame.size.height))
+        #expect(runtime.drawerRows?.rows.map(\.id) == [f.system.windows[0].id])
+        #expect(f.system.restoreRequests.isEmpty && f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func firstVisitCardsHaveDistinctLabelsEvenWithoutPicturesOrTitles() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        var one = f.system.windows[0]
+        one.title = ""
+        var two = one
+        two.id = .init(rawValue: "42:1:91")
+        f.system.windows = [one, two]
+        let home = NativeSpaceID(rawValue: 2), away = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation = .init(currentSpaceByDisplay: [one.displayID: home],
+            knownSpacesByDisplay: [one.displayID: [home, away]], windowMembership: [one.id: [away], two.id: [away]])
+        f.system.desktopObservation?.desktopOrder[one.displayID] = [home, away]
+        f.system.pickerVisitSpaces = [one.id: away, two.id: away]
+        let source = try #require(f.model.observeWorkspace())
+        let rows = WorkspaceRows(source, bindings: .init())
+        #expect(rows.rows.map(\.title) == ["Window 1", "Window 2"])
+        #expect(Set(rows.drawer.map(\.label)).count == 2)
+        #expect(rows.rows.allSatisfy { !$0.canCloseOrMinimize })
+        #expect(source.inventory.rows.allSatisfy { $0.title.isEmpty })
     }
 
     @Test func remoteThumbnailNeedsOneInactiveDesktopAndThePresentedWindowNumber() throws {
@@ -585,6 +631,28 @@ extension LiveWorkspaceTests {
         #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func aFirstVisitOrDeclinedActivationUsesTheVerifiedDesktopOnly(visitOnly: Bool) throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let target = f.system.windows[0]
+        let home = NativeSpaceID(rawValue: 2), away = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation = .init(currentSpaceByDisplay: [target.displayID: home],
+            knownSpacesByDisplay: [target.displayID: [home, away]], windowMembership: [target.id: [away]])
+        f.system.desktopObservation?.desktopOrder[target.displayID] = [home, away]
+        if visitOnly { f.system.pickerVisitSpaces = [target.id: away] }
+        f.system.activationResult = .unavailable
+        let source = try #require(f.model.observeWorkspace())
+        #expect(source.inventory.rows.first?.canCloseOrMinimize == !visitOnly)
+        guard case let .navigate(origin, space) = f.model.requestWorkspaceVisit(target.id, from: source) else {
+            Issue.record("Expected one direct visit to the verified desktop")
+            return
+        }
+        #expect(origin.spaceID == home && origin.displayID == target.displayID && space == away)
+        #expect(f.system.applicationActivations.count == (visitOnly ? 0 : 1))
+        #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
+    }
+
     @Test func aSecondWindowRequiresVerifiedDesktopNavigationAndOneRecheck() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -631,6 +699,72 @@ extension LiveWorkspaceTests {
         #expect(f.model.verifyWorkspaceVisit(id, from: baseline) == .cancelled)
         #expect(f.system.raiseRequests.isEmpty)
         #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test(arguments: ["unchanged", "foreground", "reordered", "moved", "popup"])
+    func stalledActivationCanVisitOnceOnlyWithTheSameWindowAndDesktop(_ change: String) throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let target = f.system.windows[0]
+        let home = NativeSpaceID(rawValue: 2), away = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation = .init(currentSpaceByDisplay: [target.displayID: home],
+            knownSpacesByDisplay: [target.displayID: [home, away]], windowMembership: [target.id: [away]])
+        f.system.desktopObservation?.desktopOrder[target.displayID] = [home, away]
+        let source = try #require(f.model.observeWorkspace())
+        guard case let .activated(baseline) = f.model.requestWorkspaceVisit(target.id, from: source) else {
+            Issue.record("Expected an initial activation")
+            return
+        }
+        switch change {
+        case "foreground": f.system.frontmostOverride = 208
+        case "reordered": f.system.desktopObservation?.desktopOrder[target.displayID] = [away, home]
+        case "moved": f.system.desktopObservation?.windowMembership[target.id] = [home]
+        case "popup": f.system.transientPopupIDs.insert(target.id)
+        default: break
+        }
+        switch f.model.requestWorkspaceVisit(target.id, from: baseline, afterActivation: true) {
+        case let .navigate(origin, space):
+            #expect(change == "unchanged" && origin.spaceID == home && space == away)
+        case .unavailable: #expect(change != "unchanged")
+        case .activated: Issue.record("Retried an application activation")
+        }
+        #expect(f.system.applicationActivations == [target.processIdentifier])
+        #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func arrivalWaitsForTheExactWindowWithoutRaisingItsSibling() async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let display = system.mainDisplay.id
+        let home = NativeSpaceID(rawValue: 10), away = NativeSpaceID(rawValue: 11)
+        let target = system.windows[0]
+        var sibling = target
+        sibling.id = .init(rawValue: "42:1:20")
+        system.windows.append(sibling)
+        system.focusedID = sibling.id
+        system.desktopObservation = .init(currentSpaceByDisplay: [display: home],
+            knownSpacesByDisplay: [display: [home, away]], windowMembership: [target.id: [away], sibling.id: [away]])
+        let model = makeModel(system: system)
+        defer { model.shutdown() }
+        model.configuration.defaultLayoutMode = .manual
+        let source = try #require(model.observeWorkspace())
+        system.windows = [sibling]
+        system.desktopObservation?.currentSpaceByDisplay[display] = away
+        model.beginActiveSpaceStabilization()
+        await system.advance(by: .milliseconds(350))
+        try #require(await system.waitFor { !model.isStabilizingSpace })
+        #expect(model.verifyWorkspaceVisit(target.id, from: source, navigated: true) == .waiting)
+        #expect(system.raiseRequests.isEmpty)
+        system.windows.append(target)
+        let reads = system.windowSnapshotRequests.count
+        let interrupted = model.verifyWorkspaceVisit(target.id, from: source, navigated: true) {
+            // Simulate user input while the final targeted AX read was in flight.
+            system.windowSnapshotRequests.count == reads
+        }
+        #expect(interrupted == .cancelled)
+        #expect(system.raiseRequests.isEmpty)
+        #expect(model.verifyWorkspaceVisit(target.id, from: source, navigated: true) == .arrived)
+        #expect(system.raiseRequests.map(\.0) == [target.id])
+        #expect(system.frameWriteCounts.isEmpty)
     }
 
     @Test func emptyDesktopCanBeNamedOnOneDisplayWithoutGuessingAcrossDisplays() throws {
@@ -1115,7 +1249,7 @@ extension LiveWorkspaceTests {
         let defaults = MemoryDefaults()
         let reads = f.system.completeSweepCount
         let first = WorkspaceRuntime(model: f.model, defaults: defaults)
-        #expect(first.switching.switcherStyle == .list && first.switching.previewAxis == .horizontal)
+        #expect(first.switching.switcherStyle == .grid && first.switching.previewAxis == .horizontal)
         #expect(first.switching.matchDockSize && first.switching.customThickness == nil)
         #expect(first.switching.barFinish == .clear)
         first.setBarSize(.small)
@@ -1147,7 +1281,7 @@ extension LiveWorkspaceTests {
         #expect(third.switching.switcherSize == .medium && third.switching.previewSize == .medium)
         #expect(third.switching.previewStyle == .regular)
         #expect(third.switching.matchDockSize && third.switching.barSize == .small && third.switching.barFinish == .clear)
-        #expect(third.switching.switcherStyle == .list && third.switching.previewAxis == .horizontal)
+        #expect(third.switching.switcherStyle == .grid && third.switching.previewAxis == .horizontal)
         #expect(!third.switching.dock && third.trigger == .off && !f.model.windowPreviews.requested)
         #expect(f.system.completeSweepCount == reads)
     }

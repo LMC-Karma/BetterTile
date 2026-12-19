@@ -70,7 +70,7 @@ public struct WorkspaceBindings: Sendable {
         _ plan: WorkspacePreparation, additions: [NativeSpaceID], observation: NativeDesktopObservation
     ) -> Bool {
         let display = plan.baseline.display
-        guard let live = DesktopNavigation(observation, display: display),
+        guard let live = DesktopNavigation(observation, display: display), live.order == live.missionControlOrder,
               live.current == plan.baseline.current, additions.count == plan.missing.count,
               live.order == plan.baseline.order + additions else { return false }
         var next = self

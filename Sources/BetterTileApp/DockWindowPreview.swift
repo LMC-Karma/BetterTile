@@ -37,26 +37,35 @@ struct DockWindowPreview: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $page)
             if pageCount > 1 {
-                HStack(spacing: 6) {
-                    arrow(forward: false)
-                    Text("\(current + 1)/\(pageCount)").font(.caption.monospacedDigit()).fixedSize()
-                        .accessibilityLabel("Page \(current + 1) of \(pageCount)")
-                    arrow(forward: true)
+                HStack(spacing: 4) {
+                    HStack(spacing: 6) {
+                        arrow(forward: false)
+                        let visible = layout.indices(on: current)
+                        Text("\(visible.lowerBound + 1)–\(visible.upperBound) of \(windows.count)")
+                            .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.72)
+                            .accessibilityLabel("Page \(current + 1) of \(pageCount)")
+                        arrow(forward: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    if let otherWindows { menu(otherWindows) }
                 }
                 .frame(height: Layout.pager)
             }
         }
         .padding(Layout.inset)
         .frame(width: layout.frame.size.width, height: layout.frame.size.height)
-        .overlay(alignment: pageCount > 1 ? .bottomTrailing : .topTrailing) {
-            if let otherWindows, pageCount > 1 || hovering || accessibilityEnabled {
-                OtherWindowsButton(perform: otherWindows)
-                    .frame(width: 24, height: 24)
-                    .background(.regularMaterial, in: Circle())
-                    .padding(pageCount > 1 ? Layout.inset : Layout.inset + 4)
+        .overlay(alignment: .topTrailing) {
+            if pageCount == 1, let otherWindows, hovering || accessibilityEnabled {
+                menu(otherWindows).padding(Layout.inset + 4)
             }
         }
         .onHover { hovering = $0 }
+    }
+
+    private func menu(_ action: @escaping () -> Void) -> some View {
+        OtherWindowsButton(perform: action)
+            .frame(width: 24, height: 24)
+            .background(.regularMaterial, in: Circle())
     }
 
     private func arrow(forward: Bool) -> some View {
@@ -79,16 +88,48 @@ struct DockWindowPreview: View {
     }
 
     func cards(page: Int) -> some View {
-        let stack = horizontal ? AnyLayout(HStackLayout(spacing: Layout.spacing))
-                               : AnyLayout(VStackLayout(spacing: Layout.spacing))
-        return stack {
-            ForEach(windows[layout.indices(on: page)]) { window in
-                DockPreviewCard(window: window, layout: layout, thumbnails: thumbnails,
-                                action: window.canCloseOrMinimize ? windowAction : nil, focus: focus)
+        let cards = windows[layout.indices(on: page)]
+        return VStack(spacing: Layout.spacing) {
+            ForEach(0..<layout.rows, id: \.self) { row in
+                let slice = cards.dropFirst(row * layout.columns).prefix(layout.columns)
+                if !slice.isEmpty {
+                    HStack(spacing: Layout.spacing) {
+                        ForEach(slice) { window in
+                            if window.isRestore {
+                                restoreCard(window)
+                            } else {
+                                DockPreviewCard(window: window, layout: layout, thumbnails: thumbnails,
+                                                action: window.canCloseOrMinimize ? windowAction : nil, focus: focus)
+                            }
+                        }
+                    }
+                }
             }
         }
         .frame(width: layout.frame.size.width - 2 * Layout.inset,
                height: layout.frame.size.height - 2 * Layout.inset - layout.footer)
+    }
+
+    private func restoreCard(_ window: DockCompanionDrawer.Window) -> some View {
+        Button { focus(window.id) } label: {
+            VStack(spacing: 3) {
+                window.image.resizable().scaledToFit()
+                    .frame(width: 32, height: 32)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.up.forward.circle.fill")
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor)
+                    }
+                Text(window.name).font(.callout.weight(.semibold))
+                Text(window.app).font(.caption).foregroundStyle(.secondary)
+            }
+            .lineLimit(1).truncationMode(.middle)
+            .padding(.horizontal, 8)
+            .frame(width: layout.cardWidth, height: layout.cardHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DockButtonStyle(radius: 12))
+        .accessibilityLabel(window.label)
+        .help(window.label)
     }
 }
 

@@ -187,11 +187,17 @@ Use a normal Debug build with test windows. These commands affect real apps.
 - Open **Window Switcher…**. Type a title, then press Return or Escape.
   A ↗ marks a window on another desktop. macOS can omit windows on
   other Spaces. Try two windows of the same app on separate desktops.
-  Verify the chosen window again after a desktop visit.
+  Verify the chosen window again after a desktop visit. Also start BetterTile
+  with five test windows already on a different desktop and two here.
+  Check all seven before visiting the first desktop. Pick the last remote
+  card. Verify that the exact window receives focus without a manual prompt.
+  Repeat with Command-Tab. A first-visit card must not offer Close or Minimize.
 - Open **Settings → Window Switcher**. Choose Option-Tab or Command-Tab.
   Tap to go back or hold to browse. Shift reverses direction. Release to
   select. Try List and Grid. Open the switcher under a parked pointer.
-  Press Tab twice. Check that the pointer does not steal the selection.
+  Press Tab twice quickly while holding the modifier. Check that the picker
+  appears on the focused window's display and advances by window. Park the
+  pointer on a different display and confirm it does not steal the selection.
   Move to another window and release to select it. Repeat with Tab after
   the pointer moves. Check that the search field has no caret
   at first. Navigate the grid with the arrows. Start typing with the
@@ -212,7 +218,8 @@ Use a normal Debug build with test windows. These commands affect real apps.
   that the list and grid show each ordinary desktop by number. Name
   one desktop and check that it has one entry. Switch using a numbered
   button. Verify that no layout is applied. Click **+** in the grid and
-  cancel. No desktop should be created.
+  cancel. No desktop should be created. Repeat the numbered switch with a
+  full-screen app between ordinary desktops. The app has no number of its own.
 - Try Numbers, Miniatures and Buttons. Verify
   a six-desktop bar beside a 72 pt Dock with 120 pt available. Check each
   row, the gap between the Dock and bar, and the list and grid buttons.
@@ -220,10 +227,14 @@ Use a normal Debug build with test windows. These commands affect real apps.
   size, return to matching, then check the manual choice persists.
   Compare Clear, Regular, Solid and Reduce Transparency. Try a thin Dock
   on each edge and a two-digit desktop number. When the Dock fills its edge,
-  grow it into an open preview and verify that the preview dismisses.
+  check the bar moves inward and leaves the Dock clickable. Grow the Dock
+  into an open preview and verify that the preview dismisses.
   Check hover on a desktop and a Dock app. A native Dock click must still
   reach macOS. Confirm a disabled hover preference leaves desktop cards usable.
-  Compare Side by Side and Stacked with one, two and five windows of one app.
+  Compare Side by Side and Stacked with one, two, seven and nineteen windows
+  of one app. Check both rows and the window range on each page. Minimize
+  one window using the app's own button. Check the Restore card appears
+  beside open windows and only restores that window after a click.
   Check all picture sizes. Switch between Regular and Compact. Only Regular
   adds a label under a picture. Check the hover actions in both styles.
   An Option-click in a passive preview must leave all windows untouched.
@@ -238,7 +249,8 @@ Use a normal Debug build with test windows. These commands affect real apps.
   current desktops until **Pictures from other desktops** is enabled.
   With test windows on another desktop, check both switcher modes, the
   desktop diagram and both Dock preview styles. Turn off remote pictures
-  while a card is open. Images must disappear. Names must remain available.
+  while a card is open. Remote pictures must disappear. Local pictures
+  and the labels for both groups must remain available.
 - Skip previews in Setup. Verify icons and titles still work. In **Window
   Previews**, choose **Enable Window Previews…**, deny access and check
   again. Grant access, reopen if required, then scroll, filter and dismiss

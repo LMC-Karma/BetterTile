@@ -75,7 +75,9 @@ import SwiftUI
         guard includeOtherDesktops != include else { return }
         includeOtherDesktops = include
         defaults?.set(include, forKey: Self.otherDesktopsKey)
-        if !include { clearPreviews() }
+        if !include {
+            for panel in panels.allObjects { panel.removeOtherDesktopPictures() }
+        }
     }
 
     func track(_ panel: WindowThumbnails) {

@@ -2,6 +2,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
 import Synchronization
+import os
 
 /// A session-only reservation. The app owns opt-in and decides when to stop it.
 @MainActor
@@ -125,14 +126,19 @@ final class CommandTabTap: @unchecked Sendable {
     /// grants permission to swallow the first Tab. It never opens a picker.
     /// Repeats, releases and ordinary keys bypass this check completely.
     private func acceptsFirstPress(_ current: UInt) -> Bool {
-        if Thread.isMainThread { return MainActor.assumeIsolated { canBegin() } }
+        if Thread.isMainThread { return MainActor.assumeIsolated { canBegin() && generation == current } }
+        // Allow a short main-actor stall on the first press only. An
+        // explicit refusal should give macOS the chord immediately.
         let ready = DispatchSemaphore(value: 0)
-        let deadline = DispatchTime.now() + .milliseconds(6)
+        let accepted = OSAllocatedUnfairLock(initialState: false)
+        let deadline = DispatchTime.now() + .milliseconds(12)
         DispatchQueue.main.async { [weak self] in
-            guard let self, generation == current, DispatchTime.now() < deadline, canBegin() else { return }
-            ready.signal()
+            defer { ready.signal() }
+            guard let self, generation == current, DispatchTime.now() < deadline,
+                  canBegin(), DispatchTime.now() < deadline else { return }
+            accepted.withLock { $0 = true }
         }
-        return ready.wait(timeout: deadline) == .success && generation == current
+        return ready.wait(timeout: deadline) == .success && accepted.withLock { $0 } && generation == current
     }
 
     func cancel() {

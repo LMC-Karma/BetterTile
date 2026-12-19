@@ -33,7 +33,8 @@ struct WindowSwitcherViewTests {
         }
         let session = WindowSwitcherSession(rows: rows, focusedID: nil) { _ in }
         session.beginBrowsing()
-        let window = OffscreenTestWindow(contentRect: NSRect(x: 12000, y: 0, width: 440, height: 396),
+        let layout = WindowSwitcherLayout(style: .list, count: rows.count, pictures: previews)
+        let window = OffscreenTestWindow(contentRect: NSRect(origin: NSPoint(x: 12000, y: 0), size: layout.size),
                                          styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -62,7 +63,7 @@ struct WindowSwitcherViewTests {
         try await waitForSettingsUI("the first window after wrap", in: host, timeout: .seconds(5)) {
             scroll.documentVisibleRect.minY <= 1
         }
-        let height: CGFloat = previews ? 48 : 42
+        let height = layout.rowHeight
         let visible = Int(scroll.documentVisibleRect.height / height)
         for _ in 0..<visible { session.move(.forward) }
         try await waitForSettingsUI("one full new row", in: host, timeout: .seconds(5)) {
@@ -78,6 +79,24 @@ struct WindowSwitcherViewTests {
         }
         #expect(window.firstResponder === responder)
         #expect(field.currentEditor() == nil)
+    }
+
+    @Test func gridUsesWholeRowsAndAdaptsToShortAndNarrowWorkAreas() {
+        let compact = WindowSwitcherLayout(style: .grid, count: 6, pictures: true,
+                                            availableWidth: 1162, availableHeight: 678)
+        #expect(compact.columns == 3)
+        #expect(compact.size.height == 2 * compact.rowHeight + 60)
+        let large = WindowSwitcherLayout(style: .grid, count: 15, pictures: true,
+                                          availableWidth: 1162, availableHeight: 678)
+        #expect(large.columns == 5 && large.size.height == 3 * large.rowHeight + 60)
+        for style in WindowSwitcherStyle.allCases {
+            for width in [280.0, 600, 1800] {
+                let layout = WindowSwitcherLayout(style: style, count: 25, pictures: true,
+                                                   availableWidth: width, availableHeight: 400)
+                #expect(layout.size.width <= width && layout.size.height <= 400)
+                #expect((layout.size.height - 60).truncatingRemainder(dividingBy: layout.rowHeight) == 0)
+            }
+        }
     }
 
     @Test(arguments: [false, true])
@@ -159,9 +178,9 @@ extension WindowSwitcherViewTests {
         defer { thumbnails?.close() }
         let view = WindowSwitcherView(session: session, style: .grid, thumbnails: thumbnails)
         let metrics = view.layout
-        let columns = pictures ? 3 : 4
+        let columns = pictures ? 5 : 6
         #expect(metrics.columns == columns)
-        #expect(metrics.size.height == 396)
+        #expect(metrics.size.height == (pictures ? 564 : 396))
         #expect(WindowSwitcherLayout(style: .grid, count: 40, pictures: pictures, availableWidth: 220).columns == 1)
         let window = OffscreenTestWindow(contentRect: NSRect(origin: .init(x: 12000, y: 0), size: metrics.size),
                                          styleMask: .borderless, backing: .buffered, defer: false)

@@ -72,6 +72,48 @@ import Testing
         expanded.close()
     }
 
+    @Test(arguments: [false, true])
+    func turningOffRemotePicturesKeepsLocalPicturesVisible(duringCapture: Bool) async throws {
+        let access = WindowPreviewAccess(preflight: { true })
+        access.enable()
+        let local = WindowID(rawValue: "local"), remote = WindowID(rawValue: "remote")
+        let here = Target(number: 1, pid: 42, bundleID: "test.app")
+        let away = Target(number: 2, pid: 42, bundleID: "test.app", otherDesktop: .init(rawValue: 5))
+        let image = try pixel()
+        var batches: [[Target]] = []
+        var first: WindowThumbnails.Receiver?
+        let panel = WindowThumbnails(access: access, targets: [local: here, remote: away],
+                                     verify: { _, _ in true }) { batch, receive in
+            batches.append(batch)
+            if first == nil {
+                first = receive
+                receive(away, image)
+                if duringCapture {
+                    access.setOtherDesktops(false)
+                    #expect(Task.isCancelled)
+                    return
+                }
+            }
+            receive(here, image)
+        }
+        defer { panel.close() }
+        panel.show(local, visible: true)
+        panel.show(remote, visible: true)
+        await panel.finishRequests()
+        if !duringCapture {
+            #expect(panel.images.count == 2)
+            access.setOtherDesktops(false)
+        }
+        #expect(panel.hasTarget(local) && !panel.hasTarget(remote))
+        #expect(panel.images[local] != nil && panel.images[remote] == nil)
+        #expect(batches == (duringCapture ? [[here, away], [here]] : [[here, away]]))
+        access.setOtherDesktops(true)
+        first?(away, image)
+        #expect(panel.images[remote] == nil)
+        access.disable()
+        #expect(panel.images.isEmpty)
+    }
+
     @Test func displayingPicturesDoesNotRunTheSettingsPermissionCheck() async throws {
         var checks = 0
         var captureChecks = 0

@@ -19,9 +19,11 @@ public struct WindowInventory: Sendable {
         public let isHiddenTab: Bool
         fileprivate let hasActionEvidence: Bool
 
-        private var verifiedWindow: Bool { hasActionEvidence && !isHiddenTab && !requiresManualSelection }
-        public var canCloseOrMinimize: Bool { verifiedWindow }
-        public var canShowPicture: Bool { verifiedWindow }
+        /// WindowServer can confirm a window on another desktop before its
+        /// app provides an Accessibility element. Only a visit can reveal it.
+        public let requiresVisit: Bool
+        public var canCloseOrMinimize: Bool { canShowPicture && !requiresVisit }
+        public var canShowPicture: Bool { hasActionEvidence && !isHiddenTab && !requiresManualSelection }
         public let isMinimized: Bool
         public let isFullScreen: Bool
         public let isHidden: Bool
@@ -56,6 +58,7 @@ public struct WindowInventory: Sendable {
         verifiedWindows: [WindowSnapshot],
         visibleWindowIDs: Set<WindowID>,
         confirmedOffscreenIDs: Set<WindowID> = [],
+        visitOnlyIDs: Set<WindowID> = [],
         hasExactVisibility: Bool = true,
         desktop: NativeDesktopObservation? = nil,
         sessions: LayoutSessionStore = LayoutSessionStore()
@@ -77,7 +80,7 @@ public struct WindowInventory: Sendable {
             }
         }
 
-        rows = Self.uniqueWindows(verifiedWindows).map { window in
+        rows = Self.uniqueWindows(verifiedWindows).compactMap { window in
             let spaces = desktop?.windowMembership[window.id] ?? []
             let (display, observed) = Self.locate(
                 window.displayID, spaces: spaces, visible: visibleWindowIDs.contains(window.id), desktop: desktop
@@ -98,6 +101,9 @@ public struct WindowInventory: Sendable {
             }
             let windowSpace = exclusive ?? (observed == .visible ? current : nil)
             let fullscreen = windowSpace.map { desktop?.fullscreenSpaceIDs.contains($0) == true } ?? false
+            let visitOnly = visitOnlyIDs.contains(window.id)
+            if visitOnly && (location != .remote || !hasExactVisibility || !confirmedOffscreenIDs.contains(window.id)
+                || fullscreen || exclusive == nil) { return nil }
             return Row(
                 id: window.id, processIdentifier: window.processIdentifier,
                 bundleIdentifier: window.bundleIdentifier, title: window.title,
@@ -107,7 +113,8 @@ public struct WindowInventory: Sendable {
                     (location == .visible && visibleWindowIDs.contains(window.id))
                     || (location == .remote && exclusive != nil && confirmedOffscreenIDs.contains(window.id))
                 ),
-                isMinimized: window.isMinimized, isFullScreen: window.isFullScreen || fullscreen, isHidden: window.isHidden,
+                requiresVisit: visitOnly, isMinimized: window.isMinimized,
+                isFullScreen: window.isFullScreen || fullscreen, isHidden: window.isHidden,
                 sessionID: sessionID, currentSpace: current
             )
         }

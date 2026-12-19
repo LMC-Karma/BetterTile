@@ -13,6 +13,16 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     private var elements: [WindowID: AXUIElement] = [:]
     private var pickerAction: WindowIdentityRecord?
+    private struct Visit {
+        let application: ApplicationLaunchInstance
+        let number: CGWindowID
+        let space: NativeSpaceID
+        let revision: UInt64
+    }
+    private var pickerVisits: [WindowID: Visit] = [:]
+    /// Supplement only the picker observation. A visit cannot contribute a
+    /// window or a membership to a layout, placement or recovery snapshot.
+    public var pickerVisitSpaces: [WindowID: NativeSpaceID] { pickerVisits.mapValues(\.space) }
     private var metadata = WindowMetadata()
     private var continuousWriteDepth = 0
     private var identities = WindowIdentityRegistry()
@@ -215,6 +225,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         metadata.removeAll()
         elements.removeAll()
         identities.removeAll()
+        pickerVisits.removeAll()
         unreadOnScreenWindowIDs.removeAll()
         snapshotCache.invalidate()
         snapshotGeneration &+= 1
@@ -471,18 +482,22 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     /// Include only windows read in this sweep. Older metadata cannot authorize a focus.
     public func pickerWindows(includeRemote: Bool = true, app: String? = nil) throws -> [WindowSnapshot] {
+        pickerVisits.removeAll(keepingCapacity: true)
         var pids: Set<Int32>?
         var observed: [WindowSnapshot] = []
         let local = try visibleWindows(recoveryPIDs: &pids, includeRemote: includeRemote,
                                        previewApp: app, observed: { observed.append($0) })
-        // The picker also offers an explicit restore action. Retain a
-        // minimized window only when this sweep read its exact desktop.
+        // Retain fresh AX evidence for Restore. Its desktop is read separately
+        // because a minimize notification removes it from the layout map.
         guard let desktop = nativeDesktopObservation() else { return local }
         let seen = Set(local.map(\.id))
         let additional = observed.filter { window in
-            guard !seen.contains(window.id), let spaces = desktop.windowMembership[window.id],
+            guard !seen.contains(window.id) else { return false }
+            if pickerVisits[window.id] != nil { return includeRemote }
+            if window.isMinimized { return app == nil || app == window.bundleIdentifier }
+            guard let spaces = desktop.windowMembership[window.id],
                   spaces.count == 1, let space = spaces.first else { return false }
-            return window.isMinimized || window.isFullScreen || !desktop.currentSpaceByDisplay.values.contains(space)
+            return window.isFullScreen || (includeRemote && !desktop.currentSpaceByDisplay.values.contains(space))
         }
         // Match the local sweep’s stable order for windows without focus history.
         return local + additional.sorted { $0.id < $1.id }
@@ -493,7 +508,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let interval = Self.signposter.beginInterval("completeSweep")
         defer { Self.signposter.endInterval("completeSweep", interval) }
         try ensurePermission()
-        let windowServer = windowServerIndex()
+        let windowServer = windowServerIndex(collectVisits: includeRemote && exactWindowIDResolver.isAvailable)
         // Enumerated once per sweep. Resolving the containing display per
         // window used to re-read every NSScreen for every window.
         let availableDisplays = snapshotDisplays()
@@ -650,6 +665,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     observed(window)
                 }
             }
+            discoverPickerWindows(windowServer.visitCandidates, applications: observedApplications, app: previewApp,
+                                  desktop: desktop, observed: observed)
         }
         snapshotCache.recordFullSweep(classified)
         let returnedIDs = Set(classified.map(\.id))
@@ -670,6 +687,69 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             })
         } ?? []
         return classified
+    }
+
+    /// AXWindows can be empty until the first visit to an app's desktop.
+    /// Require a successful read of that same launch and a fresh, unambiguous
+    /// desktop. Do not substitute WindowServer data for a failed AX recheck.
+    private func discoverPickerWindows(_ candidates: [WindowServerRecord],
+                                       applications: [ApplicationLaunchInstance: Set<CFHashCode>],
+                                       app: String?, desktop: NativeDesktopObservation,
+                                       observed: (WindowSnapshot) -> Void) {
+        guard !candidates.isEmpty else { return }
+        var pending: [WindowID: (WindowServerRecord, ApplicationLaunchInstance, String)] = [:]
+        for row in candidates {
+            guard let launch = launchRecords[row.processIdentifier], launch.launchToken != nil,
+                  let bundle = launch.bundleIdentifier, !bundle.isEmpty, app == nil || app == bundle,
+                  applications[launch.instance] != nil, !Self.isUnresponsive(row.processIdentifier),
+                  let id = identities.reserveVisit(application: launch.instance, number: row.windowID)
+            else { continue }
+            pending[id] = (row, launch.instance, bundle)
+        }
+        guard !pending.isEmpty else { return }
+        let screens = displays()
+        let memberships = pickerMembership(pending.mapValues { $0.0.windowID }, displays: screens, in: desktop)
+        for (id, (row, launch, bundle)) in pending {
+            guard let spaces = memberships[id], let owner = row.destination(in: desktop, spaces: spaces),
+                  screens.contains(where: { $0.id == owner.displayID && $0.frame.intersection(row.frame) != nil })
+            else { continue }
+            pickerVisits[id] = Visit(application: launch, number: row.windowID,
+                                     space: owner.spaceID, revision: identities.bindingRevision)
+            observed(WindowSnapshot(id: id, processIdentifier: row.processIdentifier, bundleIdentifier: bundle,
+                                    frame: row.frame, displayID: owner.displayID))
+        }
+    }
+
+    /// AX minimize events intentionally retire layout membership. Keep the
+    /// new observation local to this picker or this explicit Restore request.
+    public func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation {
+        let numbers = Dictionary(uniqueKeysWithValues: ids.compactMap { id -> (WindowID, CGWindowID)? in
+            guard metadata.minimizedWindowIDs.contains(id), desktop.windowMembership[id] == nil,
+                  let number = identities.exactWindowID(for: id) else { return nil }
+            return (id, number)
+        })
+        guard !numbers.isEmpty else { return desktop }
+        var result = desktop
+        for (id, spaces) in pickerMembership(numbers, displays: displays(), in: desktop) where numbers[id] != nil {
+            result.windowMembership[id] = spaces
+        }
+        return result
+    }
+
+    private func pickerMembership(_ numbers: [WindowID: CGWindowID], displays: [DisplaySnapshot],
+                                  in desktop: NativeDesktopObservation) -> [WindowID: Set<NativeSpaceID>] {
+        guard let live = nativeDesktopProvider.observation(displays: displays, exactWindowIDs: numbers),
+              live.currentSpaceByDisplay == desktop.currentSpaceByDisplay,
+              live.knownSpacesByDisplay == desktop.knownSpacesByDisplay,
+              live.fullscreenSpaceIDs == desktop.fullscreenSpaceIDs, live.desktopOrder == desktop.desktopOrder
+        else { return [:] }
+        return live.windowMembership
+    }
+
+    private func pickerVisit(_ id: WindowID) -> Visit? {
+        guard let visit = pickerVisits[id],
+              identities.hasReservation(id, application: visit.application, number: visit.number) else { return nil }
+        return visit
     }
 
     public func updateManagedWindowIDs(_ ids: Set<WindowID>) {
@@ -2578,16 +2658,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
     }
 
-    private func windowServerIndex() -> WindowServerIndex? {
+    private func windowServerIndex(collectVisits: Bool) -> WindowServerIndex? {
         guard let info = CGWindowListCopyWindowInfo(
             [.optionAll, .excludeDesktopElements],
             kCGNullWindowID
         ) as? [NSDictionary] else { return nil }
-        return WindowServerIndex(records: Self.windowServerRecords(from: info, defaultOnscreen: false))
+        let records = Self.windowServerRecords(from: info, defaultOnscreen: false)
+        return WindowServerIndex(records: records, collectVisits: collectVisits)
     }
 
     private func targetedWindowServerIndex(ids: Set<CGWindowID>) -> WindowServerIndex? {
-        targetedWindowServerRecords(ids: ids).map(WindowServerIndex.init(records:))
+        targetedWindowServerRecords(ids: ids).map { WindowServerIndex(records: $0) }
     }
 
     private func targetedWindowServerRecords(ids: Set<CGWindowID>) -> [WindowServerRecord]? {
@@ -2627,12 +2708,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                   let width = number(bounds["Width" as NSString]),
                   let height = number(bounds["Height" as NSString])
             else { return nil }
+            let onScreen = item[kCGWindowIsOnscreen] as? Bool ?? defaultOnscreen
             return WindowServerRecord(
                 windowID: windowNumber.uint32Value,
                 processIdentifier: pid_t(owner.int32Value),
                 layer: layer.intValue,
                 frame: BTRect(x: x, y: y, width: width, height: height),
-                isOnscreen: item[kCGWindowIsOnscreen] as? Bool ?? defaultOnscreen
+                isOnscreen: onScreen,
+                alpha: !onScreen && layer.intValue == 0 ? (item[kCGWindowAlpha] as? NSNumber)?.doubleValue : nil
             )
         }
     }
@@ -3008,16 +3091,18 @@ extension AccessibilityWindowSystem: WindowStackReading {
 
     public func windowServerPresence(for ids: Set<WindowID>) -> [WindowID: WindowServerPresence]? {
         var exact: [CGWindowID: WindowID] = [:]
-        for id in ids { if let number = identities.exactWindowID(for: id) { exact[number] = id } }
+        for id in ids {
+            if let number = identities.exactWindowID(for: id) ?? pickerVisit(id)?.number { exact[number] = id }
+        }
         guard !exact.isEmpty else { return [:] }
         guard let records = targetedWindowServerRecords(ids: Set(exact.keys)) else { return nil }
         var presence: [WindowID: WindowServerPresence] = [:]
         for record in records {
             guard let id = exact[record.windowID] else { continue }
+            if pickerVisit(id) != nil && !record.isVisitCandidate { continue }
             // A reused window number of another process is not this window.
-            if let owner = identities.records[id]?.application.processIdentifier, owner != record.processIdentifier {
-                continue
-            }
+            guard let owner = identities.records[id]?.application ?? pickerVisit(id)?.application,
+                  owner.processIdentifier == record.processIdentifier else { continue }
             presence[id] = WindowServerPresence(isOnScreen: record.isOnscreen, processIdentifier: record.processIdentifier)
         }
         return presence
@@ -3225,6 +3310,9 @@ extension AccessibilityWindowSystem {
     /// Resolve a number from the original picker observation. Never substitute
     /// a same-app window or rebind a stale card to a newer AX reference.
     public func thumbnailNumber(for id: WindowID, pid: Int32, asOf revision: UInt64) -> UInt32? {
+        if let visit = pickerVisit(id), visit.revision <= revision, visit.application.processIdentifier == pid {
+            return visit.number
+        }
         guard !privateAPIsDisabled, pid != getpid(),
               let record = identities.pickerRecord(for: id, asOf: revision),
               record.application.processIdentifier == pid, !metadata.minimizedWindowIDs.contains(id)
@@ -3233,6 +3321,7 @@ extension AccessibilityWindowSystem {
     }
 
     public func permitsThumbnail(_ id: WindowID, target: WindowThumbnailProvider.Target, asOf revision: UInt64) -> Bool {
+        if let visit = pickerVisit(id), target.otherDesktop != visit.space { return false }
         let number = target.number
         guard thumbnailNumber(for: id, pid: target.pid, asOf: revision) == number,
               let records = CGWindowListCreateDescriptionFromArray(makeWindowServerIDArray([number])) as? [[CFString: Any]],

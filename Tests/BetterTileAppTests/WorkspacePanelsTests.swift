@@ -2,6 +2,7 @@
 // Copyright (C) 2026 LMC-Karma
 
 import AppKit
+import BetterTileCore
 import SwiftUI
 import Testing
 @testable import BetterTileApp
@@ -12,6 +13,65 @@ struct WorkspacePanelsTests {
     private let controlFrame = OffscreenTestWindows.frame(NSRect(x: -55, y: 3, width: 44, height: 44))
     private let drawerFrame = OffscreenTestWindows.frame(NSRect(x: -300, y: 60, width: 300, height: 240))
     private let content = AnyView(Text("Window"))
+
+    @Test func switcherFollowsTheFocusedDisplayAndFallsBackToThePointer() {
+        let left = DisplayID(rawValue: "left")
+        let right = DisplayID(rawValue: "right")
+        let primary = NSRect(x: 0, y: 0, width: 1210, height: 834)
+        let secondary = NSRect(x: -1800, y: -300, width: 1800, height: 1300)
+        let work = secondary.insetBy(dx: 40, dy: 30)
+        let screens = [(right, primary, primary), (left, secondary, work)]
+        let pointer = NSPoint(x: 16, y: 72)
+        #expect(WorkspacePanels.preferredArea(focused: left, pointer: pointer, screens: screens) == work)
+        #expect(WorkspacePanels.preferredArea(focused: nil, pointer: pointer, screens: screens) == primary)
+        #expect(WorkspacePanels.preferredArea(focused: left, pointer: pointer, screens: [screens[0]]) == primary)
+        #expect(WorkspacePanels.preferredArea(focused: right, pointer: pointer, screens: []) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func secondTabShowsThePickerImmediatelyAndCommitsOneWindow(reverse: Bool) async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let f = try SavedLayoutActionFixture(system: system)
+        defer { f.close() }
+        let first = system.windows[0]
+        for sequence in 2...4 {
+            var next = first
+            next.id = .init(rawValue: "42:1:\(sequence)")
+            system.windows.append(next)
+            system.desktopObservation?.windowMembership[next.id] = [.init(rawValue: 2)]
+        }
+        system.focusedID = first.id
+        let fixture = Fixture()
+        let runtime = WorkspaceRuntime(model: f.model, panels: fixture.makePanels())
+        defer { runtime.stop() }
+        var installed: CommandTabTap?
+        runtime.makeCommandShortcut = { notify in
+            CommandTabShortcut(onEvent: notify, isTrusted: { true }, install: { installed = $0; return true })
+        }
+        runtime.chooseShortcut(.command)
+        let tap = try #require(installed)
+        let reads = system.completeSweepCount
+        func step(_ flags: CGEventFlags) async {
+            #expect(tap.consume(.keyDown, flags: flags, keyCode: 48))
+            #expect(tap.consume(.keyUp, flags: flags, keyCode: 48))
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        await step(.maskCommand)
+        #expect(fixture.presented.isEmpty)
+        await step(.maskCommand)
+        #expect(fixture.presented.count == 1)
+        if reverse { await step([.maskCommand, .maskShift]) }
+        #expect(system.completeSweepCount == reads + 1 && system.raiseRequests.isEmpty)
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(system.raiseRequests.map(\.0) == [system.windows[reverse ? 1 : 2].id])
+        await system.advance(by: .milliseconds(250))
+        #expect(fixture.presented.count == 1 && fixture.presented.first?.contentView == nil)
+    }
 
     @Test func switcherKeepsItsHostAndCancelsOnceOnFocusLoss() throws {
         let fixture = Fixture()
@@ -363,7 +423,7 @@ struct WorkspacePanelsTests {
                 OffscreenTestWindows.check(panel)
                 presented.append(panel)
                 return presentationSucceeds
-            }, switcherArea: { self.area }, observeClicks: { [self] handler in
+            }, switcherArea: { _ in self.area }, observeClicks: { [self] handler in
                 installs += 1
                 mouseDown = handler
                 return { [self] in

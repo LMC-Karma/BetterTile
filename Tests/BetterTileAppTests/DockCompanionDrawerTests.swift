@@ -178,7 +178,8 @@ extension DockCompanionDrawerTests {
         }
     }
 
-    private func withButtons(in view: some View, count: Int, check: ([NSObject]) throws -> Void) async throws {
+    private func withButtons(in view: some View, count: Int, labels: Set<String>? = nil,
+                             check: ([NSObject]) throws -> Void) async throws {
         let host = NSHostingView(rootView: view.environment(\.accessibilityEnabled, true))
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = OffscreenTestWindow(contentRect: host.frame,
@@ -188,7 +189,9 @@ extension DockCompanionDrawerTests {
         window.contentView = host
         var buttons: [NSObject] = []
         try await waitForSettingsUI("the Dock buttons", in: host) {
-            buttons = AXProbe.all(under: host).filter { AXProbe.role($0) == NSAccessibility.Role.button.rawValue }
+            buttons = AXProbe.all(under: host).filter {
+                AXProbe.role($0) == NSAccessibility.Role.button.rawValue && (labels?.contains(AXProbe.label($0)) ?? true)
+            }
             return buttons.count >= count
         }
         #expect(buttons.count == count)
@@ -233,8 +236,28 @@ extension DockCompanionDrawerTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func restoreHasItsOwnLabelAndTargetAlongsideAnOpenWindow(pictures: Bool) async throws {
+        let windows = [
+            DockCompanionDrawer.Window(id: .init(rawValue: "1:1:1"), appName: "Notes", title: "Draft"),
+            DockCompanionDrawer.Window(id: .init(rawValue: "1:1:2"), appName: "Notes · Minimized",
+                                       title: "Restore “Draft”", isRestore: true)
+        ]
+        let layout = try previewLayout(count: 2, pictures: pictures, axis: .horizontal)
+        let images = pictures ? WindowThumbnails(access: .init(), targets: [:], verify: { _, _ in false }) : nil
+        defer { images?.close() }
+        var chosen: [WindowID] = []
+        let view = DockWindowPreview(layout: layout, windows: windows, thumbnails: images) { chosen.append($0) }
+        try await withButtons(in: view.cards(page: 0), count: 2) { buttons in
+            let restore = try #require(buttons.first { AXProbe.label($0) == "Restore “Draft” · Notes · Minimized" })
+            #expect(chosen.isEmpty)
+            #expect(AXProbe.press(restore))
+            #expect(chosen == [windows[1].id])
+        }
+    }
+
     @Test func stackedPicturesAndPartialPagesKeepTheirWindowIDs() async throws {
-        let windows = (0..<5).map {
+        let windows = (0..<7).map {
             DockCompanionDrawer.Window(id: .init(rawValue: "1:1:\($0)"), appName: "Notes", title: "Draft")
         }
         let layout = try previewLayout(count: windows.count, pictures: true, axis: .vertical)
@@ -242,28 +265,63 @@ extension DockCompanionDrawerTests {
         defer { images.close() }
         var focused: [WindowID] = []
         let view = DockWindowPreview(layout: layout, windows: windows, thumbnails: images) { focused.append($0) }
-        try #require(layout.pageSize == 3)
-        try await withButtons(in: view.cards(page: 1), count: 2) { buttons in
+        try #require(layout.pageSize == 4)
+        try await withButtons(in: view.cards(page: 1), count: 3) { buttons in
             let first = AXProbe.frame(buttons[0])
             let second = AXProbe.frame(buttons[1])
             #expect(first.midX == second.midX)
             #expect(first.minY >= second.maxY)
             #expect(first.height >= 110)
             #expect(AXProbe.press(buttons[0]))
-            #expect(focused == [windows[3].id])
+            #expect(focused == [windows[4].id])
+        }
+    }
+
+    @Test func secondRowOpensTheSeventhWindowWithoutPaging() async throws {
+        let windows = (0..<9).map {
+            DockCompanionDrawer.Window(id: .init(rawValue: "2:3:\($0)"), appName: "Notes", title: "")
+        }
+        let layout = try previewLayout(count: windows.count, pictures: false, axis: .horizontal)
+        try #require(layout.pageCount == 1 && layout.rows == 2)
+        var focused: [WindowID] = []
+        let view = DockWindowPreview(layout: layout, windows: windows, thumbnails: nil) { focused.append($0) }
+        try await withButtons(in: view.cards(page: 0), count: 9) { buttons in
+            #expect(AXProbe.frame(buttons[0]).minY > AXProbe.frame(buttons[6]).maxY)
+            #expect(AXProbe.press(buttons[6]))
+            #expect(focused == [windows[6].id])
+        }
+    }
+
+    @Test func pagingNeverSharesAHitAreaWithTheWindowMenu() async throws {
+        let windows = (0..<123).map {
+            DockCompanionDrawer.Window(id: .init(rawValue: "2:3:\($0)"), appName: "Notes", title: "")
+        }
+        let frame = BTRect(x: 0, y: 0, width: 176, height: 720)
+        let display = DisplaySnapshot(id: .init(rawValue: "A"), frame: frame, visibleFrame: frame, scaleFactor: 1)
+        let dock = BTRect(x: 5, y: 640, width: 166, height: 80)
+        let area = try #require(DockPreviewArea(dock: dock, display: display))
+        let layout = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center, windowCount: windows.count,
+                                                         pictures: false))
+        let view = DockWindowPreview(layout: layout, windows: windows, thumbnails: nil, otherWindows: {}) { _ in }
+        let labels: Set<String> = ["Previous windows", "Next windows", "Window actions and settings"]
+        try await withButtons(in: view, count: 3, labels: labels) { buttons in
+            let frames = buttons.map(AXProbe.frame).sorted { $0.minX < $1.minX }
+            try #require(frames.count == 3)
+            #expect(frames[0].maxX <= frames[1].minX && frames[1].maxX <= frames[2].minX)
+            #expect(frames.allSatisfy { $0.width >= 24 })
         }
     }
 
     @Test func iconsOnlyCanReachTheLastPage() async throws {
-        let windows = (0..<9).map {
+        let windows = (0..<19).map {
             DockCompanionDrawer.Window(id: .init(rawValue: "2:3:\($0)"), appName: "Notes", title: "")
         }
         let layout = try previewLayout(count: windows.count, pictures: false, axis: .horizontal)
         var focused: [WindowID] = []
         let view = DockWindowPreview(layout: layout, windows: windows, thumbnails: nil) { focused.append($0) }
-        try await withButtons(in: view.cards(page: 2), count: 3) { buttons in
-            #expect(AXProbe.press(buttons[2]))
-            #expect(focused == [windows[8].id])
+        try await withButtons(in: view.cards(page: 1), count: 9) { buttons in
+            #expect(AXProbe.press(buttons[8]))
+            #expect(focused == [windows[18].id])
         }
     }
 

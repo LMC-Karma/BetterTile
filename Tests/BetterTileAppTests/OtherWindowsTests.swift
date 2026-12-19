@@ -59,6 +59,25 @@ struct OtherWindowsTests {
         #expect(f.system.applicationActivations.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func eventMarkedMinimizedWindowsUseFreshPickerOnlyMembership(changed: Bool) async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.windows[0].isMinimized = true
+        let id = f.system.windows[0].id
+        f.system.desktopObservation?.windowMembership[id] = nil
+        f.system.minimizedMembership[id] = [.init(rawValue: 2)]
+        let source = try #require(f.model.observeWorkspace(includeRemote: false))
+        let choice = try #require(f.model.otherWindows(from: source, running: { [] }).first)
+        #expect(f.system.desktopObservation?.windowMembership[id] == nil)
+        #expect(f.system.restoreRequests.isEmpty)
+        if changed { f.system.minimizedMembership[id] = [.init(rawValue: 3)] }
+        let restored = await f.model.restoreOtherWindow(choice, generation: source.generation)
+        #expect(restored == !changed)
+        #expect(f.system.restoreRequests == (changed ? [] : [id]))
+        #expect(f.system.frameWriteCounts.isEmpty && f.system.applicationActivations.isEmpty)
+    }
+
     @Test func changingTheOwnerSpaceOrWindowNeverRestoresANeighbor() async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

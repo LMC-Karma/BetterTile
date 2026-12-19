@@ -8,11 +8,32 @@ import Testing
 @testable import BetterTileApp
 
 @MainActor @Suite(.appTestApplication) struct DesktopBarTests {
+    @Test func missingOrderExplainsTheFallbackAndRestoresTheChosenStyleWhenOrderReturns() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let panels = WorkspacePanels(present: { _ in true }, switcherArea: { _ in nil }, observeClicks: { _ in {} })
+        let runtime = WorkspaceRuntime(model: f.model, panels: panels)
+        defer { runtime.stop() }
+        runtime.setDesktopBarStyle(.thumbnails)
+        let main = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let dock = BTRect(x: 1200, y: 740, width: 600, height: 60)
+        let reads = f.system.completeSweepCount
+        f.system.desktopObservation?.desktopOrder[f.other.id] = nil
+        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: true))
+        #expect(runtime.switching.barNotice?.contains("desktop order") == true)
+        #expect(runtime.barStyle == .thumbnails)
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [.init(rawValue: 2)]
+        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: true))
+        #expect(runtime.switching.barNotice == nil)
+        #expect(runtime.barStyle == .thumbnails)
+        #expect(f.system.completeSweepCount == reads)
+    }
+
     @Test func growingFullDockDismissesAnOverlappingPreviewWithoutAnotherWindowSweep() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
         var panel: NSPanel?
-        let panels = WorkspacePanels(present: { panel = $0; return false }, switcherArea: { nil },
+        let panels = WorkspacePanels(present: { panel = $0; return false }, switcherArea: { _ in nil },
                                      observeClicks: { _ in {} })
         let runtime = WorkspaceRuntime(model: f.model, panels: panels)
         let main = NSRect(x: 0, y: 0, width: 1000, height: 800)

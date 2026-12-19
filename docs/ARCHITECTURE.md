@@ -3252,8 +3252,9 @@ workspace name and default take effect only after verified arrival. The app
 does not apply the default on arrival.
 
 Command-Tab checks readiness before taking the first Tab. The tap allows
-up to 6 ms for the main actor to check workspace availability and trust.
-This check reads no windows. A timeout or refusal leaves the whole sequence
+up to 12 ms for the main actor to check workspace availability and trust.
+This check reads no windows. An explicit refusal signals the waiting tap
+immediately. A timeout, cancellation or refusal leaves the whole sequence
 with macOS until Command lifts. A late reply cannot start a picker. Repeats
 and ordinary keys bypass the check. The tap passes arrows and typing
 to the visible picker without reading any characters. The key panel uses
@@ -3264,19 +3265,24 @@ the picker after 250 ms. Typing, Find or a click cancels that dismissal. A short
 before presentation cancels the pending picker. Recording a shortcut pauses switching.
 Finishing recording or enabling shortcuts rechecks registration and conflicts.
 
-Window Switcher uses one sweep and its native desktop observation. Releasing
-the shortcut within 140 ms can switch without building the panel or loading
-icons. Browsing and filtering use immutable rows and cached icons. A panel
+Window Switcher uses one sweep and its native desktop observation. Each Tab
+advances one window, including siblings in the same app. A single tap can
+switch without loading icons or building a panel. The reveal deadline is
+95 ms from the first step. A second Tab requests the panel immediately.
+Browsing and filtering use immutable rows and cached icons. A panel
 reads only the screen labels it needs. It reuses each result, including a
 missing label, until dismissal. Display names never determine ownership.
 For a window on another desktop, keep the desktop and display separate
 from the document title. List puts the display under the desktop name.
 Grid and the Dock keep the icon and document in place while buttons
 appear beside the destination. Search and VoiceOver use the full label.
-List and Grid share a session, recency order and search field. The panel
-sizes itself from the unfiltered inventory and the chosen switcher size.
+List and Grid share a session, recency order and search field. Grid is the
+default for new preferences. The panel centers in the focused window's
+visible display area. Missing display information falls back to the pointer
+display and then the first usable screen. The unfiltered window count,
+available area, picture slots and size preference determine the panel size.
 Each row keeps its height as pictures arrive. The panel records the
-pointer position at presentation. Motion of two points or more within a
+pointer position at presentation and on Tab. Motion of two points or more within a
 row selects that window. Opening the panel, paging under a stationary
 pointer and loading images cannot override Tab. Moving the pointer never
 takes over the held gesture. Releasing the key selects the highlight.
@@ -3292,9 +3298,14 @@ A change of foreground app before selection cancels the switch. After an
 explicit visit, verify the new foreground and the original window again.
 A hidden tab uses the Tabbed transaction on the owning display. Other local windows
 use WindowCoordinator. Only a single verified application destination can
-request activation for a remote window. An ambiguous destination uses
-the same fresh observation to plan a visit. Wait for a single Space
-transition, settlement and a matching target. Never retry with another window.
+request activation for a remote window. Ambiguous destinations and declined
+activations use the verified desktop. If an activation has left the desktop
+unchanged for half a second, validate the foreground, window and order again
+before requesting one visit. New user input cancels the pending operation.
+Wait for a single Space transition, settlement and a matching target. The
+Accessibility window list can lag behind the Space notification. Wait for
+the selected ID without raising a sibling. A failed switch uses status
+feedback and leaves the user in control.
 
 Hover exposes Close and Minimize on the pointed window in Window Switcher
 and Dock app previews. These controls are siblings of the selection button.
@@ -3327,6 +3338,17 @@ The WindowServer index distinguishes on-screen and offscreen windows on
 the normal layer from other layers. Only the first record for each window
 number supplies its owner and visibility. Frame matching still considers
 every visible normal-layer frame.
+Before the first visit there may be no Accessibility reference to recheck.
+Only a successful app window list read can admit a new offscreen candidate.
+Require a known launch, a unique normal-layer window number, nonzero
+opacity, usable bounds and one verified ordinary desktop. Reserve an ID for that launch and number
+outside the Accessibility registry. The picker alone sees this provisional
+membership. It uses numbered fallback labels without reading WindowServer
+titles. Close and Minimize remain unavailable. A later exact Accessibility
+match can claim the reserved ID. Losing the window number or the launch
+retires it. A window with a live Accessibility binding cannot become a first-visit
+candidate when its recheck fails.
+
 The adapter reads the attributes into a presentation copy. These reads
 cannot update minimum sizes, layout metadata or the visible window cache.
 The selected reference stays separate from layout elements during a
@@ -3348,8 +3370,11 @@ tracking. Confirmations and forms use a solid background.
 
 Minimized and full-screen windows come from the picker sweep. They cannot
 enter quick switching or thumbnail requests. When the menu opens, the
-running app list supplies hidden apps. A Dock app with no normal rows
-can offer these actions directly. If it has none, the hover stays quiet
+running app list supplies hidden apps. A mixed Dock preview appends a
+Restore card for each verified minimized window. A minimize event removes
+layout membership. The picker reads those memberships separately and
+checks again before Restore. A Dock app with no normal rows can offer
+the actions directly. If it has none, the hover stays quiet
 until the pointer moves off that app or a window notification arrives.
 WindowCoordinator validates the launch before unhiding an app. A restore
 requires the same minimized window, process, bundle, display, offscreen
@@ -3363,12 +3388,14 @@ the full thickness of its Accessibility list, including in Buttons mode.
 The bar estimates the visible glass edge halfway between the outer list edge
 and the display edge. The corner radius scales with the shorter dimension.
 A manual size overrides the thickness and stays within the display.
-At thicknesses below 24 points the bar keeps the drawer controls. At
-24 points or more it leaves room for two digits on a side Dock. Numbers
-and miniatures follow the same verified order as reconnection. They can wrap
-into two rows or columns. When they cannot fit, the list and grid controls
-remain if there is room. A desktop click checks the displayed identity and
-order again before a visit. It cannot add a desktop. Miniatures use session
+Numbered styles reserve at least 24 points of thickness. They first try
+one line beside the Dock, then two rows or columns. If neither end fits
+the requested style, the bar can move inward, clear of the Dock and the
+drawer. A narrow display can use two rows there even with a thin Dock.
+Missing desktop order or insufficient space can still leave just the list
+and grid. Settings reports this without changing the preference.
+A desktop click checks the displayed identity and order again before a
+visit. It cannot add a desktop. Miniatures keep their number and use session
 geometry. Hover diagrams clip verified frames to the display, use cached
 app icons and request optional snapshots for eligible windows. An unnamed
 desktop keeps its number in the bar, the list and the grid. Opening any of
@@ -3389,7 +3416,8 @@ button and the drawer on the list and grid controls. Each panel fits the
 visible display and clears the Dock. An app preview can still fit when
 the bar has no room. A Dock that grows into the panel dismisses it even
 when the bar is hidden. Side by Side and Stacked use the same ordered windows.
-A page holds up to four cards. Pages differ by at most one window.
+A horizontal page fits up to eight columns and two rows. Stacked uses
+one column. Pages differ by at most one window.
 Only multiple pages reserve a row for navigation. Pictures preserve their
 aspect ratio. Regular reserves 38 points below each picture for the app
 icon, name and title before calculating page capacity. Compact overlays
@@ -3419,11 +3447,15 @@ Running apps are skipped. This path never submits a placement plan.
 
 For an empty workspace or an ambiguous app destination, WindowCoordinator
 can use the Mission Control Accessibility controls. DesktopNavigation
-validates the desktop order from the existing topology read. It rejects a
-shared display list, unknown desktop types and lists with full-screen
-Spaces. The adapter matches the system display group by its full frame,
-checks the number of desktop buttons and rechecks the topology immediately
-before pressing. It queries no window membership during polling.
+validates the desktop order from the existing topology read. It rejects
+shared display lists and unknown types. Only ordinary desktops get numbers.
+The Mission Control button order also accounts for full-screen Spaces.
+Full-screen Spaces cannot be destinations. Creation and workspace preparation
+still require an ordinary-only list. The adapter checks the system Dock and
+WindowManager for a single matching display group. It verifies the frame,
+button roles and count, then rechecks the topology before pressing. It
+queries no window membership during polling. After a selection, a missing
+sample during the animation can delay confirmation but cannot repeat a press.
 
 A confirmed creation presses Add once. A new ID must appear on the chosen
 display with all previous IDs in their original order. Only then can the
@@ -3451,7 +3483,9 @@ picture. The provider filters ScreenCaptureKit results by the original
 window number, PID, bundle, layer and visibility. It does not add windows
 to the inventory. The adapter verifies the original binding, process launch
 and exact Space membership before capture and before accepting the image.
-Changing the scope cancels outstanding pictures. The same session supplies
+Turning off pictures from other desktops removes those images and pending
+requests. Visible local pictures survive. Interrupted local requests can
+resume. Revoking access or turning off previews clears both. The same session supplies
 the Dock preview, desktop diagram or switcher currently on screen.
 
 Desktop Bar, its drawer and Dock previews share a native glass style.

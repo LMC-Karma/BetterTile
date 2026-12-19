@@ -38,7 +38,7 @@ enum SwitchingSize: String, CaseIterable {
 @MainActor @Observable final class SwitchingPreferences {
     var activeTrigger = WorkspaceRuntime.Trigger.off
     var shortcut = WorkspaceRuntime.Trigger.off
-    var switcherStyle: WindowSwitcherStyle = .list
+    var switcherStyle: WindowSwitcherStyle = .grid
     var switcherSize = SwitchingSize.medium
     var previewSize = SwitchingSize.medium
     var previewStyle = DockWindowPreviewLayout.Style.regular
@@ -52,6 +52,7 @@ enum SwitchingSize: String, CaseIterable {
     var previewAxis: DockWindowPreviewLayout.Axis = .horizontal
     var style = DesktopBarStyle.numbers
     var problem: String?
+    var barNotice: String?
 }
 
 /// The examples use local artwork. Opening Settings must not register a
@@ -85,7 +86,7 @@ struct SwitchingSettings: View {
 
     @ViewBuilder private var switcher: some View {
         SettingsGroup("Shortcut") {
-            SettingsRow("Switch windows", caption: "Command-Tab replaces the macOS app switcher.") {
+            SettingsRow("Switch windows", caption: "Command-Tab replaces the macOS app switcher and cycles one window at a time.") {
                 SwitcherShortcutPicker(runtime: runtime).fixedSize()
             }
             if options.shortcut != .off && options.activeTrigger == .off {
@@ -115,7 +116,7 @@ struct SwitchingSettings: View {
             .padding(SettingsRadius.group - SettingsRadius.tile)
             sizePicker("Switcher size", value: options.switcherSize) { runtime.setSwitcherSize($0) }
         } footer: {
-            tips("Tap to switch back. Hold the shortcut to browse, then release to choose. Type to search and press Return to switch. Esc cancels.")
+            tips("Tap to switch back. Hold Command or Option and press Tab to cycle windows. Add Shift to go back. Release to choose or press Esc to cancel.")
         }
         SettingsGroup {
             previewLink
@@ -133,7 +134,7 @@ struct SwitchingSettings: View {
     @ViewBuilder private var previews: some View {
         SettingsGroup("Dock hover") {
             SettingsRow("Show windows on hover", caption: options.dock
-                ? "Point to a Dock app to see its windows. Click a window to switch to it."
+                ? "Point to a Dock app to see its windows. Choose an open window or restore a minimized one."
                 : "Turn on Desktop Bar to see windows when you hover over a Dock app.") {
                 if options.dock {
                     Toggle("Show windows on hover", isOn: Binding(get: { options.hoverApps }, set: { runtime.setDockHover($0) }))
@@ -184,6 +185,9 @@ struct SwitchingSettings: View {
                 Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: { runtime.setDesktopBarEnabled($0) }))
                     .labelsHidden().toggleStyle(.switch)
             }
+            if options.dock, let notice = options.barNotice {
+                Label(notice, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+            }
             problem
         }
         SettingsGroup("Desktop style") {
@@ -209,7 +213,7 @@ struct SwitchingSettings: View {
                 sizePicker("Bar size", value: options.barSize) { runtime.setBarSize($0) }
             }
         } footer: {
-            tips("Use the list and grid buttons to open windows, workspaces and Saved Layouts. When space is tight, only the buttons appear.")
+            tips("Use the list and grid buttons for windows, workspaces and Saved Layouts. If the Dock fills the edge, the bar moves inward.")
         }
         SettingsGroup {
             previewLink
@@ -281,7 +285,7 @@ private struct SwitcherShortcutPicker: View {
 struct SwitchingGuide: View {
     let runtime: WorkspaceRuntime?
     @Binding var page: SwitchingPage
-    @State private var exampleStyle = WindowSwitcherStyle.list
+    @State private var exampleStyle = WindowSwitcherStyle.grid
     @State private var exampleAxis = DockWindowPreviewLayout.Axis.horizontal
 
     var body: some View {
@@ -339,7 +343,7 @@ struct SwitchingGuide: View {
                         if let runtime {
                             desktopBar(runtime)
                         }
-                        Text("When space is tight, the bar shrinks to buttons.")
+                        Text("When space is tight, the bar wraps or moves inward.")
                             .foregroundStyle(.primary.opacity(0.86))
                     }
                     if let problem = runtime?.switching.problem, page != .previews {

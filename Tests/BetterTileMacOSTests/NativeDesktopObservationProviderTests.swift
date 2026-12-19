@@ -129,7 +129,12 @@ private func managedDisplay(
         from: [main, second], expectedDisplayIDs: [nativeMainDisplay, nativeSecondDisplay],
         displayAliases: ["Main": nativeMainDisplay, "SECOND": nativeSecondDisplay]))
     #expect(observation.desktopOrder[nativeMainDisplay]?.map(\.rawValue) == [11, 5])
-    #expect(observation.desktopOrder[nativeSecondDisplay] == nil)
+    #expect(observation.desktopOrder[nativeSecondDisplay]?.map(\.rawValue) == [21, 23])
+    #expect(DesktopNavigation(observation, display: nativeSecondDisplay)?.order.map(\.rawValue) == [21])
+    let unknown = try #require(NativeDesktopObservationParser.topology(
+        from: [managedDisplay("Main", current: 11, spaces: [(11, 0), (5, 3)])],
+        expectedDisplayIDs: [nativeMainDisplay], displayAliases: ["Main": nativeMainDisplay]))
+    #expect(unknown.desktopOrder.isEmpty)
     let shared = try #require(NativeDesktopObservationParser.topology(
         from: [main], expectedDisplayIDs: [nativeMainDisplay, nativeSecondDisplay],
         displayAliases: ["Main": nativeMainDisplay]))

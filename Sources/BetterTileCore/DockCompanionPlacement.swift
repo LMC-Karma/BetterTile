@@ -28,17 +28,18 @@ public struct DesktopBarMetrics: Equatable, Sendable {
         let padding = 2 * Self.inset + Self.separator + Self.tools
         for choice in (requested == .thumbnails ? [requested, .numbers] : [requested])
             where requested != .compact && size >= 24 && (1...16).contains(count) {
-            let cell = choice == .thumbnails ? 54.0 : 34.0
+            let preferred = choice == .thumbnails ? 54.0 : 34.0
+            let minimumWidth = choice == .numbers ? 24.0 : 28.0
+            let cell = min(preferred, ((space - padding) / Double(count)).rounded(.down))
             let minimum = Double(count) * cell + padding
-            if minimum > space {
+            if cell < minimumWidth {
                 // A tall Dock on a small display can fit two rows of full
                 // buttons. Keep every desktop and both tools within reach.
                 let columns = Double((count + 1) / 2)
                 let reserved = 2 * Self.inset + Self.separator + Self.stackedTools
-                let width = min(cell, ((space - reserved) / columns).rounded(.down))
+                let width = min(preferred, ((space - reserved) / columns).rounded(.down))
                 // A 58 pt bar already provides two 24 pt rows. Match that
                 // hit size for numbers, but leave space to read a miniature.
-                let minimumWidth = choice == .numbers ? 24.0 : 28.0
                 guard count >= 2, size >= 58, width >= minimumWidth else { continue }
                 wraps = true
                 showsName = false
@@ -74,8 +75,7 @@ public struct DesktopBarMetrics: Equatable, Sendable {
     }
 
     public var cellsPerLine: Int { wraps ? (cellLengths.count + 1) / 2 : cellLengths.count }
-    /// Retain a readable 20 pt row on small Docks. Below 24 pt only
-    /// the two drawer controls are shown, without the desktop strip.
+    /// Retain a readable 20 pt row on small Docks.
     public var crossInset: Double { min(Self.inset, max(0, (thickness - 20) / 2)) }
     public var lineThickness: Double { (thickness - 2 * crossInset) / (wraps ? 2 : 1) }
 
@@ -166,7 +166,7 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
     public var cardHeight: Double { pictureHeight + labelHeight }
     public let columns: Int
     public let rows: Int
-    public var pageSize: Int { columns * rows }
+    public var pageSize: Int { (count - 1) / pageCount + 1 }
     public let pageCount: Int
     private let count: Int
     public let cardWidth: Double
@@ -187,11 +187,17 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
         let label = pictures && style == .regular ? 38.0 : 0.0
         labelHeight = label
         count = windowCount
-        let maximum = min(4, windowCount)
+        let maximum = min(8, windowCount)
         let minWidth = pictures ? max(144, (164 * scale).rounded()) : 164
         let capacity = (1...maximum).last { Double($0) * (minWidth + gap) - gap <= available } ?? 1
-        let horizontalPages = (windowCount - 1) / capacity + 1
-        columns = axis == .horizontal ? (windowCount - 1) / horizontalPages + 1 : 1
+        // A second row keeps the entire app visible on common laptop
+        // displays. Reserve its full height up front, including any pager.
+        let twoRowFooter = windowCount > 2 * capacity ? Self.pager + gap : 0
+        let twoRowHeight = 2 * ((pictures ? 114 * scale : 82) + label) + gap + twoRowFooter
+        let lines = windowCount > capacity && height >= twoRowHeight ? 2 : 1
+        let horizontalPages = (windowCount - 1) / (capacity * lines) + 1
+        let perPage = (windowCount - 1) / horizontalPages + 1
+        columns = axis == .horizontal ? (perPage - 1) / lines + 1 : 1
         let idealWidth = pictures ? ((columns == 1 ? 260.0 : 224.0) * scale).rounded() : 172.0
         cardWidth = min(idealWidth, ((available + gap) / Double(columns)).rounded(.down) - gap)
         let idealHeight = pictures ? (cardWidth * 0.58).rounded() : 82
@@ -206,7 +212,7 @@ public struct DockWindowPreviewLayout: Equatable, Sendable {
             rows = (windowCount - 1) / pageCount + 1
         } else {
             pageCount = horizontalPages
-            rows = 1
+            rows = lines
         }
         let controls = pageCount > 1 ? Self.pager + gap : 0
         pictureHeight = min(idealHeight, ((height - controls + gap) / Double(rows)).rounded(.down) - gap - label)
@@ -236,6 +242,8 @@ public struct DockCompanionPlacement: Equatable, Sendable {
     public let displayID: DisplayID
     public let bar: DesktopBarMetrics
     public let control: BTRect
+    /// A crowded Dock can use a complete strip just inside the screen edge.
+    public let isInset: Bool
     public let drawer: BTRect
     public let toolsCenter: BTPoint
     public let isCollapsed: Bool
@@ -265,7 +273,7 @@ public struct DockCompanionPlacement: Equatable, Sendable {
                  style: DesktopBarStyle = .numbers, namedIndex: Int? = nil, customThickness: Double? = nil) {
         self.edge = edge
         displayID = display.id
-        guard let dock, DockPreviewArea(dock: dock, display: display)?.edge == edge else { return nil }
+        guard let dock, let work = DockPreviewArea(dock: dock, display: display), work.edge == edge else { return nil }
         let screen = display.frame
         let gap = DockPreviewArea.gap
         let horizontal = edge == .bottom
@@ -274,14 +282,33 @@ public struct DockCompanionPlacement: Equatable, Sendable {
         let end = horizontal ? bounds.maxX : bounds.maxY
         let before = (horizontal ? dock.minX : dock.minY) - gap
         let after = (horizontal ? dock.maxX : dock.maxY) + gap
-        let space = max(before - start, end - after)
-        guard space >= 32 else { return nil }
+        let space = max(0, before - start, end - after)
 
         // Prefer the trailing end, then the leading end, before collapsing.
-        let size = customThickness ?? (horizontal ? dock.size.height : dock.size.width)
-        guard size.isFinite, size >= 16 else { return nil }
-        bar = DesktopBarMetrics(space: space, thickness: size, count: desktopCount,
-                                requested: style, namedIndex: horizontal ? namedIndex : nil)
+        let requestedSize = customThickness ?? (horizontal ? dock.size.height : dock.size.width)
+        guard requestedSize.isFinite, requestedSize >= 16 else { return nil }
+        let strip = style != .compact && (1...16).contains(desktopCount)
+        let thickness = strip ? max(24, requestedSize) : requestedSize
+        let name = horizontal ? namedIndex : nil
+        let adjacent = DesktopBarMetrics(space: space, thickness: thickness, count: desktopCount,
+                                         requested: style, namedIndex: name)
+        // Keep the requested style intact when neither end can fit all
+        // desktops. Leave enough room for the drawer on the same display.
+        let clearance = horizontal ? work.bounds.size.height - 320 : work.bounds.size.width - 288
+        isInset = strip && adjacent.style != style && clearance >= thickness + gap
+        guard isInset || space >= 32 else { return nil }
+        if isInset {
+            let available = horizontal ? work.bounds.size.width : work.bounds.size.height
+            let single = DesktopBarMetrics(space: available, thickness: thickness, count: desktopCount,
+                                           requested: style, namedIndex: name)
+            // An inset bar can grow independently of a thin Dock. Keep
+            // both rows legible even on a narrow portrait display.
+            if single.style != style, thickness < 58, clearance >= 58 + gap {
+                bar = DesktopBarMetrics(space: available, thickness: 58, count: desktopCount,
+                                        requested: style, namedIndex: name)
+            } else { bar = single }
+        } else { bar = adjacent }
+        let size = bar.thickness
         isCollapsed = bar.isCollapsed
         let length = bar.length
         let position = after + length <= end ? after : before - length
@@ -297,7 +324,13 @@ public struct DockCompanionPlacement: Equatable, Sendable {
         let button = horizontal
             ? BTRect(x: position, y: origin, width: length, height: size)
             : BTRect(x: origin, y: position, width: size, height: length)
-        control = button.clamped(to: screen)
+        if isInset {
+            let anchor = BTPoint(x: work.bounds.maxX, y: work.bounds.maxY)
+            guard let frame = work.frame(size: button.size, at: anchor) else { return nil }
+            control = frame
+        } else {
+            control = button.clamped(to: screen)
+        }
 
         // The group stays in one place when switching between list and grid.
         let offset = bar.cellLengths.isEmpty ? length / 2 : length - DesktopBarMetrics.inset - bar.toolsLength / 2

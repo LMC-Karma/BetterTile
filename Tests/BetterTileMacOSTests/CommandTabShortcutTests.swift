@@ -31,6 +31,23 @@ struct CommandTabShortcutTests {
     private let tab = Int64(kVK_Tab)
     private let escape = Int64(kVK_Escape)
 
+    @Test func cancelledReadinessCannotSwallowTheFirstTabOrClaimItsRepeats() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        shortcut.canBegin = { [weak tap] in tap?.cancel(); return true }
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        shortcut.canBegin = { true }
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true))
+        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await drain()
+        #expect(fixture.events.isEmpty)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+    }
+
     @Test func busyMainActorLeavesTheChordWithMacOSWithoutALateStep() async throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()

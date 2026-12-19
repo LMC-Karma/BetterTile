@@ -57,6 +57,7 @@ struct DockCompanionDrawer: View {
         var destination: WindowDestination?
         var icon: Image? = nil
         var canCloseOrMinimize = false
+        var isRestore = false
 
         var app: String { appName.trimmingCharacters(in: .whitespacesAndNewlines) }
         var name: String {
@@ -66,6 +67,7 @@ struct DockCompanionDrawer: View {
         var image: Image { icon ?? Image(systemName: "macwindow") }
 
         var label: String {
+            if isRestore { return name + " · " + app }
             let summary = app.isEmpty || app == name ? name : "\(app) — \(name)"
             return workspace.isEmpty ? summary : "\(summary) · \(workspace)"
         }

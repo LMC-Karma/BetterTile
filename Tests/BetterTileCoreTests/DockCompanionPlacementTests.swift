@@ -40,7 +40,7 @@ struct DockCompanionPlacementTests {
                 #expect(plan.control.intersection(dock) == nil)
                 #expect(plan.control.intersection(display.frame) == plan.control)
                 #expect(plan.drawer.intersection(plan.control) == nil)
-                if custom == nil {
+                if custom == nil, !plan.isInset {
                     switch edge {
                     case .bottom: #expect(plan.control.maxY == display.frame.maxY - 5)
                     case .left: #expect(plan.control.minX == display.frame.minX + 5)
@@ -63,18 +63,13 @@ struct DockCompanionPlacementTests {
                 : BTRect(x: edge == .left ? display.frame.minX : -thickness, y: 400, width: thickness, height: 220)
             let plan = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: display,
                                                           desktopCount: 10, style: .numbers))
-            #expect(plan.bar.thickness == thickness)
+            #expect(plan.bar.thickness == max(24, thickness))
             #expect(!plan.isCollapsed)
             #expect(plan.control.intersection(dock) == nil)
-            if thickness < 24 {
-                #expect(plan.bar.style == .compact)
-                #expect(plan.bar.cellLengths.isEmpty)
-            } else {
-                #expect(plan.bar.style == .numbers)
-                #expect(plan.bar.lineThickness >= 20)
-                let center = try #require(plan.desktopCenter(at: 9))
-                #expect(plan.desktopIndex(at: center) == 9)
-            }
+            #expect(plan.bar.style == .numbers)
+            #expect(plan.bar.lineThickness >= 20)
+            let center = try #require(plan.desktopCenter(at: 9))
+            #expect(plan.desktopIndex(at: center) == 9)
         }
     }
 
@@ -136,6 +131,30 @@ struct DockCompanionPlacementTests {
 }
 
 extension DockCompanionPlacementTests {
+    @Test func aThinDockOnANarrowDisplayKeepsAllSixteenMiniatures() throws {
+        let frame = BTRect(x: 0, y: 0, width: 480, height: 720)
+        let screen = DisplaySnapshot(id: display.id, frame: frame, visibleFrame: frame, scaleFactor: 1)
+        let dock = BTRect(x: 12, y: 686, width: 456, height: 34)
+        let plan = try #require(DockCompanionPlacement(dock: dock, edge: .bottom, display: screen,
+            desktopCount: 16, style: .thumbnails))
+        #expect(plan.isInset && plan.bar.style == .thumbnails && plan.bar.wraps)
+        #expect(plan.bar.lineThickness >= 24 && plan.bar.cellLengths.count == 16)
+        #expect(plan.control.intersection(dock) == nil && plan.control.intersection(plan.drawer) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func sevenWindowsFitInOneGalleryWithAMatchingHitTargetForEveryCard(pictures: Bool) throws {
+        let dock = BTRect(x: -1040, y: 628, width: 880, height: 72)
+        let area = try #require(DockPreviewArea(dock: dock, display: display))
+        let plan = try #require(DockWindowPreviewLayout(in: area, anchor: dock.center,
+                                                       windowCount: 7, pictures: pictures))
+        #expect(plan.columns == 4 && plan.rows == 2)
+        #expect(plan.pageCount == 1 && plan.footer == 0)
+        #expect(plan.indices(on: 0) == 0..<7)
+        #expect(plan.frame.intersection(area.bounds) == plan.frame)
+        #expect(plan.frame.intersection(dock) == nil)
+    }
+
     @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right])
     func shortDrawerStaysAnchoredAndLongContentScrolls(edge: DockCompanionPlacement.Edge) throws {
         let dock = edge == .bottom ? BTRect(x: -1000, y: 618, width: 800, height: 72)
@@ -213,18 +232,18 @@ extension DockCompanionPlacementTests {
             #expect(result.desktopIndex(at: point(bar.length - 18, 12)) == nil)
         }
         let fallback = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: screen, desktopCount: 9))
-        #expect(fallback.bar.style == .compact && !fallback.bar.wraps)
+        #expect(fallback.bar.style == .numbers && fallback.bar.cellLengths.count == 9)
     }
 
-    @Test func numbersFitBeforeCompactAndNeverShowAPartialSet() throws {
+    @Test func miniaturesKeepTheirStyleAndNeverShowAPartialSet() throws {
         let dock = BTRect(x: -1070, y: 650, width: 810, height: 44)
         func plan(_ count: Int) throws -> DockCompanionPlacement {
             try #require(DockCompanionPlacement(dock: dock, edge: .bottom, display: display,
                                                 desktopCount: count, style: .thumbnails))
         }
         #expect(try plan(2).bar.style == .thumbnails)
-        #expect(try plan(4).bar.style == .numbers)
-        #expect(try plan(5).bar.style == .compact)
+        #expect(try plan(4).bar.style == .thumbnails)
+        #expect(try plan(5).bar.style == .thumbnails)
         #expect(try plan(17).bar.cellLengths.isEmpty)
         #expect(try plan(-1).bar.cellLengths.isEmpty)
         let roomy = try #require(DockCompanionPlacement(
@@ -263,7 +282,7 @@ extension DockCompanionPlacementTests {
                     #expect(frame.intersection(area.bounds) == frame)
                     #expect(frame.intersection(placement.control) == nil)
                     #expect(frame.intersection(dock) == nil)
-                    #expect(layout.columns == (count == 5 ? 3 : min(4, count)))
+                    #expect(layout.columns == min(6, count))
                     #expect(layout.cardWidth >= 164)
                     #expect(layout.pictureHeight >= (pictures ? 100 : 48))
                     switch edge {
@@ -343,7 +362,8 @@ extension DockCompanionPlacementTests {
                 #expect(pages.allSatisfy { !$0.isEmpty && $0.count <= plan.pageSize && $0.count >= plan.pageSize - 1 })
                 #expect(plan.frame.intersection(area.bounds) == plan.frame)
                 #expect(plan.pictureHeight >= (pictures ? 100 : 48))
-                #expect((axis == .horizontal ? plan.rows : plan.columns) == 1)
+                if axis == .vertical { #expect(plan.columns == 1) }
+                else { #expect((1...2).contains(plan.rows)) }
                 #expect(plan.indices(on: -1).isEmpty && plan.indices(on: plan.pageCount).isEmpty)
             }
         }
@@ -368,7 +388,7 @@ extension DockCompanionPlacementTests {
         let dock = horizontal ? BTRect(x: 136, y: 752, width: 938, height: 72)
             : BTRect(x: edge == .left ? 10 : 752, y: 136, width: 72, height: 938)
         let plan = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: screen,
-                                                       desktopCount: 6, style: .thumbnails))
+                                                       desktopCount: 6, style: .numbers))
         try #require(plan.bar.style == .numbers && plan.bar.wraps)
         #expect(plan.bar.toolsLength >= 24 && plan.bar.length <= 120)
         #expect(plan.bar.lineThickness >= 24 && plan.bar.cellLengths.allSatisfy { $0 >= 24 })
@@ -378,5 +398,33 @@ extension DockCompanionPlacementTests {
         }
         #expect(plan.control.intersection(dock) == nil)
         #expect(plan.desktopIndex(at: plan.toolsCenter) == nil)
+    }
+}
+
+extension DockCompanionPlacementTests {
+    @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right])
+    func aCrowdedDockKeepsEveryRequestedDesktopReachable(edge: DockCompanionPlacement.Edge) throws {
+        for width in [16.0, 44, 72] {
+            let dock = edge == .bottom
+                ? BTRect(x: -1184, y: 700 - width, width: 1168, height: width)
+                : BTRect(x: edge == .left ? -1200 : -width, y: -58, width: width, height: 738)
+            for count in [3, 6, 16] {
+                for style in [DesktopBarStyle.numbers, .thumbnails] {
+                    let plan = try #require(DockCompanionPlacement(dock: dock, edge: edge, display: display,
+                        desktopCount: count, style: style))
+                    #expect(plan.bar.style == style && plan.bar.cellLengths.count == count)
+                    #expect(plan.isInset)
+                    #expect(plan.control.intersection(display.visibleFrame) == plan.control)
+                    #expect(plan.control.intersection(dock) == nil)
+                    #expect(plan.drawer.intersection(plan.control) == nil)
+                    #expect(plan.drawer.intersection(dock) == nil)
+                    #expect(plan.desktopIndex(at: plan.toolsCenter) == nil)
+                    for index in 0..<count {
+                        let point = try #require(plan.desktopCenter(at: index))
+                        #expect(plan.desktopIndex(at: point) == index)
+                    }
+                }
+            }
+        }
     }
 }

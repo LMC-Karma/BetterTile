@@ -34,6 +34,47 @@ struct MissionControlNavigationTests {
         #expect(sent == [.add, .desktop(1)])
     }
 
+    @Test func visitsOrdinaryDesktopAfterFullScreenWithoutRenumberingButtons() async throws {
+        let full = NativeSpaceID(rawValue: 7)
+        let ids = [home, full, new]
+        var observation = NativeDesktopObservation(currentSpaceByDisplay: [display: home],
+            knownSpacesByDisplay: [display: Set(ids)], fullscreenSpaceIDs: [full])
+        observation.desktopOrder[display] = ids
+        let proof = try #require(DesktopNavigation(observation, display: display))
+        #expect(proof.order == [home, new])
+        #expect(!proof.canAdd)
+        let entry = WorkspaceCatalog.Entry(name: "Research")
+        #expect(WorkspacePreparation(baseline: proof, positions: [entry.id: 2], bindings: .init(entries: [entry])) == nil)
+        var sent: [MissionControlNavigation.Button] = []
+        let operation = MissionControlNavigation(snapshot: { DesktopNavigation(observation, display: display) },
+            open: { true }, press: { button, _ in
+                sent.append(button)
+                observation.currentSpaceByDisplay[display] = new
+                return .issued
+            }, pause: {})
+        #expect(await operation.run(from: home, destination: full) == nil)
+        #expect(await operation.run(from: home, destination: new) == new)
+        #expect(sent == [.desktop(2)])
+        observation.currentSpaceByDisplay[display] = full
+        #expect(DesktopNavigation(observation, display: display) == nil)
+    }
+
+    @Test func aMissingTransitionSampleAfterSelectionDoesNotRepeatThePress() async {
+        var reads = 0
+        var presses = 0
+        let operation = MissionControlNavigation(snapshot: {
+            reads += 1
+            if reads == 3 { return nil }
+            return read([6, 12], current: reads < 4 ? 6 : 12)
+        }, open: { true }, press: { button, _ in
+            #expect(button == .desktop(1))
+            presses += 1
+            return .issued
+        }, pause: {})
+        #expect(await operation.run(from: home, destination: new) == new)
+        #expect(presses == 1)
+    }
+
     @Test func existingVisitDoesNotAddOrRetry() async {
         var sent: [MissionControlNavigation.Button] = []
         let operation = MissionControlNavigation(snapshot: { read([6, 4, 12]) }, open: { true }, press: { button, _ in

@@ -42,9 +42,8 @@ import SwiftUI
     }
 
     func show(_ id: WindowID, visible shown: Bool) {
-        guard hasTarget(id) else { return }
         if shown {
-            guard visible[id] == nil else { return }
+            guard hasTarget(id), visible[id] == nil else { return }
             // Each appearance gets its own token. Scrolling a different row
             // past the edge cannot invalidate a still-visible snapshot.
             generation += 1
@@ -61,6 +60,15 @@ import SwiftUI
                 watchdog = nil
             }
         }
+    }
+
+    /// Retire the old appearance tokens even if the user immediately
+    /// enables pictures from other desktops again.
+    func removeOtherDesktopPictures() {
+        let remote = visible.keys.filter { targets[$0]?.otherDesktop != nil }
+        guard !remote.isEmpty else { return }
+        pending?.cancel()
+        for id in remote { show(id, visible: false) }
     }
 
     private func schedule() {
@@ -131,7 +139,15 @@ import SwiftUI
                 await WindowThumbnailProvider().images(for: batch, shouldCapture: { current($0) != nil },
                                                        titleBarHeight: inset, receive: receive)
             }
-            guard !Task.isCancelled, await access.refreshForCapture() else { return }
+            if Task.isCancelled {
+                // A narrower scope cancels a mixed batch. Only unfinished
+                // rows that are still on screen need a new request.
+                for row in requests.values where visible[row.id] == row.token && images[row.id] == nil {
+                    waiting.insert(row.id)
+                }
+                return
+            }
+            guard await access.refreshForCapture() else { return }
         }
     }
 

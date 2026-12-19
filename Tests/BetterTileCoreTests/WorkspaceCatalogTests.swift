@@ -123,13 +123,20 @@ import Testing
         #expect(bindings.desktop(for: b.id) == nil)
     }
 
-    @Test func unverifiedOrSharedSpacesCannotAuthorizeAPlan() {
+    @Test func unverifiedOrSharedSpacesCannotAuthorizeAPlan() throws {
         var live = observation([first, second])
         #expect(DesktopNavigation(live, display: laptop) == nil)
         live.knownSpacesByDisplay[laptop] = [second]
         #expect(DesktopNavigation(live, display: desk) == nil)
         live.knownSpacesByDisplay[laptop] = nil
         live.fullscreenSpaceIDs = [second]
+        let mixed = try #require(DesktopNavigation(live, display: desk))
+        #expect(mixed.order == [first] && mixed.missionControlOrder == [first, second])
+        #expect(!mixed.canAdd)
+        let entry = Entry(name: "Reading")
+        let bindings = WorkspaceBindings(entries: [entry])
+        #expect(WorkspacePreparation(baseline: mixed, positions: [entry.id: 1], bindings: bindings) == nil)
+        live.fullscreenSpaceIDs = [first]
         #expect(DesktopNavigation(live, display: desk) == nil)
         live.fullscreenSpaceIDs = []
         live.desktopOrder[desk] = nil
