@@ -4736,7 +4736,8 @@ final class BetterTileModel {
         guard let windows = try? observeVisibleWindows(reconcilesRecovery: true) else { return }
         let nativeObservation = system.nativeDesktopObservation()
         recordObservedWindows(windows, observation: nativeObservation)
-        if !Set(applicationRecoveryFrameEventPIDs.keys).isDisjoint(with: Set(windows.map(\.id))) {
+        let frameEvents = applicationRecoveryFrameEventPIDs
+        if !frameEvents.isEmpty, windows.contains(where: { frameEvents[$0.id] != nil }) {
             pendingWindowEvents.recordTopologyChange()
             processPendingWindowEvents(windows: windows)
             return
@@ -4752,16 +4753,15 @@ final class BetterTileModel {
             return
         }
         let signature = windowSignature(windows)
+        let returning = applicationRecoveryPendingWindows
         if (paneGapRelayoutPending && paneGapBeforeRelayout == nil && canRelayoutPaneGap)
             || signature != lastVisibleSignature
-            || windows.contains(where: { applicationRecoveryPendingWindows[$0.id] == $0.processIdentifier })
+            || (!returning.isEmpty && windows.contains { returning[$0.id] == $0.processIdentifier })
             || hasLostOnScreenProtection(windows: windows, observation: nativeObservation) {
             refreshActiveWindows(force: false, windows: windows)
             return
         }
-        let driftedWindowIDs = sessionStore.sessions.values.reduce(into: Set<WindowID>()) { result, session in
-            result.formUnion(session.driftedManagedWindowIDs(in: windows))
-        }
+        let driftedWindowIDs = sessionStore.driftedManagedWindowIDs(in: windows)
         if !driftedWindowIDs.isEmpty {
             pendingWindowEvents.recordFrameChanges(driftedWindowIDs)
             schedulePendingWindowEvents()

@@ -221,16 +221,15 @@ public struct LayoutSession: Hashable, Sendable {
         in windows: [WindowSnapshot],
         tolerance: Double = 1
     ) -> Set<WindowID> {
-        guard mode == .bento else { return [] }
-        let managedWindowIDs = Set(bentoState.root?.windowIDs ?? [])
-        let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
-        return Set(lastObservedFrames.compactMap { windowID, expectedFrame in
-            guard managedWindowIDs.contains(windowID),
-                  let actualFrame = windowsByID[windowID]?.frame,
-                  !actualFrame.approximatelyEquals(expectedFrame, tolerance: tolerance)
-            else { return nil }
-            return windowID
-        })
+        guard mode == .bento, let root = bentoState.root, !lastObservedFrames.isEmpty else { return [] }
+        var drifted = Set<WindowID>()
+        for window in windows {
+            guard let expected = lastObservedFrames[window.id],
+                  !window.frame.approximatelyEquals(expected, tolerance: tolerance),
+                  root.contains(windowID: window.id) else { continue }
+            drifted.insert(window.id)
+        }
+        return drifted
     }
 
     /// True exactly once each time this desktop's eligible window count becomes
@@ -501,6 +500,17 @@ public struct LayoutSessionStore: Sendable {
             if let session = storedSessions[displayID]?[id], matches(session) { return true }
         }
         return false
+    }
+
+    /// Check only active desktops. The inventory can already show a managed
+    /// window on another display when its original desktop notices the move.
+    public func driftedManagedWindowIDs(in windows: [WindowSnapshot]) -> Set<WindowID> {
+        var drifted = Set<WindowID>()
+        for (displayID, id) in activeSessionIDs {
+            guard let session = storedSessions[displayID]?[id] else { continue }
+            drifted.formUnion(session.driftedManagedWindowIDs(in: windows))
+        }
+        return drifted
     }
 
     public func session(for displayID: DisplayID) -> LayoutSession? {
