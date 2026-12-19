@@ -521,6 +521,21 @@ public struct LayoutSessionStore: Sendable {
         return storedSessions[displayID]?[sessionID]?.revision == revision
     }
 
+    /// Tiled and floating Adaptive windows from every stored desktop on a
+    /// display with an active session. Inactive Spaces can contribute the
+    /// same ID more than once. Use these IDs only for bookkeeping.
+    public var bentoWindowIDsOnActiveDisplays: [WindowID] {
+        var ids: [WindowID] = []
+        for (displayID, activeID) in activeSessionIDs {
+            guard let sessions = storedSessions[displayID], sessions[activeID] != nil else { continue }
+            for session in sessions.values {
+                session.bentoState.root?.appendWindowIDs(to: &ids)
+                ids.append(contentsOf: session.bentoState.floatingWindowIDs)
+            }
+        }
+        return ids
+    }
+
     public func allSessions(for displayID: DisplayID) -> [LayoutSession] {
         storedSessions[displayID].map { Array($0.values) } ?? []
     }

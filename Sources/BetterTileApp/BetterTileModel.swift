@@ -6692,16 +6692,25 @@ final class BetterTileModel {
                     && $0.displayID == held.source && $0.frame == held.frame }
             }
         }
-        let laidOut = Set(sessionStore.sessions.keys.flatMap { displayID in
-            sessionStore.allSessions(for: displayID).flatMap { session in
-                (session.bentoState.root?.windowIDs ?? []) + Array(session.bentoState.floatingWindowIDs)
+        let previousOwners = observedProcessIdentifiers
+        var owners = [WindowID: Int32](minimumCapacity: windows.count)
+        let eligibleCount = windows.count(where: \.isEligible)
+        var next = [WindowID: SavedLayoutWindowLocation](minimumCapacity: eligibleCount)
+        for window in windows {
+            owners[window.id] = window.processIdentifier
+            if window.isEligible {
+                next[window.id] = SavedLayoutWindowLocation(
+                    display: window.displayID, spaces: observation?.windowMembership[window.id])
             }
-        })
-        observedProcessIdentifiers = observedProcessIdentifiers.filter { laidOut.contains($0.key) }
-        for window in windows { observedProcessIdentifiers[window.id] = window.processIdentifier }
-        let next = Dictionary(windows.filter(\.isEligible).map {
-            ($0.id, SavedLayoutWindowLocation(display: $0.displayID, spaces: observation?.windowMembership[$0.id]))
-        }, uniquingKeysWith: { _, new in new })
+        }
+        // Only a missing window needs a lookup in the stored layouts.
+        // It can still belong to an inactive Space on a connected display.
+        if previousOwners.keys.contains(where: { owners[$0] == nil }) {
+            for id in sessionStore.bentoWindowIDsOnActiveDisplays where owners[id] == nil {
+                owners[id] = previousOwners[id]
+            }
+        }
+        observedProcessIdentifiers = owners
         if let previous = savedLayoutWindowLocations, previous != next { savedLayoutInventoryRevision &+= 1 }
         savedLayoutWindowLocations = next
         let inventoryChanged = observedRuleWindows != windows

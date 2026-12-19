@@ -5,6 +5,41 @@ import Testing
 /// entry. The set must give the same answer as the per-entry lookups it
 /// replaces, for every kind of desktop.
 struct LayoutSessionOwnershipSetTests {
+    @Test func storedBentoWindowsRequireAnActiveDisplay() {
+        var store = LayoutSessionStore()
+        let left = DisplayID(rawValue: "left")
+        let right = DisplayID(rawValue: "right")
+        let shared = WindowID(rawValue: "shared")
+        let first = WindowID(rawValue: "first")
+        let second = WindowID(rawValue: "second")
+        let other = WindowID(rawValue: "other")
+
+        func add(_ display: DisplayID, space: UInt64, tiled: WindowID) {
+            store.select(displayID: display, nativeSpaceID: .init(rawValue: space), defaultMode: .bento)
+            store.update(display) { session in
+                session.bentoState.root = .leaf(tiled)
+                session.bentoState.floatingWindowIDs = [shared]
+            }
+        }
+
+        #expect(store.bentoWindowIDsOnActiveDisplays.isEmpty)
+        add(left, space: 1, tiled: first)
+        add(left, space: 2, tiled: second)
+        add(right, space: 3, tiled: other)
+        #expect(store.bentoWindowIDsOnActiveDisplays.sorted() == [first, second, other, shared, shared, shared].sorted())
+
+        // The first Space is still stored but this display has no active desktop.
+        store.removeMissingNativeSpaces([left: [.init(rawValue: 1)]])
+        #expect(store.session(for: left) == nil)
+        #expect(store.allSessions(for: left).count == 1)
+        #expect(store.bentoWindowIDsOnActiveDisplays.sorted() == [other, shared].sorted())
+
+        store.select(displayID: left, nativeSpaceID: .init(rawValue: 1), defaultMode: .bento)
+        store.removeMissingDisplays([left])
+        #expect(!store.retiredSessions.isEmpty)
+        #expect(store.bentoWindowIDsOnActiveDisplays.sorted() == [first, shared].sorted())
+    }
+
     @Test func ownerSetsMatchThePerEntryAnswers() throws {
         var store = LayoutSessionStore()
         var ids: [DesktopSessionID] = []

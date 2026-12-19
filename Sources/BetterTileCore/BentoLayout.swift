@@ -166,7 +166,7 @@ public indirect enum BentoNode: Hashable, Sendable {
         return result
     }
 
-    private func appendWindowIDs(to result: inout [WindowID]) {
+    func appendWindowIDs(to result: inout [WindowID]) {
         switch self {
         case let .leaf(id): result.append(id)
         case .vacant: break
