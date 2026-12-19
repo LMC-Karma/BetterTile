@@ -8008,18 +8008,20 @@ final class BetterTileModel {
             ? successMessage.map(ResultPillFeedback.success) ?? ResultPillFeedback.success()
             : ResultPillFeedback.failure(error))
         lastActionFeedback = feedback
-        let displays = system.displays()
-        if let displayID, !displays.contains(where: { $0.id == displayID }) { return }
-        guard let display = displayID.flatMap({ id in displays.first { $0.id == id } })
-                ?? displays.first(where: \.isMain)
-                ?? displays.first
-        else { return }
+        let workArea: BTRect?
+        if let displayID {
+            workArea = system.workArea(for: displayID)
+        } else {
+            let displays = system.displays()
+            workArea = (displays.first(where: \.isMain) ?? displays.first)?.visibleFrame
+        }
+        guard let workArea else { return }
         // A suppressed pill still replaces the older one, so no stale pill outlives it.
         guard resultPillsShow(feedback.kind) else { resultPill?.hide(); return }
         let controller = resultPill ?? resultPillFactory()
         resultPill = controller
         controller.overlayAppearance = configuration.overlayAppearance
-        controller.show(feedback, on: display)
+        controller.show(feedback, in: workArea)
     }
 
     /// The one Result pills gate. Every pill passes here after the caller
