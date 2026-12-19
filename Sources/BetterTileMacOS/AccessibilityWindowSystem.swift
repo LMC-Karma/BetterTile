@@ -2506,8 +2506,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                   let layer = item[kCGWindowLayer] as? NSNumber,
                   let owner = item[kCGWindowOwnerPID] as? NSNumber,
                   let bounds = item[kCGWindowBounds] as? NSDictionary,
-                  let x = number(bounds["X"]), let y = number(bounds["Y"]),
-                  let width = number(bounds["Width"]), let height = number(bounds["Height"])
+                  let x = number(bounds["X" as NSString]), let y = number(bounds["Y" as NSString]),
+                  let width = number(bounds["Width" as NSString]),
+                  let height = number(bounds["Height" as NSString])
             else { return nil }
             return WindowServerRecord(
                 windowID: windowNumber.uint32Value,
