@@ -38,33 +38,51 @@ enum SeamStackRecord {
         _ records: [NSDictionary], identities: WindowIdentityRegistry, labeling ids: Set<WindowID>
     ) -> [SeamStackEntry]? {
         // Without the exact join, a layout member looks like a foreign cover.
-        guard ids.allSatisfy({ identities.exactWindowID(for: $0) != nil }) else { return nil }
-        let entries = records.compactMap { record in
-            parse(value: { record[$0] }, identities: identities, labeling: ids)
+        var requested = Set<CGWindowID>(minimumCapacity: ids.count)
+        for id in ids {
+            guard let number = identities.exactWindowID(for: id) else { return nil }
+            requested.insert(number)
         }
-        // Known inactive tabs may be off-screen. Validate only records that
-        // are present, without letting a wrong owner or malformed frame pass.
-        let numbers = Set(records.compactMap { ($0[kCGWindowNumber] as? NSNumber)?.uint32Value })
-        let present = ids.filter { identities.exactWindowID(for: $0).map(numbers.contains) == true }
-        guard Set(entries.compactMap(\.windowID)).isSuperset(of: present) else { return nil }
+        guard !records.isEmpty else { return [] }
+
+        var present = Set<CGWindowID>()
+        let entries = records.compactMap { record in
+            // Only layout members need a registry search. Keep other
+            // windows in stacking order because they can cover the seam.
+            parse(value: { record[$0] }, shouldLabel: { number in
+                guard requested.contains(number) else { return false }
+                present.insert(number)
+                return true
+            }) { number in
+                guard let id = identities.windowID(forExactWindowID: number), ids.contains(id) else { return nil }
+                return identities.records[id]
+            }
+        }
+        // An inactive tab may be absent. If present, a managed window must
+        // have a valid frame and its recorded owner.
+        let labeled = Set(entries.lazy.compactMap(\.windowID))
+        guard ids.allSatisfy({ id in
+            labeled.contains(id) || identities.exactWindowID(for: id).map(present.contains) == false
+        }) else { return nil }
         return entries
     }
 
     static func parse(
-        value: (CFString) -> Any?, identities: WindowIdentityRegistry, labeling ids: Set<WindowID>
+        value: (CFString) -> Any?, shouldLabel: (CGWindowID) -> Bool,
+        identityForNumber: (CGWindowID) -> WindowIdentityRecord?
     ) -> SeamStackEntry? {
-        guard let number = value(kCGWindowNumber) as? NSNumber,
-              let owner = value(kCGWindowOwnerPID) as? NSNumber,
+        guard let number = (value(kCGWindowNumber) as? NSNumber)?.uint32Value else { return nil }
+        // Even malformed records count when checking for a missing label.
+        let requested = shouldLabel(number)
+        guard let owner = value(kCGWindowOwnerPID) as? NSNumber,
               let layer = value(kCGWindowLayer) as? NSNumber,
               let bounds = value(kCGWindowBounds) as? NSDictionary,
-              let x = bounds["X"] as? Double, let y = bounds["Y"] as? Double,
-              let width = bounds["Width"] as? Double, let height = bounds["Height"] as? Double,
-              [x, y, width, height].allSatisfy(\.isFinite), width > 0, height > 0
+              let x = bounds["X" as NSString] as? Double, let y = bounds["Y" as NSString] as? Double,
+              let width = bounds["Width" as NSString] as? Double, let height = bounds["Height" as NSString] as? Double,
+              x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0, height > 0
         else { return nil }
-        let exactID = identities.windowID(forExactWindowID: number.uint32Value)
-        let windowID = exactID.flatMap { id in
-            ids.contains(id) && identities.records[id]?.application.processIdentifier == owner.int32Value ? id : nil
-        }
+        let identity = requested ? identityForNumber(number) : nil
+        let windowID = identity?.application.processIdentifier == owner.int32Value ? identity?.windowID : nil
         return SeamStackEntry(
             windowID: windowID,
             processIdentifier: owner.int32Value, layer: layer.intValue,
