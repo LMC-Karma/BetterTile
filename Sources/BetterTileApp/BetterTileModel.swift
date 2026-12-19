@@ -124,6 +124,8 @@ final class BetterTileModel {
     let appGroupsStore: AppGroupsStore
     private var appGroupsLoadTask: Task<Void, Never>?
     let savedLayoutActions: SavedLayoutActions
+    // Offscreen models must not claim system shortcuts. Shortcut tests
+    // provide their own monitor with a fake registration function.
     private let runsActionRegistration: Bool
     var savedLayoutScreenName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     private(set) var savedLayoutActionTargetName: String?
@@ -770,7 +772,7 @@ final class BetterTileModel {
         dividerResize = DividerOverlayController(coordinator: coordinator, configuration: loaded)
         layoutWheel.suspend()
 
-        shortcuts.isEnabled = loaded.keyboardShortcutsEnabled
+        shortcuts.isEnabled = runsActionRegistration && loaded.keyboardShortcutsEnabled
         shortcuts.setHandler { [weak self] action in
             // The wheel and this shortcut share held modifiers. Running the
             // shortcut means the user was never opening a wheel.
@@ -3393,7 +3395,7 @@ final class BetterTileModel {
             resultPill?.overlayAppearance = configuration.overlayAppearance
         }
         if changes.contains(.shortcuts) {
-            shortcuts.isEnabled = configuration.keyboardShortcutsEnabled
+            shortcuts.isEnabled = runsActionRegistration && configuration.keyboardShortcutsEnabled
             shortcuts.update(bindings: configuration.shortcuts)
         }
         if changes.contains(.titleBar) {
@@ -11406,7 +11408,7 @@ extension BetterTileModel {
             }
             return binding
         }
-        shortcuts.isEnabled = configuration.keyboardShortcutsEnabled
+        shortcuts.isEnabled = runsActionRegistration && configuration.keyboardShortcutsEnabled
         shortcuts.update(bindings: bindings, named: runsActionRegistration ? named : [:])
         savedLayoutShortcutFailures = shortcuts.failedNamedBindings
         layoutWheel.savedLayouts = savedLayoutActions.wheelEntries.map { .init(file: $0.file, name: $0.name) }
