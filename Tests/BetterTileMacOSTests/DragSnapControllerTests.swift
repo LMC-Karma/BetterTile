@@ -738,16 +738,21 @@ func tabbedSnapGestureUsesMouseDownFrameAndPlansItsFixedZonePreview(available: B
 
 @MainActor private final class CountingSnapPanel: NSPanel {
     var currentFrame = CGRect.zero
+    var applyFrame: (CGRect) -> CGRect = { $0 }
+    var scale: CGFloat = 2
+    var lastAnimated = false
     var frameWrites = 0
     var frontOrders = 0
     var shown = false
     var displayedInvalid: Bool?
 
     override var frame: CGRect { currentFrame }
+    override var backingScaleFactor: CGFloat { scale }
     override var isVisible: Bool { shown }
     override func setFrame(_ frameRect: NSRect, display flag: Bool, animate: Bool) {
         frameWrites += 1
-        currentFrame = frameRect
+        lastAnimated = animate
+        currentFrame = applyFrame(frameRect)
         if flag { displayIfNeeded() }
     }
     override func displayIfNeeded() {
@@ -755,6 +760,90 @@ func tabbedSnapGestureUsesMouseDownFrameAndPlansItsFixedZonePreview(available: B
     }
     override func orderFrontRegardless() { frontOrders += 1; shown = true }
     override func orderOut(_ sender: Any?) { shown = false }
+}
+
+@Test(.macOSTestApplication) @MainActor func snapPreviewRecognizesOnlyConfirmedWholePointRounding() {
+    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: true)
+    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
+    var target = BTRect(x: -810.5, y: 112.25, width: 1801.0 / 3, height: 412.5)
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func show(invalid: Bool = false) {
+        preview.show(frame: target, invalid: invalid, mainScreenFrame: screen)
+    }
+    panel.applyFrame = { frame in
+        CGRect(x: floor(frame.minX), y: floor(frame.minY), width: ceil(frame.width), height: ceil(frame.height))
+    }
+
+    show()
+    let settled = panel.frame
+    for _ in 0..<5 { show() }
+    show(invalid: true)
+    #expect(panel.frameWrites == 1)
+    #expect(panel.frontOrders == 7)
+    #expect(panel.displayedInvalid == true)
+
+    panel.currentFrame.origin.x += 1
+    show()
+    #expect(panel.frameWrites == 2)
+    #expect(panel.frame == settled)
+    #expect(panel.displayedInvalid == false)
+
+    // Different targets still get their own write even if both round to the same frame.
+    target.origin.x += 0.125
+    show()
+    #expect(panel.frameWrites == 3)
+    #expect(panel.frame == settled)
+    preview.hide()
+    show()
+    #expect(panel.frameWrites == 4)
+
+    // An unrelated correction must not be accepted as rounding.
+    panel.applyFrame = { $0.offsetBy(dx: 1, dy: 0) }
+    target.origin.x += 1
+    show()
+    show()
+    #expect(panel.frameWrites == 6)
+    preview.hide()
+}
+
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func snapPreviewWaitsForFractionalTargetsToSettle(reduceMotion: Bool) throws {
+    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: true)
+    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
+    defer { preview.hide() }
+    var screen = try #require(NSScreen.screens.first).frame
+    let target = BTRect(x: screen.midX - 180.5, y: screen.height / 2 - 100, width: 361.5, height: 201.5)
+    func show() {
+        preview.show(frame: target, invalid: false, mainScreenFrame: screen, reduceMotion: { reduceMotion })
+    }
+    let initial = CGRect(x: floor(target.minX + 5), y: floor(screen.maxY - target.maxY + 5),
+                         width: 352, height: 192)
+    panel.currentFrame = initial.offsetBy(dx: 40, dy: 0)
+    panel.applyFrame = { _ in initial.offsetBy(dx: 10, dy: 0) }
+    show()
+    panel.applyFrame = { _ in initial }
+    show()
+    #expect(panel.frameWrites == 2)
+    #expect(panel.lastAnimated == !reduceMotion)
+    show()
+    let settledWrites = reduceMotion ? 2 : 3
+    #expect(panel.frameWrites == settledWrites)
+    show()
+    #expect(panel.frameWrites == settledWrites)
+
+    panel.scale = 1
+    show()
+    #expect(panel.frameWrites == settledWrites + 1)
+    show()
+    #expect(panel.frameWrites == settledWrites + 1)
+
+    screen.size.height += 80
+    panel.applyFrame = { _ in initial.offsetBy(dx: 0, dy: 80) }
+    show()
+    #expect(panel.frameWrites == settledWrites + 2)
+    #expect(panel.frame == initial.offsetBy(dx: 0, dy: 80))
 }
 
 @Test(.macOSTestApplication) @MainActor func snapPreviewSkipsOnlySettledFrameWrites() {
