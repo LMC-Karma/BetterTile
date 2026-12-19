@@ -8,6 +8,65 @@ import Testing
 
 @MainActor @Suite(.appTestApplication)
 struct OtherWindowsTests {
+    @Test(arguments: ["ready", "delayed", "animating", "unstable", "input", "read", "app", "desktop",
+                      "popup", "missing", "timeout", "alreadyFocused"])
+    func choosingARestoreCardFocusesOnlyTheOriginalVisibleWindow(_ change: String) async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let f = try SavedLayoutActionFixture(system: system)
+        defer { f.close() }
+        let sibling = system.windows[0]
+        system.focusedID = sibling.id
+        var target = sibling
+        target.id = .init(rawValue: "42:1:2")
+        target.isMinimized = true
+        system.windows.append(target)
+        system.desktopObservation?.windowMembership[target.id] = [.init(rawValue: 2)]
+        let source = try #require(f.model.observeWorkspace())
+        let selected = try #require(f.model.otherWindows(from: source, running: { [] }).first)
+        let reads = system.windowSnapshotRequests.count
+        let sweeps = system.completeSweepCount
+        var samples = 0
+        system.readPresentedFrames = { ids in
+            #expect(ids == [target.id])
+            samples += 1
+            var frame = target.frame
+            if change == "unstable" || (change == "animating" && samples < 6) {
+                frame.size.width = Double(60 * samples)
+            }
+            return [target.id: frame]
+        }
+        if change == "delayed" || change == "timeout" { system.slowRestoreIDs = [target.id] }
+        let result = await system.drive(budget: .seconds(2)) {
+            let update = Task { @MainActor in
+                try await system.clock.sleep(for: .milliseconds(change == "delayed" ? 110 : 20))
+                switch change {
+                case "app": system.frontmostOverride = 88
+                case "alreadyFocused": system.focusedID = target.id
+                case "delayed": system.windows[1].isMinimized = false
+                case "desktop": system.desktopObservation?.windowMembership[target.id] = [.init(rawValue: 4)]
+                case "missing": system.windows.removeLast()
+                case "popup": system.transientPopupIDs.insert(target.id)
+                default: break
+                }
+            }
+            defer { update.cancel() }
+            return await f.model.restoreOtherWindow(selected, generation: source.generation) {
+                if change == "input" { return system.restoreRequests.isEmpty }
+                if change == "read" { return system.windowSnapshotRequests.count <= reads + 1 }
+                return true
+            }
+        }
+        #expect(result == true)
+        #expect(system.restoreRequests == [target.id])
+        let expected = ["ready", "delayed", "animating"].contains(change)
+        #expect(system.focusRequests == (expected ? [target.id] : []))
+        if change == "animating" { #expect(samples >= 7) }
+        if change == "unstable" { #expect(system.completeSweepCount == sweeps) }
+        #expect(system.raiseRequests.map(\.0) == system.focusRequests)
+        #expect(system.frameWriteCounts.isEmpty)
+        #expect(system.windowSnapshotRequests.count >= reads + 1)
+    }
+
     @Test func panelArrowsReachSelectionsBeyondTheVisibleRows() throws {
         let prompt = WorkspacePrompt("Choose a display", detail: "", icon: "display", action: "Continue")
         prompt.choices = (0..<9).map { index in
@@ -48,6 +107,7 @@ struct OtherWindowsTests {
         #expect(choices.count == 1)
         let labels = OtherWindow.labels(choices)
         #expect(labels.first?.title == "Restore “Outline”")
+        #expect(OtherWindow.labels(choices, fromDock: true).first?.title == "Restore & Focus “Outline”")
         #expect(labels.first?.detail.hasSuffix("Minimized") == true)
         #expect(f.system.restoreRequests.isEmpty)
         #expect(await f.model.restoreOtherWindow(selection, generation: source.generation))
@@ -147,6 +207,7 @@ struct OtherWindowsTests {
         #expect(reads == [f.other.id])
         #expect(labels.first?.detail.contains("Desktop 2 · Studio") == true)
         #expect(labels.first?.title.hasPrefix("Restore") == true)
+        #expect(OtherWindow.labels(choices, fromDock: true).first?.title.hasPrefix("Restore & Focus") == true)
         let origin = try #require(f.model.restoreVisitOrigin(choice, generation: source.generation))
         #expect(origin == SavedLayoutDesktop(displayID: f.other.id, spaceID: here))
         #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation))

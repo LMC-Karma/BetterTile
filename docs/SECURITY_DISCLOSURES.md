@@ -192,10 +192,13 @@ They do not start a capture or change permission.
   It identifies transfers from other displays. A changed target, layout
   or placement plan cancels the operation.
 - The window menu or Dock preview can restore a minimized window after
-  an explicit selection. A Dock preview can show Restore beside open
+  an explicit selection. A Dock preview can show **Restore & Focus** beside open
   windows. Minimized windows use a separate desktop membership check
   and remain outside automatic layout. Restore can visit a verified desktop. BetterTile
   checks the window, owner and current desktop again before the request.
+  A direct Dock selection also requests focus once the same window is
+  visible and stable. A new click, scroll or keystroke cancels that
+  focus request. The menu’s **Restore** action does not request focus.
   **Show** checks the original running app and launch date before
   unhiding it. This action can reveal all of that app’s windows. The picker
   reads no hidden window titles. A full-screen choice opens Mission Control

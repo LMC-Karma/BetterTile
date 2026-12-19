@@ -19,7 +19,8 @@ import SwiftUI
         let image: NSImage?
     }
 
-    static func labels(_ choices: [Self], displayName: (DisplayID) -> String? = { _ in nil }) -> [MenuLabel] {
+    static func labels(_ choices: [Self], fromDock: Bool = false,
+                       displayName: (DisplayID) -> String? = { _ in nil }) -> [MenuLabel] {
         var applications: [Int32: (String, NSImage?)] = [:]
         return choices.map { choice in
             switch choice {
@@ -38,13 +39,14 @@ import SwiftUI
                 if case .fullScreen = choice {
                     return .init(title: "Open Mission Control", detail: name + " · " + title, image: image)
                 }
+                let action = fromDock ? "Restore & Focus" : "Restore"
                 if case let .minimized(_, target, proof?) = choice,
                    let index = proof.order.firstIndex(of: target.spaceID) {
                     let display = displayName(target.displayID).map { " · " + $0 } ?? ""
-                    return .init(title: "Restore “\(title)”", detail: "Desktop \(index + 1)" + display + " · " + name,
+                    return .init(title: "\(action) “\(title)”", detail: "Desktop \(index + 1)" + display + " · " + name,
                                  image: image)
                 }
-                return .init(title: "Restore “\(title)”", detail: name + " · Minimized", image: image)
+                return .init(title: "\(action) “\(title)”", detail: name + " · Minimized", image: image)
             }
         }
     }

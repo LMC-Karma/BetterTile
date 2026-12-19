@@ -270,6 +270,10 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     /// window key instead of the requested one.
     var activationFocusesInstead: WindowID?
     var windowNumberRequests: [Set<WindowID>] = []
+    var readPresentedFrames: ((Set<WindowID>) -> [WindowID: BTRect]?)?
+    func windowServerFrames(for ids: Set<WindowID>) -> [WindowID: BTRect]? {
+        readPresentedFrames?(ids)
+    }
     var windowNumberMap: [WindowID: Int] = [:]
     var onWindowNumbers: (() -> Void)?
     func windowNumbers(for windows: [WindowSnapshot]) -> [WindowID: Int] {

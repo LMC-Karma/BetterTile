@@ -12159,8 +12159,9 @@ extension BetterTileModel {
     /// A second check immediately before the write binds a minimized window
     /// to its original process and its current desktop. A hidden app is an
     /// explicit app-level choice and never claims a particular window.
-    func restoreOtherWindow(_ choice: OtherWindow, generation: Int) async -> Bool {
-        guard isWorkspaceCurrent(generation) else { return false }
+    func restoreOtherWindow(_ choice: OtherWindow, generation: Int,
+                            focusIfRequested: (@MainActor () -> Bool)? = nil) async -> Bool {
+        guard isWorkspaceCurrent(generation), !Task.isCancelled else { return false }
         switch choice {
         case .fullScreen: return false
         case let .hidden(application):
@@ -12171,7 +12172,8 @@ extension BetterTileModel {
         case let .minimized(window, owner, visit):
             guard visit == nil, canRememberWorkspaceChanges, rule(for: window).allowsDirectPlacement,
                   owner.displayID == window.displayID else { return false }
-            return coordinator.restoreMinimizedWindow(window) {
+            let foreground = focusIfRequested == nil ? nil : (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier
+            let restored = coordinator.restoreMinimizedWindow(window) {
                 guard !self.system.hiddenApplicationWindowIDs.contains(window.id),
                       let observation = self.system.refreshNativeDesktopObservation(),
                       observation.currentSpace(on: owner.displayID) == owner.spaceID,
@@ -12180,7 +12182,46 @@ extension BetterTileModel {
                       let hit = (self.system as? any WindowStackReading)?.windowServerPresence(for: [window.id])?[window.id],
                       hit.processIdentifier == window.processIdentifier, !hit.isOnScreen else { return false }
                 return self.canRememberWorkspaceChanges && self.isWorkspaceCurrent(generation)
+                    && !Task.isCancelled && focusIfRequested?() != false
             }
+            if restored, let focusIfRequested, let foreground {
+                await focusAfterRestore(window, on: owner, generation: generation, foreground: foreground,
+                                        stillRequested: focusIfRequested)
+            }
+            return restored
+        }
+    }
+
+    /// A direct Dock choice asks for focus too. Wait for the exact window
+    /// to appear, then use the same checks as any other window selection.
+    /// The window menu only asks to restore and never schedules a raise.
+    private func focusAfterRestore(_ window: WindowSnapshot, on owner: SavedLayoutDesktop,
+                                   generation: Int, foreground: Int32, stillRequested: () -> Bool) async {
+        guard let server = system as? any WindowStackReading else { return }
+        var previous: BTRect?
+        for _ in 0..<12 {
+            do { try await clock.sleep(for: .milliseconds(90)) } catch { return }
+            guard !Task.isCancelled, stillRequested(), isWorkspaceCurrent(generation) else { return }
+            // WindowServer marks the window on screen while the Dock is
+            // still animating it. AXWindows can time out during that interval.
+            let frame = server.windowServerFrames(for: [window.id])?[window.id]
+            defer { previous = frame }
+            guard let frame, !frame.isEmpty, frame == previous, canRememberWorkspaceChanges else { continue }
+            guard let hit = server.windowServerPresence(for: [window.id])?[window.id],
+                  hit.processIdentifier == window.processIdentifier else { return }
+            guard hit.isOnScreen else { continue }
+            guard let current = observeWorkspace(includeRemote: false, app: window.bundleIdentifier),
+                  current.generation == generation, current.focusedID != window.id,
+                  current.frontmostPID == foreground || current.frontmostPID == window.processIdentifier,
+                  current.desktop?.currentSpace(on: owner.displayID) == owner.spaceID,
+                  let row = current.inventory.rows.first(where: { $0.id == window.id }),
+                  row.displayID == owner.displayID, row.spaces == [owner.spaceID], row.location == .visible,
+                  row.processIdentifier == window.processIdentifier, row.bundleIdentifier == window.bundleIdentifier,
+                  !row.isHiddenTab, !row.isFullScreen else { return }
+            focusWorkspaceWindow(window.id, from: current) {
+                !Task.isCancelled && canRememberWorkspaceChanges && stillRequested()
+            }
+            return
         }
     }
 

@@ -562,34 +562,44 @@ import SwiftUI
         }
     }
 
-    private func chooseOtherWindow(_ choice: OtherWindow, generation: Int) {
+    private func chooseOtherWindow(_ choice: OtherWindow, generation: Int, fromDock: Bool = false) {
         if case .fullScreen = choice {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
             return
         }
+        let started = ProcessInfo.processInfo.systemUptime
+        let focusSince = fromDock ? started : nil
         if case let .minimized(window, target, .some) = choice {
             guard let origin = model.restoreVisitOrigin(choice, generation: generation) else {
                 model.statusMessage = "The window or desktop changed. Open the window menu again."
                 return
             }
             let arrival = generation + 1
-            navigate(from: origin, to: target.spaceID) { runtime, desktop, _ in
+            navigate(from: origin, to: target.spaceID, started: started) { runtime, desktop, _ in
                 guard desktop == target, runtime.model.isWorkspaceCurrent(arrival),
                       let arrived = runtime.model.observeWorkspace(includeRemote: false),
                       arrived.windows.contains(where: { $0.id == window.id && $0.isMinimized }) else { return }
-                runtime.restore(.minimized(window, target), generation: arrival)
+                runtime.restore(.minimized(window, target), generation: arrival, focusSince: focusSince)
             }
             return
         }
-        restore(choice, generation: generation)
+        restore(choice, generation: generation, focusSince: focusSince)
     }
 
-    private func restore(_ choice: OtherWindow, generation: Int) {
+    private func restore(_ choice: OtherWindow, generation: Int, focusSince: TimeInterval?) {
+        let requested: (@MainActor () -> Bool)?
+        if let started = focusSince {
+            requested = { [weak self] in
+                guard let self, picker == nil, !suspended else { return false }
+                return WindowCoordinator.noWorkspaceInput(since: started)
+            }
+        } else { requested = nil }
         opening = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { opening = nil } }
             guard !IsSecureEventInputEnabled(), !suspended else { return }
-            let restored = await model.restoreOtherWindow(choice, generation: generation)
+            let restored = await model.restoreOtherWindow(choice, generation: generation, focusIfRequested: requested)
+            if requested?() == false { return }
             if !restored, !Task.isCancelled, model.isWorkspaceCurrent(generation) {
                 model.statusMessage = "Couldn’t restore this window or app. Open the window menu again."
             }
@@ -1792,13 +1802,14 @@ import SwiftUI
                 emptyDockApp = app
                 return
             }
-            let actions = OtherWindowActions(labels: OtherWindow.labels(choices, displayName: panelDisplayName())) {
+            let labels = OtherWindow.labels(choices, fromDock: true, displayName: panelDisplayName())
+            let actions = OtherWindowActions(labels: labels) {
                 [weak self] index in
                 guard let self, choices.indices.contains(index), !suspended, opening == nil,
                       drawerRows?.source.inventory.revision == source.inventory.revision,
                       !IsSecureEventInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
                 closeDrawer()
-                chooseOtherWindow(choices[index], generation: source.generation)
+                chooseOtherWindow(choices[index], generation: source.generation, fromDock: true)
             }
             guard let bounds = area.frame(size: .init(width: 288, height: actions.height), at: anchor) else {
                 closeDrawer()
@@ -1807,13 +1818,13 @@ import SwiftUI
             frame = bounds
             view = AnyView(actions)
         } else {
-            // Keep Restore separate from focus and thumbnail targets. A
+            // Keep Restore out of quick switching and thumbnail targets. A
             // minimized sibling should not disappear behind the overflow menu.
             var windows = data.drawer
             var restores: [WindowID: OtherWindow] = [:]
             if source.windows.contains(where: { $0.bundleIdentifier == app && $0.isMinimized }) {
                 let choices = model.otherWindows(from: source, app: app, includeRemote: switching.remote, running: { [] })
-                let labels = OtherWindow.labels(choices, displayName: panelDisplayName())
+                let labels = OtherWindow.labels(choices, fromDock: true, displayName: panelDisplayName())
                 for (choice, label) in zip(choices, labels) {
                     guard case let .minimized(window, _, _) = choice else { continue }
                     restores[window.id] = choice
@@ -1840,7 +1851,7 @@ import SwiftUI
                           model.isWorkspaceCurrent(source.generation) else { return }
                     if let choice = restores[id] {
                         closeDrawer()
-                        chooseOtherWindow(choice, generation: source.generation)
+                        chooseOtherWindow(choice, generation: source.generation, fromDock: true)
                     } else {
                         choose(id, from: source)
                     }

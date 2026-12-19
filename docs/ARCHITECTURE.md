@@ -3371,7 +3371,7 @@ tracking. Confirmations and forms use a solid background.
 Minimized and full-screen windows come from the picker sweep. They cannot
 enter quick switching or thumbnail requests. When the menu opens, the
 running app list supplies hidden apps. A mixed Dock preview appends a
-Restore card for each verified minimized window. A minimize event removes
+Restore & Focus card for each verified minimized window. A minimize event removes
 layout membership. The picker reads those memberships separately and
 checks again before Restore. A Dock app with no normal rows can offer
 the actions directly. If it has none, the hover stays quiet
@@ -3380,7 +3380,12 @@ WindowCoordinator validates the launch before unhiding an app. A restore
 requires the same minimized window, process, bundle, display, offscreen
 WindowServer evidence and current Space. A remote restore rechecks the exact
 owner and desktop order before a visit. It requires one settled transition
-and a new observation on arrival. It does not send a separate raise.
+and a new observation on arrival. The menu does not send a separate raise.
+For a direct Dock selection, WindowServer can report a window on screen
+while the Dock still animates it. Wait for two matching frames before
+asking the app for its windows. Recheck the current Space, app and exact
+visible window before requesting focus once. New input cancels pending
+focus. The restore request is never repeated.
 An Adaptive Focus transition blocks individual restores.
 
 Desktop Bar uses the display containing the Dock. Match Dock size uses

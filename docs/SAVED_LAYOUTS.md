@@ -79,7 +79,8 @@ to these three pages take effect immediately.
   Miniatures show the desktop number and window positions. They work
   without Screen Recording. Full-screen apps do not get a desktop number.
   Hover over a Dock app to see its windows. Click one to focus it. A
-  minimized window has a separate **Restore** action. Scroll
+  minimized window has a **Restore & Focus** card. BetterTile waits for
+  the window to finish opening before bringing it forward. Scroll
   or use the arrows for more windows. The list and grid buttons beside the
   Dock open all windows, desktops and Saved Layouts. A name replaces its
   desktop number in the list. The grid keeps the number above the name.
@@ -106,8 +107,8 @@ release Option before clicking. The buttons are unavailable for hidden tabs,
 full-screen windows and windows BetterTile cannot verify.
 
 Open **•••** in the switcher or a Dock preview for window actions and
-Settings. **Restore** brings back the named window. For a minimized
-window on another desktop, BetterTile visits that desktop and checks
+Settings. **Restore** in this menu brings back the named window without
+requesting focus. If the window is on another desktop, BetterTile visits it and checks
 the window again before restoring it. **Show** unhides the whole app.
 Choose **Open Mission Control** for a full-screen window. These actions
 stay out of quick switching. Hovering never restores a window.

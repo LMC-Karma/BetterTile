@@ -233,8 +233,13 @@ Use a normal Debug build with test windows. These commands affect real apps.
   reach macOS. Confirm a disabled hover preference leaves desktop cards usable.
   Compare Side by Side and Stacked with one, two, seven and nineteen windows
   of one app. Check both rows and the window range on each page. Minimize
-  one window using the app's own button. Check the Restore card appears
-  beside open windows and only restores that window after a click.
+  one window using the app's own button. Check that **Restore & Focus**
+  appears beside open windows. Click it and verify that the selected
+  window gets keyboard focus after the Dock animation. Repeat on another
+  desktop. Click another app during the animation. BetterTile must cancel
+  its pending focus request. If macOS accepts that click, focus must stay
+  with the other app. Very early clicks can be ignored even with the
+  **Restore** menu item, which only restores the window.
   Check all picture sizes. Switch between Regular and Compact. Only Regular
   adds a label under a picture. Check the hover actions in both styles.
   An Option-click in a passive preview must leave all windows untouched.
