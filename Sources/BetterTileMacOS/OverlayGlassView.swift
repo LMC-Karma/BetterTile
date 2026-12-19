@@ -92,7 +92,7 @@ class OverlayGlassView: NSView {
     var showsBorder = true { didSet { refreshAppearance() } }
     var highlightsTop = false { didSet { refreshAppearance() } }
     var overlayAppearance = OverlayAppearance() { didSet { refreshAppearance() } }
-    var cornerRadius: CGFloat = 10 { didSet { updateGeometry() } }
+    var cornerRadius: CGFloat = 10 { didSet { if !isConfiguringAppearance { updateGeometry() } } }
     var tint: NSColor? { didSet { refreshAppearance() } }
     var solidColor: NSColor? { didSet { refreshAppearance() } }
     var isLight = false { didSet { refreshAppearance() } }
@@ -255,7 +255,20 @@ class OverlayGlassView: NSView {
         layer?.cornerCurve = .continuous
     }
 
+    private var isConfiguringAppearance = false
+
+    /// A pane changes several properties together. Apply the finished appearance
+    /// once, before returning to the caller, including any nested changes.
+    func configureAppearance(_ changes: () -> Void) {
+        let nested = isConfiguringAppearance
+        isConfiguringAppearance = true
+        changes()
+        isConfiguringAppearance = nested
+        if !nested { refreshAppearance() }
+    }
+
     @objc func refreshAppearance() {
+        guard !isConfiguringAppearance else { return }
         prepareDecorations()
         let options = displayOptions()
         let solid = !overlayAppearance.useLiquidGlass || options.reduceTransparency || options.increaseContrast

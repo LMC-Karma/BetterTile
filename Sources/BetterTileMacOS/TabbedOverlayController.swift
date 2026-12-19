@@ -1939,24 +1939,28 @@ struct TabbedAutoHideAnimation {
         #if BETTERTILE_TEST_HOOKS
         appearanceRefreshCount += 1
         #endif
-        glass.displayOptions = displayOptions
-        glass.isLight = pane.tabs.isEmpty
-        // A request panel covers the pane with text, so it uses the popup surface.
-        glass.isPopup = content.requestStatusView != nil
-        glass.setPopupContent(content.requestStatusView, fillsBounds: false)
         let hidden = collapsed && autoHideAnimation == nil
-        glass.cornerRadius = hidden ? 1.5 : (pane.tabs.isEmpty ? 16 : 7)
-        glass.frame = hidden ? indicatorFrame : bounds
-        glass.showsBorder = !hidden
-        let solid = !overlayAppearance.useLiquidGlass || displayOptions().reduceTransparency || displayOptions().increaseContrast
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            glass.layer?.backgroundColor = hidden && dark && !solid ? NSColor.white.withAlphaComponent(0.15).cgColor : NSColor.clear.cgColor
-            let strength = (dark ? 0.35 : 0.25) + (active ? 0.05 : 0)
-            glass.solidColor = hidden ? NSColor.labelColor.withAlphaComponent(1).blended(withFraction: 1 - strength, of: NSColor.windowBackgroundColor.withAlphaComponent(1)) : nil
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        glass.configureAppearance {
+            glass.displayOptions = displayOptions
+            glass.isLight = pane.tabs.isEmpty
+            // A request panel covers the pane with text, so it uses the popup surface.
+            glass.isPopup = content.requestStatusView != nil
+            glass.setPopupContent(content.requestStatusView, fillsBounds: false)
+            glass.cornerRadius = hidden ? 1.5 : (pane.tabs.isEmpty ? 16 : 7)
+            glass.frame = hidden ? indicatorFrame : bounds
+            glass.showsBorder = !hidden
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                let strength = (dark ? 0.35 : 0.25) + (active ? 0.05 : 0)
+                glass.solidColor = hidden ? NSColor.labelColor.withAlphaComponent(1).blended(
+                    withFraction: 1 - strength, of: NSColor.windowBackgroundColor.withAlphaComponent(1)
+                ) : nil
+            }
+            glass.overlayAppearance = overlayAppearance
         }
-        glass.alphaValue = hidden && !solid ? (active ? 0.75 : 0.60) : 1
-        glass.overlayAppearance = overlayAppearance
+        let glassIndicator = hidden && glass.showsGlass
+        glass.layer?.backgroundColor = glassIndicator && dark ? NSColor.white.withAlphaComponent(0.15).cgColor : NSColor.clear.cgColor
+        glass.alphaValue = glassIndicator ? (active ? 0.75 : 0.60) : 1
         content.needsDisplay = true
     }
 
