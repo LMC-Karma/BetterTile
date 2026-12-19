@@ -122,6 +122,7 @@ extension SavedLayoutActionsTests {
             bundleIdentifier: "com.example.Test", frame: .init(x: 80, y: 80, width: 300, height: 200),
             displayID: system.mainDisplay.id)
         system.windows.append(next)
+        let snapshots = system.fullDisplayReadCount
         var reads = 0
         system.onDisplays = { [weak system] in
             reads += 1
@@ -130,12 +131,32 @@ extension SavedLayoutActionsTests {
         system.eventHandler?(.init(kind: .focused, windowID: system.windows[0].id, processIdentifier: 42))
         system.onDisplays = nil
         #expect(reads == 1)
+        #expect(system.fullDisplayReadCount == snapshots)
         #expect(f.model.savedLayoutActionTargetName == "Built-in")
 
         // Only the window validated against the event grants a fallback display.
         system.focusedWindowIsAbsent = true
         f.model.refreshSavedLayoutActionTarget()
         #expect(f.model.savedLayoutActionTargetName == "Studio")
+    }
+
+    @Test func applyChecksTheTargetIsStillConnectedAfterReadingFocus() throws {
+        let f = try SavedLayoutActionFixture(); defer { f.close() }
+        let system = f.system
+        let snapshots = system.fullDisplayReadCount
+        let focusBeforeApply = system.focusedWindowReadCount
+        var focusReads: [Int] = []
+        system.onDisplays = { [weak system] in
+            guard let system else { return }
+            focusReads.append(system.focusedWindowReadCount)
+            if focusReads.count == 2 { system.availableDisplays = [system.mainDisplay] }
+        }
+        #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent))
+        system.onDisplays = nil
+        #expect(focusReads == [focusBeforeApply, focusBeforeApply + 1])
+        #expect(system.fullDisplayReadCount == snapshots)
+        #expect(f.model.statusMessage == "Focus an app window to apply a layout.")
+        #expect(system.requestedFrames.isEmpty)
     }
 
     @Test func actionTargetReadsOnlyTheCurrentLabelAndDoesNotKeepAStaleName() throws {
