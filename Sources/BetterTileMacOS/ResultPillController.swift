@@ -195,6 +195,10 @@ public enum ResultPillLayout {
     }
 
     public static func frame(for feedback: ResultPillFeedback, on display: DisplaySnapshot) -> BTRect {
+        frame(for: feedback, in: display.visibleFrame)
+    }
+
+    static func frame(for feedback: ResultPillFeedback, in workArea: BTRect) -> BTRect {
         var width: Double
         var height: Double
         if let detail = feedback.detail {
@@ -212,11 +216,11 @@ public enum ResultPillLayout {
         }
         if !feedback.actions.isEmpty { width = max(width, minimumActionWidth); height += actionRowHeight }
         return BTRect(
-            x: display.visibleFrame.midX - width / 2,
-            y: display.visibleFrame.minY + 24,
+            x: workArea.midX - width / 2,
+            y: workArea.minY + 24,
             width: width,
             height: height
-        ).clamped(to: display.visibleFrame)
+        ).clamped(to: workArea)
     }
 }
 
@@ -279,6 +283,10 @@ public final class ResultPillController {
     }
 
     public func show(_ feedback: ResultPillFeedback, on display: DisplaySnapshot) {
+        show(feedback, in: display.visibleFrame)
+    }
+
+    public func show(_ feedback: ResultPillFeedback, in workArea: BTRect) {
         let interval = Self.signposter.beginInterval("showResultPill")
         defer { Self.signposter.endInterval("showResultPill", interval) }
         guard let mainFrame = NSScreen.screens.first?.frame else { return }
@@ -301,7 +309,7 @@ public final class ResultPillController {
         icon.contentTintColor = feedback.kind == .success ? .systemGreen : feedback.kind == .warning ? .systemOrange : .systemRed
         showActions(feedback.actions)
 
-        let frame = ResultPillLayout.frame(for: feedback, on: display)
+        let frame = ResultPillLayout.frame(for: feedback, in: workArea)
         detailLabel.preferredMaxLayoutWidth = max(0, frame.size.width - ResultPillLayout.detailChrome)
         let target = CoordinateConverter.toAppKit(frame, mainScreenFrame: mainFrame)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
