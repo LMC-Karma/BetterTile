@@ -1591,12 +1591,28 @@ final class BentoDropCueView: DragPreviewSurface {
         case invalid
     }
 
+    /// The drawing regions and their clipped views share a single measurement.
+    @MainActor private struct BadgeLabel {
+        let value: String
+        let text: NSAttributedString
+        let size: CGSize
+
+        init(_ string: String) {
+            value = string
+            text = NSAttributedString(string: string, attributes: [
+                .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ])
+            size = text.size()
+        }
+    }
+
     private var position = BentoPaneDropPosition.center
     private var phase = Phase.tracking
     private var seamFraction: CGFloat?
     /// Replaces the swap badge, for example with "Add as tab" or the reason
     /// a tab drop is invalid.
-    private var label: String?
+    private var label: BadgeLabel?
     private var lastTint: CGColor?
 
     private var keepsSeparateSwapBadge = false
@@ -1642,11 +1658,11 @@ final class BentoDropCueView: DragPreviewSurface {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             tint = (phase == .invalid ? NSColor.systemRed : NSColor.controlAccentColor).cgColor
         }
-        guard self.position != position || self.phase != phase || self.label != label
+        guard self.position != position || self.phase != phase || self.label?.value != label
                 || seamFraction != fraction || lastTint != tint || !visible else { return }
         self.position = position
         self.phase = phase
-        self.label = label
+        self.label = label.map { BadgeLabel($0) }
         seamFraction = fraction
         lastTint = tint
         refreshDrawing()
@@ -1660,7 +1676,7 @@ final class BentoDropCueView: DragPreviewSurface {
         if position == .center {
             // The swap badge sits at the top. A label sits at the center.
             if let label {
-                let width = max(swapBadgeWidth, labelText(label).size().width + 32)
+                let width = max(swapBadgeWidth, label.size.width + 32)
                 return outlineRegions() + [badgeRegion(width: width, y: floor(bounds.midY) - 56)]
             }
             guard usesSeparateSwapBadge else { return outlineRegions(top: 128) }
@@ -1870,16 +1886,8 @@ final class BentoDropCueView: DragPreviewSurface {
         )
     }
 
-    private func labelText(_ label: String) -> NSAttributedString {
-        NSAttributedString(string: label, attributes: [
-            .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
-            .foregroundColor: NSColor.white,
-        ])
-    }
-
-    private func drawLabelBadge(_ label: String, color: NSColor) {
-        let text = labelText(label)
-        let size = text.size()
+    private func drawLabelBadge(_ label: BadgeLabel, color: NSColor) {
+        let size = label.size
         let width = min(bounds.width - 16, size.width + 32)
         let badge = CGRect(x: bounds.midX - width / 2, y: bounds.midY - 22, width: width, height: 44)
         guard size.height > badge.height || needsBadge(badge) else { return }
@@ -1893,8 +1901,10 @@ final class BentoDropCueView: DragPreviewSurface {
         NSBezierPath(roundedRect: badge, xRadius: BentoPreviewMetrics.cornerRadius,
                      yRadius: BentoPreviewMetrics.cornerRadius).fill()
         NSGraphicsContext.restoreGraphicsState()
-        text.draw(with: CGRect(x: badge.minX + 16, y: badge.midY - size.height / 2, width: badge.width - 32,
-                               height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        label.text.draw(
+            with: CGRect(x: badge.minX + 16, y: badge.midY - size.height / 2, width: badge.width - 32, height: size.height),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+        )
     }
 
     private func drawExchangeArrow(from start: CGPoint, to end: CGPoint, pointingRight: Bool) {

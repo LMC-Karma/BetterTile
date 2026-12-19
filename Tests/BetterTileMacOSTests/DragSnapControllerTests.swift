@@ -2087,9 +2087,25 @@ func dragPreviewRegionsMatchWholePathDrawing() throws {
     try compare(cue)
     cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
     try compare(cue)
+    let shortBadge = try #require(cue.subviews.last)
+    let shortSize = shortBadge.frame.size
+    let shortInk = try pixels(shortBadge)
+    // A new label can fit the same drawing region. Its text must still change.
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "No space")
+    try compare(cue)
+    #expect(shortBadge.frame.size == shortSize)
+    let otherInk = try pixels(shortBadge)
+    #expect(!otherInk.elementsEqual(shortInk))
     cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil,
                label: String(repeating: "Window ", count: 30))
     try compare(cue)
+    #expect(shortBadge.frame.width > shortSize.width)
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
+    try compare(cue)
+    #expect(shortBadge.frame.size == shortSize)
+    #expect(cue.subviews.last === shortBadge)
+    let restoredInk = try pixels(shortBadge)
+    #expect(restoredInk.elementsEqual(shortInk))
     cue.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil)
     try compare(cue)
 
