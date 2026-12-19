@@ -1245,6 +1245,7 @@ public final class DragSnapController {
 @MainActor
 final class SnapPreviewPanel {
     private let panel: NSPanel
+    private var roundedFrame: (requested: CGRect, applied: CGRect, scale: CGFloat)?
 
     init(capturePolicy: OverlayCapturePolicy,
          panelFactory: () -> NSPanel = {
@@ -1261,7 +1262,10 @@ final class SnapPreviewPanel {
         panel.contentView = PlacementWireframeView()
     }
 
-    func show(frame: BTRect, invalid: Bool, mainScreenFrame: CGRect) {
+    func show(
+        frame: BTRect, invalid: Bool, mainScreenFrame: CGRect,
+        reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    ) {
         (panel.contentView as? PlacementWireframeView)?.isInvalid = invalid
         let destination = CoordinateConverter.toAppKit(
             frame,
@@ -1271,34 +1275,51 @@ final class SnapPreviewPanel {
             dy: BentoPreviewMetrics.motionPanelInset
         )
         let current = panel.frame
-        if current.equalTo(destination) {
+        if let roundedFrame, roundedFrame.requested != destination || roundedFrame.applied != current
+            || roundedFrame.scale != panel.backingScaleFactor {
+            self.roundedFrame = nil
+        }
+        if current.equalTo(destination) || roundedFrame != nil {
             // Validity can change even when the preview has settled.
             panel.displayIfNeeded()
         } else {
-            panel.setFrame(
-                destination,
-                display: true,
-                animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                    && SnapPreviewMotion.animates(from: current, to: destination,
-                                                  screenFrames: NSScreen.screens.map(\.frame))
+            let animate = !reduceMotion() && SnapPreviewMotion.animates(
+                from: current, to: destination, screenFrames: NSScreen.screens.lazy.map { $0.frame }
             )
+            panel.setFrame(destination, display: true, animate: animate)
+            // A half or third can land between points. Only remember a whole-point
+            // result that AppKit actually returned. During animation it must
+            // already have been there before the write as well.
+            let rounded = CGRect(x: floor(destination.minX), y: floor(destination.minY),
+                                 width: ceil(destination.width), height: ceil(destination.height))
+            if rounded != destination, (!animate || current == rounded), panel.frame == rounded {
+                roundedFrame = (destination, rounded, panel.backingScaleFactor)
+            }
         }
         panel.orderFrontRegardless()
     }
 
-    func hide() { panel.orderOut(nil) }
+    func hide() {
+        roundedFrame = nil
+        panel.orderOut(nil)
+    }
 }
 
 enum SnapPreviewMotion {
     /// A morph between two displays would sweep the preview across the space
     /// between them, so a preview that changes display moves without animation.
-    static func animates(from current: CGRect, to destination: CGRect, screenFrames: [CGRect]) -> Bool {
+    static func animates(from current: CGRect, to destination: CGRect, screenFrames: some Sequence<CGRect>) -> Bool {
         guard !current.equalTo(destination) else { return false }
-        func screen(_ rect: CGRect) -> Int? {
-            screenFrames.firstIndex { $0.contains(CGPoint(x: rect.midX, y: rect.midY)) }
+        let start = CGPoint(x: current.midX, y: current.midY)
+        let end = CGPoint(x: destination.midX, y: destination.midY)
+        // Each centre belongs to the first screen that contains it. The first
+        // screen containing either centre must contain both for a morph.
+        for frame in screenFrames {
+            let containsStart = frame.contains(start)
+            let containsEnd = frame.contains(end)
+            if containsStart || containsEnd { return containsStart && containsEnd }
         }
-        guard let from = screen(current) else { return false }
-        return from == screen(destination)
+        return false
     }
 }
 
