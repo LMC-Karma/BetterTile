@@ -12,24 +12,100 @@ import Testing
         kCGWindowAlpha: 0.5, kCGWindowBounds: ["X": -500.0, "Y": 20.0, "Width": 200.0, "Height": 100.0],
         kCGWindowName: "This field must never be read",
     ]
-    var keys = Set<CFString>()
-    let entry = try #require(SeamStackRecord.parse(value: { key in
-        keys.insert(key)
-        return record[key]
-    }, identities: identities, labeling: [id]))
-    #expect(keys == [kCGWindowNumber, kCGWindowOwnerPID, kCGWindowLayer, kCGWindowAlpha, kCGWindowBounds])
+    var keys = [CFString]()
+    var present = [CGWindowID]()
+    var searches = [CGWindowID]()
+    func parse(_ fields: [CFString: Any], labeled: Bool = true) -> SeamStackEntry? {
+        SeamStackRecord.parse(value: { key in
+            keys.append(key)
+            return fields[key]
+        }, shouldLabel: { number in
+            present.append(number)
+            return labeled
+        }) { number in
+            searches.append(number)
+            return number == 123 ? identities.records[id] : nil
+        }
+    }
+    let entry = try #require(parse(record))
+    #expect(keys.count == 5)
+    #expect(Set(keys) == [kCGWindowNumber, kCGWindowOwnerPID, kCGWindowLayer, kCGWindowAlpha, kCGWindowBounds])
+
+    #expect(parse([kCGWindowNumber: 456]) == nil)
+    #expect(parse(record, labeled: false)?.windowID == nil)
+    #expect(present == [123, 456, 123])
+    #expect(searches == [123])
     #expect(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: [id]) == [entry])
     #expect(entry == SeamStackEntry(windowID: id, processIdentifier: 42, layer: 3, alpha: 0.5,
                                     frame: BTRect(x: -500, y: 20, width: 200, height: 100)))
     var mismatch = record
     mismatch[kCGWindowOwnerPID] = 43
-    #expect(SeamStackRecord.parse(value: { mismatch[$0] }, identities: identities, labeling: [id])?.windowID == nil)
-    #expect(SeamStackRecord.parse(value: { record[$0] }, identities: identities, labeling: [])?.windowID == nil)
+    #expect(parse(mismatch)?.windowID == nil)
+    #expect(parse(record, labeled: false)?.windowID == nil)
     mismatch = record
     mismatch[kCGWindowAlpha] = nil
-    #expect(SeamStackRecord.parse(value: { mismatch[$0] }, identities: identities, labeling: [id])?.alpha == 1)
+    #expect(parse(mismatch)?.alpha == 1)
     mismatch[kCGWindowBounds] = ["X": Double.nan, "Y": 0.0, "Width": 20.0, "Height": 20.0]
-    #expect(SeamStackRecord.parse(value: { mismatch[$0] }, identities: identities, labeling: [id]) == nil)
+    #expect(parse(mismatch) == nil)
+}
+
+@Test func seamStackKeepsForeignCoversAndChecksEveryPresentMember() throws {
+    var identities = WindowIdentityRegistry()
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    let listed = identities.resolve(application: launch, accessibilityHash: 1, exactWindowID: 101)
+    let absent = identities.resolve(application: launch, accessibilityHash: 2, exactWindowID: 102)
+    let cover = identities.resolve(application: launch, accessibilityHash: 3, exactWindowID: 103)
+    let unresolved = identities.resolve(application: launch, accessibilityHash: 4, exactWindowID: nil)
+    func row(_ number: Int, _ pid: Int = 42) -> NSDictionary {
+        [kCGWindowNumber: number, kCGWindowOwnerPID: pid, kCGWindowLayer: 0,
+         kCGWindowBounds: ["X": number, "Y": -2, "Width": 300, "Height": 250]]
+    }
+    let rows = [row(103), row(101), row(201, 75)]
+    let managed: Set<WindowID> = [listed, absent]
+    let stack = try #require(SeamStackRecord.parseStack(rows, identities: identities, labeling: managed))
+    #expect(stack.map(\.windowID) == [nil, listed, nil])
+    #expect(stack.map(\.frame.minX) == [103, 101, 201])
+    let allForeign = try #require(SeamStackRecord.parseStack(rows, identities: identities, labeling: []))
+    #expect(allForeign.count == rows.count)
+    #expect(allForeign.allSatisfy { $0.windowID == nil })
+    // Label membership can change on a later request for the same stack.
+    let changed = try #require(SeamStackRecord.parseStack(rows, identities: identities, labeling: [cover]))
+    #expect(changed.map(\.windowID) == [cover, nil, nil])
+    #expect(SeamStackRecord.parseStack([], identities: identities, labeling: managed) == [])
+    #expect(SeamStackRecord.parseStack([], identities: identities, labeling: [unresolved]) == nil)
+    #expect(SeamStackRecord.parseStack(rows + [row(102, 88)], identities: identities, labeling: managed) == nil)
+    let broken: NSDictionary = [kCGWindowNumber: 102, kCGWindowOwnerPID: 42]
+    #expect(SeamStackRecord.parseStack(rows + [broken], identities: identities, labeling: managed) == nil)
+    let recovered = try #require(SeamStackRecord.parseStack(
+        rows + [broken, row(102)], identities: identities, labeling: managed))
+    #expect(recovered.compactMap(\.windowID) == [listed, absent])
+}
+
+@Test func seamStackUsesTheRegistryMatchWhenLaunchesShareAWindowNumber() throws {
+    var identities = WindowIdentityRegistry()
+    let ids = [42, 43].map { pid in
+        identities.resolve(application: ApplicationLaunchInstance(processIdentifier: Int32(pid), generation: 1),
+                           accessibilityHash: 1, exactWindowID: 101)
+    }
+    // Registry order is unspecified. A second launch must not claim the
+    // number just because its window is the only one in the layout.
+    let first = try #require(identities.windowID(forExactWindowID: 101))
+    let other = try #require(ids.first { $0 != first })
+    func row(_ id: WindowID) throws -> NSDictionary {
+        let owner = try #require(identities.records[id]?.application.processIdentifier)
+        return [kCGWindowNumber: 101, kCGWindowOwnerPID: owner, kCGWindowLayer: 1,
+                kCGWindowBounds: ["X": -200, "Y": 100, "Width": 200, "Height": 300]]
+    }
+    let a = try row(first)
+    let b = try row(other)
+    let stack = try #require(SeamStackRecord.parseStack([a], identities: identities, labeling: [first]))
+    #expect(stack.first?.windowID == first)
+    #expect(SeamStackRecord.parseStack([b], identities: identities, labeling: [other]) == nil)
+    #expect(SeamStackRecord.parseStack([a], identities: identities, labeling: Set(ids)) == nil)
+    #expect(SeamStackRecord.parseStack([], identities: identities, labeling: Set(ids)) == [])
+    identities.remove(first)
+    let remaining = try #require(SeamStackRecord.parseStack([b], identities: identities, labeling: [other]))
+    #expect(remaining.first?.windowID == other)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true], [false, true]) @MainActor
