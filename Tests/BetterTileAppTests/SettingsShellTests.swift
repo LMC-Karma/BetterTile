@@ -9,9 +9,8 @@ import Testing
 /// Each test drives the real window content through AppKit, as a person would.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct SettingsShellTests {
     // Sidebar rows with an empty query: section headers count as rows.
-    // 0 Essentials, 1 General, 2 Window Management, 3 Window Layout, 4 Saved Layouts,
-    // 5 Shortcuts, 6 Snap Zones, 7 Menu Bar, 8 Layout Wheel, 9 Advanced, 10 Per-App Rules.
-    private static let unfilteredRowCount = 3 + SettingsDestination.allCases.count
+    // General starts at 1. Window Management starts at 3. Switching & Dock starts at 11.
+    private static let unfilteredRowCount = 4 + SettingsDestination.allCases.count
 
     @Test func aChangedQuerySelectsTheFirstMatchInCatalogueOrder() async throws {
         let shell = try ShellWindow(selection: .general)
@@ -29,7 +28,7 @@ import Testing
     @Test func aQueryThatStillMatchesKeepsTheSelection() async throws {
         let shell = try ShellWindow(selection: .menuBar)
         defer { shell.close() }
-        try await shell.waitFor("the Menu Bar page") { shell.selectedSidebarRow == 7 }
+        try await shell.waitFor("the Menu Bar page") { shell.selectedSidebarRow == 8 }
         try shell.type("drag")
         // “drag” matches General, Snap Zones and Menu Bar; Menu Bar stays selected.
         try await shell.waitFor("Menu Bar kept for “drag”") {
@@ -51,11 +50,11 @@ import Testing
         try await shell.waitFor("the no-result detail") { shell.element(labelled: "Clear Search") != nil }
         try shell.type("")
         try await shell.waitFor("the Shortcuts page again") {
-            shell.switchCount == 1 && shell.sidebarRows == Self.unfilteredRowCount && shell.selectedSidebarRow == 5
+            shell.switchCount == 1 && shell.sidebarRows == Self.unfilteredRowCount && shell.selectedSidebarRow == 6
         }
     }
 
-    @Test(arguments: [("reorder", 2), ("keyboard", 5), ("", 3 + 8)])
+    @Test(arguments: [("reorder", 2), ("keyboard", 7), ("", 4 + 12)])
     func sectionsWithoutAMatchDisappear(query: String, rows: Int) async throws {
         let shell = try ShellWindow(selection: .general)
         defer { shell.close() }
@@ -158,12 +157,65 @@ import Testing
             shell.findBox?.stringValue == "drag" && shell.sidebarRows == 5 && shell.pageSubtitleIsShown(.general)
         }
         model.requestedSettingsDestination = destination
-        let row = destination == .shortcuts ? 5 : 6
+        let row = destination == .shortcuts ? 6 : 7
         try await shell.waitFor("the \(destination.rawValue) page with an empty search") {
             model.requestedSettingsDestination == nil && shell.findBox?.stringValue == ""
                 && shell.sidebarRows == Self.unfilteredRowCount && shell.selectedSidebarRow == row
                 && shell.pageSubtitleIsShown(destination)
         }
+    }
+
+    @Test func workspaceToolsShareTheWindowHistoryAndDoNotStartFeaturesOnVisit() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model, defaults: MemoryDefaults(),
+                                       store: WorkspaceStore(url: f.root.appendingPathComponent("Workspaces.json")))
+        defer { runtime.stop() }
+        let shell = try ShellWindow(model: f.model, selection: .windowSwitcher, width: 980, height: 676)
+        defer { shell.close() }
+        let window = shell.window
+        try await shell.waitFor("the switcher in Settings") {
+            shell.pageSubtitleIsShown(.windowSwitcher) && shell.switchCount > 0
+        }
+        let reads = f.system.completeSweepCount
+        for (index, page) in SettingsDestination.switchingDestinations.enumerated() {
+            f.model.requestedSettingsDestination = page
+            try await shell.waitFor("the \(page.rawValue) page") {
+                shell.pageSubtitleIsShown(page) && shell.selectedSidebarRow == 11 + index
+                    && f.model.requestedSettingsDestination == nil
+            }
+            #expect(shell.window === window)
+        }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
+        try await shell.waitFor("Window Previews after Back") { shell.pageSubtitleIsShown(.windowPreviews) }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Forward"))))
+        try await shell.waitFor("Desktop Bar after Forward") { shell.pageSubtitleIsShown(.desktopBar) }
+        #expect(f.system.completeSweepCount == reads)
+        #expect(!runtime.switching.dock && !f.model.windowPreviews.requested && runtime.trigger == .off)
+
+        try shell.type("unmatched-setting-query")
+        try await shell.waitFor("no matches") { shell.sidebarRows == 0 }
+        let desk = try #require(f.system.desktopObservation?.currentSpace(on: f.other.id))
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [desk]
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [desk]
+        let target = try #require(runtime.continuitySettings(on: f.other.id)?.desktop)
+        runtime.showContinuity(on: f.other.id, suggestedFile: f.url.lastPathComponent, requiring: target)
+        try await shell.waitFor("targeted workspace settings") {
+            shell.pageSubtitleIsShown(.workspaces) && shell.findBox?.stringValue == ""
+        }
+        #expect(shell.switchCount == 2)
+        let field = try #require(shell.workspaceName)
+        try shell.type("Research", in: field)
+        try await shell.waitFor("the workspace name") { shell.workspaceName?.stringValue == "Research" }
+        f.model.requestedSettingsDestination = .desktopBar
+        try await shell.waitFor("Desktop Bar from Workspaces") { shell.pageSubtitleIsShown(.desktopBar) }
+        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
+        try await shell.waitFor("the unfinished workspace name after Back") {
+            shell.pageSubtitleIsShown(.workspaces) && shell.workspaceName?.stringValue == "Research"
+        }
+        #expect(runtime.takeContinuityRequest() == nil)
+        #expect(runtime.bindings.catalog.entries.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty && f.system.raiseRequests.isEmpty)
     }
 
     @Test func generalLinksOpenTheirOwnPages() {
@@ -181,7 +233,7 @@ import Testing
         let shell = try ShellWindow(model: model, selection: .general)
         defer { shell.close() }
         try await shell.waitFor("the requested Menu Bar page") {
-            model.requestedSettingsDestination == nil && shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.menuBar)
+            model.requestedSettingsDestination == nil && shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.menuBar)
         }
     }
 
@@ -202,13 +254,13 @@ import Testing
         defer { shell.close() }
         try await shell.waitFor("the General page") { shell.pageSubtitleIsShown(.general) }
         model.requestedSettingsDestination = .menuBar
-        try await shell.waitFor("the Menu Bar page") { shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.menuBar) }
+        try await shell.waitFor("the Menu Bar page") { shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.menuBar) }
         try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
         #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
         try await shell.waitFor("General again") { shell.selectedSidebarRow == 1 && shell.pageSubtitleIsShown(.general) }
         try await shell.waitFor("the Forward button") { shell.element(labelled: "Forward") != nil }
         #expect(AXProbe.press(try #require(shell.element(labelled: "Forward"))))
-        try await shell.waitFor("Menu Bar again") { shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.menuBar) }
+        try await shell.waitFor("Menu Bar again") { shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.menuBar) }
     }
 
     /// The selected row's label is semibold and the others regular. The weight follows the
@@ -224,20 +276,20 @@ import Testing
             weights.weights.count == SettingsDestination.allCases.count
                 && weights.weights.allSatisfy { $0.value == ($0.key == destination ? .semibold : .regular) }
         }
-        // Sidebar rows: 1 General, 5 Shortcuts, 6 Snap Zones.
+        // Sidebar rows: 1 General, 6 Shortcuts, 7 Snap Zones.
         try await shell.waitFor("the General page") { shell.selectedSidebarRow == 1 && onlyBold(.general) }
         model.requestedSettingsDestination = .snapZones
         try await shell.waitFor("Snap Zones") {
-            shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
+            shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
         }
         model.requestedSettingsDestination = .shortcuts
         try await shell.waitFor("Shortcuts") {
-            shell.selectedSidebarRow == 5 && shell.pageSubtitleIsShown(.shortcuts) && onlyBold(.shortcuts)
+            shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.shortcuts) && onlyBold(.shortcuts)
         }
         try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
         #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
         try await shell.waitFor("Snap Zones again") {
-            shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
+            shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
         }
     }
 
@@ -284,7 +336,7 @@ import Testing
         #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
         try await shell.waitFor("the Layout Wheel page with an empty search") {
             shell.findBox?.stringValue == "" && shell.sidebarRows == Self.unfilteredRowCount
-                && shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.layoutWheel)
+                && shell.selectedSidebarRow == 9 && shell.pageSubtitleIsShown(.layoutWheel)
         }
     }
 
@@ -365,7 +417,7 @@ import Testing
         let shell = try ShellWindow(selection: .snapZones)
         defer { shell.close() }
         try await shell.waitFor("the plain sidebar list") {
-            shell.outline?.selectionHighlightStyle == NSTableView.SelectionHighlightStyle.none && shell.selectedSidebarRow == 6
+            shell.outline?.selectionHighlightStyle == NSTableView.SelectionHighlightStyle.none && shell.selectedSidebarRow == 7
         }
     }
 
@@ -512,9 +564,13 @@ import Testing
 
     var switchCount: Int { views(NSSwitch.self).count }
 
-    /// Replaces the search text through the field editor, the way typing does.
-    func type(_ text: String) throws {
-        let field = try #require(findBox)
+    var workspaceName: NSTextField? {
+        views(NSTextField.self).first { $0.placeholderString == "Desktop 1" }
+    }
+
+    /// Replaces the text through the native field editor.
+    func type(_ text: String, in input: NSTextField? = nil) throws {
+        let field = try #require(input ?? findBox)
         if field.currentEditor() == nil { window.makeFirstResponder(field) }
         let editor = try #require(field.currentEditor() as? NSTextView)
         editor.selectAll(nil)

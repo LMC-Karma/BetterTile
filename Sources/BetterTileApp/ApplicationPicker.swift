@@ -6,14 +6,6 @@ import BetterTileMacOS
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Picker names for the shared Settings tokens.
-private enum PickerMetrics {
-    static let rowHeight = SettingsSpacing.s8
-    static let iconSize = SettingsSpacing.s6
-    static let controlRadius = SettingsRadius.control
-    static let searchHeight = SettingsSpacing.s6 + SettingsSpacing.s1
-}
-
 /// The picker sits on popup glass or a sheet's material, where the system's secondary and
 /// tertiary label colours are too faint. Secondary text and headers use `PopupGlass`'s
 /// text colour; size and weight carry the hierarchy.
@@ -36,9 +28,9 @@ enum PickerText {
         }
     }
 
-    // Opacity multipliers of the normal label colour, measured on textBackgroundColor.
-    static let lightSearchPlaceholderOpacity = 0.64
-    static let darkSearchPlaceholderOpacity = 0.54
+    // Keep the placeholder readable even when the glass and app appearances disagree.
+    static let lightSearchPlaceholderOpacity = 0.84
+    static let darkSearchPlaceholderOpacity = 0.90
 
     static func searchLabelColor(in appearance: NSAppearance) -> NSColor {
         var label = NSColor.labelColor
@@ -288,6 +280,7 @@ private struct ApplicationPickerList: View {
     let choose: (ApplicationPickerModel.Row) -> Void
     let toggleWindows: (ApplicationPickerModel.Row) -> Void
     @State private var headerHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -301,26 +294,26 @@ private struct ApplicationPickerList: View {
                                         Text("Windows on this desktop · live titles")
                                             .font(.system(size: 10)).foregroundStyle(PickerText.secondary)
                                             .padding(.horizontal, 8).padding(.vertical, 4)
-                                            .pickerHeaderFade(headerHeight)
+                                            .pickerHeaderFade(headerHeight, reduceMotion: reduceMotion)
                                     }
                                     ApplicationPickerWindowRow(row: row, title: window.title.isEmpty ? row.application.name : window.title,
                                                                highlighted: row.id == highlight) { choose(row) }.id(row.id)
-                                        .pickerHeaderFade(headerHeight)
+                                        .pickerHeaderFade(headerHeight, reduceMotion: reduceMotion)
                                 } else if row.showsAllAction {
                                     ApplicationPickerWindowRow(row: row, title: "Show all \(row.windows?.count ?? 0) windows",
                                                                highlighted: row.id == highlight) { choose(row) }.id(row.id)
-                                        .pickerHeaderFade(headerHeight)
+                                        .pickerHeaderFade(headerHeight, reduceMotion: reduceMotion)
                                 } else {
                                     ApplicationPickerRow(row: row, highlighted: row.id == highlight,
                                                          expanded: row.id == expandedRowID,
                                                          toggleWindows: { toggleWindows(row) }) { choose(row) }.id(row.id)
-                                        .pickerHeaderFade(headerHeight)
+                                        .pickerHeaderFade(headerHeight, reduceMotion: reduceMotion)
                                 }
                             }
                             if let note = note(for: section) {
                                 Text(note).font(.caption).foregroundStyle(PickerText.secondary)
                                     .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 6)
-                                    .pickerHeaderFade(headerHeight)
+                                    .pickerHeaderFade(headerHeight, reduceMotion: reduceMotion)
                             }
                         } header: {
                             ApplicationPickerSectionHeader(section: section, isLoading: isLoading, desktopScope: desktopScope)
@@ -375,9 +368,10 @@ private struct ApplicationPickerSectionHeader: View {
 extension View {
     /// Fades a list row out as it slides under the pinned section header above it.
     /// The header then needs no fill of its own.
-    fileprivate func pickerHeaderFade(_ headerHeight: CGFloat) -> some View {
+    fileprivate func pickerHeaderFade(_ headerHeight: CGFloat, reduceMotion: Bool) -> some View {
         visualEffect { content, proxy in
-            content.opacity(PickerHeaderFade.opacity(rowTop: proxy.frame(in: .scrollView).minY, headerHeight: headerHeight))
+            content.opacity(PickerHeaderFade.opacity(rowTop: proxy.frame(in: .scrollView).minY,
+                                                     headerHeight: headerHeight, reduceMotion: reduceMotion))
         }
     }
 }
@@ -385,11 +379,13 @@ extension View {
 enum PickerHeaderFade {
     /// A quarter row. The header's title ends 4 pt above its lower edge and a row's icon
     /// starts 4 pt below its top, so a row is gone before its icon reaches the title.
-    static let distance = PickerMetrics.rowHeight / 4
+    static let distance = PickerMaterial.rowHeight / 4
 
     /// Fully visible at the header's lower edge, invisible once `distance` of the row is under it.
-    static func opacity(rowTop: CGFloat, headerHeight: CGFloat) -> Double {
+    static func opacity(rowTop: CGFloat, headerHeight: CGFloat, reduceMotion: Bool) -> Double {
         guard headerHeight > 0 else { return 1 }
+        // Keep the pinned title clear without a scroll-linked fade under Reduce Motion.
+        if reduceMotion { return rowTop <= headerHeight - distance ? 0 : 1 }
         return min(1, max(0, (rowTop - headerHeight + distance) / distance))
     }
 }
@@ -400,56 +396,42 @@ private struct ApplicationPickerRow: View {
     var expanded = false
     let toggleWindows: () -> Void
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         let application = row.application
-        Button(action: action) {
-            HStack(spacing: 8) {
-                ApplicationChoiceIcon(url: application.url, size: PickerMetrics.iconSize)
-                Text(application.name)
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let available = row.windows {
-                    if !available.isEmpty && (highlighted || expanded) {
-                        Text("Use a window from this desktop ›")
-                            .font(.system(size: 10)).hidden()
-                    } else {
-                        Text(ApplicationPickerModel.windowCount(available.count)).font(.caption)
-                            .foregroundStyle(highlighted ? AnyShapeStyle(Color(nsColor: PickerText.selectedSecondaryLabelColor)) : PickerText.secondary)
-                    }
-                }
-                if let caption = row.caption {
-                    Text(caption)
-                        .font(.caption).lineLimit(1).truncationMode(.head)
+        PickerMaterialRow(selected: highlighted, action: action) {
+            ApplicationChoiceIcon(url: application.url, size: PickerMaterial.iconSize)
+        } content: {
+            Text(application.name)
+                .lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let available = row.windows {
+                if !available.isEmpty && (highlighted || expanded) {
+                    Text("Use a window from this desktop ›")
+                        .font(.system(size: 10)).hidden()
+                } else {
+                    Text(ApplicationPickerModel.windowCount(available.count)).font(.caption)
                         .foregroundStyle(highlighted ? AnyShapeStyle(Color(nsColor: PickerText.selectedSecondaryLabelColor)) : PickerText.secondary)
-                        .frame(maxWidth: 150, alignment: .trailing)
-                        .layoutPriority(1)
                 }
             }
-            .foregroundStyle(highlighted ? AnyShapeStyle(Color(nsColor: PickerText.selectedLabelColor)) : AnyShapeStyle(.primary))
-            .padding(.horizontal, 8)
-            .frame(height: PickerMetrics.rowHeight)
-            .background {
-                RoundedRectangle(cornerRadius: PickerMetrics.controlRadius, style: .continuous)
-                    .fill(highlighted ? AnyShapeStyle(Color(nsColor: PickerText.selectionBackgroundColor))
-                          : hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear))
+            if let caption = row.caption {
+                Text(caption)
+                    .font(.caption).lineLimit(1).truncationMode(.head)
+                    .foregroundStyle(highlighted ? AnyShapeStyle(Color(nsColor: PickerText.selectedSecondaryLabelColor)) : PickerText.secondary)
+                    .frame(maxWidth: 150, alignment: .trailing)
+                    .layoutPriority(1)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
         .overlay(alignment: .trailing) {
             if row.windows?.isEmpty == false && (highlighted || expanded) {
                 Button("Use a window from this desktop ›", action: toggleWindows)
                     .font(.system(size: 10))
                     .buttonStyle(PopupLinkStyle(color: Color(nsColor: highlighted ? PickerText.selectedLabelColor : PickerText.browseLabelColor)))
-                    .padding(.horizontal, 8).frame(height: PickerMetrics.rowHeight)
+                    .padding(.horizontal, PickerMaterial.inset).frame(height: PickerMaterial.rowHeight)
             }
         }
         .help("\(application.name)\n\(application.bundleIdentifier)")
         .accessibilityLabel(row.caption.map { "\(application.name), \($0)" } ?? application.name)
-        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 }
 
@@ -458,29 +440,17 @@ private struct ApplicationPickerWindowRow: View {
     let title: String
     let highlighted: Bool
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: row.showsAllAction ? "chevron.down" : "macwindow").frame(width: 24)
-                Text(title).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                if highlighted && !row.showsAllAction { Text("Use here").font(.caption) }
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(highlighted ? AnyShapeStyle(Color(nsColor: PickerText.selectedLabelColor)) : AnyShapeStyle(.primary))
-            .padding(.horizontal, 8).frame(height: PickerMetrics.rowHeight)
-            .background {
-                RoundedRectangle(cornerRadius: PickerMetrics.controlRadius, style: .continuous)
-                    .fill(highlighted ? AnyShapeStyle(Color(nsColor: PickerText.selectionBackgroundColor))
-                          : hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear))
-            }
-            .contentShape(Rectangle())
+        PickerMaterialRow(selected: highlighted, action: action) {
+            Image(systemName: row.showsAllAction ? "chevron.down" : "macwindow")
+        } content: {
+            Text(title).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+            if highlighted && !row.showsAllAction { Text("Use here").font(.caption) }
         }
-        .buttonStyle(.plain).padding(.leading, 12)
-        .onHover { hovering = $0 }.help(title)
+        .padding(.leading, SettingsSpacing.s3)
+        .help(title)
         .accessibilityLabel(title)
-        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 }
 
@@ -536,7 +506,7 @@ private struct ApplicationPickerKeyHint: View {
     }
 }
 
-/// The shared native field draws an opaque semantic text-field surface inside the glass.
+/// The native field draws an inset tint without a second material or blur.
 /// Its entire capsule remains clickable, with the existing border and keyboard focus ring.
 private struct ApplicationPickerSearchField: View {
     @Binding var text: String
@@ -546,14 +516,14 @@ private struct ApplicationPickerSearchField: View {
     @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PickerMetrics.controlRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PickerMaterial.controlRadius, style: .continuous)
         ApplicationPickerSearch(text: $text, focused: $focused, presentation: presentation, perform: perform)
-            .frame(maxWidth: .infinity, minHeight: PickerMetrics.searchHeight, maxHeight: PickerMetrics.searchHeight)
+            .frame(maxWidth: .infinity, minHeight: PickerMaterial.searchHeight, maxHeight: PickerMaterial.searchHeight)
             .overlay(shape.strokeBorder(SettingsColor.controlBorder, lineWidth: 1).allowsHitTesting(false))
             .overlay {
                 // The keyboard focus ring the native bezel drew.
                 if focused && activeState == .key {
-                    RoundedRectangle(cornerRadius: PickerMetrics.controlRadius + 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: PickerMaterial.controlRadius + 3, style: .continuous)
                         .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
                         .padding(-3)
                         .allowsHitTesting(false)
@@ -572,16 +542,11 @@ private struct ApplicationPickerSearch: NSViewRepresentable {
     let presentation: ApplicationPickerPresentation
     let perform: (Command) -> Bool
 
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = ApplicationPickerInitialFocusField(string: text)
-        field.isBezeled = false
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.placeholderString = "Search apps"
-        field.sendsSearchStringImmediately = true
-        field.setAccessibilityLabel("Search apps")
-        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeNSView(context: Context) -> PickerSearchField {
+        let field = PickerSearchField(text: text, prompt: "Search apps")
         field.delegate = context.coordinator
         let coordinator = context.coordinator
         // The focus change can arrive during a SwiftUI update, so publish it afterward.
@@ -590,15 +555,17 @@ private struct ApplicationPickerSearch: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSSearchField, context: Context) {
+    func updateNSView(_ field: PickerSearchField, context: Context) {
         context.coordinator.parent = self
+        field.fillOpacity = PickerMaterial.searchOpacity(reduceTransparency: reduceTransparency,
+                                                       increaseContrast: contrast == .increased)
         guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
         if field.stringValue != text { field.stringValue = text }
     }
 
     /// The field fills the capsule; its cell centres the magnifier, text and cancel button.
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSSearchField, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? field.fittingSize.width, height: proposal.height ?? PickerMetrics.searchHeight)
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: PickerSearchField, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? field.fittingSize.width, height: proposal.height ?? PickerMaterial.searchHeight)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -647,7 +614,8 @@ struct ApplicationChoiceIcon: View {
     var body: some View {
         Group {
             if let url {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .renderingMode(.original).resizable().scaledToFit()
             } else {
                 Image(systemName: "app.dashed").resizable().foregroundStyle(.secondary)
             }
@@ -657,10 +625,31 @@ struct ApplicationChoiceIcon: View {
     }
 }
 
-@MainActor private final class ApplicationPickerInitialFocusField: NSSearchField {
+@MainActor final class PickerSearchField: NSSearchField {
+    private var prompt = ""
+
+    convenience init(text: String, prompt: String) {
+        self.init(string: text)
+        self.prompt = prompt
+        isBezeled = false
+        isBordered = false
+        drawsBackground = false
+        focusRingType = .none
+        placeholderString = prompt
+        sendsSearchStringImmediately = true
+        setAccessibilityLabel(prompt)
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+    }
+
     // Keep the field surface and its primary ink out of glass foreground compositing.
     override var allowsVibrancy: Bool { false }
+    // The stock bezel extends 2 pt past SwiftUI's border on either side.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    var fillOpacity: CGFloat = 1 {
+        didSet { if oldValue != fillOpacity { needsDisplay = true } }
+    }
     private var didRequestInitialFocus = false
+    var requestsInitialFocus = true
     var onFocusChange: ((Bool) -> Void)?
 
     override class var cellClass: AnyClass? {
@@ -684,7 +673,7 @@ struct ApplicationChoiceIcon: View {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         refreshColors()
-        guard let window, !didRequestInitialFocus else { return }
+        guard requestsInitialFocus, let window, !didRequestInitialFocus else { return }
         didRequestInitialFocus = true
         // A reused picker can join a window that is already editing another control.
         if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
@@ -699,16 +688,16 @@ struct ApplicationChoiceIcon: View {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            NSColor.textBackgroundColor.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: PickerMetrics.controlRadius,
-                         yRadius: PickerMetrics.controlRadius).fill()
+        (window?.effectiveAppearance ?? effectiveAppearance).performAsCurrentDrawingAppearance {
+            NSColor.textBackgroundColor.withAlphaComponent(fillOpacity).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: PickerMaterial.controlRadius,
+                         yRadius: PickerMaterial.controlRadius).fill()
             super.draw(dirtyRect)
         }
     }
 
     private func refreshColors() {
-        // Glass gives descendants a vibrant appearance. The opaque field needs the
+        // Glass gives descendants a vibrant appearance. The field needs the
         // popup window's normal label colour, resolved before the editor draws it.
         let appearance = window?.effectiveAppearance ?? effectiveAppearance
         let label = PickerText.searchLabelColor(in: appearance)
@@ -717,7 +706,7 @@ struct ApplicationChoiceIcon: View {
             editor.textColor = label
             editor.insertionPointColor = label
         }
-        placeholderAttributedString = NSAttributedString(string: "Search apps", attributes: [
+        placeholderAttributedString = NSAttributedString(string: prompt, attributes: [
             .font: font ?? .systemFont(ofSize: NSFont.systemFontSize),
             .foregroundColor: PickerText.searchPlaceholderColor(in: appearance),
         ])
@@ -753,6 +742,14 @@ final class ApplicationPickerSearchCell: NSSearchFieldCell {
         button.isBordered = false
         button.imagePosition = .imageOnly
         searchButtonCell = button
+
+        // The default clear glyph loses contrast over a mismatched backdrop.
+        // Keep AppKit's cancel cell, hit target and action. Replace only its image.
+        if let clear = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.textBackgroundColor, .labelColor])) {
+            clear.isTemplate = false
+            cancelButtonCell?.image = clear
+        }
     }
 
     required init(coder: NSCoder) { super.init(coder: coder) }

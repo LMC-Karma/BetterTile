@@ -101,6 +101,19 @@ func everyVisibleRowLabelFindsItsPage(destination: SettingsDestination, labels: 
     }
 }
 
+@Test(.appTestApplication, arguments: [
+    ("Workspaces", ["Workspace Continuity", "default layout", "reconnect", "at sign-in", "keep arrangement updated"]),
+    ("Window Switcher", ["Command-Tab", "Option Tab", "grid", "include windows on other desktops", "switcher size"]),
+    ("Window Previews", ["Dock hover", "side by side", "stacked", "compact", "picture size", "screen recording"]),
+    ("Desktop Bar", ["Match Dock size", "bar size", "miniatures", "buttons", "numbers", "dock widget"]),
+])
+func windowToolsHaveTheirOwnSearchablePages(title: String, terms: [String]) throws {
+    let page = try #require(SettingsDestination(rawValue: title))
+    for term in terms {
+        #expect(page.matchesSearch(term), "\(title) must match \(term)")
+    }
+}
+
 @Test(.appTestApplication) func shortcutSearchRoutesToTheNewPage() {
     for term in ["left half", "shortcut", "keyboard", "enable", "disable", "master toggle",
                  "Show Tab Bar", "Next Tab", "Previous Tab", "Move Tab", "Reset All Shortcuts"] {

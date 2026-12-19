@@ -1874,8 +1874,18 @@ extension WindowCoordinator {
 
     /// Raises a selected tab and gives it keyboard focus.
     public func focusTabbedWindow(_ id: WindowID) -> WindowMutationOutcome {
+        focusWindow(id)
+    }
+
+    public func popupHasFocus() -> Bool {
+        guard let tabs = system as? any TabbedWindowSystem else { return false }
+        return popupHoldingProcess(in: tabs) != nil
+    }
+
+    /// Focus one revalidated window, never a substitute from the same app.
+    public func focusWindow(_ id: WindowID) -> WindowMutationOutcome {
         guard let tabSystem = system as? any TabbedWindowSystem else {
-            return .failed(reason: "This window system does not support Tabbed actions.")
+            return .failed(reason: "This window system does not support window focus.")
         }
         do {
             try tabSystem.raiseWindow(id, activate: true)
@@ -1885,7 +1895,18 @@ extension WindowCoordinator {
         }
     }
 
-    public func closeTabbedWindow(_ id: WindowID) -> WindowMutationOutcome {
+    /// Explicit switcher action. Do not focus a replacement or change
+    /// desktop membership. The window's normal minimize event handles that.
+    public func minimizeWindow(_ id: WindowID) -> WindowMutationOutcome {
+        do {
+            try system.setMinimized(true, for: id)
+            return .applied
+        } catch {
+            return .failed(reason: error.localizedDescription)
+        }
+    }
+
+    public func closeWindow(_ id: WindowID) -> WindowMutationOutcome {
         guard let tabSystem = system as? any TabbedWindowSystem else { return .failed(reason: "Window closure is unavailable.") }
         do { try tabSystem.requestCloseWindow(id); return .applied }
         catch { return .failed(reason: error.localizedDescription) }

@@ -120,8 +120,7 @@ import Testing
         defer { scene.close() }
         let content = scene.capture(includingGlass: false)
         let surface = scene.capture(includingGlass: true)
-        // Search fields deliberately own an opaque semantic surface. Check the rest
-        // of the popup for accidental fills, including margins alongside the field.
+        // Measure the popup plate separately from the search field's inset tint.
         let fields = panelViews(scene.root, NSSearchField.self).map { field in
             let rect = field.convert(field.bounds, to: scene.root)
             return NSRect(x: rect.minX, y: scene.root.isFlipped ? rect.minY : scene.root.bounds.height - rect.maxY,
@@ -131,8 +130,8 @@ import Testing
             #expect(GlassPixels(content).inkedRowShare >= 0.2, "\(variant.name): capture lost picker content")
         }
         if variant.surface.isOverMaterial {
-            // Over glass or its opaque fallback, content paints no band of its own.
-            let rows = GlassPixels.solidNeutralRows(content, excluding: fields)
+            // Only the reduced-transparency fallback can paint an opaque search field.
+            let rows = GlassPixels.solidNeutralRows(content, excluding: variant.mode == .glass ? [] : fields)
             #expect(rows.isEmpty, "\(variant.name): \(rows.count) rows paint an opaque neutral fill, first at \(rows.first ?? -1) px")
         } else {
             // On the opaque Settings page, the palette uses the Settings group surface, not a text background:

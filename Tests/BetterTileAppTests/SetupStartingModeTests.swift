@@ -5,6 +5,15 @@ import Testing
 @testable import BetterTileApp
 @testable import BetterTileCore
 
+@Test(.appTestApplication) @MainActor
+func setupTakesPriorityOverReconnectingDesktopsAtLaunch() {
+    let version = SetupAssistantView.currentVersion
+    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: true) == .welcome)
+    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: false) == .welcome)
+    #expect(SetupPage.atLaunch(completionVersion: version, granted: false) == .accessibility)
+    #expect(SetupPage.atLaunch(completionVersion: version, granted: true) == nil)
+}
+
 /// The Setup Assistant's starting mode becomes the default and switches
 /// every current desktop that still uses the old default.
 @Test(.appTestApplication) @MainActor

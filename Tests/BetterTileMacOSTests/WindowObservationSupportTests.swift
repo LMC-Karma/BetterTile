@@ -4,6 +4,79 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
+@Test func aTransparentHelperCannotBecomeAFirstVisitCard() throws {
+    let info: NSDictionary = [
+        kCGWindowNumber: 91, kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowAlpha: 0.0,
+        kCGWindowBounds: ["X": 100, "Y": 100, "Width": 410, "Height": 325]
+    ]
+    let rows = AccessibilityWindowSystem.windowServerRecords(from: [info], defaultOnscreen: false)
+    let helper = try #require(rows.first)
+    #expect(!helper.isVisitCandidate)
+    #expect(WindowServerIndex(records: rows).containsIdentity(91, processIdentifier: 42))
+}
+
+@Test(.macOSTestApplication) func aFirstVisitRequiresOneInactiveOrdinaryDesktopAndANormalWindow() {
+    let display = DisplayID(rawValue: "primary")
+    let home = NativeSpaceID(rawValue: 1), away = NativeSpaceID(rawValue: 2)
+    var desktop = NativeDesktopObservation(currentSpaceByDisplay: [display: home],
+                                           knownSpacesByDisplay: [display: [home, away]])
+    var row = WindowServerRecord(windowID: 80, processIdentifier: 7, layer: 0,
+                                 frame: .init(x: 60, y: 40, width: 380, height: 300), isOnscreen: false, alpha: 1)
+    #expect(row.destination(in: desktop, spaces: [away]) == nil)
+    desktop.desktopOrder[display] = [home, away]
+    #expect(row.destination(in: desktop, spaces: [away]) == .init(displayID: display, spaceID: away))
+    #expect(WindowServerIndex(records: [row]).visitCandidates.isEmpty)
+    #expect(WindowServerIndex(records: [row], collectVisits: true).visitCandidates == [row])
+    var conflict = row
+    conflict.isOnscreen = true
+    #expect(WindowServerIndex(records: [row, conflict], collectVisits: true).visitCandidates.isEmpty)
+    #expect(WindowServerIndex(records: [conflict, row], collectVisits: true).visitCandidates.isEmpty)
+    #expect(row.destination(in: desktop, spaces: [home]) == nil)
+    #expect(row.destination(in: desktop, spaces: [home, away]) == nil)
+    #expect(row.destination(in: desktop, spaces: []) == nil)
+    desktop.fullscreenSpaceIDs = [away]
+    #expect(row.destination(in: desktop, spaces: [away]) == nil)
+    desktop.fullscreenSpaceIDs = []
+    row.isOnscreen = true
+    #expect(!row.isVisitCandidate)
+    row.isOnscreen = false
+    row.layer = 1
+    #expect(!row.isVisitCandidate)
+    row.layer = 0
+    row.frame.size.height = 30
+    #expect(!row.isVisitCandidate)
+    row.frame.size.height = .infinity
+    #expect(!row.isVisitCandidate)
+}
+
+@Test(.macOSTestApplication) func aFirstVisitDoesNotInventAnAccessibilityIdentity() throws {
+    var registry = WindowIdentityRegistry()
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    let firstReservation = registry.reserveVisit(application: launch, number: 81)
+    let first = try #require(firstReservation)
+    let originalRevision = registry.bindingRevision
+    #expect(registry.reserveVisit(application: launch, number: 81) == first)
+    #expect(registry.records.isEmpty)
+    #expect(registry.pickerRecord(for: first, asOf: originalRevision) == nil)
+    #expect(registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 99) != first)
+    #expect(registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 81) == first)
+    #expect(registry.pickerRecord(for: first, asOf: originalRevision) == nil)
+    #expect(registry.reserveVisit(application: launch, number: 81) == nil)
+    let nextReservation = registry.reserveVisit(application: launch, number: 82)
+    let next = try #require(nextReservation)
+    _ = registry.removeClosedWindowsAfterSweep(observedApplications: [launch: []],
+                                               windowServer: WindowServerIndex(records: []))
+    #expect(registry.resolve(application: launch, accessibilityHash: 3, exactWindowID: 82) != next)
+    let staleReservation = registry.reserveVisit(application: launch, number: 83)
+    let stale = try #require(staleReservation)
+    _ = registry.remove(processIdentifier: 42)
+    #expect(registry.resolve(application: launch, accessibilityHash: 4, exactWindowID: 83) != stale)
+    let replacedReservation = registry.reserveVisit(application: launch, number: 84)
+    let replaced = try #require(replacedReservation)
+    let relaunched = ApplicationLaunchInstance(processIdentifier: 42, generation: 2)
+    #expect(registry.resolve(application: relaunched, accessibilityHash: 1, exactWindowID: 84) != replaced)
+}
+
 @Test(.macOSTestApplication) func provisionalWindowIdentityBindsExactIDWithoutChangingCoreID() throws {
     var registry = WindowIdentityRegistry()
     let application = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
@@ -160,6 +233,7 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
     #expect(hiddenOnly.isEmpty)
     #expect(hiddenOnly.containsAnyWindow(of: 42))
     #expect(hiddenOnly.containsAnyWindow(of: 43))
+    #expect(!hiddenOnly.isOffscreenWindow(20, processIdentifier: 43))
     #expect(!hiddenOnly.contains(window, exactWindowID: nil))
 
     let index = WindowServerIndex(records: [hidden, visible, peer])
@@ -167,6 +241,9 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
     #expect(index.containsIdentity(10, processIdentifier: 42))
     #expect(!index.containsIdentity(10, processIdentifier: 43))
     #expect(!index.isOnScreen(10, processIdentifier: 42))
+    #expect(index.isOffscreenWindow(10, processIdentifier: 42))
+    #expect(!index.isOffscreenWindow(10, processIdentifier: 43))
+    #expect(!index.isOffscreenWindow(99, processIdentifier: 42))
     #expect(!index.contains(window, exactWindowID: 10))
     #expect(index.contains(window, exactWindowID: nil))
     var other = window
@@ -176,6 +253,7 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
 
     let reversed = WindowServerIndex(records: [visible, hidden])
     #expect(reversed.contains(window, exactWindowID: 10))
+    #expect(!reversed.isOffscreenWindow(10, processIdentifier: 43))
     #expect(!reversed.containsAnyWindow(of: 42))
 }
 
@@ -445,6 +523,93 @@ func invalidAccessibilityElementConfirmsClosureOnlyAfterSuccessfulAbsentInventor
     #expect((registry.records[id] == nil) == shouldClose)
     #expect(reads == (["ax-present", "unread-app"].contains(evidence) ? 0 : 1))
     #expect(registry.removeClosedWindowsAfterSweep(observedApplications: observations, windowServer: index).isEmpty)
+}
+
+@Test(.macOSTestApplication) func pickerBindingsExpireOnlyForTheReassignedWindow() {
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    var registry = WindowIdentityRegistry()
+    let first = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 90)
+    let second = registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 91)
+    let displayed = registry.bindingRevision
+    // A repeated read or a change to another window cannot invalidate this card.
+    #expect(registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 90) == first)
+    #expect(registry.pickerRecord(for: first, asOf: displayed)?.exactWindowID == 90)
+    #expect(registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 92) == second)
+    #expect(registry.pickerRecord(for: second, asOf: displayed) == nil)
+    #expect(registry.pickerRecord(for: first, asOf: displayed)?.exactWindowID == 90)
+    // Returning to the old number must not revive a stale action.
+    #expect(registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 91) == second)
+    #expect(registry.pickerRecord(for: second, asOf: displayed) == nil)
+    let refreshed = registry.bindingRevision
+    #expect(registry.pickerRecord(for: second, asOf: refreshed)?.exactWindowID == 91)
+    // Another AX reference with the same exact number also retires the card.
+    #expect(registry.resolve(application: launch, accessibilityHash: 3, exactWindowID: 91) == second)
+    #expect(registry.pickerRecord(for: second, asOf: refreshed) == nil)
+    let beforeConflict = registry.bindingRevision
+    _ = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 91)
+    #expect(registry.pickerRecord(for: first, asOf: beforeConflict) == nil)
+    registry.removeAll()
+    #expect(registry.pickerRecord(for: first, asOf: displayed) == nil)
+    let newID = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 90)
+    #expect(registry.pickerRecord(for: newID, asOf: refreshed) == nil)
+}
+
+@Test(.macOSTestApplication) func pickerAttributesRefreshAPresentationCopyWithoutChangingLayoutEvidence() throws {
+    let known = WindowSnapshot(id: .init(rawValue: "42:1:1"), processIdentifier: 42, bundleIdentifier: "app",
+                               title: "Old", frame: .init(x: 10, y: 20, width: 300, height: 240),
+                               displayID: .init(rawValue: "other"), isHidden: true)
+    var attributes = AccessibilityWindowSystem.SnapshotAttributes(role: kAXWindowRole,
+        position: .init(x: 50, y: 70), size: .init(width: 610, height: 500), minimized: false, fullScreen: false,
+        title: "Live", subrole: kAXStandardWindowSubrole, minimumSizes: [.init(width: 600, height: 400)])
+    let frame = try #require(attributes.windowFrame)
+    let display = DisplayID(rawValue: "main")
+    let observed = attributes.pickerSnapshot(from: known, frame: frame, displayID: display, minimized: false)
+    #expect(observed.id == known.id && observed.title == "Live" && observed.displayID == display)
+    #expect(observed.frame == BTRect(x: 50, y: 70, width: 610, height: 500))
+    #expect(observed.constraints == known.constraints && observed.isEligible)
+    #expect(known.isHidden && known.title == "Old" && known.frame.size.width == 300)
+    #expect(attributes.pickerSnapshot(from: known, frame: frame, displayID: display, minimized: true).isMinimized)
+    attributes.role = kAXGroupRole
+    #expect(attributes.windowFrame == nil)
+}
+
+@Test(.macOSTestApplication) func remotePickerElementNeedsMatchingLaunchHashAndWindowNumber() {
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    var record = WindowIdentityRecord(windowID: .init(rawValue: "42:1:1"), application: launch,
+                                      accessibilityHashes: [7, 9], exactWindowID: 101)
+    #expect(record.matchesPickerReference(launch: launch, hash: 9, number: 101))
+    #expect(!record.matchesPickerReference(launch: launch, hash: 8, number: 101))
+    #expect(!record.matchesPickerReference(launch: launch, hash: 7, number: 102))
+    #expect(!record.matchesPickerReference(launch: launch, hash: 9, number: nil))
+    #expect(!record.matchesPickerReference(launch: .init(processIdentifier: 42, generation: 2), hash: 9, number: 101))
+    record.exactWindowID = nil
+    #expect(!record.matchesPickerReference(launch: launch, hash: 9, number: nil))
+}
+
+@Test(.macOSTestApplication) func aPickerRereadsOmittedWindowsOnlyOnConfirmedInactiveDesktops() {
+    let id = WindowID(rawValue: "42:1:3"), display = DisplayID(rawValue: "screen")
+    let here = NativeSpaceID(rawValue: 1), there = NativeSpaceID(rawValue: 2)
+    let record = WindowIdentityRecord(windowID: id, application: .init(processIdentifier: 42, generation: 1),
+                                      accessibilityHashes: [7, 9], exactWindowID: 101)
+    func needs(_ hashes: Set<CFHashCode>?, spaces: Set<NativeSpaceID> = [there], owner: Int32 = 42,
+               number: UInt32 = 101, layer: Int = 0, onScreen: Bool = false) -> Bool {
+        let observation = NativeDesktopObservation(currentSpaceByDisplay: [display: here],
+            knownSpacesByDisplay: [display: [here, there]], windowMembership: [id: spaces])
+        let index = WindowServerIndex(records: [.init(windowID: number, processIdentifier: owner, layer: layer,
+            frame: BTRect(x: 20, y: 20, width: 480, height: 320), isOnscreen: onScreen)])
+        return record.needsPickerRead(observed: hashes, desktop: observation, server: index)
+    }
+    #expect(needs([]))
+    #expect(needs([5, 6]))
+    #expect(!needs([5, 7]))
+    #expect(!needs(nil))
+    #expect(!needs([], spaces: []))
+    #expect(!needs([], spaces: [here]))
+    #expect(!needs([], spaces: [here, there]))
+    #expect(!needs([], owner: 43))
+    #expect(!needs([], number: 102))
+    #expect(!needs([], layer: 8))
+    #expect(!needs([], onScreen: true))
 }
 
 @Test(.macOSTestApplication) func terminatedLaunchReturnsEveryIdentityOnceAndKeepsOtherApplications() {

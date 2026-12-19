@@ -81,9 +81,12 @@ stops saving for that session. See
 
 ## Permissions
 
-Accessibility is the only macOS permission BetterTile asks for. It moves and
-resizes windows. BetterTile also uses event taps for gestures and for the
-optional Layout Wheel middle click. It never calls the API that asks for Input
+BetterTile needs Accessibility to move and resize windows. The optional
+window previews use Screen Recording for individual window snapshots.
+Only the user's **Enable Window Previews** action can request this access.
+See [Desktop Workspaces](docs/SECURITY_DISCLOSURES.md#desktop-workspaces).
+BetterTile also uses event taps for gestures, the optional Command-Tab
+replacement and the optional Layout Wheel middle click. It never calls the API that asks for Input
 Monitoring. **Launch at login** is off
 by default.
 

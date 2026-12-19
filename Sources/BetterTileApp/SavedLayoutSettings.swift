@@ -251,6 +251,19 @@ struct SavedLayoutSettings: View {
                             }
                         }
                     }
+                    if !isEditing, let runtime = model?.workspaceRuntime {
+                        let file = editor.isDirty || editor.hasInvalidSource ? nil : editor.url?.lastPathComponent
+                        SettingsGroup("Workspaces") {
+                            SettingsRow("Current desktop on " + targetName,
+                                        caption: "Choose a default layout in Workspaces. You decide when to apply it.") {
+                                Button(file == nil ? "Workspaces" : "Use as Default") {
+                                    guard let displayID else { return }
+                                    runtime.showContinuity(on: displayID, suggestedFile: file, requiring: targetDesktop)
+                                }
+                                .disabled(isApplying || displayID == nil || model?.hasAccessibilityPermission != true)
+                            }
+                        }
+                    }
                     if let section = groupsIntegration.section {
                         AppGroupsSection(model: section)
                     }

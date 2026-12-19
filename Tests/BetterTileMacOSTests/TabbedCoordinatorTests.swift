@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import Testing
 @testable import BetterTileCore
@@ -135,10 +136,56 @@ func tabbedSelectionRaisesOnceUnlessOtherSelectionsNeedOrdering(orderOtherPane: 
     guard case .degraded = result else { Issue.record("Expected incomplete rollback"); return }
 }
 
+@Test(.macOSTestApplication) @MainActor func minimizingFromTheSwitcherNeverRaisesOrMovesASibling() {
+    let system = FakeWindowSystem()
+    system.addSecondWindow()
+    let coordinator = WindowCoordinator(system: system)
+    let target = system.windows[1].id
+    system.failingMinimizeWindowID = target
+    #expect(!coordinator.minimizeWindow(target).isApplied)
+    #expect(!system.windows.contains { $0.isMinimized })
+    system.failingMinimizeWindowID = nil
+    #expect(coordinator.minimizeWindow(target).isApplied)
+    #expect(system.windows.filter(\.isMinimized).map(\.id) == [target])
+    #expect(system.minimizeWriteCounts == [target: 2])
+    #expect(system.closedWindowRequests.isEmpty)
+    #expect(system.frameWriteCounts.isEmpty)
+}
+
+@Test(.macOSTestApplication) @MainActor func windowCloseNeverRetriesWhileAnAppMayBeAskingToSave() throws {
+    var presses = 0
+    try AccessibilityWindowSystem.requestClose(enabled: (.success, true)) {
+        presses += 1
+        return .cannotComplete
+    }
+    #expect(presses == 1)
+    try AccessibilityWindowSystem.requestClose(enabled: (.attributeUnsupported, nil)) {
+        presses += 1
+        return .success
+    }
+    #expect(presses == 2)
+    for state: (AXError, Bool?) in [(.success, false), (.success, nil), (.cannotComplete, nil), (.noValue, nil)] {
+        #expect(throws: WindowSystemError.self) {
+            try AccessibilityWindowSystem.requestClose(enabled: state) {
+                presses += 1
+                return .success
+            }
+        }
+    }
+    #expect(presses == 2)
+    #expect(throws: WindowSystemError.self) {
+        try AccessibilityWindowSystem.requestClose(enabled: (.success, true)) {
+            presses += 1
+            return .invalidUIElement
+        }
+    }
+    #expect(presses == 3)
+}
+
 @Test(.macOSTestApplication) @MainActor func tabbedCloseRequestsClosureWithoutRemovingAnUnconfirmedWindow() {
     let system = FakeWindowSystem()
     let id = system.windows[0].id
-    #expect(WindowCoordinator(system: system).closeTabbedWindow(id).isApplied)
+    #expect(WindowCoordinator(system: system).closeWindow(id).isApplied)
     #expect(system.closedWindowRequests == [id])
     #expect(system.windows.count == 1)
 }

@@ -160,12 +160,17 @@ import Testing
         return page
     }
 
-    /// The page width beside the 210 pt sidebar for a 1060 and a 1280 pt window: four equal cards fill the
-    /// row between the 24 pt page insets. At 600 pt (552 pt of content, under 636) they wrap into 2 × 2.
-    /// The cards fill the page scroll view's content width. With legacy scroll bars ("Show scroll bars:
-    /// Always", or a Mac without a trackpad such as the CI runner) the scroll bar takes 17 pt of the window
-    /// width, so the expected widths come from the content width, not the window width.
-    @Test(arguments: [850.0, 1070, 600])
+    /// Measure the longest heading without a value or caption affecting its width.
+    @Test func screenRecordingHeadingFitsBeforeTheCardsShareOneRow() {
+        let card = StatusCard("Screen Recording", systemImage: "record.circle", value: "", tint: .pink)
+        let width = NSHostingView(rootView: card.fixedSize()).fittingSize.width
+        #expect(width > 0)
+        #expect(width <= GeneralSettings.statusCardIdealWidth, "The heading needs \(width) pt.")
+    }
+
+    /// A 584-point page reproduces the narrow layout even with overlay scroll bars.
+    /// Check both sides of the 996-point threshold for a single row.
+    @Test(arguments: [584.0, 600, 850, 995, 996, 1070])
     func statusCardsFillTheRowInEqualColumns(width window: Double) throws {
         let model = makeOffscreenModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
@@ -181,20 +186,21 @@ import Testing
         let scrollView = try #require(scrollViews(host.view).first)
         let width = scrollView.contentSize.width
         #expect(width <= window && width >= window - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) - 1)
-        let cards = try (0 ..< 4).map { try #require(probe.frames["status card \($0)"], "card \($0): \(probe.frames)") }
+        let cards = try (0 ..< 5).map { try #require(probe.frames["status card \($0)"], "card \($0): \(probe.frames)") }
         let inset = SettingsSpacing.s6, gap = SettingsSpacing.s3
-        let columns = width - inset * 2 >= 4 * GeneralSettings.statusCardMinWidth + 3 * gap ? 4 : 2
-        let expectedWidth = (width - inset * 2 - gap * Double(columns - 1)) / Double(columns)
-        for card in cards { #expect(abs(card.width - expectedWidth) < 1, "\(card.width) ≠ \(expectedWidth) at \(width)") }
-        #expect(abs(cards[0].minX - inset) < 1)
-        let rowEnd = columns == 4 ? cards[3] : cards[1]
-        #expect(abs(rowEnd.maxX - (width - inset)) < 1)
-        if columns == 4 {
-            #expect(Set(cards.map { $0.minY.rounded() }).count == 1)
-        } else {
-            #expect(abs(cards[0].minY - cards[1].minY) < 1 && abs(cards[2].minY - cards[3].minY) < 1)
-            #expect(cards[2].minY > cards[0].maxY)
+        let single = width - inset * 2 >= 5 * GeneralSettings.statusCardIdealWidth + 4 * gap
+        let rows = single ? [[0, 4, 1, 2, 3]] : [[0, 4], [1, 2, 3]]
+        for row in rows {
+            let expected = (width - inset * 2 - gap * Double(row.count - 1)) / Double(row.count)
+            for (column, index) in row.enumerated() {
+                let card = cards[index]
+                #expect(abs(card.width - expected) < 1, "\(card.width) ≠ \(expected) at \(width)")
+                let expectedX = inset + Double(column) * (expected + gap)
+                #expect(abs(card.minX - expectedX) < 1, "card \(index) at \(width) pt")
+                #expect(abs(card.minY - cards[row[0]].minY) < 1)
+            }
         }
+        if !single { #expect(cards[1].minY > cards[0].maxY) }
     }
 
     @Test func defaultModeAndShortcutsCardsOpenTheirPages() async throws {
@@ -220,6 +226,11 @@ import Testing
         try await waitForSettingsUI("Window Layout opened", in: host.view) { opened == ["Window Layout"] }
         try click(3)
         try await waitForSettingsUI("Shortcuts opened", in: host.view) { opened == ["Window Layout", "Shortcuts"] }
+        try click(4)
+        try await waitForSettingsUI("Screen Recording opens Window Previews", in: host.view) {
+            model.requestedSettingsDestination == .windowPreviews
+        }
+        #expect(!model.windowPreviews.requested)
         // The Accessibility and Updates cards are not links.
         try click(0)
         try click(2)
