@@ -846,7 +846,7 @@ final class BetterTileModel {
                 var proposal = session
                 proposal.bentoState = state
                 guard let tabbed = proposal.tabbedState,
-                      let display = self.system.displays().first(where: { $0.id == displayID }),
+                      let display = self.system.display(id: displayID),
                       let windows = try? self.observeVisibleWindows() else { return }
                 self.applyTabbedState(tabbed, session: session, display: display,
                     windows: self.bentoEligible(windows.filter { $0.displayID == displayID && $0.isEligible && !$0.isFloating }),
@@ -1377,7 +1377,7 @@ final class BetterTileModel {
             let focused = try system.focusedWindow()
             if let window = focused, window.isEligible, !tabbedExiting.contains(window.displayID),
                !waitsForSpaceStabilization(window), rule(for: window).allowsDirectPlacement,
-               let display = system.displays().first(where: { $0.id == window.displayID }) {
+               let display = system.display(id: window.displayID) {
                 return layoutWheelTarget(windowID: window.id, display: display)
             }
             guard configuration.layoutWheel.style == .grouped, !isStabilizingSpace else { return nil }
@@ -1540,7 +1540,7 @@ final class BetterTileModel {
     ) -> BentoCommandProposal? {
         guard var session = sessionStore.session(for: displayID),
               session.mode == .bento,
-              let display = system.displays().first(where: { $0.id == displayID }),
+              let display = system.display(id: displayID),
               let windows = try? observeVisibleWindows()
         else { return nil }
         let nativeObservation = system.nativeDesktopObservation()
@@ -1707,7 +1707,7 @@ final class BetterTileModel {
     private func planBentoDisplayTransfer(_ actionPlan: WindowActionPlan) throws -> BentoDisplayTransferProposal? {
         guard actionPlan.resolvedAction.isDisplayTransfer,
               var source = sessionStore.session(for: actionPlan.displayID), source.mode != .tabbed,
-              let sourceDisplay = system.displays().first(where: { $0.id == source.displayID }),
+              let sourceDisplay = system.display(id: source.displayID),
               let destinationDisplay = system.displays().first(where: {
                   $0.id != source.displayID && PlacementBounds.isContained(actionPlan.targetFrame, in: $0.visibleFrame)
               }),
@@ -1927,7 +1927,7 @@ final class BetterTileModel {
 
     private func performBentoAction(_ actionPlan: WindowActionPlan) -> Bool {
         guard var session = sessionStore.session(for: actionPlan.displayID),
-              let display = system.displays().first(where: { $0.id == actionPlan.displayID }),
+              let display = system.display(id: actionPlan.displayID),
               let windows = try? observeVisibleWindows()
         else { return false }
         // An explicit shortcut is a new user-owned transaction and therefore
@@ -2060,7 +2060,7 @@ final class BetterTileModel {
             let windows = (nativeObservation?.windowsOnCurrentSpaces(observedWindows) ?? observedWindows)
                 .filter { $0.isEligible && !$0.isFloating }
             let focused = try focusedWindowID.flatMap { try system.windowSnapshots(ids: [$0]).first }
-            guard let display = system.displays().first(where: { $0.id == displayID }),
+            guard let display = system.display(id: displayID),
                   focusedWindowID == nil || (focused?.isEligible == true && focused?.displayID == displayID) else {
                 statusMessage = "The captured window or display is no longer available."
                 presentActionResult(succeeded: false, error: statusMessage, displayID: displayID)
@@ -2296,7 +2296,7 @@ final class BetterTileModel {
         guard activeBentoDrag == nil, !tabbedExiting.contains(displayID),
               var layoutSession = sessionStore.session(for: displayID),
               layoutSession.mode == .bento || layoutSession.mode == .tabbed,
-              let display = system.displays().first(where: { $0.id == displayID }),
+              let workArea = system.workArea(for: displayID),
               let windows = try? observeVisibleWindows()
         else { return false }
         // Dragging one tab of a group moves only that window.
@@ -2352,7 +2352,7 @@ final class BetterTileModel {
                   sourceWindowID: sourceID,
                   state: layoutSession.bentoState,
                   windows: windows,
-                  workArea: display.visibleFrame
+                  workArea: workArea
               ),
               case let .started(transaction) = coordinator.beginTransaction(windowIDs: dragSession.managedWindowIDs)
         else { return false }
@@ -2417,7 +2417,7 @@ final class BetterTileModel {
         guard let session = sessionStore.session(for: displayID),
               session.id == active.layoutSession.id, session.revision == active.layoutSession.revision,
               session.mode == active.layoutSession.mode,
-              system.displays().first(where: { $0.id == displayID })?.visibleFrame == active.session.workArea
+              system.workArea(for: displayID) == active.session.workArea
         else { return false }
         // An unavailable observation cannot show a Space change.
         guard let space = active.tabbedSpaceID,
@@ -2462,7 +2462,7 @@ final class BetterTileModel {
         if active.layoutSession.mode == .tabbed, case let .snap(action, frame) = outcome {
             guard let baseline = active.tabbedUndoBaseline,
                   sessionStore.isCurrent(active.layoutSession.id, revision: active.layoutSession.revision, on: displayID),
-                  system.displays().first(where: { $0.id == displayID })?.visibleFrame == active.session.workArea,
+                  system.workArea(for: displayID) == active.session.workArea,
                   active.tabbedSpaceID == nil || system.nativeDesktopObservation()?.currentSpace(on: displayID) == active.tabbedSpaceID
             else { return .invalid(reason: Self.dropLayoutChanged) }
             // A floating source takes the snap area's frame, which the drag
@@ -2766,7 +2766,7 @@ final class BetterTileModel {
                 var placements = plan.placements
                 var correctionDegraded = false
                 if !plan.isFocusDrop, proposed.mode == .bento,
-                   let display = system.displays().first(where: { $0.id == displayID }) {
+                   let display = system.display(id: displayID) {
                     // The drop recorded Undo history; a window only the
                     // correction moves gets its frame from before the drag.
                     let correction = resolvedAfterMeasuredClamps(
@@ -2912,7 +2912,7 @@ final class BetterTileModel {
     /// to that pane as a tab. A torn-off tab dropped nowhere returns to its
     /// group. Returns false to let Bento handle splits and snaps.
     private func finishTabbedDrop(_ active: ActiveBentoDrag, sourceID: WindowID, end: LayoutDragEnd) -> Bool {
-        guard let display = system.displays().first(where: { $0.id == active.session.displayID }),
+        guard let display = system.display(id: active.session.displayID),
               sessionStore.session(for: active.session.displayID)?.tabbedState != nil
         else { return false }
         // The tab arrangement the overlay prepared for a center drop.
@@ -2995,7 +2995,7 @@ final class BetterTileModel {
     ) -> Bool {
         guard let session = sessionStore.session(for: displayID), session.id == active.layoutSession.id,
               session.mode == active.layoutSession.mode,
-              let display = system.displays().first(where: { $0.id == displayID }),
+              let display = system.display(id: displayID),
               active.tabbedSpaceID == nil
                 || system.refreshNativeDesktopObservation()?.currentSpace(on: displayID) == active.tabbedSpaceID
         else { return false }
@@ -3283,7 +3283,7 @@ final class BetterTileModel {
         // before restoring the windows' Native entry frames.
         dividerResize.hideAndCancel()
         for (displayID, session) in sessionStore.sessions where session.mode == .tabbed {
-            if let display = system.displays().first(where: { $0.id == displayID }),
+            if let display = system.display(id: displayID),
                let windows = try? observeVisibleWindows() {
                 _ = coordinator.applyPlacements(
                     tabbedRestorationPlacements(baselineFrames: session.tabbedBaselineFrames, on: display, windows: windows),
@@ -4169,7 +4169,7 @@ final class BetterTileModel {
 
     /// A gesture recorded its baseline before the hold, in settled display coordinates.
     private func gestureReferenceFrame(on displayID: DisplayID) -> BTRect? {
-        settledDisplayFrames[displayID] ?? system.displays().first { $0.id == displayID }?.frame
+        settledDisplayFrames[displayID] ?? system.display(id: displayID)?.frame
     }
 
     private func interruptGesturesForDisplayChange() {
@@ -4220,7 +4220,7 @@ final class BetterTileModel {
                   owner.mode == recovery.owner.mode, owner.bentoState == recovery.owner.bentoState,
                   owner.tabbedState == recovery.owner.tabbedState, !owner.automaticWritesSuspended,
                   displayHoldDesktopIsCurrent(owner),
-                  let display = system.displays().first(where: { $0.id == displayID }),
+                  let display = system.display(id: displayID),
                   let observed = try? observeVisibleWindows() else { continue }
             let windows = (system.nativeDesktopObservation()?.windowsOnCurrentSpaces(observed) ?? observed)
                 .filter { $0.displayID == displayID && $0.isEligible && !$0.isFloating }
@@ -5169,7 +5169,7 @@ final class BetterTileModel {
                         $0.excludedFocusWindowIDs.removeAll()
                     }
                     if session.mode == .bento,
-                       let display = system.displays().first(where: { $0.id == displayID }) {
+                       let display = system.display(id: displayID) {
                         scheduleBentoFocusRestore(session: session, display: display)
                     }
                 }
@@ -5573,7 +5573,7 @@ final class BetterTileModel {
                   session.mode == .bento,
                   !focusRestoreSessionIDs.contains(session.id),
                   !session.automaticWritesSuspended,
-                  let display = system.displays().first(where: { $0.id == displayID })
+                  let display = system.display(id: displayID)
             else { continue }
             let returningIDs = Set(bentoEligible(windows).filter {
                 (previousRecoveryGeneration != nil || recoveredFrameIDs.contains($0.id))
@@ -5849,7 +5849,7 @@ final class BetterTileModel {
     ) -> Bool {
         guard BentoDropPlanner.partitionActions.contains(action),
               var session = sessionStore.session(for: window.displayID), session.mode == .bento,
-              let display = system.displays().first(where: { $0.id == window.displayID }) else { return false }
+              let display = system.display(id: window.displayID) else { return false }
         if restoringSession?.id == session.id, let restoringSession {
             session.excludedFocusWindowIDs.formUnion(restoringSession.excludedFocusWindowIDs)
         }
@@ -5890,7 +5890,7 @@ final class BetterTileModel {
         guard action == .maximize || action == .restore,
               var session = sessionStore.session(for: window.displayID), session.mode == .bento,
               !session.automaticWritesSuspended, session.windowIDs.contains(window.id),
-              let display = system.displays().first(where: { $0.id == window.displayID }) else { return nil }
+              let display = system.display(id: window.displayID) else { return nil }
         lastBentoFocusMessage = nil
         lastBentoFocusFeedback = nil
         if !session.excludedFocusWindowIDs.isEmpty {
@@ -5962,7 +5962,7 @@ final class BetterTileModel {
         displayID: DisplayID, then repair: @escaping @MainActor () -> Void
     ) -> Bool {
         guard let session = sessionStore.session(for: displayID), session.mode == .bento,
-              let display = system.displays().first(where: { $0.id == displayID }) else { return false }
+              let display = system.display(id: displayID) else { return false }
         var outstanding = (unreturnedFocusPeers[session.id] ?? []).union(session.excludedFocusWindowIDs)
         guard !outstanding.isEmpty else { return false }
         // Repair ends Focus mode. Without this, the Repair after the wait
@@ -6878,7 +6878,7 @@ final class BetterTileModel {
         let recoveryFallbackMatches = applicationRecoveryFallbackMatches
         let nativeObservation = system.nativeDesktopObservation()
         let stabilizationGeneration = spaceStabilizationGeneration
-        let scheduledWorkArea = system.displays().first { $0.id == displayID }?.visibleFrame
+        let scheduledWorkArea = system.workArea(for: displayID)
         let settlementIsCurrent = { @MainActor [weak self] in
             guard let self else { return false }
             let observation = self.system.refreshNativeDesktopObservation()
@@ -6887,7 +6887,7 @@ final class BetterTileModel {
                 && self.sessionStore.session(for: displayID)?.id == sessionID
                 && self.sessionStore.session(for: displayID)?.mode == .bento
                 && self.sessionStore.session(for: displayID)?.automaticWritesSuspended == false
-                && self.system.displays().first(where: { $0.id == displayID })?.visibleFrame == scheduledWorkArea
+                && self.system.workArea(for: displayID) == scheduledWorkArea
                 && (observation == nil) == (nativeObservation == nil)
                 && observation?.allowsAutomaticLayout(on: displayID) != false
                 && observation?.currentSpace(on: displayID) == nativeObservation?.currentSpace(on: displayID)
@@ -7017,7 +7017,7 @@ final class BetterTileModel {
     ) {
         guard ownerIsCurrent(), sessionStore.isCurrent(sessionID, revision: revision, on: displayID),
               var session = sessionStore.session(for: displayID), session.mode == .bento,
-              let display = system.displays().first(where: { $0.id == displayID })
+              let display = system.display(id: displayID)
         else { return }
         #if DEBUG
         defer { if arrivalTrace.isEnabled { arrivalTrace.settled(windows.filter { changedWindowIDs.contains($0.id) }) } }
@@ -8669,7 +8669,7 @@ extension BetterTileModel {
               !tabbedExiting.contains(displayID), !nativeFullscreenDisplayIDs.contains(displayID),
               let session = sessionStore.session(for: displayID), session.mode == .tabbed,
               let state = session.tabbedState,
-              let display = system.displays().first(where: { $0.id == displayID }),
+              let display = system.display(id: displayID),
               let allWindows = try? observeVisibleWindows() else { return nil }
         let observation = system.refreshNativeDesktopObservation()
         guard observation?.allowsAutomaticLayout(on: displayID) != false else { return nil }
@@ -8839,7 +8839,7 @@ extension BetterTileModel {
         }
         let isSameDesktop = { @MainActor [weak self] in
             isSameDesktopAnyWorkArea()
-                && self?.system.displays().first(where: { $0.id == display.id })?.visibleFrame == display.visibleFrame
+                && self?.system.workArea(for: display.id) == display.visibleFrame
         }
         let isCurrent = { @MainActor [weak self] in
             isSameDesktop() && self?.sessionStore.isCurrent(original.id, revision: original.revision, on: display.id) == true
@@ -8969,7 +8969,7 @@ extension BetterTileModel {
                self.tabbedTaskIDs[display.id] != taskID || Task.isCancelled || !isCurrent() {
                 let gestureOwnsRecovery = self.activeBentoDrag?.layoutSession.id == original.id
                     && self.sessionStore.isActive(original.id, on: display.id)
-                let workArea = self.system.displays().first(where: { $0.id == display.id })?.visibleFrame
+                let workArea = self.system.workArea(for: display.id)
                 let workAreaOwnsRecovery = !Task.isCancelled && workArea != nil
                     && workArea != display.visibleFrame && isSameDesktopAnyWorkArea()
                 let holdOwnsRecovery = self.displayHoldTabbedHandoffs[taskID].map {
@@ -9637,7 +9637,7 @@ extension BetterTileModel {
         if raisesEarly { cancelPaneApplicationRequest() }
         guard !isStabilizingSpace, !isShutDown,
               var session = sessionStore.session(for: displayID), session.mode == .tabbed,
-              let display = system.displays().first(where: { $0.id == displayID }),
+              let display = system.display(id: displayID),
               var state = session.tabbedState else { return }
         if raisesEarly { sessionStore.endRestorationOpportunity(on: displayID) }
         if isTabbedBusy(on: displayID) {
@@ -9857,7 +9857,7 @@ extension BetterTileModel {
         guard !isShutDown, !isStabilizingSpace,
               let session = sessionStore.session(for: displayID), session.mode == .tabbed,
               !session.automaticWritesSuspended,
-              let display = system.displays().first(where: { $0.id == displayID }),
+              let display = system.display(id: displayID),
               let current = session.tabbedState,
               !ids.isDisjoint(with: current.automaticallyFloatingWindowIDs) else { return }
         // Another placement owns the display; check after it.
@@ -9970,7 +9970,7 @@ extension BetterTileModel {
     private func adoptTabbedResize(of externalIDs: Set<WindowID>, session: LayoutSession, windows: [WindowSnapshot]) {
         guard !session.automaticWritesSuspended,
               let state = session.tabbedState,
-              let display = system.displays().first(where: { $0.id == session.displayID })
+              let display = system.display(id: session.displayID)
         else { return }
         let selected = Set(state.selectedWindowIDs)
         let paneWindows = windows.filter { selected.contains($0.id) && $0.displayID == display.id }
@@ -10041,7 +10041,7 @@ extension BetterTileModel {
               tabbedTasks[session.displayID] == nil,
               let state = session.tabbedState,
               let overlay = tabbedOverlays[session.displayID],
-              let display = system.displays().first(where: { $0.id == session.displayID }),
+              let workArea = system.workArea(for: session.displayID),
               let windows = try? system.windowSnapshots(ids: Set(state.selectedWindowIDs))
         else { return }
         lastTabbedNativeResizePreview = tabbedClock.now
@@ -10050,9 +10050,9 @@ extension BetterTileModel {
         guard let adopted = state.adoptingResize(
             of: [windowID], frames: frames,
             constraints: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.constraints) }),
-            in: display.visibleFrame, tolerance: configuration.adjacencyTolerance
+            in: workArea, tolerance: configuration.adjacencyTolerance
         ) else { return }
-        overlay.refreshResize(state: adopted, bounds: display.visibleFrame)
+        overlay.refreshResize(state: adopted, bounds: workArea)
     }
 
     /// Tab strips and curtains follow a divider during its drag. Hidden tabs
@@ -10071,7 +10071,7 @@ extension BetterTileModel {
     private func refreshTabbedAfterBentoChange(displayID: DisplayID, undoBaseline: TabbedLayoutState? = nil) {
         guard let session = sessionStore.session(for: displayID), session.mode == .tabbed,
               let state = session.tabbedState,
-              let display = system.displays().first(where: { $0.id == displayID }),
+              let display = system.display(id: displayID),
               let windows = try? observeVisibleWindows()
         else { return }
         // The Bento change already committed, so the state from before it is
@@ -10534,7 +10534,7 @@ extension BetterTileModel {
             guard !self.isShutDown,
                   var session = self.sessionStore.session(for: displayID),
                   session.mode == .tabbed, !self.isStabilizingSpace,
-                  let display = self.system.displays().first(where: { $0.id == displayID }),
+                  let display = self.system.display(id: displayID),
                   let windows = try? self.observeVisibleWindows() else { return }
             guard valid() else { deferExit(); return }
             if destination == .manual {
@@ -10620,13 +10620,13 @@ extension BetterTileModel {
               let session = sessionStore.session(for: displayID), session.mode == .tabbed,
               !session.automaticWritesSuspended, tabbedEntryBaselines[session.id] == nil,
               let state = session.tabbedState, let index = state.panes.firstIndex(where: { $0.id == paneID }),
-              let display = system.displays().first(where: { $0.id == displayID }) else { return nil }
+              let workArea = system.workArea(for: displayID) else { return nil }
         let observation = system.refreshNativeDesktopObservation()
         guard observation?.allowsAutomaticLayout(on: displayID) != false,
               observation == nil || session.nativeSpaceID == observation?.currentSpace(on: displayID) else { return nil }
         let request = PaneApplicationRequest(paneID: paneID, paneNumber: index + 1, displayID: displayID,
             sessionID: session.id, spaceID: observation?.currentSpace(on: displayID), generation: spaceStabilizationGeneration,
-            workArea: display.visibleFrame)
+            workArea: workArea)
         paneApplicationRequest = request
         request.windowAtPoint = { [weak self] point in
             try? self?.system.window(at: point)
@@ -10760,7 +10760,7 @@ extension BetterTileModel {
               let session = sessionStore.session(for: request.displayID), session.id == request.sessionID,
               session.mode == .tabbed, !session.automaticWritesSuspended,
               session.tabbedState?.panes.contains(where: { $0.id == request.paneID }) == true,
-              system.displays().first(where: { $0.id == request.displayID })?.visibleFrame == request.workArea else { return false }
+              system.workArea(for: request.displayID) == request.workArea else { return false }
         let observation = system.refreshNativeDesktopObservation()
         return observation?.allowsAutomaticLayout(on: request.displayID) != false
             && observation?.currentSpace(on: request.displayID) == request.spaceID
@@ -11226,7 +11226,7 @@ extension BetterTileModel {
               let window = paneApplicationWindows(request, from: visible).first(where: { $0.id == id }),
               let applicationID = request.application?.id,
               let session = sessionStore.session(for: request.displayID), var state = session.tabbedState,
-              let display = system.displays().first(where: { $0.id == request.displayID }) else { return }
+              let display = system.display(id: request.displayID) else { return }
         if !request.automaticPlacement {
             // A pane UI choice places the window; it does not choose its app for focus.
             // Keep intent only during this transaction so a newer choice can be restored once.
@@ -11636,7 +11636,7 @@ extension BetterTileModel {
                   !snapshot.isAutomatic || !self.isHoldingDisplayChange,
                   !self.isShutDown, self.hasAccessibilityPermission, !self.isStabilizingSpace,
                   self.sessionStore.session(for: desktop.displayID)?.equalsIgnoringTabbedReturns(owner) == true,
-                  self.system.displays().first(where: { $0.id == desktop.displayID })?.visibleFrame == display.visibleFrame,
+                  self.system.workArea(for: desktop.displayID) == display.visibleFrame,
                   let observation,
                   observation.currentSpace(on: desktop.displayID) == desktop.spaceID,
                   observation.allowsAutomaticLayout(on: desktop.displayID), participants.count == ids.count else { return false }

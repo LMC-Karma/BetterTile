@@ -98,8 +98,8 @@ public final class TitleBarDoubleClickController {
         guard window.frame.contains(point), point.y <= window.frame.minY + titleBarDepth else { return }
         lastEventNumber = event.eventNumber
 
-        guard let display = coordinator.system.displays().first(where: { $0.id == window.displayID }) else { return }
-        let action: WindowAction = window.frame.approximatelyEquals(display.visibleFrame, tolerance: 2)
+        guard let workArea = coordinator.system.workArea(for: window.displayID) else { return }
+        let action: WindowAction = window.frame.approximatelyEquals(workArea, tolerance: 2)
             ? .restore
             : .maximize
         guard case let .ready(plan) = coordinator.plan(action) else { return }

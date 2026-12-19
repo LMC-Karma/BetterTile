@@ -141,6 +141,13 @@ tests cover cancellation and the settle limit.
 
 Core geometry uses logical points with a top-left origin. Display visible frames and Accessibility window frames are converted at the macOS boundary. Core code never sees AppKit's bottom-left global screen coordinate system. With Leave space for Dock on, or with a Dock that never hides, the macOS boundary also removes the Dock's strip from its display's visible frame. macOS already reserves that strip for a Dock that never hides, but AppKit can report a secondary display's visible frame late after the Dock moves there or changes edge. The strip is the Dock's Accessibility list thickness plus 6 points, which matches what macOS reserves for a Dock that never hides, within a point. The list keeps its size while the Dock is hidden, so the work area stays the same as the Dock slides in and out. A Dock not shown since it started, as after login, reports no size; until it is shown, the thickness last measured on its edge stands in on the main display.
 
+A lookup by display ID reads the current screens and measures the Dock in
+primary-screen order. It uses the same sorted frames as the full display list.
+Only the matching screen needs a snapshot. A work area lookup, such as one
+sample of a linked resize, reads its visible frame without the persistent
+identifier, scale or main-screen flag. Neither lookup caches geometry between
+samples.
+
 Pane ratios and logical pane geometry retain their precision. Adaptive window placements
 snap pane edges to whole logical points before the content reserve and work-area
 clamping. Half points round toward positive infinity on both sides of zero, so

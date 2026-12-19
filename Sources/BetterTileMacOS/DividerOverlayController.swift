@@ -861,7 +861,7 @@ public final class DividerOverlayController {
         releaseVerificationTask?.cancel()
         releaseVerificationTask = nil
         guard let mainFrame = NSScreen.screens.first?.frame,
-              let display = coordinator.system.displays().first(where: { $0.id == interaction.displayID }),
+              let workArea = coordinator.system.workArea(for: interaction.displayID),
               let windows = try? coordinator.system.visibleWindows()
         else {
             handlePanel?.setActive(false, animated: false)
@@ -914,7 +914,7 @@ public final class DividerOverlayController {
         isDragging = true
         installEscapeMonitor()
         baselineWindows = Self.holdingFixedSizes(windows)
-        displayBounds = display.visibleFrame
+        displayBounds = workArea
         startPoint = point
         baselineBentoState = state
         proposedBentoState = state
