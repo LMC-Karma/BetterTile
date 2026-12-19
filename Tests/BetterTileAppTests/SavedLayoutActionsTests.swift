@@ -180,6 +180,39 @@ extension SavedLayoutActionsTests {
         f.system.availableDisplays.append(f.other)
         #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent)) // Reconnect does not resurrect provenance.
     }
+    @Test func anOffscreenModelLeavesGlobalShortcutsAlone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ConfigurationStore(fileURL: root.appendingPathComponent("config.json"))
+        // Start without bindings so a regression cannot claim a real shortcut.
+        try store.save(.init(shortcuts: []))
+        let model = makeOffscreenModel(store: store, system: FakeAppWindowSystem())
+        defer { model.shutdown(); try? FileManager.default.removeItem(at: root) }
+
+        // Observe the default monitor. Passing one to the model explicitly
+        // opts into registration for tests that exercise shortcut dispatch.
+        let monitor = try #require(Mirror(reflecting: model).children.first {
+            $0.label == "shortcuts"
+        }?.value as? GlobalShortcutMonitor)
+        #expect(!monitor.canRegister)
+        var attempts = 0
+        monitor.registerHotKey = { _, _, _, _ in
+            attempts += 1
+            return OSStatus(eventHotKeyExistsErr)
+        }
+        model.updateConfiguration { $0.keyboardShortcutsEnabled = false }
+        model.updateConfiguration {
+            $0.shortcuts = BetterTileConfiguration.defaultShortcuts
+            $0.keyboardShortcutsEnabled = true
+        }
+        model.setShortcutCaptureActive(true)
+        model.setShortcutCaptureActive(false)
+        model.refreshSavedLayoutActions()
+
+        #expect(model.configuration.keyboardShortcutsEnabled)
+        #expect(!monitor.canRegister)
+        #expect(attempts == 0)
+    }
+
     @Test func releasedHotKeyMonitorsDoNotBlockLaterRegistrations() throws {
         let key = KeyboardShortcut(keyCode: 18, modifiers: [.control, .option], keyLabel: "1")
         for iteration in 0..<100 {
