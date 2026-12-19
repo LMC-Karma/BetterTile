@@ -125,9 +125,7 @@ final class BetterTileModel {
     private var appGroupsLoadTask: Task<Void, Never>?
     let savedLayoutActions: SavedLayoutActions
     private let runsActionRegistration: Bool
-    var savedLayoutScreenNames: () -> [DisplayID: String] = {
-        Dictionary(uniqueKeysWithValues: DisplayFingerprintReader.current().map { ($0.id, $0.fingerprint.name) })
-    }
+    var savedLayoutScreenName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     private(set) var savedLayoutActionTargetName: String?
     private var userActionDisplayID: DisplayID?
     private(set) var savedLayoutShortcutFailures: Set<String> = []
@@ -529,8 +527,8 @@ final class BetterTileModel {
         }
     }
     /// The display a keyboard or menu action acts on.
-    private func actionDisplayID(requiringUserAction: Bool = false) -> DisplayID? {
-        let connected = Set(system.displays().map(\.id))
+    private func actionDisplayID(requiringUserAction: Bool = false, displays: [DisplaySnapshot]? = nil) -> DisplayID? {
+        let connected = Set((displays ?? system.displays()).map(\.id))
         if let remembered = userActionDisplayID, !connected.contains(remembered) { userActionDisplayID = nil }
         if let focused = try? system.focusedWindow(), connected.contains(focused.displayID),
            !requiringUserAction || (focused.isEligible && rule(for: focused).allowsDirectPlacement) {
@@ -542,8 +540,8 @@ final class BetterTileModel {
 
     /// Only managed focus observations and explicit BetterTile actions grant session provenance.
     /// Initialization, topology refresh and reconciliation must never call this method.
-    private func rememberUserActionDisplay(_ id: DisplayID) {
-        guard system.displays().contains(where: { $0.id == id }) else { return }
+    private func rememberUserActionDisplay(_ id: DisplayID, displays: [DisplaySnapshot]? = nil) {
+        guard (displays ?? system.displays()).contains(where: { $0.id == id }) else { return }
         userActionDisplayID = id
         activeDisplayID = id
     }
@@ -3049,7 +3047,7 @@ final class BetterTileModel {
     @discardableResult
     private func restoreBentoDragIfNeeded(_ session: BentoDragSession) -> Bool {
         // A floating window has no slot; it stays where the drag left it.
-        guard session.originalState.root?.windowIDs.contains(session.sourceWindowID) == true else { return false }
+        guard session.originalState.root?.contains(windowID: session.sourceWindowID) == true else { return false }
         let restorePlacement = session.restorePlacement
         guard let source = try? observeVisibleWindows().first(where: { $0.id == session.sourceWindowID }),
               !source.frame.approximatelyEquals(restorePlacement.frame, tolerance: 1)
@@ -3666,7 +3664,7 @@ final class BetterTileModel {
     var hasLaunchDiscovery: Bool { !launchDiscoveries.isEmpty }
 
     private var placesNewWindows: Bool {
-        sessionStore.sessions.values.contains { $0.mode == .bento || $0.mode == .tabbed }
+        sessionStore.containsActiveSession { $0.mode == .bento || $0.mode == .tabbed }
     }
 
     private nonisolated static func isOrdinary(_ window: WindowSnapshot) -> Bool { window.isEligible && !window.isFloating }
@@ -4712,9 +4710,11 @@ final class BetterTileModel {
         guard !isStabilizingSpace, let focused = try? system.focusedWindow() else { return }
         if recordsUserAction, prepareDesktopArrival(focused, onFocus: true) { discoverDesktopArrival() }
         if recordsUserAction, focused.isEligible, rule(for: focused).allowsDirectPlacement {
-            rememberUserActionDisplay(focused.displayID)
-        } else { activeDisplayID = focused.displayID }
-        refreshSavedLayoutActionTarget()
+            refreshSavedLayoutActionTarget(remembering: focused.displayID)
+        } else {
+            activeDisplayID = focused.displayID
+            refreshSavedLayoutActionTarget()
+        }
         refreshDividerBoundaries()
     }
 
@@ -5055,12 +5055,12 @@ final class BetterTileModel {
                 coordinator.removeClosedWindow(windowID)
                 confirmedGoneWindowIDs.insert(windowID)
                 for id in bentoStateBeforeFocus.keys
-                    where bentoStateBeforeFocus[id]?.layout.root?.windowIDs.contains(windowID) == true {
+                    where bentoStateBeforeFocus[id]?.layout.root?.contains(windowID: windowID) == true {
                     bentoStateBeforeFocus[id]?.closedWindowIDs.insert(windowID)
                 }
                 for displayID in focusRestores.keys
                     where focusRestores[displayID]?.session.excludedFocusWindowIDs.contains(windowID) == true
-                        || focusRestores[displayID]?.session.bentoState.root?.windowIDs.contains(windowID) == true {
+                        || focusRestores[displayID]?.session.bentoState.root?.contains(windowID: windowID) == true {
                     focusRestores[displayID]?.closedWindowIDs.insert(windowID)
                 }
                 sessionStore.removeClosedTabbedWindow(windowID)
@@ -5100,7 +5100,7 @@ final class BetterTileModel {
             applicationRecoveryFrameEventPIDs[windowID] = event.processIdentifier
         }
         if event.kind == .created,
-           sessionStore.sessions.values.contains(where: { $0.mode == .bento || $0.mode == .tabbed }) {
+           placesNewWindows {
             if let index = pendingWindowArrivals.firstIndex(where: {
                 $0.processIdentifier == event.processIdentifier && $0.windowID == event.windowID
             }) {
@@ -5190,8 +5190,7 @@ final class BetterTileModel {
                focused.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == focused.id,
                rule(for: focused).allowsDirectPlacement {
-                rememberUserActionDisplay(focused.displayID)
-                refreshSavedLayoutActionTarget()
+                refreshSavedLayoutActionTarget(remembering: focused.displayID)
             }
             handleTabbedFocus()
             layoutWheel.handleFocusedWindowChanged()
@@ -6370,7 +6369,7 @@ final class BetterTileModel {
                         let observation = BentoObservation(bounds: display.visibleFrame, windows: windows.filter {
                             $0.displayID == display.id && members.contains($0.id) && $0.isEligible
                         })
-                        for id in unavailable.sorted() where runtime.layout.root?.windowIDs.contains(id) == true {
+                        for id in unavailable.sorted() where runtime.layout.root?.contains(windowID: id) == true {
                             runtime = BentoPlanner().plan(state: runtime, observation: observation,
                                                           intent: .remove(id, minimized: true)).state
                         }
@@ -7924,7 +7923,7 @@ final class BetterTileModel {
         var managedWindowIDs: [DisplayID: Set<WindowID>] = [:]
         var tabbedObscuringFrames: [BTRect] = []
         let chrome = allTabbedOverlays.reduce(into: Set<Int>()) { $0.formUnion($1.windowNumbers) }
-        let order = sessionStore.sessions.values.contains(where: { $0.mode == .tabbed })
+        let order = sessionStore.containsActiveSession(where: { $0.mode == .tabbed })
             ? (system as? any TabbedWindowSystem)?.stackingOrder(for: windows, excluding: chrome) : nil
         var displaysWithVerifiedOrder: Set<DisplayID> = []
         for (displayID, session) in sessionStore.sessions {
@@ -7944,7 +7943,8 @@ final class BetterTileModel {
             case .tabbed:
                 // Pane boundaries stay usable when an app clamps or displaces
                 // its selected window. Inactive tabs are layout members too.
-                managedWindowIDs[displayID, default: []].formUnion(session.tabbedState?.windowIDs ?? [])
+                let members = session.tabbedState?.windowIDs ?? []
+                managedWindowIDs[displayID] = members
                 boundaries += session.bentoState.boundaries(in: display.visibleFrame, displayID: displayID)
                 if let state = session.tabbedState, let order {
                     let selected = Set(state.selectedWindowIDs)
@@ -7952,7 +7952,7 @@ final class BetterTileModel {
                     if selectedIndices.count == selected.count, let backmost = selectedIndices.max() {
                         displaysWithVerifiedOrder.insert(displayID)
                         tabbedObscuringFrames += order.prefix(backmost).filter {
-                            $0.windowID.map { !state.windowIDs.contains($0) } ?? true
+                            $0.windowID.map { !members.contains($0) } ?? true
                         }.map(\.frame).filter { $0.intersection(display.visibleFrame) != nil }
                     }
                 }
@@ -8442,7 +8442,7 @@ extension BetterTileModel {
         if let tabbed = session.tabbedState, tabbed.windowIDs.contains(id) || tabbed.floatingWindowIDs.contains(id) {
             return true
         }
-        return session.bentoState.root?.windowIDs.contains(id) == true || session.bentoState.floatingWindowIDs.contains(id)
+        return session.bentoState.root?.contains(windowID: id) == true || session.bentoState.floatingWindowIDs.contains(id)
     }
 
     private func hideTabbedOverlay(on displayID: DisplayID) {
@@ -10163,14 +10163,14 @@ extension BetterTileModel {
     }
 
     private func isTabbedMember(_ id: WindowID) -> Bool {
-        sessionStore.sessions.values.contains { $0.mode == .tabbed && $0.tabbedState?.windowIDs.contains(id) == true }
+        sessionStore.containsActiveSession { $0.mode == .tabbed && $0.tabbedState?.windowIDs.contains(id) == true }
     }
 
     /// Runs after focus changes and application activation. A focused tab
     /// whose application is really in front becomes selected. Otherwise the
     /// stacking repair puts hidden tabs back behind their selected tabs.
     private func handleTabbedFocus() {
-        guard !isHoldingDisplayChange, !isStabilizingSpace, sessionStore.sessions.values.contains(where: { $0.mode == .tabbed }) else { return }
+        guard !isHoldingDisplayChange, !isStabilizingSpace, sessionStore.containsActiveSession(where: { $0.mode == .tabbed }) else { return }
         tabbedNeedsFocusRefresh = true
         tabbedFocusTask?.cancel()
         let clock = tabbedClock
@@ -10316,8 +10316,9 @@ extension BetterTileModel {
         let chrome = allTabbedOverlays.reduce(into: Set<Int>()) { $0.formUnion($1.windowNumbers) }
         // Floating windows and other windows outside the panes must stay
         // visible above the curtain.
+        let members = state.windowIDs
         let aboveCurtain = Set(windows.filter { window in
-            window.isEligible && !state.windowIDs.contains(window.id) && window.frame.intersection(bounds) != nil
+            window.isEligible && !members.contains(window.id) && window.frame.intersection(bounds) != nil
         }.map(\.id)).union(state.floatingWindowIDs)
         // Floating windows keep their place in the order; the curtain goes
         // behind them. A window of a background application often ignores
@@ -11311,10 +11312,19 @@ extension BetterTileModel {
 
     /// A menu/shortcut target is refreshed on events and on the click, never while rendering.
     func refreshSavedLayoutActionTarget() {
-        savedLayoutApplier?.updateUndoDesktops(system.nativeDesktopObservation(), displays: system.displays())
-        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true)
+        refreshSavedLayoutActionTarget(remembering: nil)
+    }
+
+    private func refreshSavedLayoutActionTarget(remembering displayID: DisplayID?) {
+        // Share the display list for this refresh only. Focus can move between
+        // the original event and the menu update, so read the window again.
+        let observation = system.nativeDesktopObservation()
+        let displays = system.displays()
+        if let displayID { rememberUserActionDisplay(displayID, displays: displays) }
+        savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
+        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, displays: displays)
         savedLayoutActionTargetName = savedLayoutFollowingDisplayID.flatMap { id in
-            savedLayoutScreenNames()[id] ?? "Selected screen"
+            savedLayoutScreenName(id) ?? "Selected screen"
         }
     }
 
@@ -11455,7 +11465,7 @@ extension BetterTileModel {
         applier.feedback = { [weak self] in self?.presentSavedLayoutResult($0) }
         applier.currentDisplayID = { [weak self] in self?.actionDisplayID() }
         applier.displayName = { [weak self] id, displays in
-            self?.savedLayoutScreenNames()[id] ?? savedLayoutDisplayName(id, among: displays)
+            self?.savedLayoutScreenName(id) ?? savedLayoutDisplayName(id, among: displays)
         }
         applier.reservesOtherOwnerWindow = { [weak self] window in self?.reservesPaneOwnerWindow(window) ?? true }
         applier.didFinish = { [weak self] in self?.schedulePendingWindowEvents() }
@@ -11763,7 +11773,7 @@ extension BetterTileModel {
         if case let .bento(state) = plan.targetSession, !placements.isEmpty {
             let changed = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
             // Settle only validated participants: Undo restores a tree that can hold other windows.
-            let tiled = snapshot.windows.filter { ids.contains($0.id) && state.root?.windowIDs.contains($0.id) == true }.map {
+            let tiled = snapshot.windows.filter { ids.contains($0.id) && state.root?.contains(windowID: $0.id) == true }.map {
                 Placement(windowID: $0.id, frame: changed[$0.id] ?? $0.frame)
             }
             let settled = await coordinator.settleAuthoritativePlacements(tiled,

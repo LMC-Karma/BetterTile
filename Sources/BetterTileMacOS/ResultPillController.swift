@@ -234,6 +234,7 @@ public final class ResultPillController {
     private let panel: NSPanel
     private let stack = NSStackView()
     private let icon = NSImageView()
+    private var displayedSymbol: String?
     private let label = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let actionRow = NSStackView()
@@ -288,10 +289,15 @@ public final class ResultPillController {
         label.stringValue = feedback.message
         detailLabel.stringValue = feedback.detail ?? ""
         detailLabel.isHidden = feedback.detail == nil
-        icon.image = NSImage(
-            systemSymbolName: "\(feedback.symbolName).circle.fill",
-            accessibilityDescription: feedback.message
-        )
+        // The symbol image carries the title as its accessibility description.
+        let description = icon.image?.accessibilityDescription
+        if displayedSymbol != feedback.symbolName || description?.utf8.elementsEqual(feedback.message.utf8) != true {
+            displayedSymbol = feedback.symbolName
+            icon.image = NSImage(
+                systemSymbolName: "\(feedback.symbolName).circle.fill",
+                accessibilityDescription: feedback.message
+            )
+        }
         icon.contentTintColor = feedback.kind == .success ? .systemGreen : feedback.kind == .warning ? .systemOrange : .systemRed
         showActions(feedback.actions)
 

@@ -133,3 +133,20 @@ func everyVisibleRowLabelFindsItsPage(destination: SettingsDestination, labels: 
         #expect(SettingsDestination.general.matchesSearch(term), "General must match \(term)")
     }
 }
+
+@Test(.appTestApplication) func settingsSearchReturnsAllMatchingPagesInCatalogueOrder() {
+    #expect(SettingsDestination.matchingPages(for: "") == SettingsDestination.allCases)
+    #expect(SettingsDestination.matchingPages(for: " \n") == SettingsDestination.allCases)
+    #expect(SettingsDestination.matchingPages(for: "  SAVED\n") == [.snapZones, .savedLayouts])
+    #expect(SettingsDestination.matchingPages(for: "left  half").isEmpty)
+    #expect(SettingsDestination.matchingPages(for: "réorder").isEmpty)
+    #expect(SettingsDestination.matchingPages(for: "unmatched-setting-query").isEmpty)
+}
+
+@Test(.appTestApplication) func menuActionSearchIncludesMatchingGroupsAndIndividualActions() {
+    let groups = MenuActionCatalogue.groups(search: "  MOVE\n")
+    #expect(groups.map(\.group) == [.move, .tabs])
+    #expect(groups.first?.actions == WindowActionGroup.move.actions)
+    #expect(groups.last?.actions == [.moveTabLeft, .moveTabRight, .moveTabToNextPane, .moveTabToPreviousPane])
+    #expect(MenuActionCatalogue.groups(search: " \t\n").flatMap(\.actions) == WindowActionGroup.flattenedActions)
+}

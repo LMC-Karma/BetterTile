@@ -135,6 +135,24 @@ private func scriptedGesture(hz: Double, reduceMotion: Bool = false,
 // MARK: - Rim
 
 @Suite struct LayoutWheelLiquidRimTests {
+    @Test func aCircleTargetPreservesTheMotionOfAnActiveRim() {
+        var rim = LayoutWheelLiquidRim(restRadius: 154)
+        let spectrum = LayoutWheelLiquidRim.Spectrum(tension: 2.6, ringing: 0.32)
+        rim.setTarget((0..<LayoutWheelLiquidRim.sampleCount).map {
+            4 + 2 * sin(LayoutWheelLiquidRim.angle(ofSample: $0))
+        })
+        rim.advance(1 / 60, spectrum: spectrum)
+        #expect(rim.maximumSpeed > 0)
+
+        var projected = rim
+        projected.setTarget(Array(repeating: 0, count: LayoutWheelLiquidRim.sampleCount))
+        rim.targetCircle()
+        #expect(rim == projected)
+        rim.advance(1 / 60, spectrum: spectrum)
+        projected.advance(1 / 60, spectrum: spectrum)
+        #expect(rim == projected)
+    }
+
     @Test func aSmoothTargetIsReproducedAndSettles() {
         var rim = LayoutWheelLiquidRim(restRadius: 154)
         let width = Double.pi / 4 * 0.75
@@ -178,6 +196,14 @@ private func scriptedGesture(hz: Double, reduceMotion: Bool = false,
         #expect(ratios[12...].allSatisfy { $0 == 1 })
         #expect(LayoutWheelLiquidRim.Spectrum(tension: 2.6, ringing: 0.32, reduceMotion: true)
             .modes.allSatisfy { $0.dampingRatio == 1 })
+    }
+
+    @Test func breathingCircleOverwritesEverySampleAndDerivative() {
+        var rim = LayoutWheelLiquidRim(restRadius: 100)
+        rim.offsetUniformly(by: -12)
+        var samples = Array(repeating: SIMD4<Float>(repeating: 1), count: LayoutWheelLiquidRim.sampleCount)
+        rim.sample(into: &samples)
+        #expect(samples.allSatisfy { $0 == SIMD4<Float>(88, 0, 0, 0) })
     }
 
     @Test func sampledDerivativesMatchTheOutline() {
