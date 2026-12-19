@@ -86,13 +86,13 @@ class OverlayGlassView: NSView {
     let glass = NSGlassEffectView()
     let plate: NSView = OverlayDecorationView()
     private(set) var popupContent: NSView?
-    private let foreground = PopupGlassContentView()
+    private var foreground: PopupGlassContentView?
     private var contentFillsBounds = true
-    private let highlight = CAGradientLayer()
+    private var highlight: CAGradientLayer?
     var showsBorder = true { didSet { refreshAppearance() } }
     var highlightsTop = false { didSet { refreshAppearance() } }
     var overlayAppearance = OverlayAppearance() { didSet { refreshAppearance() } }
-    var cornerRadius: CGFloat = 10 { didSet { updateGeometry() } }
+    var cornerRadius: CGFloat = 10 { didSet { if !isConfiguringAppearance { updateGeometry() } } }
     var tint: NSColor? { didSet { refreshAppearance() } }
     var solidColor: NSColor? { didSet { refreshAppearance() } }
     var isLight = false { didSet { refreshAppearance() } }
@@ -104,8 +104,7 @@ class OverlayGlassView: NSView {
     var isPopup = false { didSet { refreshAppearance() } }
     // Injectable process input for offscreen tests; all popup hosts share the same calculation.
     var popupLaunchArguments: () -> [String] = { ProcessInfo.processInfo.arguments }
-    private let rim = CAGradientLayer()
-    private let rimShape = CAShapeLayer()
+    private var rim: CAGradientLayer?
     var displayOptions: () -> (reduceTransparency: Bool, increaseContrast: Bool) = {
         (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
          NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
@@ -117,17 +116,6 @@ class OverlayGlassView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         plate.wantsLayer = true
-        highlight.startPoint = CGPoint(x: 0.5, y: 1)
-        highlight.endPoint = CGPoint(x: 0.5, y: 0)
-        plate.layer?.addSublayer(highlight)
-        // A one-point light stroke inside the outline, brightest at the top.
-        rim.startPoint = CGPoint(x: 0.5, y: 1)
-        rim.endPoint = CGPoint(x: 0.5, y: 0)
-        rimShape.fillColor = nil
-        rimShape.strokeColor = NSColor.black.cgColor
-        rimShape.lineWidth = 1
-        rim.mask = rimShape
-        plate.layer?.addSublayer(rim)
         for view in [glass, plate] {
             view.frame = bounds
             view.autoresizingMask = [.width, .height]
@@ -164,15 +152,17 @@ class OverlayGlassView: NSView {
         popupContent = content
         contentFillsBounds = fillsBounds
         if let content {
-            foreground.addSubview(content)
+            let host = foreground ?? PopupGlassContentView()
+            foreground = host
+            host.addSubview(content)
         }
         refreshAppearance()
     }
 
     private func updateContentHost(solid: Bool) {
-        guard let content = popupContent else {
+        guard let content = popupContent, let foreground else {
             glass.contentView = nil
-            foreground.removeFromSuperview()
+            self.foreground?.removeFromSuperview()
             if plate.superview !== self { addSubview(plate) }
             plate.frame = bounds
             return
@@ -209,12 +199,47 @@ class OverlayGlassView: NSView {
     override func layout() {
         super.layout()
         updateContentHost(solid: !showsGlass)
-        highlight.frame = plate.bounds.insetBy(dx: 1, dy: 1)
-        highlight.cornerRadius = max(0, cornerRadius - 1)
+        updateHighlight()
         updateRimPath()
     }
 
+    private func updateHighlight() {
+        highlight?.frame = plate.bounds.insetBy(dx: 1, dy: 1)
+        highlight?.cornerRadius = max(0, cornerRadius - 1)
+    }
+
+    private func verticalGradient() -> CAGradientLayer {
+        let layer = CAGradientLayer()
+        layer.startPoint = CGPoint(x: 0.5, y: 1)
+        layer.endPoint = CGPoint(x: 0.5, y: 0)
+        return layer
+    }
+
+    // Most overlays use only the plate. Keep the highlight below the rim
+    // even when a popup turns on its highlight after the first layout.
+    private func prepareDecorations() {
+        if highlightsTop, highlight == nil {
+            let light = verticalGradient()
+            highlight = light
+            updateHighlight()
+            if let rim { plate.layer?.insertSublayer(light, below: rim) }
+            else { plate.layer?.addSublayer(light) }
+        }
+        if isPopup, rim == nil {
+            // A one-point light stroke inside the outline, brightest at the top.
+            let gradient = verticalGradient()
+            let stroke = CAShapeLayer()
+            stroke.fillColor = nil
+            stroke.strokeColor = NSColor.black.cgColor
+            stroke.lineWidth = 1
+            gradient.mask = stroke
+            plate.layer?.addSublayer(gradient)
+            rim = gradient
+        }
+    }
+
     private func updateRimPath() {
+        guard let rim, let rimShape = rim.mask as? CAShapeLayer else { return }
         rim.frame = plate.bounds
         rimShape.frame = rim.bounds
         let inset = rim.bounds.insetBy(dx: 1.5, dy: 1.5)
@@ -230,7 +255,21 @@ class OverlayGlassView: NSView {
         layer?.cornerCurve = .continuous
     }
 
+    private var isConfiguringAppearance = false
+
+    /// A pane changes several properties together. Apply the finished appearance
+    /// once, before returning to the caller, including any nested changes.
+    func configureAppearance(_ changes: () -> Void) {
+        let nested = isConfiguringAppearance
+        isConfiguringAppearance = true
+        changes()
+        isConfiguringAppearance = nested
+        if !nested { refreshAppearance() }
+    }
+
     @objc func refreshAppearance() {
+        guard !isConfiguringAppearance else { return }
+        prepareDecorations()
         let options = displayOptions()
         let solid = !overlayAppearance.useLiquidGlass || options.reduceTransparency || options.increaseContrast
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -246,10 +285,10 @@ class OverlayGlassView: NSView {
                 : (isPopup && solid ? 1 : (options.increaseContrast ? 1.5 : 0.7))
             plate.layer?.borderColor = (tint ?? .separatorColor)
                 .withAlphaComponent(options.increaseContrast ? 1 : (isPopup ? 0.12 : 0.45)).cgColor
-            highlight.isHidden = !highlightsTop || solid
-            highlight.colors = [NSColor.white.withAlphaComponent(0.28).cgColor, NSColor.white.withAlphaComponent(0.02).cgColor]
-            rim.isHidden = !isPopup || solid || !showsBorder
-            rim.colors = [NSColor.white.withAlphaComponent(dark ? 0.5 : 0.9).cgColor,
+            highlight?.isHidden = !highlightsTop || solid
+            highlight?.colors = [NSColor.white.withAlphaComponent(0.28).cgColor, NSColor.white.withAlphaComponent(0.02).cgColor]
+            rim?.isHidden = !isPopup || solid || !showsBorder
+            rim?.colors = [NSColor.white.withAlphaComponent(dark ? 0.5 : 0.9).cgColor,
                           NSColor.white.withAlphaComponent(dark ? 0.12 : 0.35).cgColor]
         }
         updateContentHost(solid: solid)

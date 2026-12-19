@@ -208,6 +208,12 @@ public protocol WindowSystem: AnyObject {
     func focusedWindow() throws -> WindowSnapshot?
     func visibleWindows() throws -> [WindowSnapshot]
     func displays() -> [DisplaySnapshot]
+    /// The IDs from a fresh display list when no geometry or ordering is needed.
+    func connectedDisplayIDs() -> Set<DisplayID>
+    /// The first current display with this ID, in the same order as `displays()`.
+    func display(id: DisplayID) -> DisplaySnapshot?
+    /// The current visible frame, with the same Dock reservation as a full display read.
+    func workArea(for displayID: DisplayID) -> BTRect?
     /// - Parameter knownCurrentFrame: The caller's freshest reading of the
     ///   window's frame, when it has one. Implementations may use it to skip
     ///   redundant Accessibility writes; passing `nil` always performs the full
@@ -250,6 +256,10 @@ public protocol WindowSystem: AnyObject {
 }
 
 public extension WindowSystem {
+    func connectedDisplayIDs() -> Set<DisplayID> { Set(displays().lazy.map(\.id)) }
+    func display(id: DisplayID) -> DisplaySnapshot? { displays().first { $0.id == id } }
+    func workArea(for displayID: DisplayID) -> BTRect? { display(id: displayID)?.visibleFrame }
+
     func preflightFrameWrites(_ windowIDs: Set<WindowID>) throws {
         for id in windowIDs.sorted() where isApplicationUnresponsive(for: id) {
             throw WindowSystemError.operationFailed("A window's application is not responding.")

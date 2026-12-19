@@ -221,16 +221,15 @@ public struct LayoutSession: Hashable, Sendable {
         in windows: [WindowSnapshot],
         tolerance: Double = 1
     ) -> Set<WindowID> {
-        guard mode == .bento else { return [] }
-        let managedWindowIDs = Set(bentoState.root?.windowIDs ?? [])
-        let windowsByID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
-        return Set(lastObservedFrames.compactMap { windowID, expectedFrame in
-            guard managedWindowIDs.contains(windowID),
-                  let actualFrame = windowsByID[windowID]?.frame,
-                  !actualFrame.approximatelyEquals(expectedFrame, tolerance: tolerance)
-            else { return nil }
-            return windowID
-        })
+        guard mode == .bento, let root = bentoState.root, !lastObservedFrames.isEmpty else { return [] }
+        var drifted = Set<WindowID>()
+        for window in windows {
+            guard let expected = lastObservedFrames[window.id],
+                  !window.frame.approximatelyEquals(expected, tolerance: tolerance),
+                  root.contains(windowID: window.id) else { continue }
+            drifted.insert(window.id)
+        }
+        return drifted
     }
 
     /// True exactly once each time this desktop's eligible window count becomes
@@ -492,6 +491,28 @@ public struct LayoutSessionStore: Sendable {
         return session
     }
 
+    /// Returns whether any active session matches `matches`. It checks the
+    /// same sessions as `sessions` without building that dictionary. Inactive
+    /// and retired sessions never match. The visit order is unspecified, so
+    /// `matches` must not depend on order or have side effects.
+    public func containsActiveSession(where matches: (LayoutSession) -> Bool) -> Bool {
+        for (displayID, id) in activeSessionIDs {
+            if let session = storedSessions[displayID]?[id], matches(session) { return true }
+        }
+        return false
+    }
+
+    /// Check only active desktops. The inventory can already show a managed
+    /// window on another display when its original desktop notices the move.
+    public func driftedManagedWindowIDs(in windows: [WindowSnapshot]) -> Set<WindowID> {
+        var drifted = Set<WindowID>()
+        for (displayID, id) in activeSessionIDs {
+            guard let session = storedSessions[displayID]?[id] else { continue }
+            drifted.formUnion(session.driftedManagedWindowIDs(in: windows))
+        }
+        return drifted
+    }
+
     public func session(for displayID: DisplayID) -> LayoutSession? {
         guard let id = activeSessionIDs[displayID] else { return nil }
         return storedSessions[displayID]?[id]
@@ -508,6 +529,21 @@ public struct LayoutSessionStore: Sendable {
     ) -> Bool {
         guard activeSessionIDs[displayID] == sessionID else { return false }
         return storedSessions[displayID]?[sessionID]?.revision == revision
+    }
+
+    /// Tiled and floating Adaptive windows from every stored desktop on a
+    /// display with an active session. Inactive Spaces can contribute the
+    /// same ID more than once. Use these IDs only for bookkeeping.
+    public var bentoWindowIDsOnActiveDisplays: [WindowID] {
+        var ids: [WindowID] = []
+        for (displayID, activeID) in activeSessionIDs {
+            guard let sessions = storedSessions[displayID], sessions[activeID] != nil else { continue }
+            for session in sessions.values {
+                session.bentoState.root?.appendWindowIDs(to: &ids)
+                ids.append(contentsOf: session.bentoState.floatingWindowIDs)
+            }
+        }
+        return ids
     }
 
     public func allSessions(for displayID: DisplayID) -> [LayoutSession] {

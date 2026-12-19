@@ -123,6 +123,7 @@ extension SavedLayoutActionsTests {
             bundleIdentifier: "com.example.Test", frame: .init(x: 80, y: 80, width: 300, height: 200),
             displayID: system.mainDisplay.id)
         system.windows.append(next)
+        let snapshots = system.fullDisplayReadCount
         var reads = 0
         system.onDisplays = { [weak system] in
             reads += 1
@@ -131,12 +132,32 @@ extension SavedLayoutActionsTests {
         system.eventHandler?(.init(kind: .focused, windowID: system.windows[0].id, processIdentifier: 42))
         system.onDisplays = nil
         #expect(reads == 1)
+        #expect(system.fullDisplayReadCount == snapshots)
         #expect(f.model.savedLayoutActionTargetName == "Built-in")
 
         // Only the window validated against the event grants a fallback display.
         system.focusedWindowIsAbsent = true
         f.model.refreshSavedLayoutActionTarget()
         #expect(f.model.savedLayoutActionTargetName == "Studio")
+    }
+
+    @Test func applyChecksTheTargetIsStillConnectedAfterReadingFocus() throws {
+        let f = try SavedLayoutActionFixture(); defer { f.close() }
+        let system = f.system
+        let snapshots = system.fullDisplayReadCount
+        let focusBeforeApply = system.focusedWindowReadCount
+        var focusReads: [Int] = []
+        system.onDisplays = { [weak system] in
+            guard let system else { return }
+            focusReads.append(system.focusedWindowReadCount)
+            if focusReads.count == 2 { system.availableDisplays = [system.mainDisplay] }
+        }
+        #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent))
+        system.onDisplays = nil
+        #expect(focusReads == [focusBeforeApply, focusBeforeApply + 1])
+        #expect(system.fullDisplayReadCount == snapshots)
+        #expect(f.model.statusMessage == "Focus an app window to apply a layout.")
+        #expect(system.requestedFrames.isEmpty)
     }
 
     @Test func actionTargetReadsOnlyTheCurrentLabelAndDoesNotKeepAStaleName() throws {
@@ -181,6 +202,39 @@ extension SavedLayoutActionsTests {
         f.system.availableDisplays.append(f.other)
         #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent)) // Reconnect does not resurrect provenance.
     }
+    @Test func anOffscreenModelLeavesGlobalShortcutsAlone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ConfigurationStore(fileURL: root.appendingPathComponent("config.json"))
+        // Start without bindings so a regression cannot claim a real shortcut.
+        try store.save(.init(shortcuts: []))
+        let model = makeOffscreenModel(store: store, system: FakeAppWindowSystem())
+        defer { model.shutdown(); try? FileManager.default.removeItem(at: root) }
+
+        // Observe the default monitor. Passing one to the model explicitly
+        // opts into registration for tests that exercise shortcut dispatch.
+        let monitor = try #require(Mirror(reflecting: model).children.first {
+            $0.label == "shortcuts"
+        }?.value as? GlobalShortcutMonitor)
+        #expect(!monitor.canRegister)
+        var attempts = 0
+        monitor.registerHotKey = { _, _, _, _ in
+            attempts += 1
+            return OSStatus(eventHotKeyExistsErr)
+        }
+        model.updateConfiguration { $0.keyboardShortcutsEnabled = false }
+        model.updateConfiguration {
+            $0.shortcuts = BetterTileConfiguration.defaultShortcuts
+            $0.keyboardShortcutsEnabled = true
+        }
+        model.setShortcutCaptureActive(true)
+        model.setShortcutCaptureActive(false)
+        model.refreshSavedLayoutActions()
+
+        #expect(model.configuration.keyboardShortcutsEnabled)
+        #expect(!monitor.canRegister)
+        #expect(attempts == 0)
+    }
+
     @Test func releasedHotKeyMonitorsDoNotBlockLaterRegistrations() throws {
         let key = KeyboardShortcut(keyCode: 18, modifiers: [.control, .option], keyLabel: "1")
         for iteration in 0..<100 {

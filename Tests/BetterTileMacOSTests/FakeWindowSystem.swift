@@ -24,6 +24,12 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
         visibleFrame: BTRect(x: 0, y: 0, width: 1000, height: 800),
         isMain: true
     )]
+    private(set) var workAreaReadCount = 0
+    func workArea(for displayID: DisplayID) -> BTRect? {
+        workAreaReadCount += 1
+        return availableDisplays.first { $0.id == displayID }?.visibleFrame
+    }
+
     var onScreenStackEntries: [SeamStackEntry]?
     var onScreenStackReads = 0
     var onScreenStackLabels: Set<WindowID> = []

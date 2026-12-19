@@ -147,6 +147,43 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
     }
 }
 
+@Test func windowServerIndexKeepsFirstIdentityAndAllVisibleFrames() {
+    let frame = BTRect(x: -600, y: 20, width: 600, height: 400)
+    let next = BTRect(x: 0, y: 20, width: 600, height: 400)
+    let window = WindowSnapshot(id: WindowID(rawValue: "window"), processIdentifier: 43,
+                                frame: frame, displayID: DisplayID(rawValue: "main"))
+    let hidden = WindowServerRecord(windowID: 10, processIdentifier: 42, layer: 0, frame: frame, isOnscreen: false)
+    let visible = WindowServerRecord(windowID: 10, processIdentifier: 43, layer: 0, frame: frame, isOnscreen: true)
+    let raised = WindowServerRecord(windowID: 20, processIdentifier: 43, layer: 3, frame: frame, isOnscreen: true)
+    let peer = WindowServerRecord(windowID: 30, processIdentifier: 43, layer: 0, frame: next, isOnscreen: true)
+    let hiddenOnly = WindowServerIndex(records: [hidden, raised])
+    #expect(hiddenOnly.isEmpty)
+    #expect(hiddenOnly.containsAnyWindow(of: 42))
+    #expect(hiddenOnly.containsAnyWindow(of: 43))
+    #expect(!hiddenOnly.isOffscreenWindow(20, processIdentifier: 43))
+    #expect(!hiddenOnly.contains(window, exactWindowID: nil))
+
+    let index = WindowServerIndex(records: [hidden, visible, peer])
+    #expect(!index.isEmpty)
+    #expect(index.containsIdentity(10, processIdentifier: 42))
+    #expect(!index.containsIdentity(10, processIdentifier: 43))
+    #expect(!index.isOnScreen(10, processIdentifier: 42))
+    #expect(index.isOffscreenWindow(10, processIdentifier: 42))
+    #expect(!index.isOffscreenWindow(10, processIdentifier: 43))
+    #expect(!index.isOffscreenWindow(99, processIdentifier: 42))
+    #expect(!index.contains(window, exactWindowID: 10))
+    #expect(index.contains(window, exactWindowID: nil))
+    var other = window
+    other.frame = next
+    #expect(index.contains(other, exactWindowID: nil))
+    #expect(index.contains(other, exactWindowID: 30))
+
+    let reversed = WindowServerIndex(records: [visible, hidden])
+    #expect(reversed.contains(window, exactWindowID: 10))
+    #expect(!reversed.isOffscreenWindow(10, processIdentifier: 43))
+    #expect(!reversed.containsAnyWindow(of: 42))
+}
+
 @Test(.macOSTestApplication) func exactWindowServerJoinDoesNotAcceptOverlappingSameAppFallback() {
     let frame = BTRect(x: 100, y: 100, width: 600, height: 400)
     let displayID = DisplayID(rawValue: "main")

@@ -154,6 +154,26 @@ struct DesktopLayoutRoutesTests {
         #expect(f.system.raiseRequests.isEmpty)
     }
 
+    @Test func reviewedApplyRejectsADisconnectedDockDisplayWithoutReadingFocusOrGeometry() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let target = try #require(f.model.workspaceDesktop(on: f.other.id)?.0)
+        let applier = try #require(f.model.savedLayoutApplier)
+        await applier.prepareAppGroups()
+        let preview = try applier.preview(f.document, displayID: target.displayID, reviewing: target)
+        let review = try #require(preview.review)
+
+        // The Dock display disappears before confirmation. The Space observation is still stale.
+        f.system.availableDisplays = [f.system.mainDisplay]
+        let focusReads = f.system.focusedWindowReadCount
+        let snapshots = f.system.fullDisplayReadCount
+        #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent, on: target, reviewed: review))
+        #expect(f.system.focusedWindowReadCount == focusReads)
+        #expect(f.system.fullDisplayReadCount == snapshots)
+        #expect(!applier.isBusy)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
     @Test func confirmedApplyKeepsItsDisplayAndExpiresWhenUndone() async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

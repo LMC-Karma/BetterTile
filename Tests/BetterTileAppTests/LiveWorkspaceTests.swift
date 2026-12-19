@@ -141,11 +141,13 @@ import Testing
             if let id { #expect(f.model.focusWorkspaceWindow(id, from: source)) }
         }
         let focusReads = f.system.focusedWindowReadCount
+        let snapshots = f.system.fullDisplayReadCount
         for _ in 0..<20 { session.move(.reverse); session.search("Field") }
         #expect(f.system.focusedWindowReadCount == focusReads)
         #expect(f.system.raiseRequests.isEmpty)
         session.commit()
         #expect(f.system.completeSweepCount == count + 1)
+        #expect(f.system.fullDisplayReadCount == snapshots)
         #expect(f.system.raiseRequests.map(\.0) == [second.id])
         #expect(f.system.frameWriteCounts.isEmpty)
     }
@@ -162,7 +164,9 @@ import Testing
         let count = f.system.completeSweepCount
         let rows = WorkspaceRows(source, bindings: .init(), loadMetadata: false).rows
         #expect(rows.first(where: { $0.id == second.id })?.canCloseOrMinimize == true)
+        let snapshots = f.system.fullDisplayReadCount
         #expect(f.model.performSwitcherAction(action, on: second.id, from: source))
+        #expect(f.system.fullDisplayReadCount == snapshots)
         #expect(f.system.closeRequests == (action == .close ? [second.id] : []))
         #expect(f.system.windows.filter(\.isMinimized).map(\.id) == (action == .minimize ? [second.id] : []))
         #expect(f.system.completeSweepCount == count)
@@ -204,7 +208,9 @@ import Testing
         #expect(!runtime.actOnDockWindow(action, id: remote.id, revision: revision, modifiers: .option))
         #expect(!runtime.actOnDockWindow(action, id: .init(rawValue: "absent"), revision: revision, modifiers: []))
         #expect(f.system.remotePickerReads.isEmpty)
+        let snapshots = f.system.fullDisplayReadCount
         #expect(runtime.actOnDockWindow(action, id: remote.id, revision: revision, modifiers: []))
+        #expect(f.system.fullDisplayReadCount == snapshots)
         #expect(runtime.drawerRows == nil)
         #expect(!runtime.actOnDockWindow(action, id: remote.id, revision: revision, modifiers: []))
         #expect(f.system.closeRequests == (action == .close ? [remote.id] : []))
@@ -298,6 +304,7 @@ import Testing
     }
 
     @Test(arguments: ["missing", "popup", "foreground", "owner", "hidden", "permission", "desktop",
+                      "disconnected", "remoteDisconnected",
                       "remoteMoved", "remotePopup", "remoteUnknown", "remoteClosed", "remoteRelaunched",
                       "remoteFullScreen", "remoteMembershipLost", "remoteMinimized", "remoteBecameCurrent",
                       "rebound", "remoteRebound", "reboundDuringRead"])
@@ -319,6 +326,7 @@ import Testing
         case "hidden": f.system.windows[0].isMinimized = true
         case "permission": f.model.hasAccessibilityPermission = false
         case "desktop": f.system.desktopObservation?.currentSpaceByDisplay[target.displayID] = away
+        case "disconnected", "remoteDisconnected": f.system.availableDisplays = [f.system.mainDisplay]
         case "remoteMoved": f.system.desktopObservation?.windowMembership[target.id] = [home]
         case "remotePopup": f.system.focusedWindowIsFallback = true
         case "remoteUnknown": f.system.focusedWindowIsUnknown = true
@@ -629,6 +637,7 @@ extension LiveWorkspaceTests {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
         f.system.windows = []
+        let snapshots = f.system.fullDisplayReadCount
         var displayReads = 0
         f.system.onDisplays = { displayReads += 1 }
         #expect(f.model.workspaceDesktop() == nil)
@@ -637,6 +646,7 @@ extension LiveWorkspaceTests {
         displayReads = 0
         #expect(f.model.workspaceDesktop()?.0.displayID == f.system.mainDisplay.id)
         #expect(displayReads == 1)
+        #expect(f.system.fullDisplayReadCount == snapshots)
     }
 }
 

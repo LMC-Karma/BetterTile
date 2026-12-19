@@ -195,6 +195,10 @@ public enum ResultPillLayout {
     }
 
     public static func frame(for feedback: ResultPillFeedback, on display: DisplaySnapshot) -> BTRect {
+        frame(for: feedback, in: display.visibleFrame)
+    }
+
+    static func frame(for feedback: ResultPillFeedback, in workArea: BTRect) -> BTRect {
         var width: Double
         var height: Double
         if let detail = feedback.detail {
@@ -212,11 +216,11 @@ public enum ResultPillLayout {
         }
         if !feedback.actions.isEmpty { width = max(width, minimumActionWidth); height += actionRowHeight }
         return BTRect(
-            x: display.visibleFrame.midX - width / 2,
-            y: display.visibleFrame.minY + 24,
+            x: workArea.midX - width / 2,
+            y: workArea.minY + 24,
             width: width,
             height: height
-        ).clamped(to: display.visibleFrame)
+        ).clamped(to: workArea)
     }
 }
 
@@ -234,6 +238,7 @@ public final class ResultPillController {
     private let panel: NSPanel
     private let stack = NSStackView()
     private let icon = NSImageView()
+    private var displayedSymbol: String?
     private let label = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let actionRow = NSStackView()
@@ -278,6 +283,10 @@ public final class ResultPillController {
     }
 
     public func show(_ feedback: ResultPillFeedback, on display: DisplaySnapshot) {
+        show(feedback, in: display.visibleFrame)
+    }
+
+    public func show(_ feedback: ResultPillFeedback, in workArea: BTRect) {
         let interval = Self.signposter.beginInterval("showResultPill")
         defer { Self.signposter.endInterval("showResultPill", interval) }
         guard let mainFrame = NSScreen.screens.first?.frame else { return }
@@ -288,14 +297,19 @@ public final class ResultPillController {
         label.stringValue = feedback.message
         detailLabel.stringValue = feedback.detail ?? ""
         detailLabel.isHidden = feedback.detail == nil
-        icon.image = NSImage(
-            systemSymbolName: "\(feedback.symbolName).circle.fill",
-            accessibilityDescription: feedback.message
-        )
+        // The symbol image carries the title as its accessibility description.
+        let description = icon.image?.accessibilityDescription
+        if displayedSymbol != feedback.symbolName || description?.utf8.elementsEqual(feedback.message.utf8) != true {
+            displayedSymbol = feedback.symbolName
+            icon.image = NSImage(
+                systemSymbolName: "\(feedback.symbolName).circle.fill",
+                accessibilityDescription: feedback.message
+            )
+        }
         icon.contentTintColor = feedback.kind == .success ? .systemGreen : feedback.kind == .warning ? .systemOrange : .systemRed
         showActions(feedback.actions)
 
-        let frame = ResultPillLayout.frame(for: feedback, on: display)
+        let frame = ResultPillLayout.frame(for: feedback, in: workArea)
         detailLabel.preferredMaxLayoutWidth = max(0, frame.size.width - ResultPillLayout.detailChrome)
         let target = CoordinateConverter.toAppKit(frame, mainScreenFrame: mainFrame)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

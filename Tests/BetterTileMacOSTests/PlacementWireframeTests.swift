@@ -15,14 +15,22 @@ func unchangedWireframesPreserveTheirInFlightPresentation(initialReduceMotion: B
     }
     defer { controller.hide() }
     let id = WindowID(rawValue: "wireframe")
-    var placement = Placement(windowID: id, frame: BTRect(x: 12000, y: 200, width: 600, height: 400))
-    let origin = BTRect(x: 12500, y: 500, width: 400, height: 300)
+    let offscreen = (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 2048
+    var placement = Placement(windowID: id, frame: BTRect(x: offscreen, y: 200, width: 600, height: 400))
+    let origin = BTRect(x: offscreen + 500, y: 500, width: 400, height: 300)
     controller.show([placement], baselineFrames: [id: origin])
     let panel = try #require(panels.first)
+    if !initialReduceMotion {
+        let screen = try #require(NSScreen.screens.first?.frame)
+        let inset = BentoPreviewMetrics.motionPanelInset
+        let start = CoordinateConverter.toAppKit(origin, mainScreenFrame: screen).insetBy(dx: inset, dy: inset)
+        #expect(panel.frameOnOrder == start)
+        #expect(panel.alphaOnOrder == 0.58)
+    }
     let frameWrites = panel.frameWrites, orders = panel.frontOrders, alphaWrites = panel.alphaWrites
     // No run-loop yield: every repeated presentation arrives while the first
     // animation is still in flight, including a changed origin for the same target.
-    for _ in 0..<5 { controller.show([placement], baselineFrames: [id: BTRect(x: 12000, y: 0, width: 400, height: 300)]) }
+    for _ in 0..<5 { controller.show([placement], baselineFrames: [id: BTRect(x: offscreen, y: 0, width: 400, height: 300)]) }
     #expect(panels.count == 1)
     #expect(panel.frameWrites == frameWrites)
     #expect(panel.frontOrders == orders)
@@ -52,7 +60,48 @@ func unchangedWireframesPreserveTheirInFlightPresentation(initialReduceMotion: B
     #expect(panels.count == 3 && panels[2].isVisible)
 }
 
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func nonanimatedWireframesStartAtTheirDestination() throws {
+    let screen = try #require(NSScreen.screens.first?.frame)
+    let offscreen = (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 2048
+    let id = WindowID(rawValue: "destination")
+    let target = BTRect(x: offscreen, y: 240, width: 720, height: 540)
+    let other = BTRect(x: offscreen + 40, y: 140, width: 400, height: 300)
+    let placement = Placement(windowID: id, frame: target)
+    let inset = BentoPreviewMetrics.motionPanelInset
+    let destination = CoordinateConverter.toAppKit(target, mainScreenFrame: screen).insetBy(dx: inset, dy: inset)
+
+    func check(baseline: BTRect?, reduceMotion: Bool, displaceOnOrder: Bool = false) {
+        let panel = CountingWireframePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                           backing: .buffered, defer: true)
+        let controller = PlacementWireframeController(
+            capturePolicy: OverlayCapturePolicy(), reduceMotion: { reduceMotion }, panelFactory: { panel }
+        )
+        defer { controller.hide() }
+        panel.displaceOnOrder = displaceOnOrder
+        panel.frameWrites = 0
+        panel.alphaWrites = 0
+        controller.show([placement], baselineFrames: baseline.map { [id: $0] } ?? [:])
+        #expect(panel.frameOnOrder == destination)
+        #expect(panel.alphaOnOrder == 1)
+        #expect(panel.frontOrders == 1)
+        #expect(panel.alphaWrites == 1)
+        #expect(panel.frameWrites == (displaceOnOrder ? 2 : 1))
+        #expect(panel.frame == destination)
+        #expect(panel.alphaValue == 1)
+        #expect(panel.isVisible)
+        #expect(panel.ignoresMouseEvents)
+    }
+    check(baseline: nil, reduceMotion: false)
+    check(baseline: target, reduceMotion: false)
+    check(baseline: other, reduceMotion: true)
+    check(baseline: nil, reduceMotion: false, displaceOnOrder: true)
+}
+
 @MainActor private final class CountingWireframePanel: NSPanel {
+    var displaceOnOrder = false
+    var frameOnOrder: CGRect?
+    var alphaOnOrder: CGFloat?
     var frameWrites = 0
     var frontOrders = 0
     var alphaWrites = 0
@@ -62,7 +111,10 @@ func unchangedWireframesPreserveTheirInFlightPresentation(initialReduceMotion: B
     }
     override func orderFrontRegardless() {
         frontOrders += 1
+        frameOnOrder = frame
+        alphaOnOrder = alphaValue
         withoutTestWindowAnimations(self) { super.orderFrontRegardless() }
+        if displaceOnOrder { super.setFrame(frame.offsetBy(dx: 10, dy: 0), display: true) }
     }
     override var alphaValue: CGFloat { didSet { alphaWrites += 1 } }
 }

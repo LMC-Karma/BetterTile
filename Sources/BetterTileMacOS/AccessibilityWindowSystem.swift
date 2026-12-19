@@ -1040,14 +1040,43 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return a.minX == b.minX ? a.minY < b.minY : a.minX < b.minX
     }
 
-    private struct MeasuredScreen {
+    @MainActor
+    struct MeasuredScreen {
         let bounds: SnapshotDisplay
         let screen: NSScreen
         let number: NSNumber?
+
+        func workArea(mainFrame: CGRect, dock: DockFootprint?) -> BTRect {
+            Self.workArea(in: bounds, visibleFrame: screen.visibleFrame, mainFrame: mainFrame, dock: dock)
+        }
+
+        static func workArea(
+            in bounds: SnapshotDisplay, visibleFrame: CGRect, mainFrame: CGRect, dock: DockFootprint?
+        ) -> BTRect {
+            let visible = CoordinateConverter.toTopLeft(visibleFrame, mainScreenFrame: mainFrame)
+            guard let dock, dock.displayID == bounds.id else { return visible }
+            return dock.workArea(fullFrame: bounds.frame, appKitVisibleFrame: visible)
+        }
+
+        func snapshot(mainFrame: CGRect, dock: DockFootprint?) -> DisplaySnapshot {
+            let visibleFrame = workArea(mainFrame: mainFrame, dock: dock)
+            let identifier = number.flatMap { number -> String? in
+                guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+                return CFUUIDCreateString(nil, uuid) as String
+            }
+            return DisplaySnapshot(
+                id: bounds.id,
+                frame: bounds.frame,
+                visibleFrame: visibleFrame,
+                scaleFactor: screen.backingScaleFactor,
+                isMain: screen == NSScreen.main,
+                persistentIdentifier: identifier
+            )
+        }
     }
 
     /// Keep the Dock measurement in AppKit order, with the primary screen
-    /// first. Both callers then use the same ordering for shared edges.
+    /// first. Every lookup uses the same ordering for shared edges.
     private func measureScreens() -> (screens: [MeasuredScreen], mainFrame: CGRect, dock: DockFootprint?) {
         let screens = NSScreen.screens
         guard let mainFrame = screens.first?.frame else { return ([], .zero, nil) }
@@ -1073,33 +1102,30 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     public func displays() -> [DisplaySnapshot] {
         let (screens, mainFrame, dock) = measureScreens()
-        return screens.map { measured in
-            let (id, frame) = measured.bounds
-            let screen = measured.screen
-            var visibleFrame = CoordinateConverter.toTopLeft(screen.visibleFrame, mainScreenFrame: mainFrame)
-            if let dock, dock.displayID == id {
-                visibleFrame = dock.workArea(fullFrame: frame, appKitVisibleFrame: visibleFrame)
-            }
-            let identifier = measured.number.flatMap { number -> String? in
-                guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
-                return CFUUIDCreateString(nil, uuid) as String
-            }
-            return DisplaySnapshot(
-                id: id,
-                frame: frame,
-                visibleFrame: visibleFrame,
-                scaleFactor: screen.backingScaleFactor,
-                isMain: screen == NSScreen.main,
-                persistentIdentifier: identifier
-            )
-        }
+        return screens.map { $0.snapshot(mainFrame: mainFrame, dock: dock) }
+    }
+
+    public func connectedDisplayIDs() -> Set<DisplayID> {
+        Set(measureScreens().screens.lazy.map { $0.bounds.id })
+    }
+
+    public func display(id: DisplayID) -> DisplaySnapshot? {
+        let (screens, mainFrame, dock) = measureScreens()
+        return screens.first { $0.bounds.id == id }?.snapshot(mainFrame: mainFrame, dock: dock)
+    }
+
+    public func workArea(for displayID: DisplayID) -> BTRect? {
+        let (screens, mainFrame, dock) = measureScreens()
+        return screens.first { $0.bounds.id == displayID }?.workArea(mainFrame: mainFrame, dock: dock)
     }
 
     /// The work area of the display that holds most of `frame`.
     private func workArea(holding frame: BTRect) -> BTSize? {
-        displays().max {
-            ($0.frame.intersection(frame)?.area ?? 0) < ($1.frame.intersection(frame)?.area ?? 0)
-        }?.visibleFrame.size
+        let (screens, mainFrame, dock) = measureScreens()
+        let screen = screens.max {
+            ($0.bounds.frame.intersection(frame)?.area ?? 0) < ($1.bounds.frame.intersection(frame)?.area ?? 0)
+        }
+        return screen?.workArea(mainFrame: mainFrame, dock: dock).size
     }
 
     /// Mission Control needs only the display topology, never a window sweep.
@@ -2597,8 +2623,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                   let layer = item[kCGWindowLayer] as? NSNumber,
                   let owner = item[kCGWindowOwnerPID] as? NSNumber,
                   let bounds = item[kCGWindowBounds] as? NSDictionary,
-                  let x = number(bounds["X"]), let y = number(bounds["Y"]),
-                  let width = number(bounds["Width"]), let height = number(bounds["Height"])
+                  let x = number(bounds["X" as NSString]), let y = number(bounds["Y" as NSString]),
+                  let width = number(bounds["Width" as NSString]),
+                  let height = number(bounds["Height" as NSString])
             else { return nil }
             return WindowServerRecord(
                 windowID: windowNumber.uint32Value,

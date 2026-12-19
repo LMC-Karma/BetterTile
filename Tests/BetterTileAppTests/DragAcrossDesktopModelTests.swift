@@ -1356,6 +1356,12 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     system.desktopObservation = .init(currentSpaceByDisplay: [display: spaceA],
         knownSpacesByDisplay: [display: [spaceA, spaceB]],
         windowMembership: [first.id: [spaceA], second.id: [spaceA]])
+    if signal == .lateUnreadableFocus {
+        var dialog = window("untiled", pid: 67, x: 0, display: display)
+        dialog.isFloating = true
+        system.windows.append(dialog)
+        system.desktopObservation?.windowMembership[dialog.id] = [spaceA]
+    }
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.tabbedClock = system.clock
@@ -1364,6 +1370,9 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
     if signal == .loneSource { model.configuration.singleWindowPlacement = nil }
     model.setActiveMode(signal == .tabbedSource || signal == .lateTabbedFocus ? .tabbed : .bento)
     await system.advance(by: .milliseconds(350))
+    if signal == .lateUnreadableFocus {
+        try #require(model.observedRuleWindows.contains { $0.processIdentifier == 67 })
+    }
     let tiled = try #require(system.windows.first { $0.id == first.id })
     try #require(tiled.frame != bounds)
 
@@ -1405,6 +1414,11 @@ func lateDesktopArrivalUsesDestinationMode(destination: LayoutMode, signal: Desk
         // Check for an immediate inventory before Tabbed's independent
         // 80 ms stacking check can run.
         if signal == .lateUnreadableFocus {
+            // A dialog seen on A belonged to no stored layout. Its owner
+            // needs no arrival check. The tiled window from A still does.
+            system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: 67))
+            await system.advance(by: .milliseconds(50))
+            #expect(system.completeSweepCount == before)
             // An unrelated application has no missing member to recover.
             system.eventHandler?(.init(kind: .focused, windowID: nil, processIdentifier: 66))
             await system.advance(by: .milliseconds(50))

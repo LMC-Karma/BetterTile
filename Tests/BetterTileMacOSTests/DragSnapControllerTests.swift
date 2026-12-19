@@ -736,6 +736,152 @@ func tabbedSnapGestureUsesMouseDownFrameAndPlansItsFixedZonePreview(available: B
     }
 }
 
+@MainActor private final class CountingSnapPanel: NSPanel {
+    var currentFrame = CGRect.zero
+    var applyFrame: (CGRect) -> CGRect = { $0 }
+    var scale: CGFloat = 2
+    var lastAnimated = false
+    var frameWrites = 0
+    var frontOrders = 0
+    var shown = false
+    var displayedInvalid: Bool?
+
+    override var frame: CGRect { currentFrame }
+    override var backingScaleFactor: CGFloat { scale }
+    override var isVisible: Bool { shown }
+    override func setFrame(_ frameRect: NSRect, display flag: Bool, animate: Bool) {
+        frameWrites += 1
+        lastAnimated = animate
+        currentFrame = applyFrame(frameRect)
+        if flag { displayIfNeeded() }
+    }
+    override func displayIfNeeded() {
+        displayedInvalid = (contentView as? PlacementWireframeView)?.isInvalid
+    }
+    override func orderFrontRegardless() { frontOrders += 1; shown = true }
+    override func orderOut(_ sender: Any?) { shown = false }
+}
+
+@Test(.macOSTestApplication) @MainActor func snapPreviewRecognizesOnlyConfirmedWholePointRounding() {
+    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: true)
+    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
+    var target = BTRect(x: -810.5, y: 112.25, width: 1801.0 / 3, height: 412.5)
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func show(invalid: Bool = false) {
+        preview.show(frame: target, invalid: invalid, mainScreenFrame: screen)
+    }
+    panel.applyFrame = { frame in
+        CGRect(x: floor(frame.minX), y: floor(frame.minY), width: ceil(frame.width), height: ceil(frame.height))
+    }
+
+    show()
+    let settled = panel.frame
+    for _ in 0..<5 { show() }
+    show(invalid: true)
+    #expect(panel.frameWrites == 1)
+    #expect(panel.frontOrders == 7)
+    #expect(panel.displayedInvalid == true)
+
+    panel.currentFrame.origin.x += 1
+    show()
+    #expect(panel.frameWrites == 2)
+    #expect(panel.frame == settled)
+    #expect(panel.displayedInvalid == false)
+
+    // Different targets still get their own write even if both round to the same frame.
+    target.origin.x += 0.125
+    show()
+    #expect(panel.frameWrites == 3)
+    #expect(panel.frame == settled)
+    preview.hide()
+    show()
+    #expect(panel.frameWrites == 4)
+
+    // An unrelated correction must not be accepted as rounding.
+    panel.applyFrame = { $0.offsetBy(dx: 1, dy: 0) }
+    target.origin.x += 1
+    show()
+    show()
+    #expect(panel.frameWrites == 6)
+    preview.hide()
+}
+
+@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
+func snapPreviewWaitsForFractionalTargetsToSettle(reduceMotion: Bool) throws {
+    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: true)
+    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
+    defer { preview.hide() }
+    var screen = try #require(NSScreen.screens.first).frame
+    let target = BTRect(x: screen.midX - 180.5, y: screen.height / 2 - 100, width: 361.5, height: 201.5)
+    func show() {
+        preview.show(frame: target, invalid: false, mainScreenFrame: screen, reduceMotion: { reduceMotion })
+    }
+    let initial = CGRect(x: floor(target.minX + 5), y: floor(screen.maxY - target.maxY + 5),
+                         width: 352, height: 192)
+    panel.currentFrame = initial.offsetBy(dx: 40, dy: 0)
+    panel.applyFrame = { _ in initial.offsetBy(dx: 10, dy: 0) }
+    show()
+    panel.applyFrame = { _ in initial }
+    show()
+    #expect(panel.frameWrites == 2)
+    #expect(panel.lastAnimated == !reduceMotion)
+    show()
+    let settledWrites = reduceMotion ? 2 : 3
+    #expect(panel.frameWrites == settledWrites)
+    show()
+    #expect(panel.frameWrites == settledWrites)
+
+    panel.scale = 1
+    show()
+    #expect(panel.frameWrites == settledWrites + 1)
+    show()
+    #expect(panel.frameWrites == settledWrites + 1)
+
+    screen.size.height += 80
+    panel.applyFrame = { _ in initial.offsetBy(dx: 0, dy: 80) }
+    show()
+    #expect(panel.frameWrites == settledWrites + 2)
+    #expect(panel.frame == initial.offsetBy(dx: 0, dy: 80))
+}
+
+@Test(.macOSTestApplication) @MainActor func snapPreviewSkipsOnlySettledFrameWrites() {
+    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: true)
+    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
+    let target = BTRect(x: 12000, y: 100, width: 600, height: 400)
+    var screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func show(invalid: Bool = false) {
+        preview.show(frame: target, invalid: invalid, mainScreenFrame: screen)
+    }
+
+    show()
+    let settled = panel.frame
+    for _ in 0..<5 { show() }
+    #expect(panel.frameWrites == 1)
+    #expect(panel.frontOrders == 6)
+    show(invalid: true)
+    #expect(panel.displayedInvalid == true)
+    show()
+    #expect(panel.displayedInvalid == false)
+    #expect(panel.frameWrites == 1)
+
+    // A repeated target still needs a write if the panel hasn't reached it.
+    panel.currentFrame.origin.x += 1
+    show()
+    #expect(panel.frame == settled)
+    #expect(panel.frameWrites == 2)
+    screen.size.height += 100
+    show()
+    #expect(panel.frame == settled.offsetBy(dx: 0, dy: 100))
+    preview.hide()
+    #expect(!panel.isVisible)
+    show()
+    #expect(panel.isVisible)
+    #expect(panel.frontOrders == 11)
+}
+
 @Test(.macOSTestApplication) @MainActor func tabbedSnapRepeatedTicksRetainPreviewPanelsAndClearTransitions() async throws {
     for (competingCenter, acceptsCenter) in [(false, false), (true, false), (true, true)] {
         try await checkSnapPreviewRetention(competingCenter: competingCenter, acceptsCenter: acceptsCenter)
@@ -1704,5 +1850,302 @@ struct ReservedAreaSnapTests {
         controller.handleSharedGestureEvent(event(.leftMouseUp, 1, 400))
         #expect(system.frameWriteCounts.isEmpty)
         #expect(system.windows[0].frame == baseline)
+    }
+}
+
+@MainActor private var previewOffscreenX: CGFloat {
+    (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 2048
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
+    let frame = NSRect(x: previewOffscreenX, y: 0, width: 1800, height: 1120)
+    let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    defer { panel.orderOut(nil) }
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.isOpaque = false
+    let wireframe = PlacementWireframeView()
+    let cue = BentoDropCueView()
+    let target = BTRect(x: 0, y: 0, width: 1800, height: 1120)
+
+    func check(_ view: NSView) throws {
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        #expect(view.bounds.size == frame.size)
+        let painted = view.subviews.filter { !$0.wantsUpdateLayer }.map(\.frame)
+        try #require(!painted.isEmpty)
+        #expect(painted.reduce(0) { $0 + $1.width * $1.height } < frame.width * frame.height / 10)
+        for (index, region) in painted.enumerated() {
+            #expect(view.bounds.contains(region))
+            #expect(!painted.prefix(index).contains { $0.intersects(region) })
+        }
+    }
+
+    try check(wireframe)
+    for position in [BentoPaneDropPosition.center, .left, .right, .top, .bottom] {
+        cue.update(position: position, phase: .armed, targetFrame: target,
+                   sourceFrame: BTRect(x: 32, y: 35, width: 700, height: 500))
+        try check(cue)
+    }
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
+    try check(cue)
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func unchangedPaneCueKeepsItsDrawingUntilFeedbackChanges() throws {
+    let panel = NSPanel(contentRect: NSRect(x: previewOffscreenX, y: 0, width: 800, height: 582),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    defer { panel.orderOut(nil) }
+    let cue = BentoDropCueView()
+    panel.contentView = cue
+    let target = BTRect(x: 0, y: 0, width: 800, height: 582)
+    func update(_ position: BentoPaneDropPosition, _ phase: BentoDropCueView.Phase, width: Double = 300,
+                label: String? = nil) {
+        cue.update(position: position, phase: phase, targetFrame: target,
+                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 582), label: label)
+    }
+    func settle() {
+        cue.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+    }
+    update(.left, .armed)
+    panel.orderFrontRegardless()
+    settle()
+    try #require(!cue.needsLayout)
+    let seam = try #require(cue.subviews.last?.frame)
+    for _ in 0..<20 { update(.left, .armed) }
+    #expect(!cue.needsLayout)
+    update(.left, .armed, width: 380)
+    settle()
+    #expect(cue.subviews.last?.frame != seam)
+    update(.center, .armed)
+    #expect(cue.needsLayout)
+    settle()
+    update(.center, .invalid)
+    #expect(cue.needsLayout)
+    settle()
+    update(.center, .invalid, label: "Unavailable")
+    #expect(cue.needsLayout)
+    settle()
+    update(.center, .invalid, label: "Unavailable")
+    #expect(!cue.needsLayout)
+    panel.orderOut(nil)
+    update(.center, .invalid, label: "Unavailable")
+    #expect(cue.needsLayout)
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func aSettledPaneCueRepaintsChangedFeedbackAtTheSameFrame() throws {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    let cue = BentoDropPreviewController(capturePolicy: OverlayCapturePolicy(), panelFactory: { panel })
+    defer { cue.hide() }
+    let screen = try #require(NSScreen.screens.first?.frame)
+    let target = BTRect(x: previewOffscreenX, y: 0, width: 620, height: 430)
+    func pixels(_ phase: BentoDropCueView.Phase, _ label: String? = nil) throws -> Data {
+        cue.showCue(targetFrame: target, position: .center, phase: phase, seam: nil, label: label,
+                    mainScreenFrame: screen)
+        CATransaction.flush()
+        let layer = try #require(panel.contentView?.layer)
+        let canvas = try #require(CGContext(data: nil, width: Int(layer.bounds.width),
+            height: Int(layer.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        layer.render(in: canvas)
+        return Data(bytes: try #require(canvas.data), count: canvas.bytesPerRow * canvas.height)
+    }
+    let first = try pixels(.tracking)
+    let frame = panel.frame
+    try #require(first.contains { $0 != 0 })
+    let repeated = try pixels(.tracking)
+    #expect(first.elementsEqual(repeated))
+    let invalid = try pixels(.invalid)
+    #expect(!invalid.elementsEqual(first))
+    let labeled = try pixels(.invalid, "Unavailable")
+    #expect(!labeled.elementsEqual(invalid))
+    let validAgain = try pixels(.tracking)
+    #expect(validAgain.elementsEqual(first))
+    #expect(panel.frame == frame)
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    defer { panel.orderOut(nil) }
+    let view = BentoDropCueView()
+    panel.contentView = view
+    let samples: [(CGFloat, CGFloat, BentoPaneDropPosition, Int)] = [
+        (400, 300, .left, 1), (400, 300, .center, 1), (400, 300, .right, 1),
+        (384, 384, .left, 1), (385, 384, .center, 4), (385, 384, .left, 2), (384, 384, .center, 1),
+        (1279, 384, .center, 4), (1280, 384, .center, 5), (1281, 384, .center, 5), (1279, 384, .center, 5),
+        (1024, 384, .center, 5), (1023, 384, .center, 4), (1024, 384, .center, 4), (1280, 384, .center, 5),
+    ]
+    var wideBadge: NSView?
+    for (width, height, position, count) in samples {
+        let target = BTRect(x: 0, y: 0, width: width, height: height)
+        view.update(position: position, phase: .armed, targetFrame: target,
+                    sourceFrame: BTRect(x: 0, y: 0, width: width / 2, height: height))
+        panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: width, height: height), display: true)
+        panel.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        #expect(view.subviews.count == count)
+        #expect(view.subviews.map(\.frame) == view.detailFrames())
+        if count == 1 { #expect(view.subviews.first?.frame == view.bounds) }
+        if count == 5 {
+            if let wideBadge { #expect(view.subviews.last === wideBadge) }
+            wideBadge = view.subviews.last
+        } else {
+            wideBadge = nil
+        }
+        if width == 1281 {
+            // A short label can reuse the badge's backing at a different position.
+            let badge = view.subviews.last
+            let prior = badge?.frame
+            view.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil, label: "Tab")
+            view.layoutSubtreeIfNeeded()
+            #expect(view.subviews.last === badge)
+            #expect(badge?.frame.size == prior?.size)
+            #expect(badge?.frame.origin != prior?.origin)
+        }
+    }
+
+    // A new drag starts with the drawing size for its own pane.
+    panel.orderOut(nil)
+    let target = BTRect(x: 0, y: 0, width: 1279, height: 384)
+    view.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil)
+    panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: 1279, height: 384), display: true)
+    panel.orderFrontRegardless()
+    view.layoutSubtreeIfNeeded()
+    #expect(view.subviews.count == 4)
+    #expect(view.subviews.map(\.frame) == view.detailFrames())
+}
+
+/// Draw the same paths in a single backing store to catch gaps, overlapping
+/// translucent edges and parts that fail to redraw after a size change.
+@MainActor private final class FullDragPreview: NSView {
+    var preview: DragPreviewSurface?
+    override func draw(_ dirtyRect: NSRect) { preview?.drawPreview() }
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func dragPreviewRegionsMatchWholePathDrawing() throws {
+    let frame = NSRect(x: previewOffscreenX, y: 0, width: 633, height: 447)
+    func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: true)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        return panel
+    }
+    // Leave the cue attached between updates so it can reuse its drawing views.
+    let panel = makePanel()
+    let reference = makePanel()
+    defer {
+        panel.orderOut(nil)
+        reference.orderOut(nil)
+    }
+    let whole = FullDragPreview()
+    reference.contentView = whole
+    func pixels(_ view: NSView) throws -> Data {
+        view.layoutSubtreeIfNeeded()
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        let bytes = try #require(image.bitmapData)
+        return Data(bytes: bytes, count: image.pixelsHigh * image.bytesPerRow)
+    }
+    func compare(_ preview: DragPreviewSurface) throws {
+        if panel.contentView !== preview { panel.contentView = preview }
+        panel.orderFrontRegardless()
+        whole.preview = preview
+        whole.needsDisplay = true
+        reference.setFrame(panel.frame, display: true)
+        reference.orderFrontRegardless()
+        let actual = try pixels(preview)
+        #expect(preview.detailFrames() != [preview.bounds])
+        let expected = try pixels(whole)
+        #expect(expected.contains { $0 != 0 })
+        #expect(actual.elementsEqual(expected))
+    }
+
+    let wireframe = PlacementWireframeView()
+    try compare(wireframe)
+    wireframe.isInvalid = true
+    try compare(wireframe)
+    let cue = BentoDropCueView()
+    let target = BTRect(x: 0, y: 0, width: 633, height: 447)
+    for width in [20.0, 40.0, 224.5] {
+        cue.update(position: .left, phase: .armed, targetFrame: target,
+                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 447))
+        try compare(cue)
+    }
+    cue.update(position: .center, phase: .tracking, targetFrame: target, sourceFrame: nil)
+    try compare(cue)
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
+    try compare(cue)
+    let shortBadge = try #require(cue.subviews.last)
+    let shortSize = shortBadge.frame.size
+    let shortInk = try pixels(shortBadge)
+    // A new label can fit the same drawing region. Its text must still change.
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "No space")
+    try compare(cue)
+    #expect(shortBadge.frame.size == shortSize)
+    let otherInk = try pixels(shortBadge)
+    #expect(!otherInk.elementsEqual(shortInk))
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil,
+               label: String(repeating: "Window ", count: 30))
+    try compare(cue)
+    #expect(shortBadge.frame.width > shortSize.width)
+    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
+    try compare(cue)
+    #expect(shortBadge.frame.size == shortSize)
+    #expect(cue.subviews.last === shortBadge)
+    let restoredInk = try pixels(shortBadge)
+    #expect(restoredInk.elementsEqual(shortInk))
+    cue.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil)
+    try compare(cue)
+
+    // Match showCue. It updates the cue before resizing the visible panel.
+    let sizes: [(CGFloat, Int)] = [
+        (1279, 4), (1280, 5), (1281, 5), (1279, 5), (1024, 5), (1023, 4), (1024, 4),
+    ]
+    for (width, count) in sizes {
+        #expect(cue.window === panel)
+        let pane = BTRect(x: 0, y: 0, width: width, height: 246)
+        cue.update(position: .center, phase: .armed, targetFrame: pane, sourceFrame: nil)
+        panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: width, height: 246), display: true)
+        try compare(cue)
+        #expect(cue.subviews.count == count)
+        cue.update(position: .center, phase: .invalid, targetFrame: pane, sourceFrame: nil, label: "Add as tab")
+        try compare(cue)
+    }
+}
+
+@Test(.macOSTestApplication, .macOSUI) @MainActor
+func aSettledSnapPreviewUpdatesItsInteriorWithoutMoving() throws {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: true)
+    let snap = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy(), panelFactory: { panel })
+    defer { snap.hide() }
+    let screen = try #require(NSScreen.screens.first?.frame)
+    let target = BTRect(x: previewOffscreenX, y: 0, width: 620, height: 430)
+    snap.show(frame: target, invalid: false, mainScreenFrame: screen)
+    panel.displayIfNeeded()
+    CATransaction.flush()
+    let view = try #require(panel.contentView as? PlacementWireframeView)
+    let center = try #require(view.subviews.first { $0.wantsUpdateLayer })
+    let frame = panel.frame
+    for invalid in [true, false] {
+        snap.show(frame: target, invalid: invalid, mainScreenFrame: screen)
+        panel.displayIfNeeded()
+        CATransaction.flush()
+        let actual = try #require(center.layer?.backgroundColor)
+        let expected = try #require(view.interiorColor?.cgColor)
+        #expect(actual == expected)
+        #expect(panel.frame == frame)
     }
 }

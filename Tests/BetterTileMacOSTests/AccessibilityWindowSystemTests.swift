@@ -47,6 +47,74 @@ import Testing
     #expect(System.display(containing: BTPoint(x: 0, y: 0), in: []) == nil)
 }
 
+@Test(.macOSTestApplication) @MainActor
+func targetedDisplayLookupsFollowChangesAndDisconnection() {
+    let fake = FakeWindowSystem()
+    let system: any WindowSystem = fake
+    let first = fake.availableDisplays[0]
+    let frame = BTRect(x: -900, y: -50, width: 900, height: 700)
+    let left = DisplaySnapshot(
+        id: DisplayID(rawValue: "left"), frame: frame, visibleFrame: frame,
+        scaleFactor: 2, isMain: false, persistentIdentifier: "left-screen"
+    )
+    fake.availableDisplays = [first, left]
+    #expect(system.connectedDisplayIDs() == [first.id, left.id])
+    #expect(system.display(id: left.id) == left)
+    #expect(system.workArea(for: left.id) == frame)
+
+    var changed = left
+    changed.visibleFrame.size.height -= 80
+    fake.availableDisplays = [changed, first]
+    #expect(system.connectedDisplayIDs() == [first.id, left.id])
+    #expect(system.display(id: left.id) == changed)
+    #expect(system.workArea(for: left.id) == changed.visibleFrame)
+    fake.availableDisplays = [first]
+    #expect(system.display(id: left.id) == nil)
+    #expect(system.workArea(for: left.id) == nil)
+    #expect(system.connectedDisplayIDs() == [first.id])
+    fake.availableDisplays = []
+    #expect(system.connectedDisplayIDs().isEmpty)
+}
+
+@Test(.macOSTestApplication) @MainActor
+func measuredWorkAreasUseTheSameDockAndCoordinatesAsDisplaySnapshots() {
+    let main = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let id = DisplayID(rawValue: "left")
+    let frame = BTRect(x: -1200, y: -100, width: 1200, height: 820)
+    let visible = CGRect(x: -1190, y: 200, width: 1170, height: 770)
+    func area(_ dock: DockFootprint?) -> BTRect {
+        AccessibilityWindowSystem.MeasuredScreen.workArea(
+            in: (id, frame), visibleFrame: visible, mainFrame: main, dock: dock
+        )
+    }
+    let expected = BTRect(x: -1190, y: -70, width: 1170, height: 770)
+    #expect(area(nil) == expected)
+    #expect(area(DockFootprint(displayID: DisplayID(rawValue: "other"), edge: .bottom, thickness: 120)) == expected)
+    for edge in [DockEdge.left, .right, .bottom] {
+        let dock = DockFootprint(displayID: id, edge: edge, thickness: 120)
+        #expect(area(dock) == dock.workArea(fullFrame: frame, appKitVisibleFrame: expected))
+    }
+}
+
+@Test(.macOSTestApplication) @MainActor
+func targetedDisplayLookupsKeepScreenIdentityAndScale() throws {
+    let screen = try #require(NSScreen.screens.first)
+    let frame = CoordinateConverter.toTopLeft(screen.frame, mainScreenFrame: screen.frame)
+    let id = DisplayID(rawValue: "primary")
+    let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+    let measured = AccessibilityWindowSystem.MeasuredScreen(bounds: (id, frame), screen: screen, number: number)
+    let display = measured.snapshot(mainFrame: screen.frame, dock: nil)
+    #expect(display.id == id)
+    #expect(display.frame == frame)
+    #expect(display.scaleFactor == Double(screen.backingScaleFactor))
+    #expect(display.isMain == (screen == NSScreen.main))
+    if let number, let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() {
+        #expect(display.persistentIdentifier == (CFUUIDCreateString(nil, uuid) as String))
+    }
+    let unnamed = AccessibilityWindowSystem.MeasuredScreen(bounds: (id, frame), screen: screen, number: nil)
+    #expect(unnamed.snapshot(mainFrame: screen.frame, dock: nil).persistentIdentifier == nil)
+}
+
 @Test(.macOSTestApplication) func windowSystemNeverManagesItsOwnApplicationWindows() {
     #expect(!AccessibilityWindowSystem.shouldManageApplication(
         processIdentifier: 42,

@@ -427,15 +427,33 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     }
     /// Runs on the next display read, to change the desktop in the middle of a synchronous pass.
     var onDisplays: (() -> Void)?
+    private(set) var fullDisplayReadCount = 0
+    func connectedDisplayIDs() -> Set<DisplayID> {
+        onDisplays?()
+        return Set(availableDisplays.map(\.id))
+    }
     func displays() -> [DisplaySnapshot] {
+        fullDisplayReadCount += 1
         onDisplays?()
         guard leavesSpaceForDock else { return availableDisplays }
-        // A bottom Dock 80 points thick, kept out of the work area.
         return availableDisplays.map { display in
             var display = display
-            display.visibleFrame.size.height -= 80
+            display.visibleFrame = workArea(of: display)
             return display
         }
+    }
+    private(set) var workAreaReadCount = 0
+    func workArea(for displayID: DisplayID) -> BTRect? {
+        workAreaReadCount += 1
+        onDisplays?()
+        guard let display = availableDisplays.first(where: { $0.id == displayID }) else { return nil }
+        return workArea(of: display)
+    }
+    private func workArea(of display: DisplaySnapshot) -> BTRect {
+        var frame = display.visibleFrame
+        // A bottom Dock 80 points thick, kept out of the work area.
+        if leavesSpaceForDock { frame.size.height -= 80 }
+        return frame
     }
     /// Windows that targeted reads leave out once they took this many frame
     /// writes, as for an application that stops answering after a write.

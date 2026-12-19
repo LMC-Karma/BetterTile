@@ -289,6 +289,42 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(session.driftedManagedWindowIDs(in: windows) == [managed])
 }
 
+@Test func frameDriftFollowsActiveDesktopsAcrossDisplays() {
+    let left = DisplayID(rawValue: "left")
+    let right = DisplayID(rawValue: "right")
+    let frame = BTRect(x: 0, y: 0, width: 500, height: 800)
+    var store = LayoutSessionStore()
+    func add(_ display: DisplayID, space: UInt64, name: String) -> WindowSnapshot {
+        let id = WindowID(rawValue: name)
+        store.activate(displayID: display, windowIDs: [id], focusedWindowID: id, defaultMode: .bento,
+                       reuseActiveWhenUnmatched: false, nativeSpaceID: NativeSpaceID(rawValue: space))
+        store.update(display) {
+            $0.bentoState.insert(id, in: frame)
+            $0.recordProposedFrames([id: frame])
+        }
+        return WindowSnapshot(id: id, processIdentifier: 1, frame: frame, displayID: display)
+    }
+
+    var inactive = add(left, space: 1, name: "inactive")
+    var moved = add(left, space: 2, name: "moved")
+    var resized = add(right, space: 3, name: "resized")
+    var retired = add(DisplayID(rawValue: "gone"), space: 4, name: "retired")
+    store.removeMissingDisplays([left, right])
+    inactive.frame.origin.x += 50
+    retired.frame.origin.x += 50
+    moved.displayID = right
+    moved.frame.origin.x += 500
+    resized.frame.size.width += 1
+    let windows = [inactive, retired, resized, moved]
+    #expect(store.driftedManagedWindowIDs(in: windows) == [moved.id])
+    #expect(store.driftedManagedWindowIDs(in: [resized]) == [])
+
+    resized.frame.size.width += 1
+    #expect(store.driftedManagedWindowIDs(in: [moved, resized]) == [moved.id, resized.id])
+    store.update(right) { $0.mode = .manual }
+    #expect(store.driftedManagedWindowIDs(in: [moved, resized]) == [moved.id])
+}
+
 @Test func aLoneWindowIsPlacedOnceAndThenLeftAlone() {
     var session = LayoutSession(displayID: sessionDisplay, mode: .manual)
     let empty = session.shouldApplySingleWindowPlacement(eligibleWindowCount: 0)

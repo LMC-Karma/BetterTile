@@ -8,7 +8,11 @@ import Testing
 /// A pill panel that records whether it is on screen, without drawing.
 @MainActor private final class RecordingPillPanel: NSPanel {
     var presented = false
-    override func orderFrontRegardless() { presented = true }
+    private(set) var orderedFrame = NSRect.zero
+    override func orderFrontRegardless() {
+        orderedFrame = frame
+        presented = true
+    }
     override func orderOut(_ sender: Any?) { presented = false }
     override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(frameRect, display: false) }
 }
@@ -127,6 +131,56 @@ struct ResultPillsSettingTests {
         #expect(model.diagnosticsResults.entries.last?.kind == .failure)
         #expect(recorder.visibleKinds == (value == .never ? [] : [.failure]))
         recorder.hideAll()
+    }
+
+    @Test func actionPillReadsOnlyTheTargetWorkAreaAndFollowsChanges() throws {
+        let system = FakeAppWindowSystem()
+        let side = DisplaySnapshot(id: DisplayID(rawValue: "side"),
+            frame: BTRect(x: -1000, y: 0, width: 1000, height: 800),
+            visibleFrame: BTRect(x: -1000, y: 0, width: 960, height: 800))
+        system.availableDisplays.insert(side, at: 0)
+        let (model, recorder) = model(.always, system: system)
+        defer { model.shutdown() }
+        system.leavesSpaceForDock = true
+        #expect(system.workArea(for: side.id) == system.displays().first?.visibleFrame)
+        let lists = system.fullDisplayReadCount
+        let areas = system.workAreaReadCount
+
+        model.presentActionResult(succeeded: true, displayID: side.id)
+        let pill = try #require(recorder.pills.first)
+        #expect(Double(pill.panel.orderedFrame.midX) == side.visibleFrame.midX)
+        let originalY = pill.panel.orderedFrame.minY
+        system.onDisplays = {
+            system.onDisplays = nil
+            system.availableDisplays[0].visibleFrame.size = BTSize(width: 800, height: 130)
+        }
+        model.presentActionResult(succeeded: true, displayID: side.id)
+        #expect(Double(pill.panel.orderedFrame.midX) == -600)
+
+        // The Dock leaves 50 pt. The 40 pt pill moves from a 24 pt inset to 10 pt.
+        #expect(pill.panel.orderedFrame.minY == originalY + 14)
+
+        model.configuration.resultPills = .problemsOnly
+        model.presentActionResult(succeeded: true, displayID: side.id)
+        #expect(recorder.visibleKinds.isEmpty)
+        #expect(model.lastActionFeedback?.kind == .success)
+        model.configuration.resultPills = .always
+        system.availableDisplays = [system.mainDisplay]
+        model.presentActionResult(succeeded: false, displayID: side.id)
+        #expect(model.lastActionFeedback?.kind == .failure)
+        #expect(recorder.visibleKinds.isEmpty, "A disconnected target must not redirect feedback")
+        #expect(system.fullDisplayReadCount == lists)
+        #expect(system.workAreaReadCount == areas + 4)
+
+        system.availableDisplays.insert(side, at: 0)
+        model.presentActionResult(succeeded: true, displayID: nil)
+        #expect(Double(pill.panel.orderedFrame.midX) == system.mainDisplay.visibleFrame.midX)
+        system.availableDisplays = [side]
+        model.presentActionResult(succeeded: true, displayID: nil)
+        #expect(Double(pill.panel.orderedFrame.midX) == side.visibleFrame.midX)
+        #expect(recorder.pills.count == 1)
+        #expect(system.fullDisplayReadCount == lists + 2)
+        #expect(system.workAreaReadCount == areas + 4)
     }
 
     /// Changing the setting hides only the pills it now suppresses, on every display.

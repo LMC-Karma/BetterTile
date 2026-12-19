@@ -279,16 +279,27 @@ struct WindowServerRecord: Equatable {
 }
 
 struct WindowServerIndex {
-    private var recordsByID: [CGWindowID: WindowServerRecord]
-    private var framesByPID: [pid_t: [BTRect]]
+    // Only an offscreen normal-layer window can confirm a picker target on another Space.
+    private enum Visibility { case onScreen, offScreen, otherLayer }
+    private var recordsByID: [CGWindowID: (processIdentifier: pid_t, visibility: Visibility)] = [:]
+    private var framesByPID: [pid_t: [BTRect]] = [:]
 
     init(records: [WindowServerRecord]) {
-        recordsByID = records.reduce(into: [:]) { result, record in
-            if result[record.windowID] == nil { result[record.windowID] = record }
+        for record in records {
+            let visibility: Visibility = if record.layer != 0 {
+                .otherLayer
+            } else {
+                record.isOnscreen ? .onScreen : .offScreen
+            }
+            // Exact lookups use the first record for a window number. Frame
+            // matching still considers every visible normal-layer record.
+            if recordsByID[record.windowID] == nil {
+                recordsByID[record.windowID] = (record.processIdentifier, visibility)
+            }
+            if visibility == .onScreen {
+                framesByPID[record.processIdentifier, default: []].append(record.frame)
+            }
         }
-        framesByPID = Dictionary(grouping: records.filter { $0.layer == 0 && $0.isOnscreen }) {
-            $0.processIdentifier
-        }.mapValues { $0.map(\.frame) }
     }
 
     var isEmpty: Bool { framesByPID.isEmpty }
@@ -299,7 +310,7 @@ struct WindowServerIndex {
 
     func isOffscreenWindow(_ id: CGWindowID, processIdentifier: pid_t) -> Bool {
         guard let record = recordsByID[id] else { return false }
-        return record.processIdentifier == processIdentifier && record.layer == 0 && !record.isOnscreen
+        return record.processIdentifier == processIdentifier && record.visibility == .offScreen
     }
 
     /// Any window of the process, on screen or not, at any layer.
@@ -312,15 +323,12 @@ struct WindowServerIndex {
     /// application's window, and a closed window kept alive off screen are not.
     func isOnScreen(_ windowID: CGWindowID, processIdentifier: pid_t) -> Bool {
         guard let record = recordsByID[windowID] else { return false }
-        return record.processIdentifier == processIdentifier && record.layer == 0 && record.isOnscreen
+        return record.processIdentifier == processIdentifier && record.visibility == .onScreen
     }
 
     func contains(_ snapshot: WindowSnapshot, exactWindowID: CGWindowID?) -> Bool {
         if let exactWindowID {
-            guard let record = recordsByID[exactWindowID] else { return false }
-            return record.processIdentifier == snapshot.processIdentifier
-                && record.layer == 0
-                && record.isOnscreen
+            return isOnScreen(exactWindowID, processIdentifier: snapshot.processIdentifier)
         }
         return framesByPID[pid_t(snapshot.processIdentifier), default: []].contains {
             OnscreenWindowMatcher.matches(
