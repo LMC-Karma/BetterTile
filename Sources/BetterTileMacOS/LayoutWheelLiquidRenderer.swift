@@ -445,7 +445,7 @@ struct LayoutWheelLiquidStyle: Equatable {
     init?(device: any MTLDevice, images: [(Key, CGImage)], scale: CGFloat) {
         Self.buildCount += 1
         let gutter = 2
-        let width = 1024
+        var width = 1024
         var x = gutter, y = gutter, shelf = 0
         var places: [(Key, CGImage, Int, Int)] = []
         for (key, image) in images {
@@ -453,6 +453,11 @@ struct LayoutWheelLiquidStyle: Equatable {
             places.append((key, image, x, y))
             x += image.width + gutter
             shelf = max(shelf, image.height)
+        }
+        // A wrap already needs more than half the width. On a single shelf,
+        // x includes the last gutter. Halving keeps normalized U values exact.
+        if y == gutter {
+            while x <= width / 2 { width /= 2 }
         }
         let height = max(1, y + shelf + gutter)
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,

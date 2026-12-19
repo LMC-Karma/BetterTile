@@ -1140,10 +1140,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         // as settled. A kept size waits for a later observation.
         let learnedMinimum = minimumSizeLearner.learnedSizes[windowID]
         if plan.writesInitialSize || plan.writesFinalSize,
-           let actualPosition: CGPoint = axValue(kAXPositionAttribute, from: element, type: .cgPoint),
-           let actualSize: CGSize = axValue(kAXSizeAttribute, from: element, type: .cgSize) {
-            let actual = BTRect(x: actualPosition.x, y: actualPosition.y,
-                                width: actualSize.width, height: actualSize.height)
+           let actual = Self.frameAfterWrite(element) {
             #if DEBUG
             ArrivalTrace.shared.readback(windowID: windowID, frame: actual)
             #endif
@@ -1156,7 +1153,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                 snapshotGeneration &+= 1
             } else if WriteReadbackPolicy.needsClampConfirmation(
                 requested: frame, previous: knownCurrentFrame, actual: actual, learnedMinimum: learnedMinimum
-            ), Self.confirmsSynchronousWrites(element, at: actualPosition) {
+            ), Self.confirmsSynchronousWrites(element, at: CGPoint(x: actual.minX, y: actual.minY)) {
                 // The window kept its size at the same origin, which an
                 // ignored write would also do. A 1 pt position nudge that the
                 // application follows proves it processes writes, but not
@@ -1227,6 +1224,44 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
         if continuousWriteDepth > 0 { metadata.continuousSizeSettable[windowID] = settable }
         return settable
+    }
+
+    private nonisolated static let frameAttributes = [kAXPositionAttribute, kAXSizeAttribute]
+
+    private nonisolated static func frameAfterWrite(_ element: AXUIElement) -> BTRect? {
+        frameAfterWrite(batch: { values in
+            gatedCall(element) {
+                AXUIElementCopyMultipleAttributeValues(element, frameAttributes as CFArray, [.stopOnError], &values)
+            }
+        }, read: { name in
+            var value: CFTypeRef?
+            return gatedCall(element, {
+                AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            }) == .success ? value : nil
+        })
+    }
+
+    /// Read both coordinates in one request. An unsupported or malformed
+    /// batch needs a fresh pair, never half of an old frame. Do not wait
+    /// on a busy application twice or treat a missing answer as a refusal.
+    nonisolated static func frameAfterWrite(
+        batch: (inout CFArray?) -> AXError,
+        read: (String) -> CFTypeRef?
+    ) -> BTRect? {
+        var values: CFArray?
+        let status = batch(&values)
+        if status == .success, let pair = values as? [Any], pair.count == 2,
+           let point: CGPoint = decodedAXValue(pair[0], type: .cgPoint),
+           let size: CGSize = decodedAXValue(pair[1], type: .cgSize) {
+            return BTRect(x: point.x, y: point.y, width: size.width, height: size.height)
+        }
+        guard status != .cannotComplete, status != .invalidUIElement, status != .apiDisabled,
+              let position = read(kAXPositionAttribute),
+              let point: CGPoint = decodedAXValue(position, type: .cgPoint),
+              let extent = read(kAXSizeAttribute),
+              let size: CGSize = decodedAXValue(extent, type: .cgSize)
+        else { return nil }
+        return BTRect(x: point.x, y: point.y, width: size.width, height: size.height)
     }
 
     /// Reads one live tick back. The readback of a gesture often trails its
@@ -1531,17 +1566,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard proceeds(), job.plan.writesInitialSize || job.plan.writesFinalSize else {
             return CommittedResult(windowID: job.windowID, errors: errors, actual: nil, confirmedClamp: false)
         }
-        func read() -> BTRect? {
-            var p: CFTypeRef?, s: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(job.element, kAXPositionAttribute as CFString, &p) == .success,
-                  AXUIElementCopyAttributeValue(job.element, kAXSizeAttribute as CFString, &s) == .success,
-                  let p, let s,
-                  // A value of another type is no measurement, not a zero frame.
-                  let point: CGPoint = decodedAXValue(p, type: .cgPoint),
-                  let extent: CGSize = decodedAXValue(s, type: .cgSize) else { return nil }
-            return BTRect(x: point.x, y: point.y, width: extent.width, height: extent.height)
-        }
-        guard let actual = read() else {
+        guard let actual = frameAfterWrite(job.element) else {
             return CommittedResult(windowID: job.windowID, errors: errors, actual: nil, confirmedClamp: false)
         }
         let confirmed = WriteReadbackPolicy.needsClampConfirmation(
@@ -1567,16 +1592,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         if job.plan.writesPosition, proceeds() {
             errors.append(Self.setFrameAttribute(job.element, kAXPositionAttribute, positionValue))
         }
-        var actual: BTRect?
-        var p: CFTypeRef?, s: CFTypeRef?
-        if proceeds(), AXUIElementCopyAttributeValue(job.element, kAXPositionAttribute as CFString, &p) == .success,
-           AXUIElementCopyAttributeValue(job.element, kAXSizeAttribute as CFString, &s) == .success,
-           let p, let s,
-           // A value of another type is no measurement, not a zero frame.
-           let point: CGPoint = decodedAXValue(p, type: .cgPoint),
-           let extent: CGSize = decodedAXValue(s, type: .cgSize) {
-            actual = BTRect(x: point.x, y: point.y, width: extent.width, height: extent.height)
-        }
+        let actual = proceeds() ? frameAfterWrite(job.element) : nil
         return IntermediateResult(windowID: job.windowID, errors: errors, actual: actual)
     }
 

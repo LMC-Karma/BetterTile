@@ -76,7 +76,8 @@ import BetterTileCore
             windowMembership: [system.windows[0].id: [.init(rawValue: 2)]])
         model = makeOffscreenModel(store: .init(fileURL: root.appendingPathComponent("config.json")), system: system,
             startRuntime: false, shortcutMonitor: hotKeys.monitor)
-        model.savedLayoutScreenNames = { [other] in [other.id: "Studio", .init(rawValue: "main"): "Built-in"] }
+        let labels = [other.id: "Studio", DisplayID(rawValue: "main"): "Built-in"]
+        model.savedLayoutScreenName = { labels[$0] }
     }
     func finish() async {
         for _ in 0..<2000 {
@@ -114,6 +115,51 @@ extension SavedLayoutActionsTests {
         print("SAVED_LAYOUT_ACTION_READS hover=0 release=\(snapshots) normal=\(normalReads)")
         #expect(applier.lastRun?.result.placed == 1)
     }
+    @Test func managedFocusSharesDisplaysButRechecksTheMenuTarget() throws {
+        let f = try SavedLayoutActionFixture(); defer { f.close() }
+        let system = f.system
+        let next = WindowSnapshot(id: .init(rawValue: "main-editor"), processIdentifier: 44,
+            bundleIdentifier: "com.example.Test", frame: .init(x: 80, y: 80, width: 300, height: 200),
+            displayID: system.mainDisplay.id)
+        system.windows.append(next)
+        var reads = 0
+        system.onDisplays = { [weak system] in
+            reads += 1
+            system?.focusedID = next.id
+        }
+        system.eventHandler?(.init(kind: .focused, windowID: system.windows[0].id, processIdentifier: 42))
+        system.onDisplays = nil
+        #expect(reads == 1)
+        #expect(f.model.savedLayoutActionTargetName == "Built-in")
+
+        // Only the window validated against the event grants a fallback display.
+        system.focusedWindowIsAbsent = true
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Studio")
+    }
+
+    @Test func actionTargetReadsOnlyTheCurrentLabelAndDoesNotKeepAStaleName() throws {
+        let f = try SavedLayoutActionFixture(); defer { f.close() }
+        var requests: [DisplayID] = []
+        var labels: [String?] = ["Studio", "Office", nil]
+        f.model.savedLayoutScreenName = { id in
+            requests.append(id)
+            return labels.isEmpty ? nil : labels.removeFirst()
+        }
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Studio")
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Office")
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == "Selected screen")
+        #expect(requests == Array(repeating: f.other.id, count: 3))
+
+        f.system.focusedWindowIsAbsent = true
+        f.model.refreshSavedLayoutActionTarget()
+        #expect(f.model.savedLayoutActionTargetName == nil)
+        #expect(requests.count == 3)
+    }
+
     @Test func realFocusPathRemembersScreenAndDisconnectInvalidatesIt() async throws {
         let f = try SavedLayoutActionFixture(); defer { f.close() }
         f.system.focusedWindowIsAbsent = true
@@ -134,6 +180,39 @@ extension SavedLayoutActionsTests {
         f.system.availableDisplays.append(f.other)
         #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent)) // Reconnect does not resurrect provenance.
     }
+    @Test func anOffscreenModelLeavesGlobalShortcutsAlone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ConfigurationStore(fileURL: root.appendingPathComponent("config.json"))
+        // Start without bindings so a regression cannot claim a real shortcut.
+        try store.save(.init(shortcuts: []))
+        let model = makeOffscreenModel(store: store, system: FakeAppWindowSystem())
+        defer { model.shutdown(); try? FileManager.default.removeItem(at: root) }
+
+        // Observe the default monitor. Passing one to the model explicitly
+        // opts into registration for tests that exercise shortcut dispatch.
+        let monitor = try #require(Mirror(reflecting: model).children.first {
+            $0.label == "shortcuts"
+        }?.value as? GlobalShortcutMonitor)
+        #expect(!monitor.canRegister)
+        var attempts = 0
+        monitor.registerHotKey = { _, _, _, _ in
+            attempts += 1
+            return OSStatus(eventHotKeyExistsErr)
+        }
+        model.updateConfiguration { $0.keyboardShortcutsEnabled = false }
+        model.updateConfiguration {
+            $0.shortcuts = BetterTileConfiguration.defaultShortcuts
+            $0.keyboardShortcutsEnabled = true
+        }
+        model.setShortcutCaptureActive(true)
+        model.setShortcutCaptureActive(false)
+        model.refreshSavedLayoutActions()
+
+        #expect(model.configuration.keyboardShortcutsEnabled)
+        #expect(!monitor.canRegister)
+        #expect(attempts == 0)
+    }
+
     @Test func releasedHotKeyMonitorsDoNotBlockLaterRegistrations() throws {
         let key = KeyboardShortcut(keyCode: 18, modifiers: [.control, .option], keyLabel: "1")
         for iteration in 0..<100 {
