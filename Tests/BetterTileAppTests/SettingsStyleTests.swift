@@ -567,7 +567,9 @@ private struct InsideGroupProbe: View {
     let window: NSWindow
 
     /// - Parameter fitHeight: Shrinks the window to the view's fitting height (at least 200 pt).
-    init(_ content: some View, dark: Bool, width: Double, height: Double = 1600, fitHeight: Bool = true) throws {
+    /// - Parameter settleFixedHeight: Set to false when the caller waits for the required controls to appear.
+    init(_ content: some View, dark: Bool, width: Double, height: Double = 1600, fitHeight: Bool = true,
+         settleFixedHeight: Bool = true) throws {
         _ = NSApplication.shared
         let rooted = content
             .frame(width: width)
@@ -582,7 +584,7 @@ private struct InsideGroupProbe: View {
         window.appearance = appearance
         window.isReleasedWhenClosed = false
         window.contentView = view
-        settle()
+        if fitHeight || settleFixedHeight { settle() }
         if fitHeight {
             let fitted = view.fittingSize.height
             if fitted > 0, fitted < height {

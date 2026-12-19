@@ -68,6 +68,9 @@ import Testing
     func everyClearPathEmptiesTheQuery(path: ClearPath) async throws {
         let shell = try ShellWindow(selection: .general)
         defer { shell.close() }
+        try await shell.waitFor("the unfiltered sidebar and search field") {
+            shell.sidebarRows == Self.unfilteredRowCount && shell.findBox != nil
+        }
         try shell.type(path == .detailButton ? "zzqx" : "keyboard")
         try await shell.waitFor("the searched sidebar") { shell.sidebarRows != Self.unfilteredRowCount }
         switch path {
@@ -370,7 +373,7 @@ import Testing
     func sidebarStaysWithinItsColumnLimits(width: Double) async throws {
         let shell = try ShellWindow(selection: .general, width: width, height: 760)
         defer { shell.close() }
-        try await shell.waitFor("the split view") { shell.sidebarWidth != nil }
+        try await shell.waitFor("the sidebar to have a width") { (shell.sidebarWidth ?? 0) > 0 }
         let sidebar = try #require(shell.sidebarWidth)
         // The ideal width is 210 pt, but the split view treats it as a hint and some test machines
         // settle a few points away from it, so the test checks the column limits.
@@ -452,7 +455,7 @@ import Testing
             SettingsTestFactory.makeSettingsView(model: self.model, openSetup: {}, selection: selection)
                 .environment(\.accessibilityEnabled, true)
                 .environment(\.settingsSidebarWeightProbe, labelWeights),
-            dark: false, width: width, height: height, fitHeight: false)
+            dark: false, width: width, height: height, fitHeight: false, settleFixedHeight: false)
     }
 
     func close() {
