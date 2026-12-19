@@ -2079,19 +2079,20 @@ final class PlacementWireframeController {
                     dy: BentoPreviewMetrics.motionPanelInset
                 )
             } ?? destination
-            panel.alphaValue = reduceMotion ? 1 : 0.58
-            panel.setFrame(origin, display: true)
+            let animates = !reduceMotion && !origin.equalTo(destination)
+            panel.alphaValue = animates ? 0.58 : 1
+            panel.setFrame(animates ? origin : destination, display: true)
             panel.orderFrontRegardless()
-            if reduceMotion || origin.equalTo(destination) {
-                panel.alphaValue = 1
-                panel.setFrame(destination, display: true)
-            } else {
+            if animates {
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.18
                     context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                     panel.animator().alphaValue = 1
                     panel.animator().setFrame(destination, display: true)
                 }
+            } else if !panel.frame.equalTo(destination) {
+                // Ordering the panel can change its frame. Correct it only when needed.
+                panel.setFrame(destination, display: true)
             }
         }
     }
