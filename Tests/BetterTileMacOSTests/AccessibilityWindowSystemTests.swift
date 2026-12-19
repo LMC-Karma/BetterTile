@@ -58,17 +58,22 @@ func targetedDisplayLookupsFollowChangesAndDisconnection() {
         scaleFactor: 2, isMain: false, persistentIdentifier: "left-screen"
     )
     fake.availableDisplays = [first, left]
+    #expect(system.connectedDisplayIDs() == [first.id, left.id])
     #expect(system.display(id: left.id) == left)
     #expect(system.workArea(for: left.id) == frame)
 
     var changed = left
     changed.visibleFrame.size.height -= 80
     fake.availableDisplays = [changed, first]
+    #expect(system.connectedDisplayIDs() == [first.id, left.id])
     #expect(system.display(id: left.id) == changed)
     #expect(system.workArea(for: left.id) == changed.visibleFrame)
     fake.availableDisplays = [first]
     #expect(system.display(id: left.id) == nil)
     #expect(system.workArea(for: left.id) == nil)
+    #expect(system.connectedDisplayIDs() == [first.id])
+    fake.availableDisplays = []
+    #expect(system.connectedDisplayIDs().isEmpty)
 }
 
 @Test(.macOSTestApplication) @MainActor

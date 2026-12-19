@@ -145,8 +145,10 @@ A lookup by display ID reads the current screens and measures the Dock in
 primary-screen order. It uses the same sorted frames as the full display list.
 Only the matching screen needs a snapshot. A work area lookup, such as one
 sample of a linked resize, reads its visible frame without the persistent
-identifier, scale or main-screen flag. Neither lookup caches geometry between
-samples.
+identifier, scale or main-screen flag. Checks for connected displays use the
+same screen and Dock measurement and read only the IDs from it. Saved Layouts
+shares those IDs during one focus refresh. Apply checks the connection again
+after reading focus. No lookup caches geometry between samples.
 
 Pane ratios and logical pane geometry retain their precision. Adaptive window placements
 snap pane edges to whole logical points before the content reserve and work-area

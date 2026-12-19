@@ -1001,6 +1001,10 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return screens.map { $0.snapshot(mainFrame: mainFrame, dock: dock) }
     }
 
+    public func connectedDisplayIDs() -> Set<DisplayID> {
+        Set(measureScreens().screens.lazy.map { $0.bounds.id })
+    }
+
     public func display(id: DisplayID) -> DisplaySnapshot? {
         let (screens, mainFrame, dock) = measureScreens()
         return screens.first { $0.bounds.id == id }?.snapshot(mainFrame: mainFrame, dock: dock)

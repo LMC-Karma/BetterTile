@@ -295,7 +295,7 @@ final class BetterTileModel {
               !isShutDown, !isStabilizingSpace, hasAccessibilityPermission,
               target.generation == spaceStabilizationGeneration,
               !nativeFullscreenDisplayIDs.contains(target.displayID),
-              system.displays().contains(where: { $0.id == target.displayID }),
+              system.connectedDisplayIDs().contains(target.displayID),
               let session = sessionStore.session(for: target.displayID), session.id == target.sessionID,
               session.mode == .tabbed, !session.automaticWritesSuspended,
               session.tabbedState?.selectedWindowIDs.contains(target.windowID) == true else { return false }
@@ -529,8 +529,8 @@ final class BetterTileModel {
         }
     }
     /// The display a keyboard or menu action acts on.
-    private func actionDisplayID(requiringUserAction: Bool = false, displays: [DisplaySnapshot]? = nil) -> DisplayID? {
-        let connected = Set((displays ?? system.displays()).map(\.id))
+    private func actionDisplayID(requiringUserAction: Bool = false, connectedIDs: Set<DisplayID>? = nil) -> DisplayID? {
+        let connected = connectedIDs ?? system.connectedDisplayIDs()
         if let remembered = userActionDisplayID, !connected.contains(remembered) { userActionDisplayID = nil }
         if let focused = try? system.focusedWindow(), connected.contains(focused.displayID),
            !requiringUserAction || (focused.isEligible && rule(for: focused).allowsDirectPlacement) {
@@ -542,8 +542,8 @@ final class BetterTileModel {
 
     /// Only managed focus observations and explicit BetterTile actions grant session provenance.
     /// Initialization, topology refresh and reconciliation must never call this method.
-    private func rememberUserActionDisplay(_ id: DisplayID, displays: [DisplaySnapshot]? = nil) {
-        guard (displays ?? system.displays()).contains(where: { $0.id == id }) else { return }
+    private func rememberUserActionDisplay(_ id: DisplayID, connectedIDs: Set<DisplayID>? = nil) {
+        guard (connectedIDs ?? system.connectedDisplayIDs()).contains(id) else { return }
         userActionDisplayID = id
         activeDisplayID = id
     }
@@ -4051,7 +4051,7 @@ final class BetterTileModel {
         if let observed = windows ?? (try? observeVisibleWindows()) {
             recordObservedWindows(observed, observation: system.nativeDesktopObservation())
         }
-        let connected = Set(system.displays().map(\.id))
+        let connected = system.connectedDisplayIDs()
         for (id, overlay) in tabbedOverlays where !connected.contains(id) { overlay.hide() }
         pendingWindowEvents.recordTopologyChange()
     }
@@ -4313,7 +4313,7 @@ final class BetterTileModel {
         layoutWheel.cancel(reason: .displayChanged)
         displayRefreshDebouncer.schedule { [weak self] in
             guard let self else { return }
-            if let remembered = self.userActionDisplayID, !self.system.displays().contains(where: { $0.id == remembered }) {
+            if let remembered = self.userActionDisplayID, !self.system.connectedDisplayIDs().contains(remembered) {
                 self.userActionDisplayID = nil
             }
             self.refreshActiveWindows(force: true)
@@ -10565,7 +10565,7 @@ extension BetterTileModel {
             self.tabbedEntryBaselines.removeValue(forKey: session.id)
             self.tabbedOverlays[displayID]?.hide()
             self.tabbedOverlays.removeValue(forKey: displayID)
-            self.forgetEndedTabbedSessions(displayIDs: self.system.displays().map(\.id))
+            self.forgetEndedTabbedSessions(displayIDs: self.system.connectedDisplayIDs())
             if destination == .bento, var bento = self.sessionStore.session(for: displayID), bento.bentoState.root != nil {
                 // Keep the arrangement the user built: apply the unstacked tree
                 // instead of re-tiling from scratch.
@@ -11318,13 +11318,13 @@ extension BetterTileModel {
     }
 
     private func refreshSavedLayoutActionTarget(remembering displayID: DisplayID?) {
-        // Share the display list for this refresh only. Focus can move between
+        // Share the connected IDs for this refresh only. Focus can move between
         // the original event and the menu update, so read the window again.
         let observation = system.nativeDesktopObservation()
-        let displays = system.displays()
-        if let displayID { rememberUserActionDisplay(displayID, displays: displays) }
-        savedLayoutApplier?.updateUndoDesktops(observation, displays: displays)
-        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, displays: displays)
+        let connected = system.connectedDisplayIDs()
+        if let displayID { rememberUserActionDisplay(displayID, connectedIDs: connected) }
+        savedLayoutApplier?.updateUndoDesktops(observation, connected: connected)
+        savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, connectedIDs: connected)
         savedLayoutActionTargetName = savedLayoutFollowingDisplayID.flatMap { id in
             savedLayoutScreenName(id) ?? "Selected screen"
         }
@@ -11348,7 +11348,7 @@ extension BetterTileModel {
             statusMessage = "Another layout is applying. Try again when it finishes."
             savedLayoutActions.message = statusMessage; return false
         }
-        guard let display = actionDisplayID(requiringUserAction: true), system.displays().contains(where: { $0.id == display }) else {
+        guard let display = actionDisplayID(requiringUserAction: true), system.connectedDisplayIDs().contains(display) else {
             statusMessage = "Focus an app window to apply a layout."
             savedLayoutActions.message = statusMessage; return false
         }

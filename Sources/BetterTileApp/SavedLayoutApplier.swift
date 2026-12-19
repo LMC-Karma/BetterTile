@@ -526,7 +526,11 @@ private struct SavedLayoutUndoStructure: Equatable {
     var lastLayoutURL: URL? { positionContext?.layoutURL }
     /// Apply inventories and model events refresh this cache. Rendering performs no system reads.
     func updateUndoDesktops(_ observation: NativeDesktopObservation?, displays: [DisplaySnapshot], sessions: [DisplayID: SavedLayoutSession]? = nil) {
-        let connected = Set(displays.map(\.id))
+        updateUndoDesktops(observation, connected: Set(displays.lazy.map(\.id)), sessions: sessions)
+    }
+
+    func updateUndoDesktops(_ observation: NativeDesktopObservation?, connected: Set<DisplayID>,
+                            sessions: [DisplayID: SavedLayoutSession]? = nil) {
         undoDesktops = observation?.currentSpaceByDisplay.filter { connected.contains($0.key) } ?? [:]
         // With no desktop state at all, every step below changes nothing, so
         // skip building the model's desktop set.

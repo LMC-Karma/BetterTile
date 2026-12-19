@@ -426,7 +426,13 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     }
     /// Runs on the next display read, to change the desktop in the middle of a synchronous pass.
     var onDisplays: (() -> Void)?
+    private(set) var fullDisplayReadCount = 0
+    func connectedDisplayIDs() -> Set<DisplayID> {
+        onDisplays?()
+        return Set(availableDisplays.map(\.id))
+    }
     func displays() -> [DisplaySnapshot] {
+        fullDisplayReadCount += 1
         onDisplays?()
         guard leavesSpaceForDock else { return availableDisplays }
         // A bottom Dock 80 points thick, kept out of the work area.
