@@ -48,23 +48,40 @@ video[poster]{object-fit:cover}
 .trust .links a{font-size:.97rem}
 
 /* Navigation, desktop panes and demo selector */
-.bar .btn-primary{min-height:44px;font-size:.9375rem;box-shadow:none}
+.bar .btn-primary{min-height:36px;font-size:.9rem;box-shadow:none}
 :root{--bg:#070b18;--wrap:1180px;--line:#c4dcff4a;--soft:#dbe6ff;--travel:cubic-bezier(.19,.94,.23,1.08)}
 body{--display:FunnelText,var(--font);--edge:clamp(40px,6vw,100px);--joint:14px;--outer:26px}
 body.home{--display:FunnelText,var(--font)}
 
 .brand{font-size:1.28rem}
-.bar{transition:background .32s,backdrop-filter .32s}
 body .bar{padding-block:8px}
 body .bar-inner{padding-inline:0;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}
-body .bar.floating{background:#080f26eb;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+/* The panel sits behind the bar's content and reaches past it, so nothing moves when it appears. */
+.bar-inner{isolation:isolate;--reach-left:16px;--reach-right:10px}
+.bar-inner::before{
+ content:"";position:absolute;z-index:-1;inset:2px calc(-1*var(--reach-right)) 2px calc(-1*var(--reach-left));border-radius:18px;
+ background:#080f26d9;backdrop-filter:blur(22px) saturate(150%);-webkit-backdrop-filter:blur(22px) saturate(150%);
+ box-shadow:inset 0 1px 0 #ffffff1f,0 0 0 1px #ffffff17,0 12px 30px -14px #000000b3;
+ opacity:0;transition:opacity .28s
+}
+.floating .bar-inner::before,.bar-inner.open::before{opacity:1}
+.menu-btn{border-radius:12px}
+/* A slim button with a 10px inset on every side. The target stays 44px tall. */
+.bar .btn{position:relative;border-radius:9px}
+.bar .btn::after{content:"";position:absolute;inset:-4px 0}
+@media(prefers-reduced-transparency:reduce){.bar-inner::before{background:#080f26;backdrop-filter:none;-webkit-backdrop-filter:none}}
+@media(max-width:820px){
+ .bar-inner{--reach-left:12px;--reach-right:8px}
+ .js .nav{width:auto;left:calc(-1*var(--reach-left));right:calc(-1*var(--reach-right))}
+}
+@media(max-width:370px){.bar-inner{--reach-left:8px;--reach-right:6px}}
 body .nav a{color:#e5ecff}
-.bar .btn{padding-inline:19px}
+.bar .btn{padding-inline:16px}
 .hero{padding-top:clamp(123px,9.4vw,162px);--slice:48%;--row:43%;--across:61%;--joint:14px}
 .hero h1{font:790 clamp(3.2rem,7.7vw,6.9rem)/.96 var(--display);letter-spacing:-.038em;text-wrap:wrap}
 .hero h1 span{color:#fff}
 .hero h1 span+span{color:#c0e4ff}
-.hero .pitch{font:500 clamp(1.08rem,1.45vw,1.3rem)/1.45 var(--font);margin:22px auto 0;max-width:40ch;text-wrap:balance;color:#f0f4ff}
+.hero .pitch{font:500 clamp(1.08rem,1.45vw,1.3rem)/1.45 var(--font);margin:22px auto 0;max-width:54ch;text-wrap:balance;color:#f0f4ff}
 .intro{text-align:center}
 .hero .action{justify-content:center;text-align:left;margin-top:26px;gap:22px}
 .hero .action .btn{border-radius:32px;color:#14216c}
@@ -334,7 +351,8 @@ html:not(.js) .hero{padding-top:180px}
  .home .hero .wing.east{--across:38%}
 }
 @media(max-width:600px){
- .home .hero .wing.west{--size:clamp(33px,9.8vw,46px);--slice:56%;--row:calc(108px + 16vw)}
+ /* Keep the junction above the second headline line, which is wide enough to reach it. */
+ .home .hero .wing.west{--size:clamp(33px,9.8vw,46px);--slice:56%;--row:100px}
  .home .hero .wing.east{--across:42%}
  .home .hero .wing.east b{display:block;top:34%;width:3px;height:clamp(32px,10vw,44px);opacity:.82}
  .junction{opacity:.87;filter:drop-shadow(0 1px 1px #091f6655) drop-shadow(0 0 3px #8dcbff99)}
