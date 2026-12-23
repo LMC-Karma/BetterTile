@@ -9,7 +9,7 @@
 
 <h1 align="center" id="bettertile">BetterTile</h1>
 
-<p align="center"><strong>Your windows. Working together.</strong></p>
+<p align="center"><strong>Your windows working together</strong></p>
 
 <p align="center">
   A free, open-source window manager for macOS.<br>
