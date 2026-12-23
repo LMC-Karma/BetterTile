@@ -5,7 +5,7 @@
 // 'https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg' for a direct download.
 export const DOWNLOAD_URL = 'https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg';
 export const brand = {
-  name: 'BetterTile', headline: ['Your windows.', 'Working together.'],
+  name: 'BetterTile', headline: ['Your windows', 'working together'],
   get tagline() { return this.headline.join(' '); },
   description: 'A free, native macOS window manager. Snap windows into place, resize neighbours together, let Adaptive tiling make room as your work grows, and bring a desktop back with Saved Layouts.',
   requirement: 'Apple silicon Mac, macOS 26 or later', checked: '22 November 2026',
