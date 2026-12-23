@@ -353,8 +353,9 @@ html:not(.js) .hero{padding-top:180px}
 @media(max-width:600px){
  /* Keep the junction above the second headline line, which is wide enough to reach it. */
  .home .hero .wing.west{--size:clamp(33px,9.8vw,46px);--slice:56%;--row:100px}
- .home .hero .wing.east{--across:42%}
- .home .hero .wing.east b{display:block;top:34%;width:3px;height:clamp(32px,10vw,44px);opacity:.82}
+ /* The right seam meets the left one at the same height. The lower seam stays put. */
+ .home .hero .wing.east{--across:42%;grid-template-rows:100px calc(61% - 100px) 1fr}
+ .home .hero .wing.east b{display:block;top:116px;width:3px;height:clamp(32px,10vw,44px);opacity:.82}
  .junction{opacity:.87;filter:drop-shadow(0 1px 1px #091f6655) drop-shadow(0 0 3px #8dcbff99)}
 }
 @media(max-width:720px){
