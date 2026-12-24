@@ -174,13 +174,27 @@ printf '%s\n' "unset [test] [--skip-build] [--ignore-lock] [--filter] [BetterTil
     "32 [test] [--skip-build] [--ignore-lock] [--filter] [BetterTileAppTests] [--skip] [$half]" |
     sort > "$work/expected-calls"
 cmp "$work/expected-calls" "$work/sorted-calls" || { echo 'Unexpected CI test calls:' >&2; cat "$work/calls" >&2; exit 1; }
-[[ $(grep -c '^::group::.*: exit 0$' "$work/ci-output") == 4 ]] || { echo 'CI runner lost a part.' >&2; exit 1; }
+[[ $(grep -c '^[A-Za-z0-9-]*: exit 0\. .*Test run with' "$work/ci-output") == 4 ]] || { echo 'CI runner lost a part.' >&2; exit 1; }
+# Lines of a part that is still running reach the CI log at once.
+printf '%s\n' '◇ Test run started.' 'watchdog: still running' > "$work/fixtures/BetterTileCoreTests"
+cp "$work/bin/swift" "$work/swift-stub"
+printf '\n[[ $filter != BetterTileCoreTests ]] || until [[ -e "$TEST_COMPLETION_HOLD" ]]; do sleep 0.05; done\n' >> "$work/bin/swift"
+TEST_COMPLETION_HOLD="$work/hold" ci_run & held=$!
+for (( attempt = 0; attempt < 200; attempt++ )); do
+    grep -q '^\[Core\] watchdog: still running$' "$work/ci-output" 2>/dev/null && break
+    sleep 0.05
+done
+grep -q '^\[Core\] watchdog: still running$' "$work/ci-output" || { echo 'CI runner hides a running part.' >&2; exit 1; }
+: > "$work/hold"
+if wait "$held"; then echo 'CI runner accepted an unfinished Core.' >&2; exit 1; fi
+cp "$work/swift-stub" "$work/bin/swift"
+rm "$work/fixtures/BetterTileCoreTests"
 # One failing or unfinished part fails the run, and the others still report.
 for part in BetterTileCoreTests BetterTileMacOSTests "$half" BetterTileAppTests; do
     if TEST_COMPLETION_EXIT=7 TEST_COMPLETION_FAILING="$part" ci_run; then
         echo "CI runner hid the failure of $part." >&2; exit 1
     fi
-    [[ $(grep -c '^::group::.*: exit 0$' "$work/ci-output") == 3 ]] || { echo 'CI runner lost a passing part.' >&2; exit 1; }
+    [[ $(grep -c '^[A-Za-z0-9-]*: exit 0\. ' "$work/ci-output") == 3 ]] || { echo 'CI runner lost a passing part.' >&2; exit 1; }
     sed '$d' "$work/single" > "$work/fixtures/$part"
     if ci_run; then echo "CI runner accepted an unfinished $part." >&2; exit 1; fi
     rm "$work/fixtures/$part"

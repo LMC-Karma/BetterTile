@@ -550,6 +550,22 @@ func hiddenApplicationLaunchRequiresPositiveCurrentEvidence(evidence: String) {
     #expect(launchReads == (hasRecord && evidence != "visible" ? 1 : 0))
 }
 
+@Test func hiddenApplicationWindowIdentitySelectionRequiresTheCurrentApplicationLaunch() {
+    var registry = WindowIdentityRegistry()
+    let old = ApplicationLaunchInstance(processIdentifier: 90, generation: 1)
+    let current = ApplicationLaunchInstance(processIdentifier: 90, generation: 2)
+    let other = ApplicationLaunchInstance(processIdentifier: 91, generation: 1)
+    let stale = registry.resolve(application: old, accessibilityHash: 1, exactWindowID: nil)
+    let first = registry.resolve(application: current, accessibilityHash: 2, exactWindowID: nil)
+    let second = registry.resolve(application: current, accessibilityHash: 3, exactWindowID: nil)
+    _ = registry.resolve(application: other, accessibilityHash: 4, exactWindowID: nil)
+    #expect(registry.windowIDs(belongingTo: [current]) == [first, second])
+    #expect(!registry.windowIDs(belongingTo: [current]).contains(stale))
+    registry.remove(first)
+    #expect(registry.windowIDs(belongingTo: [current]) == [second])
+    #expect(registry.windowIDs(belongingTo: []).isEmpty)
+}
+
 private func lateRecord(_ id: CGWindowID, pid: pid_t = 42, layer: Int = 0, onscreen: Bool,
                         frame: BTRect = BTRect(x: 0, y: 0, width: 600, height: 400)) -> WindowServerRecord {
     WindowServerRecord(windowID: id, processIdentifier: pid, layer: layer, frame: frame, isOnscreen: onscreen)

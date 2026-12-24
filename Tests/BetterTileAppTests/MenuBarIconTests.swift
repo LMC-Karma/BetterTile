@@ -201,14 +201,6 @@ private func alphaValues(_ rep: NSBitmapImageRep) -> [Int] {
 
 }
 
-@MainActor @Suite(.appTestApplication) struct BrandPaneMarkTests {
-
-}
-
-@MainActor @Suite(.appTestApplication) struct MenuBarIconPickerTests {
-
-}
-
 /// The hosted "Menu bar icons" group. Tests drive the native switches and read the tiles' enabled state
 /// from the accessibility tree; they never click a tile, so the shared user defaults stay untouched.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct MenuBarIconsGroupTests {

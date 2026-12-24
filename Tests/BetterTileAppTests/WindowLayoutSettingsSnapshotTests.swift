@@ -5,52 +5,6 @@ import Testing
 @testable import BetterTileApp
 @testable import BetterTileMacOS
 
-@MainActor @Suite(.appTestApplication, .serialized) struct WindowLayoutSettingsSnapshotTests {
-    private enum State: String, CaseIterable {
-        case adaptive, tabbed, tabbedOnePerPane, tabbedKeepAdaptive, modified
-    }
-
-    private func render(state: State, dark: Bool, width: Double, glass: Bool, directory: String?) throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        model.updateConfiguration { $0.overlayAppearance.useLiquidGlass = glass }
-        let mode: LayoutMode = state == .tabbed || state == .tabbedOnePerPane || state == .tabbedKeepAdaptive ? .tabbed : .bento
-        model.hasAccessibilityPermission = true
-        model.setActiveMode(mode)
-        if state == .tabbedOnePerPane {
-            model.configuration.tabbedEntryPlacement = .onePerPane
-        }
-        if state == .tabbedKeepAdaptive {
-            model.configuration.tabbedEntryPlacement = .keepAdaptivePanes
-        }
-        if state == .modified {
-            model.assign(shortcut: nil, to: .leftHalf)
-            model.updateConfiguration {
-                $0.keepsDesktopLayoutsAcrossDisplays = false
-                $0.bentoInnerGap = 11
-                $0.overlayAppearance.transparency = 0.73
-                $0.dividerThickness = 12
-            }
-        }
-        let original = model.configuration
-        let host = try SettingsSnapshotHost(
-            WindowLayoutSettings(model: model, settingsMode: mode),
-            dark: dark, width: width, height: 3200, fitHeight: false
-        )
-        defer { host.close() }
-        let bitmap = try host.render()
-        #expect(bitmap.pixelsWide >= Int(width))
-        #expect(bitmap.pixelsHigh >= 3200)
-        #expect(model.configuration == original)
-        guard let directory else { return }
-        let folder = URL(fileURLWithPath: directory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = "window-layout-\(state.rawValue)-\(dark ? "dark" : "light")-\(Int(width))-\(glass ? "glass" : "solid").png"
-        let data = try #require(bitmap.representation(using: .png, properties: [:]))
-        try data.write(to: folder.appendingPathComponent(name))
-    }
-}
-
 // Native pointer capture and window ordering are process-wide. Share the UI
 // lease with other pointer tests so an ordered snapshot host cannot steal input.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct FeedbackPageControlInputTests {

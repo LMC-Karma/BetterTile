@@ -20,7 +20,10 @@ pids=()
 start() {
     local name="$1"
     shift
-    Tools/test.sh "$logs/$name.log" --expected-runs 1 --skip-build --ignore-lock "$@" > "$logs/$name.out" 2>&1 &
+    # Print every line at once, with the name of its part. A part that hangs then
+    # still shows its last test and the watchdog's report in the CI log.
+    Tools/test.sh "$logs/$name.log" --expected-runs 1 --skip-build --ignore-lock "$@" 2>&1 |
+        awk -v name="$name" '{ print "[" name "] " $0; fflush() }' &
     names+=("$name")
     pids+=("$!")
 }
@@ -30,15 +33,17 @@ start App-1 --filter "$first_half"
 start App-2 --filter BetterTileAppTests --skip "$first_half"
 
 failed=0
-for index in "${!names[@]}"; do
+statuses=()
+for pid in "${pids[@]}"; do
     status=0
-    wait "${pids[$index]}" || status=$?
+    wait "$pid" || status=$?
+    statuses+=("$status")
     (( status == 0 )) || failed=1
-    # GitHub folds each group. Other terminals print the markers as text.
-    echo "::group::${names[$index]}: exit $status"
-    cat "$logs/${names[$index]}.out"
-    echo "::endgroup::"
-    grep -h 'Test run with' "$logs/${names[$index]}.log" || true
-    (( status == 0 )) || grep -hE '✘ Test ' "$logs/${names[$index]}.log" || true
+done
+echo
+for index in "${!names[@]}"; do
+    log="$logs/${names[$index]}.log"
+    echo "${names[$index]}: exit ${statuses[$index]}. $(grep -h 'Test run with' "$log" || true)"
+    (( statuses[index] == 0 )) || grep -hE '✘ Test ' "$log" || true
 done
 exit "$failed"

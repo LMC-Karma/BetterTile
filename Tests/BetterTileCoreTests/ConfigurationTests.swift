@@ -220,6 +220,37 @@ import Testing
     configuration.bentoSwapHoverDelay = 0.12
 }
 
+@Test func shortLivedVersionFourGestureDefaultsRollBackCleanly() throws {
+    let configuration = try ConfigurationStore.decode(JSONSerialization.data(withJSONObject: [
+        "schemaVersion": 4,
+        "bentoInnerGap": 8,
+        "bentoSwapHoverDelay": 0.25,
+        "dockReservationMode": "always",
+        "singleWindowInitialPlacement": "unchanged",
+    ]))
+    #expect(configuration.bentoSwapHoverDelay == 0.12)
+    #expect(configuration.bentoInnerGap == 0)
+    #expect(configuration.singleWindowPlacement == .maximize)
+    #expect(!configuration.leavesSpaceForDock)
+}
+
+@Test func schemaSixAddsGapAndKeepsExistingResizeFeedbackChoice() throws {
+    let existing = try ConfigurationStore.decode(JSONSerialization.data(withJSONObject: [
+        "schemaVersion": 5,
+        "resizeFeedbackMode": "ghost",
+    ]))
+    #expect(existing.resizeFeedbackMode == .ghost)
+    #expect(existing.bentoInnerGap == 0)
+
+    let versionSix = try ConfigurationStore.decode(JSONSerialization.data(withJSONObject: [
+        "schemaVersion": 6,
+        "bentoInnerGap": 9,
+        "resizeFeedbackMode": "live",
+    ]))
+    #expect(versionSix.bentoInnerGap == 9)
+    #expect(versionSix.resizeFeedbackMode == .live)
+}
+
 @Test func linkedModeMigratesToNativeAndKeepsResizeOption() throws {
     let data = try JSONSerialization.data(withJSONObject: [
         "schemaVersion": 2,

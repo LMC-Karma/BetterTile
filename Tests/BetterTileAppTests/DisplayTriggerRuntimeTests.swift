@@ -793,12 +793,6 @@ import Testing
     }
 }
 
-@MainActor @Suite(.appTestApplication) struct DisplayTriggerFilesTests {
-    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DisplayTriggerFiles-" + UUID().uuidString)
-    private var url: URL { directory.appendingPathComponent("Display Triggers.json") }
-
-}
-
 extension DisplayTriggerRuntimeTests {
 }
 

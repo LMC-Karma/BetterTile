@@ -187,17 +187,3 @@ private extension NSView {
     }
 }
 
-@MainActor
-@Suite(.macOSTestApplication)
-struct LayoutGlyphNumberFitTests {
-}
-
-/// Settings draws the icons in `.secondary`, which is partly transparent. Where two parts of an icon
-/// meet, such as Tabbed's tab lines and its window outline, a part stroked on its own darkens the join.
-@MainActor
-@Suite(.macOSTestApplication)
-struct LayoutGlyphTranslucentJoinTests {
-    private static let alpha = 0.5
-    private static let pixels = 104
-
-}

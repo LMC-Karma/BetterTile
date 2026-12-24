@@ -19,8 +19,8 @@ Open any `.icon` document in Apple's Icon Composer. When changing source
 geometry, copy those changes into the other five documents. Keep appearance
 changes aligned within each base/Debug pair. Edit the pane SVG gradients to
 adjust the Ice rim colors; Icon Composer retains the native glass and shadow
-effects. `appIconVariantsPreserveSourceGeometry` checks the outlines, canvas,
-composition, and matching Debug copies.
+effects. Compare the outlines, canvas, composition, and matching Debug copies
+by eye. No test compares them.
 
 Settings → General → Startup has three buttons: Dark, Classic, and Ice Blue.
 Each button contains its centered preview and name. A border and checkmark show

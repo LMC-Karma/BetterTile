@@ -311,9 +311,6 @@ func autoHideLastTabClosureRestoresEmptyPaneInputWithPointerObservation(retained
     #expect(view.window?.frame.height == 6)
 }
 
-@Suite(.macOSTestApplication, .serialized) @MainActor struct TabbedAutoHideSnapshots {
-}
-
 /// The uncached rule, from the current frames: the pane whose collapsed band takes a sample.
 private func referenceBandPane(at point: BTPoint, state: TabbedLayoutState, bounds: BTRect) -> UUID? {
     guard state.presentation == .autoHide else { return nil }

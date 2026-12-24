@@ -473,8 +473,9 @@ runs every product without a cap.
 After `swift build --build-tests`, `Tools/ci/run-tests.sh LOG_DIRECTORY` runs
 the products at the same time, as CI does. The second App half skips the same
 pattern that the first half selects, so no test is left out. Every part must
-report a complete passing summary. The script prints each part's output and
-exits with an error when any part fails.
+report a complete passing summary. The script prints each line at once with the
+name of its part, so a part that hangs shows where it stopped. It exits with an
+error when any part fails.
 
 The runner refuses an inherited `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`,
 because one value would apply to every product and could put a release run on a
@@ -642,8 +643,7 @@ parameter cases while it owns the resource. Native application startup also
 runs before case timers; per-case activity checks remain in place. Keep body
 limits unchanged when adding a UI lease. Queueing has a separate ten-minute
 watchdog that reports test lease starvation, and cancellation removes a queued
-waiter without consuming the next ownership. The test-only `AsyncTestLease`
-accepts an injected clock for watchdog and cancellation checks.
+waiter without consuming the next ownership.
 
 Never stop the main run loop in tests. Test bodies and fixtures must not call
 `NSApp.stop` or `CFRunLoopStop` themselves. Use `withNativeEventLoop` or
@@ -668,34 +668,6 @@ Use the same build configuration for both versions. Add `--release` after
 `--expected-runs 1` for optimized code. The App measurement covers the
 planning phase only. It excludes live Accessibility and window writes.
 Elapsed time is diagnostic and does not determine whether a test passes.
-
-### Live desktop tests
-
-Some tests need a live desktop session that GitHub's hosted macOS runner does not
-provide. The `.liveDesktop` trait skips them when the `CI` environment variable
-is set. GitHub Actions sets it for every step. Local runs and the pre-PR full run
-leave it unset, so these tests still run there. The maintainer also checks the
-Debug build by hand on a macOS 26 Mac.
-
-Tag a test only when its CI failure comes from the environment:
-
-- pixels of rendered native glass or Liquid Glass, and contrast measured on that
-  rendering;
-- golden comparisons whose result depends on the GPU or the display;
-- Vision text recognition;
-- synthetic mouse or keyboard input into native controls;
-- real key-window or activation state.
-
-Never use the trait for a timing or ordering flake, a wrong result, or a hang.
-Fix those, or quarantine them with `.disabled("quarantine: #<issue> …")` and no
-retries. Do not remove checks or raise time limits when you add the trait.
-
-A model-level or colour-maths test must still cover the logic of each tagged
-test on CI. Name that test in a comment at the tagged suite, and in the commit
-message. To see which tests CI runs, set `CI=1` for a local run.
-
-`.liveDesktop` is separate from the opt-in native focus lane. A native focus
-suite stays gated by `BETTERTILE_NATIVE_FOCUS_TESTS`, with or without `CI`.
 
 ### Export snapshots separately
 

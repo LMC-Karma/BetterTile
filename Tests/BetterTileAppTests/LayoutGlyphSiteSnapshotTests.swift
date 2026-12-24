@@ -5,64 +5,6 @@ import SwiftUI
 import Testing
 @testable import BetterTileApp
 
-/// Offscreen renders of the layout and mode icons at the sites that the existing page snapshots do not
-/// cover. With `BT_SNAPSHOT_DIR` set, each case also writes a PNG there. Without it, the cases check
-/// the structure only.
-@MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct LayoutGlyphSiteSnapshotTests {
-    nonisolated static let directory = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"]
-    nonisolated static let themes: [Bool] = directory == nil ? [false] : [false, true]
-
-    private func write(_ bitmap: NSBitmapImageRep, _ name: String, dark: Bool) throws {
-        guard let directory = Self.directory else { return }
-        let folder = URL(filePath: directory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try #require(bitmap.representation(using: .png, properties: [:]))
-        try data.write(to: folder.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
-    }
-
-    private static let symbolPairs: [(LayoutGlyph, String)] = [
-        (.layout(.single), "rectangle"), (.layout(.columns), "rectangle.3.group"), (.layout(.rows), "rectangle.3.group"),
-        (.layout(.focus), "rectangle.3.group"), (.layout(.grid), "square.grid.2x2"), (.mode(.manual), "rectangle.on.rectangle"),
-        (.mode(.bento), "arrow.left.and.right"), (.mode(.tabbed), "macwindow"), (.layouts, "rectangle.stack"),
-    ]
-
-    /// Native rendering check: every icon beside its SF Symbol pairing at 13, 16, 18 and 24 points, and the
-    /// numbered and plain Settings sizes.
-    private struct Sheet: View {
-        var body: some View {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach([13.0, 16, 18, 24], id: \.self) { size in
-                    HStack(spacing: 14) {
-                        Text("\(Int(size)) pt").font(.system(size: 10)).frame(width: 34, alignment: .leading)
-                        ForEach(Array(LayoutGlyphSiteSnapshotTests.symbolPairs.enumerated()), id: \.offset) { _, pair in
-                            HStack(spacing: 4) {
-                                Image(systemName: pair.1).font(.system(size: size, weight: .regular))
-                                LayoutGlyphView(pair.0, size: CGFloat(LayoutGlyph.canvasSize(besideSymbolSize: size)))
-                            }
-                            .frame(width: 70)
-                        }
-                    }
-                }
-                Text("Semibold, wheel sizes 20.2 and 22.8 pt, and 30.4 pt fan size").font(.system(size: 10))
-                HStack(spacing: 14) {
-                    ForEach(LayoutGlyph.all, id: \.self) { LayoutGlyphView($0, size: 22.8, weight: .semibold) }
-                    ForEach(LayoutGlyph.all, id: \.self) { LayoutGlyphView($0, size: 30.4, weight: .semibold) }
-                }
-                Text("Settings 52 pt and Gallery 66 pt, Regular. Numbers only in the first row.").font(.system(size: 10))
-                HStack(spacing: 14) {
-                    ForEach(TabbedPreset.allCases, id: \.self) { LayoutGlyphView(.layout($0), size: 52, numbered: true).foregroundStyle(.secondary) }
-                    ForEach(LayoutMode.availableModes, id: \.self) { LayoutGlyphView(.mode($0), size: 52).foregroundStyle(Color.accentColor) }
-                }
-                HStack(spacing: 14) {
-                    ForEach(TabbedPreset.allCases, id: \.self) { LayoutGlyphView(.layout($0), size: 66).foregroundStyle(.secondary) }
-                }
-            }
-            .padding(20)
-        }
-    }
-
-}
-
 private extension NSView {
     func firstDescendant<T: NSView>(of type: T.Type) -> T? {
         if let match = self as? T { return match }

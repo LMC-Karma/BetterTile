@@ -26,7 +26,7 @@ import Testing
         let launcher = PlanOutcomePreviewLauncher()
         let applier = try #require(f.model.savedLayoutApplier)
 
-        let installed = SavedLayoutPageSnapshotTests.installed
+        let installed = SavedLayoutTestApplications.installed
         let catalog = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0) })
         applier.application = { catalog[$0] }
         let width = scene == .portrait ? 900.0 : scene == .ultrawide ? 2560.0 : 1600.0

@@ -71,15 +71,7 @@ private func scriptedGesture(hz: Double, reduceMotion: Bool = false,
 
 // MARK: - Springs
 
-@Suite struct LayoutWheelLiquidSpringTests {
-
-}
-
 // MARK: - Rim
-
-@Suite struct LayoutWheelLiquidRimTests {
-
-}
 
 // MARK: - Model
 

@@ -173,7 +173,7 @@ extension SavedLayoutPageBehaviorTests {
         f.system.desktopObservation?.windowMembership[.init(rawValue: "safari")] = [.init(rawValue: 1)]
         f.system.desktopObservation?.windowMembership[.init(rawValue: "notes")] = [.init(rawValue: 1)]
         let applier = try #require(f.model.savedLayoutApplier)
-        let installed = SavedLayoutPageSnapshotTests.installed
+        let installed = SavedLayoutTestApplications.installed
         applier.application = { id in installed.first { $0.id == id } }
         #expect(f.editor.edit { $0.slots[0].prefer = [.group("Browser")] })
         #expect(f.editor.save())

@@ -24,10 +24,6 @@ private func openGroup(_ sector: LayoutWheelSector, layout: LayoutWheelSubmenuLa
     return (state, 0.25)
 }
 
-@Suite struct LayoutWheelSubmenuLayoutTests {
-
-}
-
 @Suite struct LayoutWheelFanStateTests {
     @Test(arguments: LayoutWheelSubmenuLockBeyondRim.allCases)
     func farSideOutsideTheRimKeepsOrCancelsTheAim(_ policy: LayoutWheelSubmenuLockBeyondRim) {

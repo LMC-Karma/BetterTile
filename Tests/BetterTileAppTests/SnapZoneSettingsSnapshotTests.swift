@@ -4,64 +4,6 @@ import SwiftUI
 import Testing
 @testable import BetterTileApp
 
-@MainActor @Suite(.appTestApplication, .serialized) struct SnapZoneSettingsSnapshotTests {
-    nonisolated static let snapshotDirectory = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"]
-
-    enum State: String, CaseIterable {
-        case standard, narrow, custom, reachLimit, maximumReach, minimum
-
-        var activation: SnapZoneActivation {
-            switch self {
-            case .standard: SnapZonePreset.standard.activation
-            case .narrow: SnapZonePreset.narrow.activation
-            case .custom: .init(edge: 12, cornerExtension: 84)
-            case .reachLimit: SnapZoneActivation(edge: 31, cornerExtension: 16).settingEdge(40)
-            case .maximumReach: .init(edge: 40, cornerExtension: 160)
-            case .minimum: .init(edge: 1, cornerExtension: 16)
-            }
-        }
-    }
-
-    struct Variant: CustomTestStringConvertible {
-        var state: State
-        var dark: Bool
-        var width: Double
-        var acknowledged: Bool
-        var testDescription: String {
-            "\(state.rawValue)-\(dark ? "dark" : "light")-\(Int(width))-\(acknowledged ? "acknowledged" : "notice")"
-        }
-    }
-
-    nonisolated static var variants: [Variant] {
-        guard snapshotDirectory != nil else {
-            return [Variant(state: .standard, dark: false, width: 770, acknowledged: true)]
-        }
-        return State.allCases.flatMap { state in
-            [false, true].flatMap { dark in
-                [770.0, 980, 1280].flatMap { width in
-                    [false, true].map { Variant(state: state, dark: dark, width: width, acknowledged: $0) }
-                }
-            }
-        }
-    }
-
-    private func pageView(_ state: State, model: BetterTileModel) -> some View {
-        ZoneSettings(model: model, showsCustomActivation: [.custom, .reachLimit, .maximumReach, .minimum].contains(state),
-                     reachAdjustment: state == .reachLimit ? "Corner reach rose to 56 pt." : nil)
-    }
-}
-
-struct SnapActivationScreenTests {
-
-}
-
-/// Lays out the real picture row and measures the drawn pictures, so a change in `PictureChoice`
-/// padding cannot silently resize them.
-@MainActor @Suite(.appTestApplication) struct SnapActivationChoicesLayoutTests {
-    private final class Frames { var value: [CGRect] = [] }
-
-}
-
 /// Zone actions, the Activation area and the notices, on the real page.
 @MainActor @Suite(.appTestApplication, .serialized) struct SnapZoneSettingsBehaviorTests {
     private final class Opened { var urls: [URL] = [] }

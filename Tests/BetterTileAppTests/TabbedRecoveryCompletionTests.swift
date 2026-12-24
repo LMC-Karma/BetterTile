@@ -118,10 +118,6 @@ struct TabbedRecoveryDegradationTests {
 }
 
 @Suite(.appTestApplication, .serialized, .timeLimit(.minutes(5))) @MainActor
-struct RecoveryRulePublicationTests {
-}
-
-@Suite(.appTestApplication, .serialized, .timeLimit(.minutes(5))) @MainActor
 struct TabbedRecoveryEntryCompletionTests {
     @Test(arguments: TabbedStripPresentation.allCases)
     func successfulRecoveryEntryRetiresBaselineAndPendingIdentity(presentation: TabbedStripPresentation) async throws {

@@ -4,10 +4,6 @@ import SwiftUI
 import Testing
 @testable import BetterTileApp
 
-@Suite(.appTestApplication) struct SettingsStyleTokenTests {
-
-}
-
 @MainActor @Suite(.appTestApplication, .serialized) struct SettingsStyleBehaviorTests {
 
     /// Tabbing through an untouched field keeps the stored value, even when the field shows it rounded.
@@ -101,52 +97,6 @@ private extension View {
 
 @MainActor private func role(_ object: NSObject) -> String? {
     string(object, #selector(NSAccessibilityProtocol.accessibilityRole))
-}
-
-/// Offline snapshots of the Settings design-system components and of each settings page.
-///
-/// A plain test run renders one component sample as a smoke test. Set `BT_SNAPSHOT_DIR` to write
-/// PNGs for the full matrix: light and dark, the content width of a 980 pt window and of a wide window,
-/// and, for Window Layout, Liquid Glass on and off.
-@MainActor @Suite(.appTestApplication, .serialized) struct SettingsStyleSnapshotTests {
-    nonisolated static let snapshotDirectory = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"]
-    /// Detail widths beside the 210 pt sidebar in a 980 pt window and in a 1280 pt window.
-    nonisolated static let contentWidths: [Double] = [770, 1070]
-
-    struct Variant: CustomTestStringConvertible {
-        var dark: Bool, width: Double
-        var testDescription: String { "\(dark ? "dark" : "light") \(Int(width))" }
-    }
-
-    nonisolated static let componentVariants: [Variant] = snapshotDirectory == nil
-        ? [Variant(dark: false, width: 770)]
-        : [false, true].flatMap { dark in contentWidths.map { Variant(dark: dark, width: $0) } }
-
-    enum Page: String, CaseIterable {
-        case general, windowLayout, snapZones, menuBar, layoutWheel, applicationRules
-    }
-
-    private func pageView(_ page: Page, model: BetterTileModel) -> AnyView {
-        switch page {
-        case .general:
-            AnyView(SettingsTestFactory.makeGeneralSettingsPage(
-                model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {}
-            ))
-        case .windowLayout: AnyView(WindowLayoutSettings(model: model))
-        case .snapZones: AnyView(ZoneSettings(model: model))
-        case .menuBar: AnyView(MenuBarSettings(model: model))
-        case .layoutWheel: AnyView(LayoutWheelSettings(model: model))
-        case .applicationRules: AnyView(ApplicationRuleSettings(model: model))
-        }
-    }
-
-    private func write(_ bitmap: NSBitmapImageRep, name: String) throws {
-        guard let directory = Self.snapshotDirectory else { return }
-        let folder = URL(fileURLWithPath: directory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try #require(bitmap.representation(using: .png, properties: [:]))
-        try data.write(to: folder.appendingPathComponent(name + ".png"))
-    }
 }
 
 /// Hosts a SwiftUI view in a borderless window so it can render offline. Page snapshot tests share it.

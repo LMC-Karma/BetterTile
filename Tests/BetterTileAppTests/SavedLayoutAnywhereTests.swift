@@ -86,15 +86,3 @@ import BetterTileCore
     }
 }
 
-/// Export only in this dedicated snapshot suite; normal validation never writes captures.
-@Suite(.appTestApplication, .settingsUI, .serialized) @MainActor struct SavedLayoutAnywhereSnapshotTests {
-
-    private func capture(_ content: some View, dark: Bool, width: Double, height: Double = 1300, name: String, folder: String) throws {
-        let host = try SettingsSnapshotHost(content, dark: dark, width: width, height: height)
-        defer { host.close() }
-        #expect(!host.window.isVisible)
-        let bitmap = try host.render()
-        try #require(bitmap.representation(using: .png, properties: [:])).write(to:
-            URL(filePath: folder).appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
-    }
-}

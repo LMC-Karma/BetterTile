@@ -144,34 +144,6 @@ import Testing
 
 }
 
-/// Offline snapshots of General and of the Settings window. They write PNGs only when `BT_SNAPSHOT_DIR` is set.
-@MainActor @Suite(.appTestApplication, .serialized) struct GeneralSettingsSnapshotTests {
-    nonisolated static let snapshotDirectory = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"]
-
-    enum State: String, CaseIterable {
-        case normal, accessibilityFirstRequest, accessibilityPromptDismissed, menuBarIconOff, loginNeedsApproval, overlayCaptureOn
-    }
-
-    struct Variant: CustomTestStringConvertible {
-        var state: State, dark: Bool, width: Double
-        var testDescription: String { "\(state.rawValue) \(dark ? "dark" : "light") \(Int(width))" }
-    }
-
-    nonisolated static let variants: [Variant] = snapshotDirectory == nil
-        ? [Variant(state: .accessibilityFirstRequest, dark: false, width: 770)]
-        : State.allCases.flatMap { state in
-            [false, true].flatMap { dark in [770.0, 1070].map { Variant(state: state, dark: dark, width: $0) } }
-        }
-
-    private func write(_ bitmap: NSBitmapImageRep, name: String) throws {
-        guard let directory = Self.snapshotDirectory else { return }
-        let folder = URL(fileURLWithPath: directory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try #require(bitmap.representation(using: .png, properties: [:]))
-        try data.write(to: folder.appendingPathComponent(name + ".png"))
-    }
-}
-
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct GeneralOverlayCaptureSettingsTests {
     @Test func captureToggleWritesConfigurationAndReflectsExternalChanges() async throws {
         let model = makeOffscreenModel(system: FakeAppWindowSystem())
@@ -211,6 +183,3 @@ import Testing
 
 }
 
-@MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct GeneralResultPillsSettingsTests {
-
-}

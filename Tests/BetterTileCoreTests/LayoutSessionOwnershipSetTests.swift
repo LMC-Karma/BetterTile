@@ -96,8 +96,3 @@ struct LayoutSessionOwnershipSetTests {
     }
 }
 
-/// Membership checks ask the store directly instead of building the
-/// active-session dictionary. The direct answer must match the dictionary
-/// for active, inactive and retired desktops on several displays.
-struct LayoutSessionActiveSearchTests {
-}

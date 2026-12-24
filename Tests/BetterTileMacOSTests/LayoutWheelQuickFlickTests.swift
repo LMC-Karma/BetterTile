@@ -96,8 +96,3 @@ import Testing
     }
 }
 
-/// Opt-in main-thread cost of opening and updating the real panel presenter,
-/// far offscreen. It uses presenter APIs shared by both geometries. Set
-/// `BT_WHEEL_TIMING_FILE`.
-@Suite(.macOSTestApplication, .serialized) struct LayoutWheelPresenterTimingTests {
-}

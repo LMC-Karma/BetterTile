@@ -76,4 +76,29 @@ import Testing
         #expect(store.document.triggers.map(\.layoutFile) == ["one.json"])
     }
 
+    @Test func anOversizedFileIsReportedKeptAndNeverOverwritten() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let padding = String(repeating: " ", count: DisplayTriggerDocument.maximumBytes)
+        let oversized = Data((#"{"version":1,"triggers":[]}"# + padding).utf8)
+        try oversized.write(to: url)
+        let store = DisplayTriggerStore(url: url)
+        #expect(store.loadError?.contains("256 KiB") == true)
+        #expect(!store.bind(trigger()))
+        #expect(try Data(contentsOf: url) == oversized)
+        // A file at exactly the limit still reads.
+        let atLimit = Data((#"{"version":1,"triggers":[]}"#
+            + String(repeating: " ", count: DisplayTriggerDocument.maximumBytes - #"{"version":1,"triggers":[]}"#.utf8.count)).utf8)
+        try atLimit.write(to: url)
+        store.load()
+        #expect(store.loadError == nil, "\(store.loadError ?? "")")
+    }
+
+    @Test func aSymbolicLinkIsRefused() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let target = directory.appendingPathComponent("real.json")
+        try Data(#"{"version":1,"triggers":[]}"#.utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+        #expect(DisplayTriggerStore(url: url).loadError != nil)
+    }
+
 }

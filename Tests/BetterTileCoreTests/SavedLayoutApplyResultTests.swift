@@ -112,5 +112,3 @@ import Testing
     }
 }
 
-@Suite struct SavedLayoutMovedPresentationTests {
-}
