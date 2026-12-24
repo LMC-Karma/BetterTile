@@ -40,7 +40,9 @@ in the same pull request.
 2. Make the change. Keep layout policy deterministic and free of AppKit — see
    the architecture rules below.
 
-3. Add tests for geometry, state transitions, migrations, and failure paths.
+3. Prove the change in the pull request. Add a permanent test only when it
+   catches a realistic bug that users would notice and that no other test
+   catches. See [Which tests to keep](AGENTS.md#which-tests-to-keep).
    For a bug fix, record a reproduction that fails before the change and passes
    after it. For performance work, compare before and after on the same machine
    with the same configuration and workload. Distinguish measured improvement

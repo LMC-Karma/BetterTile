@@ -44,8 +44,7 @@ xcodebuild -project BetterTile.xcodeproj -scheme BetterTile \
   -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 
-Add tests for geometry, state transitions, configuration migrations, and
-failure paths. Test `BetterTileMacOS` with the fake window system in
+Test `BetterTileMacOS` with the fake window system in
 `Tests/BetterTileMacOSTests/`, not with live Accessibility.
 
 For a bug fix, record a reproduction that fails before the change and passes
@@ -62,6 +61,29 @@ blocks merge or release.
 
 `Package.swift` exposes libraries only. The runnable app comes from
 `BetterTile.xcodeproj`. Keep it that way.
+
+### Which tests to keep
+
+Every change needs proof. Most proof does not need a permanent test. Show it
+in the pull request: a reproduction, a temporary test, a command result or a
+picture. `Tests kept: none` is a normal answer.
+
+Keep a permanent test only when both answers are yes:
+
+1. Does it catch a realistic bug that a user would notice?
+2. Would every other test miss that bug?
+
+These areas always need a strong guard: window writes and rollback, choosing
+the right window, layout state and geometry, display and desktop changes,
+saved files and migrations, permissions, and failure paths.
+
+Do not add tests for text, colors, spacing, constants, defaults or what the
+compiler already checks. Do not repeat a case for each theme, size or input
+unless the code takes a different path. Test the model when the bug does not
+need a window: a test that draws one holds up every other test that does.
+Extend an existing test before you add a new one. The unit-test job must stay
+under its time limit. When it gets slow, remove or speed up tests. Do not
+raise the limit.
 
 ## Architecture limits
 
