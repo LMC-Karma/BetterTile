@@ -581,12 +581,13 @@ run unless they require a real key window while the process is inactive, or have
 test-specific activation evidence. A negative key-state assertion alone does not
 justify excluding an App test from the default run.
 
-The 12 App exceptions require real key status: the ordering regression, the
-already-ordered host check, the strip ordering/key-status check, two chooser Escape
-tests, and seven Settings picker tests. Six Settings tests call
-`LivePanelHarness.open`, which requires a real key panel before native keyboard
-dispatch. The remaining exceptions assert positive real
-key status directly. No App exception is based on a measured activation episode.
+The 13 App exceptions are the ordering regression, the already-ordered host
+check, the strip ordering/key-status check, two chooser Escape tests, seven
+Settings picker tests, and the Settings window title test. Six Settings picker
+tests call `LivePanelHarness.open`, which requires a real key panel before native
+keyboard dispatch. The title test puts the real Settings window on screen. The
+remaining exceptions assert positive real key status directly. No App exception
+is based on a measured activation episode.
 
 Gated suites use `.enabled(if: NativeFocusTestLane.isEnabled)` and the recursive
 `.nativeFocus` marker. Every other test stays in the default run, whose activity
