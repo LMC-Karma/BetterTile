@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "layouts": {
+    "Reading": {
+      "columns": ["com.apple.Safari", "com.apple.Notes"],
+      "widths": [60, 40],
+      "follow": true
+    },
+    "Sources": {
+      "tabs": ["com.apple.Preview", "com.apple.Safari"]
+    }
+  },
+  "desktops": {
+    "Study": { "defaultLayout": "Reading", "remindAtSignIn": true },
+    "Library": { "defaultLayout": "Sources" }
+  }
+}

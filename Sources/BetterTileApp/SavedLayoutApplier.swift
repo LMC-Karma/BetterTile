@@ -126,7 +126,7 @@ private struct SavedLayoutChoiceRefusal: LocalizedError {
 
 /// Authority for reusing a window between two visible desktops.
 /// Both endpoints must remain visible. Undo reverses the same authority.
-struct SavedLayoutRequestedTransfer {
+struct SavedLayoutRequestedTransfer: Equatable {
     var source: SavedLayoutDesktop
     var destination: SavedLayoutDesktop
     var reusesExistingWindow = false
@@ -219,6 +219,23 @@ struct SavedLayoutPreviewRow: Identifiable {
     var id: String { slot.id }
 }
 
+/// Bind a Dock confirmation to exactly the previewed windows and visible
+/// displays. A change during a modal review or the async Apply handoff cancels.
+struct SavedLayoutReview {
+    let desktop: SavedLayoutDesktop
+    let generation: Int
+    let document: SavedLayoutDocument
+    let plan: SavedLayoutApplyPlan
+    let transfers: [WindowID: SavedLayoutRequestedTransfer]
+
+    func matches(_ proposed: SavedLayoutApplyPlan,
+                 transfers proposedTransfers: [WindowID: SavedLayoutRequestedTransfer]) -> Bool {
+        plan.assignments == proposed.assignments && plan.extras == proposed.extras &&
+            plan.emptySlots == proposed.emptySlots && plan.placements == proposed.placements &&
+            plan.needsSessionUpdate == proposed.needsSessionUpdate && transfers == proposedTransfers
+    }
+}
+
 struct SavedLayoutPreview {
     var document: SavedLayoutDocument
     var displayID: DisplayID
@@ -229,6 +246,7 @@ struct SavedLayoutPreview {
     var plan: SavedLayoutApplyPlan? = nil
     var windows: [WindowSnapshot] = []
     var windowNames: [WindowID: String] = [:]
+    var review: SavedLayoutReview?
 }
 
 /// The windows a Save Current Layout sheet offers for one display's current desktop.
@@ -448,7 +466,42 @@ private struct SavedLayoutUndoStructure: Equatable {
     private var silentRun = false
     /// At most one completed result per display waits for this user's session to return.
     private var deferredAutomaticRuns: [DisplayID: SavedLayoutRun] = [:]
-    private var rememberedAssignments: [SavedLayoutDesktop: (SavedLayoutDocument, [String: WindowID], URL?)] = [:]
+    var committedSession: (SavedLayoutDesktop) -> DesktopSessionID? = { _ in nil }
+    private struct RememberedAssignments {
+        let document: SavedLayoutDocument
+        let windows: [String: WindowID]
+        let file: URL?
+        var owner: DesktopSessionID?
+    }
+    private var rememberedAssignments: [SavedLayoutDesktop: RememberedAssignments] = [:]
+
+    /// A default file is a preference, not evidence of use. Only an exact
+    /// following session or the occupants of a committed Apply can own a link.
+    func activeLayoutFile(for session: LayoutSession, in observation: NativeDesktopObservation) -> String? {
+        guard !session.automaticWritesSuspended, let space = session.nativeSpaceID,
+              observation.knownSpacesByDisplay[session.displayID]?.contains(space) == true,
+              !observation.fullscreenSpaceIDs.contains(space) else { return nil }
+        if let followed = session.followed { return followed.layoutFileID }
+        let desktop = SavedLayoutDesktop(displayID: session.displayID, spaceID: space)
+        guard let use = rememberedAssignments[desktop], use.owner == session.id,
+              use.document.mode == session.mode, !use.windows.isEmpty,
+              use.windows.values.allSatisfy({ id in
+                  observation.windowMembership[id] == [space] &&
+                      (session.mode == .manual || session.windowIDs.contains(id))
+              }) else { return nil }
+        return use.file?.lastPathComponent
+    }
+
+    /// A visible desktop can also contain unrelated windows, especially in
+    /// Manual mode. Focus only an occupant of this session's applied layout.
+    func activeLayoutWindows(for session: LayoutSession) -> Set<WindowID> {
+        if session.followed != nil { return session.windowIDs }
+        guard let space = session.nativeSpaceID,
+              let use = rememberedAssignments[.init(displayID: session.displayID, spaceID: space)],
+              use.owner == session.id else { return [] }
+        return Set(use.windows.values)
+    }
+
     /// Desktops in Apply order, oldest first. A reconnect or a restored
     /// desktop can bring a desktop's key back after the model forgot it, so
     /// an absent desktop keeps its state while it is one of the newest
@@ -822,9 +875,9 @@ private struct SavedLayoutUndoStructure: Equatable {
         // Always compute the current preferred-match/rank optimum before considering memory.
         // Remembered occupants can stabilize an equally good plan, but are not user choices.
         var result = try plan(local, choices: choices)
-        if let remembered = rememberedAssignments[desktop], remembered.0 == document, remembered.2 == layoutURL,
-           remembered.1 != result.assignments {
-            let retained = remembered.1.filter { slot, id in
+        if let remembered = rememberedAssignments[desktop], remembered.document == document, remembered.file == layoutURL,
+           remembered.windows != result.assignments {
+            let retained = remembered.windows.filter { slot, id in
                 choices[slot] == nil && !choices.values.contains(id) && local.contains { $0.id == id }
             }.merging(choices) { _, explicit in explicit }
             if var stable = try? plan(local, choices: retained) {
@@ -871,8 +924,8 @@ private struct SavedLayoutUndoStructure: Equatable {
             result = try plan(local + foreign.filter { transfers[$0.id] != nil }, choices: proposed.assignments)
             result.slotReasons = proposed.slotReasons
         }
-        if let remembered = rememberedAssignments[desktop], remembered.0 == document, remembered.2 == layoutURL,
-           remembered.1 == result.assignments, result.placements.isEmpty,
+        if let remembered = rememberedAssignments[desktop], remembered.document == document, remembered.file == layoutURL,
+           remembered.windows == result.assignments, result.placements.isEmpty,
            let current = state.sessions[desktop.displayID],
            Self.settledExceptHiddenTabOrder(current, result.targetSession) {
             result.targetSession = current
@@ -902,9 +955,11 @@ private struct SavedLayoutUndoStructure: Equatable {
 
     /// Reads the same initial plan as a user Apply, without mutation, guards, requests or launches.
     func preview(_ document: SavedLayoutDocument, displayID: DisplayID? = nil,
-                 choices: [String: WindowID] = [:], positions: SavedLayoutPositionContext? = nil) throws -> SavedLayoutPreview {
+                 choices: [String: WindowID] = [:], positions: SavedLayoutPositionContext? = nil,
+                 reviewing owner: SavedLayoutDesktop? = nil) throws -> SavedLayoutPreview {
         let state = try snapshot()
         let target = try desktop(on: displayID, in: state)
+        guard owner == nil || owner == target else { throw SavedLayoutFileError(message: Self.desktopNotReady) }
         guard let display = state.displays.first(where: { $0.id == target.displayID }) else {
             throw SavedLayoutFileError(message: "The display is not available.")
         }
@@ -950,18 +1005,29 @@ private struct SavedLayoutUndoStructure: Equatable {
         }
         let windows = prepared.windows.compactMap { live[$0.id] }
         return .init(document: document, displayID: target.displayID, rows: rows, problem: nil, workArea: display.visibleFrame,
-            plan: prepared.plan, windows: windows, windowNames: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, windowApplicationName($0)) }))
+            plan: prepared.plan, windows: windows, windowNames: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, windowApplicationName($0)) }),
+            review: owner.map { SavedLayoutReview(desktop: $0, generation: state.generation, document: document,
+                                                   plan: prepared.plan, transfers: prepared.transfers) })
     }
 
     /// Reads the eligible windows for Save Current Layout. It does not change a window.
-    func captureSetup(displayID: DisplayID? = nil) throws -> SavedLayoutCaptureSetup {
-        let state = try snapshot()
+    func captureSetup(displayID: DisplayID? = nil, requiring owner: SavedLayoutDesktop? = nil,
+                      from inventory: SavedLayoutApplySnapshot? = nil) throws -> SavedLayoutCaptureSetup {
+        let state = try inventory ?? snapshot()
         let target = try desktop(on: displayID, in: state)
+        guard owner == nil || owner == target else { throw SavedLayoutFileError(message: Self.desktopNotReady) }
         guard let display = state.displays.first(where: { $0.id == target.displayID }) else {
             throw SavedLayoutFileError(message: "The display is not available.")
         }
         let session = state.sessions[target.displayID] ?? .manual
         let windows = eligible(state, on: target).sorted { $0.id < $1.id }
+        if let owner {
+            guard target == owner, state.isStable, state.readyDisplays.contains(target.displayID),
+                  !state.suspendedDisplays.contains(target.displayID),
+                  windows.allSatisfy({ state.observation.windowMembership[$0.id] == [owner.spaceID] }) else {
+                throw SavedLayoutFileError(message: "Wait for this workspace and its windows to settle.")
+            }
+        }
         return .init(displayID: target.displayID, session: session, windows: windows, workArea: display.visibleFrame,
                      members: SavedLayoutCaptureSelection.members(of: session).intersection(windows.map(\.id)),
                      omitted: SavedLayoutCaptureSelection.members(of: session).subtracting(windows.map(\.id)).count,
@@ -970,7 +1036,8 @@ private struct SavedLayoutUndoStructure: Equatable {
 
     func start(_ document: SavedLayoutDocument, displayID: DisplayID? = nil,
                choices: [String: WindowID] = [:],
-               positions: SavedLayoutPositionContext? = nil) {
+               positions: SavedLayoutPositionContext? = nil, requiring owner: SavedLayoutDesktop? = nil,
+               reviewed: SavedLayoutReview? = nil, onSuccess: (@MainActor () -> Void)? = nil) {
         guard !isApplying else { message = Self.applyingBusy; return }
         isStarting = true
         startPending = true
@@ -979,7 +1046,11 @@ private struct SavedLayoutUndoStructure: Equatable {
             startPending = false
             guard !Task.isCancelled else { return }
             handingOffStart = true
-            _ = await apply(document, displayID: displayID, choices: choices, positions: positions)
+            let result = await apply(document, displayID: displayID, choices: choices, positions: positions, requiring: owner, reviewed: reviewed)
+            if !Task.isCancelled, result.issues.isEmpty, result.unplaced == 0,
+               result.placedSlots == Set(document.slots.map(\.id)) {
+                onSuccess?()
+            }
         }
         // A fast run can finish before this handoff clears. Every surface stays busy until then.
         Task { @MainActor [weak self] in
@@ -992,6 +1063,7 @@ private struct SavedLayoutUndoStructure: Equatable {
     func apply(_ document: SavedLayoutDocument, displayID: DisplayID? = nil, choices: [String: WindowID] = [:],
                excluding: Set<WindowID> = [], automatic: Bool = false,
                positions: SavedLayoutPositionContext? = nil, layoutFileID: String? = nil,
+               requiring owner: SavedLayoutDesktop? = nil, reviewed: SavedLayoutReview? = nil,
                sessionIsAvailable: @escaping @MainActor () -> Bool = { true },
                validating: @escaping @MainActor () -> Bool = { true }) async -> SavedLayoutApplyResult {
         let handoff = handingOffStart
@@ -1016,10 +1088,11 @@ private struct SavedLayoutUndoStructure: Equatable {
             guard sessionIsAvailable() else { throw CancellationError() }
             guard validating() else { throw SavedLayoutFileError(message: SavedLayoutCommitRefusal.bindingChanged.message) }
             let target = try desktop(on: displayID, in: try inventory())
+            guard owner == nil || owner == target else { throw CancellationError() }
             lastDocument = document; lastDesktop = target
             slotStatuses = Dictionary(uniqueKeysWithValues: document.slots.map { ($0.id, .waiting) })
             var result = try await performPlan(document, on: target, token: token, explicitChoices: choices,
-                                               excluding: excluding, automatic: automatic,
+                                               excluding: excluding, automatic: automatic, reviewed: reviewed,
                                                sessionIsAvailable: sessionIsAvailable, validating: validating)
             // Cancellation or a session hold invalidates commit validation.
             // If nothing committed, report stopped rather than a generic placement failure.
@@ -1072,6 +1145,19 @@ private struct SavedLayoutUndoStructure: Equatable {
             resolvedBundleIDs: appGroupsStore?.resolvedBundleIDs ?? [:]).bundleIDs
     }
 
+    /// Only the first app preference of a vacant role is offered for launch.
+    /// The user must review the actual apps. A running app on any desktop
+    /// already counts as open, including when it has no eligible window.
+    func appsToOpen(for slots: [SavedLayoutSlot], running: Set<String>) -> [ApplicationChoice] {
+        var seen = Set(running.map { $0.lowercased() })
+        if let ownID = Bundle.main.bundleIdentifier { seen.insert(ownID.lowercased()) }
+        return slots.compactMap { slot in
+            guard let bundle = expandedPreferences(slot).first, seen.insert(bundle.lowercased()).inserted,
+                  let app = application(bundle), app.id.caseInsensitiveCompare(bundle) == .orderedSame else { return nil }
+            return app
+        }
+    }
+
     private func applicationName(_ bundleID: String) -> String { application(bundleID)?.name ?? "an app that is not installed" }
     private func windowApplicationName(_ window: WindowSnapshot) -> String {
         window.bundleIdentifier.flatMap { application($0)?.name } ?? runningApplicationName(window.processIdentifier) ?? "An app"
@@ -1080,7 +1166,7 @@ private struct SavedLayoutUndoStructure: Equatable {
     /// Gather, plan, revalidate, then submit at most one coordinator transaction.
     private func performPlan(_ document: SavedLayoutDocument, on desktop: SavedLayoutDesktop, token: Int,
                              explicitChoices: [String: WindowID], excluding: Set<WindowID>,
-                             automatic: Bool, sessionIsAvailable: @escaping @MainActor () -> Bool,
+                             automatic: Bool, reviewed: SavedLayoutReview?, sessionIsAvailable: @escaping @MainActor () -> Bool,
                              validating: @escaping @MainActor () -> Bool) async throws -> SavedLayoutApplyResult {
         let state = try inventory()
         guard current(token, desktop: desktop), let display = state.displays.first(where: { $0.id == desktop.displayID }) else {
@@ -1093,6 +1179,12 @@ private struct SavedLayoutUndoStructure: Equatable {
             preferredFrames: positionContext.map { $0.store.frames(for: $0.file) } ?? [:], layoutURL: positionContext?.layoutURL,
             requiringExplicitChoices: true)
         let plan = prepared.plan
+        if let reviewed {
+            guard reviewed.desktop == desktop, reviewed.generation == state.generation, reviewed.document == document,
+                  reviewed.matches(plan, transfers: prepared.transfers) else {
+                throw SavedLayoutFileError(message: "The preview changed. Choose the layout again.")
+            }
+        }
         lastPlan = plan
         var transaction = state
         transaction.sessionIsAvailable = sessionIsAvailable
@@ -1128,7 +1220,10 @@ private struct SavedLayoutUndoStructure: Equatable {
             return result
         }
         guard await commitProgress(plan, desktop: desktop, state: transaction, isCurrent: isCurrent, result: &result) else { return result }
-        rememberedAssignments[desktop] = (document, plan.assignments, positionContext?.layoutURL)
+        // The first Apply can create the session. Read the committed identity
+        // from the model, without a second window inventory.
+        rememberedAssignments[desktop] = .init(document: document, windows: plan.assignments,
+                                                 file: positionContext?.layoutURL, owner: committedSession(desktop))
         noteApplied(desktop)
         let windowNames = Dictionary(uniqueKeysWithValues: state.windows.map { ($0.id, windowApplicationName($0)) })
         completedPlanPresentation = SavedLayoutPlanPresentation(document: document, plan: plan, windows: prepared.windows,
@@ -1433,6 +1528,7 @@ private struct SavedLayoutUndoStructure: Equatable {
                 return self.undoRefusal(undo) == nil
             }) else { throw SavedLayoutFileError(message: undoRefusal(undo) ?? precommitRefusal?.message ?? "Undo could not restore the previous frames.") }
             committedUndoSession = true
+            rememberedAssignments[desktop]?.owner = nil
             // Hidden Tabbed windows are best effort in the shared transaction. Exact Undo
             // promises every recorded frame, so verify all of them with a fresh inventory.
             let restored = try snapshot()

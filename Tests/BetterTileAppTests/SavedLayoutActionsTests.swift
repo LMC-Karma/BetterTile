@@ -55,7 +55,7 @@ import BetterTileCore
 
 @MainActor final class SavedLayoutActionFixture {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let system = FakeAppWindowSystem()
+    let system: FakeAppWindowSystem
     let hotKeys = FakeSavedLayoutHotKeys()
     let model: BetterTileModel
     let files: SavedLayoutFiles
@@ -63,7 +63,8 @@ import BetterTileCore
     let document: SavedLayoutDocument
     let other = DisplaySnapshot(id: .init(rawValue: "other"), frame: .init(x: 1000, y: 0, width: 1000, height: 800),
         visibleFrame: .init(x: 1000, y: 0, width: 1000, height: 800))
-    init() throws {
+    init(system: FakeAppWindowSystem = .init()) throws {
+        self.system = system
         files = .init(directory: root.appendingPathComponent("Saved Layouts"))
         document = .init(name: "Writing", mode: .manual, slots: [.init(id: "one", bundleID: "com.example.Test")],
             windows: [.init(slot: "one", rect: .init(x: 0.1, y: 0.1, width: 0.5, height: 0.6))])

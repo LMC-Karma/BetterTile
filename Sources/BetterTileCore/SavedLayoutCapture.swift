@@ -28,6 +28,13 @@ public struct SavedLayoutCaptureInput: Sendable {
 
 public enum SavedLayoutCapture {
     public static func capture(name: String, input: SavedLayoutCaptureInput) throws -> SavedLayoutDocument {
+        try captureWithIdentities(name: name, input: input).document
+    }
+
+    /// Only the document may leave the process. Keeping this map avoids
+    /// rematching two live windows of the same application by their titles.
+    static func captureWithIdentities(name: String, input: SavedLayoutCaptureInput) throws
+        -> (document: SavedLayoutDocument, slots: [WindowID: String]) {
         guard validSavedLayoutBounds(input.workArea) else {
             throw savedLayoutError("$.workArea", "Use a finite work area with positive width and height.")
         }
@@ -98,7 +105,7 @@ public enum SavedLayoutCapture {
         document.layout = try root.map { try node(BentoLayoutState.normalized($0)) }
         for id in input.deliberateFloatingWindowIDs.sorted() { document.floats.append(try rectangle(id)) }
         try SavedLayoutValidator.requireValid(document)
-        return document
+        return (document, slotIDs)
     }
 }
 

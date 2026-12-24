@@ -47,9 +47,11 @@ import Testing
         let background = typed.pixel(NSPoint(x: textRect.maxX - 12, y: field.bounds.midY))
         let typedRatio = typed.peakContrast(in: inkRect, background: blank)
         let label = PickerText.searchLabelColor(in: appearance)
-        let expectedInk = zip([label.redComponent, label.greenComponent, label.blueComponent], background)
-            .map { $0 * label.alphaComponent + $1 * (1 - label.alphaComponent) }
-        #expect(zip(typed.ink(in: inkRect, dark: dark), expectedInk).allSatisfy { abs($0 - $1) <= 2.0 / 255 },
+        func expectedInk(over backdrop: [Double]) -> [Double] {
+            zip([label.redComponent, label.greenComponent, label.blueComponent], backdrop)
+                .map { $0 * label.alphaComponent + $1 * (1 - label.alphaComponent) }
+        }
+        #expect(zip(typed.ink(in: inkRect, dark: dark), expectedInk(over: background)).allSatisfy { abs($0 - $1) <= 2.0 / 255 },
                 "Typed text must render the window's full labelColor, without vibrant dimming")
         #expect(typedRatio >= 4.5, "\(surface) dark=\(dark) white=\(white): entered text \(typedRatio):1")
         var fieldColor: NSColor!, caretColor: NSColor!
@@ -57,7 +59,9 @@ import Testing
             fieldColor = NSColor.textBackgroundColor.usingColorSpace(.sRGB)
             caretColor = editor.insertionPointColor.usingColorSpace(.sRGB)
         }
-        let expectedBackground = [fieldColor.redComponent, fieldColor.greenComponent, fieldColor.blueComponent]
+        let opacity = PickerMaterial.searchOpacity(reduceTransparency: solid, increaseContrast: false)
+        let tint = [fieldColor.redComponent, fieldColor.greenComponent, fieldColor.blueComponent]
+        let expectedBackground = tint.map { $0 * opacity + (white ? 1 - opacity : 0) }
         #expect(zip(background, expectedBackground).allSatisfy { abs($0 - $1) < 2.0 / 255 })
         let caret = zip([caretColor.redComponent, caretColor.greenComponent, caretColor.blueComponent], background)
             .map { $0 * caretColor.alphaComponent + $1 * (1 - caretColor.alphaComponent) }
@@ -78,9 +82,13 @@ import Testing
             }
         }
         nativeGlassChecks {
-            #expect(zip(materialBackground, expectedBackground).allSatisfy { abs($0 - $1) < 2.0 / 255 },
-                    "The real glass host must preserve the opaque field surface")
-            #expect(zip(material.ink(in: inkRect, dark: dark), expectedInk).allSatisfy { abs($0 - $1) <= 2.0 / 255 })
+            // Native glass may change the backdrop. Each channel must still fall between
+            // the inset tint composited over black and over white.
+            #expect(zip(materialBackground, tint).allSatisfy { channel, color in
+                let minimum = color * opacity
+                return channel >= minimum - 2.0 / 255 && channel <= minimum + (1 - opacity) + 2.0 / 255
+            })
+            #expect(zip(material.ink(in: inkRect, dark: dark), expectedInk(over: materialBackground)).allSatisfy { abs($0 - $1) <= 2.0 / 255 })
             #expect(materialRatio >= 4.5, "Entered text with native glass included: \(materialRatio):1")
         }
         #expect(caretRatio >= 3, "Caret contrast: \(caretRatio):1")
@@ -115,37 +123,23 @@ import Testing
     }
 
     @Test(arguments: [false, true], [false, true])
-    func searchPlaceholderOpacityIsTheLowestPassingPercent(dark: Bool, solid: Bool) async throws {
-        _ = NSApplication.shared
-        let previous = NSApp.appearance
-        let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-        NSApp.appearance = appearance
-        defer { NSApp.appearance = previous }
+    func onlyTranslucentSearchPicksUpTheBackdrop(dark: Bool, solid: Bool) async throws {
         let scene = try await GlassPopupScene.make(.panePicker, dark: dark, reduceTransparency: solid)
         defer { scene.close() }
         let field = try #require(panelViews(scene.root, NSSearchField.self).first)
         let glass = try #require(panelViews(scene.root, OverlayGlassView.self).first)
-        let cell = try #require(field.cell as? ApplicationPickerSearchCell)
-        field.window?.makeFirstResponder(nil)
-        var label: NSColor!
-        appearance.performAsCurrentDrawingAppearance { label = NSColor.labelColor.usingColorSpace(.sRGB) }
-        let original = try #require(field.placeholderAttributedString)
-        let rect = cell.searchTextRect(forBounds: field.bounds)
-        let ink = NSRect(x: rect.minX + 2, y: field.bounds.midY - 5, width: 50, height: 10)
-        #expect(PickerText.lightSearchPlaceholderOpacity == 0.64)
-        #expect(PickerText.darkSearchPlaceholderOpacity == 0.54)
-        let chosen = dark ? PickerText.darkSearchPlaceholderOpacity : PickerText.lightSearchPlaceholderOpacity
-        for opacity in [chosen - 0.01, chosen] {
-            let placeholder = NSMutableAttributedString(attributedString: original)
-            placeholder.addAttribute(.foregroundColor, value: label.withAlphaComponent(label.alphaComponent * opacity),
-                                     range: NSRange(location: 0, length: placeholder.length))
-            field.placeholderAttributedString = placeholder
-            let pixels = try SearchFieldPixels(field, root: try #require(glass.popupContent), white: !dark)
-            let background = pixels.pixel(NSPoint(x: rect.maxX - 12, y: field.bounds.midY))
-            let contrast = pixels.peakContrast(in: ink, background: background)
-            if opacity == chosen { #expect(contrast >= 4.5) }
-            else { #expect(contrast < 4.5, "The next lower opacity already passes") }
-            print("PLACEHOLDER_CALIBRATION dark=\(dark) solid=\(solid) opacity=\(opacity) alpha=\(label.alphaComponent * opacity) contrast=\(contrast)")
+        let content = try #require(glass.popupContent)
+        #expect(field.alignmentRect(forFrame: field.frame) == field.frame)
+        let sample = NSPoint(x: field.bounds.midX, y: field.bounds.midY)
+        let black = try SearchFieldPixels(field, root: content, white: false).pixel(sample)
+        let white = try SearchFieldPixels(field, root: content, white: true).pixel(sample)
+        for (light, dark) in zip(white, black) {
+            if solid {
+                #expect(light == dark)
+            } else {
+                #expect(light - dark > 0.1)
+                #expect(light - dark < 0.5)
+            }
         }
     }
 }

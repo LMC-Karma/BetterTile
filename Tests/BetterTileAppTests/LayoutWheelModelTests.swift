@@ -35,6 +35,7 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     var hitTestsWindows = false
     /// Application activations requested through the coordinator, by process.
     var applicationActivations: [Int32] = []
+    var activationResult = ApplicationActivationResult.accessibility
     var onApplicationActivation: ((Int32) -> Void)?
     /// Running copies that own no listed window, such as a second copy of the source app.
     var additionalProcesses: [String: Set<Int32>] = [:]
@@ -269,6 +270,10 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     /// window key instead of the requested one.
     var activationFocusesInstead: WindowID?
     var windowNumberRequests: [Set<WindowID>] = []
+    var readPresentedFrames: ((Set<WindowID>) -> [WindowID: BTRect]?)?
+    func windowServerFrames(for ids: Set<WindowID>) -> [WindowID: BTRect]? {
+        readPresentedFrames?(ids)
+    }
     var windowNumberMap: [WindowID: Int] = [:]
     var onWindowNumbers: (() -> Void)?
     func windowNumbers(for windows: [WindowSnapshot]) -> [WindowID: Int] {
@@ -335,7 +340,8 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
             stack?.insert(entry, at: 0)
         }
     }
-    func requestCloseWindow(_ id: WindowID) throws {}
+    private(set) var closeRequests: [WindowID] = []
+    func requestCloseWindow(_ id: WindowID) throws { closeRequests.append(id) }
     var focusedWindowReadFails = false
     var focusedWindowIsAbsent = false
     var focusedWindowReadCount = 0
@@ -458,6 +464,39 @@ final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, L
     /// writes, as for an application that stops answering after a write.
     var unreadableAfterWrites: [WindowID: Int] = [:]
     private(set) var windowSnapshotRequests: [Set<WindowID>] = []
+    private(set) var remotePickerReads: [WindowID] = []
+    var pickerBindingRevision: UInt64 = 0
+    var pickerVisitSpaces: [WindowID: NativeSpaceID] = [:]
+    var minimizedMembership: [WindowID: Set<NativeSpaceID>] = [:]
+    func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation {
+        var supplemental = desktop
+        for id in ids where desktop.windowMembership[id] == nil {
+            supplemental.windowMembership[id] = minimizedMembership[id]
+        }
+        return supplemental
+    }
+    var pickerReboundAt: [WindowID: UInt64] = [:]
+    var lastPickerScope: (includeRemote: Bool, app: String?)?
+
+    func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot] {
+        lastPickerScope = (includeRemote, app)
+        return try visibleWindows()
+    }
+
+    func withPickerWindow(_ id: WindowID, asOf revision: UInt64, remote: Bool,
+                          _ perform: (WindowSnapshot) -> Bool) -> Bool {
+        guard pickerReboundAt[id, default: 0] <= revision else { return false }
+        let window: WindowSnapshot?
+        if remote {
+            remotePickerReads.append(id)
+            guard let target = windows.first(where: { $0.id == id }), adapterCall(target.processIdentifier) else { return false }
+            window = target
+        } else {
+            window = try? windowSnapshots(ids: [id]).first
+        }
+        guard let window, pickerReboundAt[id, default: 0] <= revision else { return false }
+        return perform(window)
+    }
     func windowSnapshots(ids: Set<WindowID>) throws -> [WindowSnapshot] {
         windowSnapshotRequests.append(ids)
         onWindowSnapshots?()
@@ -4085,7 +4124,7 @@ extension FakeAppWindowSystem: WindowHitTesting, ApplicationActivating {
         guard let pid else { return .unavailable }
         applicationActivations.append(pid)
         onApplicationActivation?(pid)
-        return .accessibility
+        return activationResult
     }
 }
 

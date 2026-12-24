@@ -50,6 +50,27 @@ One macOS desktop reported by the validated native observation capability.
 BetterTile pairs its process-local identity with a display to select a runtime
 layout session. It never persists the identity or uses it to move a window.
 
+## Desktop Workspace
+
+A name for a Native Space on a display. A Desktop Workspace can refer to one
+default Saved Layout. Several workspaces can use the same Saved Layout.
+A remembered arrangement is a separate checkpoint of the windows and panes
+the user chose to remember. Pairing a workspace never applies a layout.
+
+## Workspace Continuity
+
+The choices for keeping a Desktop Workspace on this Mac, updating its
+remembered arrangement and reconnecting it at sign-in. A reconnection
+uses a display and a desktop number. Restoring windows is a separate action.
+
+## Desktop Bar
+
+The optional control beside the visible macOS Dock. It switches desktops
+on that display and opens windows, workspaces and Saved Layouts. Its
+miniatures show window positions. **Window Previews** adds optional still
+pictures to hover cards, window lists and **Window Switcher**, the keyboard
+picker for individual windows.
+
 ## Stage group
 
 The real windows represented by one Stage Manager thumbnail. BetterTile may

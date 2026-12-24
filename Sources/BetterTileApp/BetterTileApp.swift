@@ -2,6 +2,7 @@
 // Copyright (C) 2026 LMC-Karma
 
 import AppKit
+import Carbon.HIToolbox
 import BetterTileCore
 import BetterTileMacOS
 import CryptoKit
@@ -716,6 +717,12 @@ enum BetterTileApplication {
     static func main() {
         let application = NSApplication.shared
 #if DEBUG
+        if CommandLine.arguments.contains("--preview-workspaces") {
+            let preview = WorkspacePreviewDelegate()
+            application.delegate = preview
+            withExtendedLifetime(preview) { application.run() }
+            return
+        }
         if CommandLine.arguments.contains("--preview-setup") {
             let preview = SetupPreviewDelegate()
             application.delegate = preview
@@ -751,6 +758,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     )
     private var mainUpdateMenuItem: NSMenuItem?
 #endif
+    private lazy var workspaces = WorkspaceRuntime(model: model, defaults: .standard, store: WorkspaceStore(
+        url: model.savedLayoutActions.files.directory.deletingLastPathComponent().appendingPathComponent("Workspaces.json")
+    ))
     private var modelStarted = false
     private var menuPanel: MenuPanelController<BetterTileMenuPanel>?
     private var statusItem: NSStatusItem!
@@ -829,7 +839,17 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             return
         }
 #endif
-        showSetupAtLaunchIfNeeded()
+        workspaces.resumePreferences()
+        // Decide synchronously. The window is built on the next run-loop turn,
+        // so a nil setupWindow here does not mean it is safe to open Mission Control.
+        if let page = SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion,
+                                         granted: model.hasAccessibilityPermission) {
+            DispatchQueue.main.async { [weak self] in self?.presentSetupAssistant(page: page) }
+        } else {
+            let launch = NSAppleEventManager.shared().currentAppleEvent
+            workspaces.reviewLogin(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
+                launch?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -857,6 +877,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if modelStarted { workspaces.finishBeforeQuit() }
         if modelStarted { model.shutdown() }
     }
 
@@ -1197,6 +1218,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let created = settingsWindow == nil
         if settingsWindow == nil {
             let creation = Self.signposter.beginInterval("createSettings")
+            _ = workspaces // A diagnostic launch may go straight to Settings.
 #if DEBUG
             let settingsView = SettingsView(
                 model: model,
@@ -1230,19 +1252,6 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
     }
 
-    private func showSetupAtLaunchIfNeeded() {
-        let page: SetupPage?
-        if model.configuration.setupCompletionVersion < SetupAssistantView.currentVersion {
-            page = .welcome
-        } else if !model.hasAccessibilityPermission {
-            page = .accessibility
-        } else {
-            page = nil
-        }
-        guard let page else { return }
-        DispatchQueue.main.async { [weak self] in self?.presentSetupAssistant(page: page) }
-    }
-
     @objc private func showSetupAssistant() {
         presentSetupAssistant(page: .welcome)
     }
@@ -1251,18 +1260,11 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         closePopover(reason: .command)
         let created = setupWindow == nil
         if setupWindow == nil {
-            let host = NSHostingController(rootView: SetupAssistantView(
-                model: model,
-                initialPage: page,
+            _ = workspaces // Diagnostic launches can go straight to Setup.
+            let window = SetupAssistantView(
+                model: model, initialPage: page,
                 close: { [weak self] in self?.setupWindow?.performClose(nil) }
-            ))
-            let window = NSWindow(contentViewController: host)
-            window.title = "\(BetterTileVariant.displayName) Setup"
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.contentMinSize = NSSize(width: 680, height: 560)
-            window.setContentSize(NSSize(width: 760, height: 680))
-            window.isReleasedWhenClosed = false
-            ApplicationWindowPresentation.configure(window)
+            ).makeWindow(title: "\(BetterTileVariant.displayName) Setup")
             window.setFrameAutosaveName("BetterTileSetupWindow")
             window.delegate = self
             setupWindow = window
@@ -1457,6 +1459,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         addItem("Setup Assistant…", action: #selector(showSetupAssistant))
         addItem("Settings…", action: #selector(showSettings), keyEquivalent: ",")
         addItem("Show Tab Bar", action: #selector(showTabBar))
+        let workspaceItem = NSMenuItem(title: "Desktop Workspaces", action: nil, keyEquivalent: "")
+        workspaceItem.submenu = workspaces.makeMenu()
+        menu.addItem(workspaceItem)
         var updateItem: NSMenuItem?
 #if !DEBUG
         updateItem = addItem("Check for Updates…", action: #selector(checkForUpdates(_:)))

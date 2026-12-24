@@ -12,6 +12,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     )
 
     private var elements: [WindowID: AXUIElement] = [:]
+    private var pickerAction: WindowIdentityRecord?
+    private struct Visit {
+        let application: ApplicationLaunchInstance
+        let number: CGWindowID
+        let space: NativeSpaceID
+        let revision: UInt64
+    }
+    private var pickerVisits: [WindowID: Visit] = [:]
+    /// Supplement only the picker observation. A visit cannot contribute a
+    /// window or a membership to a layout, placement or recovery snapshot.
+    public var pickerVisitSpaces: [WindowID: NativeSpaceID] { pickerVisits.mapValues(\.space) }
     private var metadata = WindowMetadata()
     private var continuousWriteDepth = 0
     private var identities = WindowIdentityRegistry()
@@ -214,6 +225,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         metadata.removeAll()
         elements.removeAll()
         identities.removeAll()
+        pickerVisits.removeAll()
         unreadOnScreenWindowIDs.removeAll()
         snapshotCache.invalidate()
         snapshotGeneration &+= 1
@@ -468,11 +480,35 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return try visibleWindows(recoveryPIDs: &recoveryPIDs)
     }
 
-    private func visibleWindows(recoveryPIDs: inout Set<Int32>?) throws -> [WindowSnapshot] {
+    /// Include only windows read in this sweep. Older metadata cannot authorize a focus.
+    public func pickerWindows(includeRemote: Bool = true, app: String? = nil) throws -> [WindowSnapshot] {
+        pickerVisits.removeAll(keepingCapacity: true)
+        var pids: Set<Int32>?
+        var observed: [WindowSnapshot] = []
+        let local = try visibleWindows(recoveryPIDs: &pids, includeRemote: includeRemote,
+                                       previewApp: app, observed: { observed.append($0) })
+        // Retain fresh AX evidence for Restore. Its desktop is read separately
+        // because a minimize notification removes it from the layout map.
+        guard let desktop = nativeDesktopObservation() else { return local }
+        let seen = Set(local.map(\.id))
+        let additional = observed.filter { window in
+            guard !seen.contains(window.id) else { return false }
+            if pickerVisits[window.id] != nil { return includeRemote }
+            if window.isMinimized { return app == nil || app == window.bundleIdentifier }
+            guard let spaces = desktop.windowMembership[window.id],
+                  spaces.count == 1, let space = spaces.first else { return false }
+            return window.isFullScreen || (includeRemote && !desktop.currentSpaceByDisplay.values.contains(space))
+        }
+        // Match the local sweep’s stable order for windows without focus history.
+        return local + additional.sorted { $0.id < $1.id }
+    }
+
+    private func visibleWindows(recoveryPIDs: inout Set<Int32>?, includeRemote: Bool = false,
+                                previewApp: String? = nil, observed: ((WindowSnapshot) -> Void)? = nil) throws -> [WindowSnapshot] {
         let interval = Self.signposter.beginInterval("completeSweep")
         defer { Self.signposter.endInterval("completeSweep", interval) }
         try ensurePermission()
-        let windowServer = windowServerIndex()
+        let windowServer = windowServerIndex(collectVisits: includeRemote && exactWindowIDResolver.isAvailable)
         // Enumerated once per sweep. Resolving the containing display per
         // window used to re-read every NSScreen for every window.
         let availableDisplays = snapshotDisplays()
@@ -537,6 +573,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     bundleIdentifier: application.bundleIdentifier,
                     displays: availableDisplays
                 ) else { continue }
+                if let observed {
+                    observed(snapshot)
+                    // Keep the AX element for an exact, targeted recheck on
+                    // Restore. It never enters the visible-window cache.
+                    if snapshot.isMinimized, !snapshot.isFullScreen {
+                        refreshedElements[snapshot.id] = window
+                    }
+                }
                 let isFirstSeen = metadata.knownSnapshots[snapshot.id] == nil
                 metadata.knownSnapshots[snapshot.id] = snapshot
                 if let windowServer,
@@ -603,7 +647,27 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let sorted = snapshots.sorted { $0.id < $1.id }
         snapshotGeneration &+= 1
         nativeObservationGeneration = nil
-        let classified = nativeDesktopObservation()?.windowsOnCurrentSpaces(sorted) ?? sorted
+        let desktop = nativeDesktopObservation()
+        let classified = desktop?.windowsOnCurrentSpaces(sorted) ?? sorted
+        if includeRemote, let observed, let desktop, let windowServer {
+            // AXWindows can omit every window on an inactive desktop. Only the
+            // picker needs these reads. Reuse this sweep's launch and display
+            // evidence, and never add an omitted window to the layout cache.
+            let omitted = identities.records.values.filter { record in
+                if let previewApp, launchRecords[record.application.processIdentifier]?.bundleIdentifier != previewApp {
+                    return false
+                }
+                return record.pickerReference != nil && record.needsPickerRead(
+                    observed: observedApplications[record.application], desktop: desktop, server: windowServer)
+            }
+            for record in omitted {
+                if let window = readPickerWindow(record, displays: availableDisplays) {
+                    observed(window)
+                }
+            }
+            discoverPickerWindows(windowServer.visitCandidates, applications: observedApplications, app: previewApp,
+                                  desktop: desktop, observed: observed)
+        }
         snapshotCache.recordFullSweep(classified)
         let returnedIDs = Set(classified.map(\.id))
         #if DEBUG
@@ -623,6 +687,69 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             })
         } ?? []
         return classified
+    }
+
+    /// AXWindows can be empty until the first visit to an app's desktop.
+    /// Require a successful read of that same launch and a fresh, unambiguous
+    /// desktop. Do not substitute WindowServer data for a failed AX recheck.
+    private func discoverPickerWindows(_ candidates: [WindowServerRecord],
+                                       applications: [ApplicationLaunchInstance: Set<CFHashCode>],
+                                       app: String?, desktop: NativeDesktopObservation,
+                                       observed: (WindowSnapshot) -> Void) {
+        guard !candidates.isEmpty else { return }
+        var pending: [WindowID: (WindowServerRecord, ApplicationLaunchInstance, String)] = [:]
+        for row in candidates {
+            guard let launch = launchRecords[row.processIdentifier], launch.launchToken != nil,
+                  let bundle = launch.bundleIdentifier, !bundle.isEmpty, app == nil || app == bundle,
+                  applications[launch.instance] != nil, !Self.isUnresponsive(row.processIdentifier),
+                  let id = identities.reserveVisit(application: launch.instance, number: row.windowID)
+            else { continue }
+            pending[id] = (row, launch.instance, bundle)
+        }
+        guard !pending.isEmpty else { return }
+        let screens = displays()
+        let memberships = pickerMembership(pending.mapValues { $0.0.windowID }, displays: screens, in: desktop)
+        for (id, (row, launch, bundle)) in pending {
+            guard let spaces = memberships[id], let owner = row.destination(in: desktop, spaces: spaces),
+                  screens.contains(where: { $0.id == owner.displayID && $0.frame.intersection(row.frame) != nil })
+            else { continue }
+            pickerVisits[id] = Visit(application: launch, number: row.windowID,
+                                     space: owner.spaceID, revision: identities.bindingRevision)
+            observed(WindowSnapshot(id: id, processIdentifier: row.processIdentifier, bundleIdentifier: bundle,
+                                    frame: row.frame, displayID: owner.displayID))
+        }
+    }
+
+    /// AX minimize events intentionally retire layout membership. Keep the
+    /// new observation local to this picker or this explicit Restore request.
+    public func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation {
+        let numbers = Dictionary(uniqueKeysWithValues: ids.compactMap { id -> (WindowID, CGWindowID)? in
+            guard metadata.minimizedWindowIDs.contains(id), desktop.windowMembership[id] == nil,
+                  let number = identities.exactWindowID(for: id) else { return nil }
+            return (id, number)
+        })
+        guard !numbers.isEmpty else { return desktop }
+        var result = desktop
+        for (id, spaces) in pickerMembership(numbers, displays: displays(), in: desktop) where numbers[id] != nil {
+            result.windowMembership[id] = spaces
+        }
+        return result
+    }
+
+    private func pickerMembership(_ numbers: [WindowID: CGWindowID], displays: [DisplaySnapshot],
+                                  in desktop: NativeDesktopObservation) -> [WindowID: Set<NativeSpaceID>] {
+        guard let live = nativeDesktopProvider.observation(displays: displays, exactWindowIDs: numbers),
+              live.currentSpaceByDisplay == desktop.currentSpaceByDisplay,
+              live.knownSpacesByDisplay == desktop.knownSpacesByDisplay,
+              live.fullscreenSpaceIDs == desktop.fullscreenSpaceIDs, live.desktopOrder == desktop.desktopOrder
+        else { return [:] }
+        return live.windowMembership
+    }
+
+    private func pickerVisit(_ id: WindowID) -> Visit? {
+        guard let visit = pickerVisits[id],
+              identities.hasReservation(id, application: visit.application, number: visit.number) else { return nil }
+        return visit
     }
 
     public func updateManagedWindowIDs(_ ids: Set<WindowID>) {
@@ -794,6 +921,63 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             return nil
         }
         return snapshotCache.merge(windows, expectedWindowIDs: Set(windows.map(\.id)))
+    }
+
+    public var pickerBindingRevision: UInt64 { identities.bindingRevision }
+
+    /// Pin the reference for one synchronous, coordinator-owned request. In
+    /// particular a remote window must never enter the layout element cache.
+    public func withPickerWindow(_ id: WindowID, asOf revision: UInt64, remote: Bool,
+                                 _ perform: (WindowSnapshot) -> Bool) -> Bool {
+        guard pickerAction == nil, (try? ensurePermission()) != nil,
+              let record = identities.pickerRecord(for: id, asOf: revision) else { return false }
+        let target = remote ? readPickerWindow(record, displays: snapshotDisplays()) : try? windowSnapshots(ids: [id]).first
+        guard let target, target.id == id, identities.pickerRecord(for: id, asOf: revision) != nil else { return false }
+        pickerAction = record
+        defer { pickerAction = nil }
+        return perform(target)
+    }
+
+    /// The foreground check can itself refresh a window identity. Check the
+    /// pinned number again at the mutation boundary and never look for a substitute.
+    private func actionElement(for id: WindowID) throws -> AXUIElement {
+        if let action = pickerAction {
+            guard action.windowID == id, let element = action.pickerReference,
+                  identities.pickerRecord(for: id, asOf: action.bindingRevision) != nil,
+                  Self.processIdentifier(of: element) == action.application.processIdentifier,
+                  action.matchesPickerReference(launch: action.application, hash: CFHash(element),
+                                                number: exactWindowIDResolver.windowID(for: element))
+            else { throw WindowSystemError.windowNotFound(id) }
+            return element
+        }
+        guard let element = elements[id] ?? refreshElement(for: id) else { throw WindowSystemError.windowNotFound(id) }
+        return element
+    }
+
+    private func focusElement(for id: WindowID) -> AXUIElement? {
+        pickerAction?.windowID == id ? pickerAction?.pickerReference : elements[id]
+    }
+
+    private func readPickerWindow(_ record: WindowIdentityRecord, displays: [SnapshotDisplay]) -> WindowSnapshot? {
+        let id = record.windowID
+        let pid = record.application.processIdentifier
+        guard !Self.isUnresponsive(pid), let app = runningApplicationLookup(pid),
+              app.processIdentifier == pid, app.launchDate != nil, !app.isTerminated,
+              Self.shouldManageApplication(processIdentifier: pid, ownProcessIdentifier: getpid(),
+                  activationPolicy: app.activationPolicy, isHidden: app.isHidden, includeHidden: false),
+              let bundle = app.bundleIdentifier, let known = metadata.knownSnapshots[id],
+              known.processIdentifier == pid, known.bundleIdentifier == bundle else { return nil }
+        let launch = applicationInstance(for: app)
+        guard record.application == launch, let element = record.pickerReference,
+              Self.processIdentifier(of: element) == pid,
+              record.matchesPickerReference(launch: launch, hash: CFHash(element),
+                                            number: exactWindowIDResolver.windowID(for: element)),
+              let attributes = snapshotAttributes(element), let frame = attributes.windowFrame,
+              let display = Self.display(containing: frame.center, in: displays),
+              !app.isTerminated, !app.isHidden else { return nil }
+        // No layout snapshot, constraint probing, learned size updates or cache writes.
+        return attributes.pickerSnapshot(from: known, frame: frame, displayID: display.id,
+                                         minimized: metadata.minimizedWindowIDs.contains(id))
     }
 
     func windowSnapshot(id: WindowID) throws -> WindowSnapshot? {
@@ -1022,6 +1206,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             ($0.bounds.frame.intersection(frame)?.area ?? 0) < ($1.bounds.frame.intersection(frame)?.area ?? 0)
         }
         return screen?.workArea(mainFrame: mainFrame, dock: dock).size
+    }
+
+    /// Mission Control needs only the display topology, never a window sweep.
+    public func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation? {
+        nativeDesktopProvider.observation(displays: displays, exactWindowIDs: [:])
     }
 
     /// Returns nil whenever the native topology is unavailable or rejected.
@@ -1705,9 +1894,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     public func setMinimized(_ minimized: Bool, for windowID: WindowID) throws {
         try ensurePermission()
-        guard let element = elements[windowID] ?? refreshElement(for: windowID) else {
-            throw WindowSystemError.windowNotFound(windowID)
-        }
+        let element = try actionElement(for: windowID)
         guard isSettable(kAXMinimizedAttribute, on: element) else {
             throw WindowSystemError.unsupportedWindow(windowID)
         }
@@ -1990,6 +2177,24 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         var title: String
         var subrole: String?
         var minimumSizes: [BTSize]
+
+        var windowFrame: BTRect? {
+            guard role == kAXWindowRole, size.width > 20, size.height > 20 else { return nil }
+            return BTRect(x: position.x, y: position.y, width: size.width, height: size.height)
+        }
+
+        func pickerSnapshot(from known: WindowSnapshot, frame: BTRect, displayID: DisplayID,
+                            minimized knownMinimized: Bool) -> WindowSnapshot {
+            var window = known
+            window.title = title
+            window.frame = frame
+            window.displayID = displayID
+            window.isMinimized = minimized || knownMinimized
+            window.isFullScreen = fullScreen
+            window.isHidden = false
+            window.isFloating = known.isFloating || WindowFloatingClassifier.isFloating(subrole: subrole)
+            return window
+        }
     }
 
     private nonisolated static let snapshotAttributeNames = [
@@ -2024,21 +2229,13 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
         }
         #endif
-        guard let attributes = snapshotAttributes(element),
-              attributes.role == kAXWindowRole,
-              attributes.size.width > 20, attributes.size.height > 20
-        else { return nil }
-        let frame = BTRect(
-            x: attributes.position.x,
-            y: attributes.position.y,
-            width: attributes.size.width,
-            height: attributes.size.height
-        )
-        guard let display = Self.display(containing: frame.center, in: availableDisplays) else { return nil }
+        guard let attributes = snapshotAttributes(element), let frame = attributes.windowFrame,
+              let display = Self.display(containing: frame.center, in: availableDisplays) else { return nil }
         let id = identities.resolve(
             application: application,
             accessibilityHash: CFHash(element),
-            exactWindowID: exactWindowIDResolver.windowID(for: element)
+            exactWindowID: exactWindowIDResolver.windowID(for: element),
+            pickerReference: element
         )
         #if DEBUG
         if ArrivalTrace.shared.isEnabled {
@@ -2461,16 +2658,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }
     }
 
-    private func windowServerIndex() -> WindowServerIndex? {
+    private func windowServerIndex(collectVisits: Bool) -> WindowServerIndex? {
         guard let info = CGWindowListCopyWindowInfo(
             [.optionAll, .excludeDesktopElements],
             kCGNullWindowID
         ) as? [NSDictionary] else { return nil }
-        return WindowServerIndex(records: Self.windowServerRecords(from: info, defaultOnscreen: false))
+        let records = Self.windowServerRecords(from: info, defaultOnscreen: false)
+        return WindowServerIndex(records: records, collectVisits: collectVisits)
     }
 
     private func targetedWindowServerIndex(ids: Set<CGWindowID>) -> WindowServerIndex? {
-        targetedWindowServerRecords(ids: ids).map(WindowServerIndex.init(records:))
+        targetedWindowServerRecords(ids: ids).map { WindowServerIndex(records: $0) }
     }
 
     private func targetedWindowServerRecords(ids: Set<CGWindowID>) -> [WindowServerRecord]? {
@@ -2510,12 +2708,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                   let width = number(bounds["Width" as NSString]),
                   let height = number(bounds["Height" as NSString])
             else { return nil }
+            let onScreen = item[kCGWindowIsOnscreen] as? Bool ?? defaultOnscreen
             return WindowServerRecord(
                 windowID: windowNumber.uint32Value,
                 processIdentifier: pid_t(owner.int32Value),
                 layer: layer.intValue,
                 frame: BTRect(x: x, y: y, width: width, height: height),
-                isOnscreen: item[kCGWindowIsOnscreen] as? Bool ?? defaultOnscreen
+                isOnscreen: onScreen,
+                alpha: !onScreen && layer.intValue == 0 ? (item[kCGWindowAlpha] as? NSNumber)?.doubleValue : nil
             )
         }
     }
@@ -2764,7 +2964,7 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
     }
 
     public func applicationFocus(of window: WindowSnapshot) -> ApplicationFocusMatch {
-        guard (try? ensurePermission()) != nil, let element = elements[window.id] else { return .unknown }
+        guard (try? ensurePermission()) != nil, let element = focusElement(for: window.id) else { return .unknown }
         let application = makeApplicationElement(pid: window.processIdentifier)
         var raw: CFTypeRef?
         let result = Self.gatedCall(application) {
@@ -2778,7 +2978,7 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
     }
 
     public func isTransientPopup(_ window: WindowSnapshot) -> Bool {
-        guard (try? ensurePermission()) != nil, let element = elements[window.id] else { return false }
+        guard (try? ensurePermission()) != nil, let element = focusElement(for: window.id) else { return false }
         return WindowFloatingClassifier.isTransientPopup(subrole: value(kAXSubroleAttribute, from: element))
     }
 
@@ -2838,12 +3038,40 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
 
     public func requestCloseWindow(_ id: WindowID) throws {
         try ensurePermission()
-        guard let element = elements[id] ?? refreshElement(for: id) else { throw WindowSystemError.windowNotFound(id) }
+        let element = try actionElement(for: id)
+        try requireResponsive(element)
         var button: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button) == .success,
-              let button, CFGetTypeID(button) == AXUIElementGetTypeID(),
-              AXUIElementPerformAction(unsafeDowncast(button, to: AXUIElement.self), kAXPressAction as CFString) == .success else {
-            throw WindowSystemError.operationFailed("This window could not be closed. Use its application's close command.")
+        guard Self.gatedCall(element, {
+            AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button)
+        }) == .success, let button, CFGetTypeID(button) == AXUIElementGetTypeID() else {
+            try requireResponsive(element)
+            throw WindowSystemError.operationFailed("The window has no close button.")
+        }
+        let close = unsafeDowncast(button, to: AXUIElement.self)
+        let pid = Self.processIdentifier(of: element)
+        guard pid > 0, Self.processIdentifier(of: close) == pid else { throw WindowSystemError.windowNotFound(id) }
+        var enabled: CFTypeRef?
+        let result = Self.gatedCall(close) {
+            AXUIElementCopyAttributeValue(close, kAXEnabledAttribute as CFString, &enabled)
+        }
+        try requireResponsive(close)
+        try Self.requestClose(enabled: (result, enabled as? Bool)) {
+            let changed = AXUIElementSetMessagingTimeout(close, 0.05) == .success
+            defer { if changed { AXUIElementSetMessagingTimeout(close, 0) } }
+            return AXUIElementPerformAction(close, kAXPressAction as CFString)
+        }
+    }
+
+    /// A document may run a modal Save dialog inside the press handler.
+    /// A missing reply to that press says nothing about responsiveness.
+    /// Never retry the press or infer that the window has disappeared.
+    static func requestClose(enabled: (error: AXError, value: Bool?), press: () -> AXError) throws {
+        guard enabled.error == .attributeUnsupported || (enabled.error == .success && enabled.value == true) else {
+            throw WindowSystemError.operationFailed("This window's close button is unavailable.")
+        }
+        switch press() {
+        case .success, .cannotComplete: return
+        default: throw WindowSystemError.operationFailed("This window could not be closed. Use its application's close command.")
         }
     }
 }
@@ -2863,16 +3091,18 @@ extension AccessibilityWindowSystem: WindowStackReading {
 
     public func windowServerPresence(for ids: Set<WindowID>) -> [WindowID: WindowServerPresence]? {
         var exact: [CGWindowID: WindowID] = [:]
-        for id in ids { if let number = identities.exactWindowID(for: id) { exact[number] = id } }
+        for id in ids {
+            if let number = identities.exactWindowID(for: id) ?? pickerVisit(id)?.number { exact[number] = id }
+        }
         guard !exact.isEmpty else { return [:] }
         guard let records = targetedWindowServerRecords(ids: Set(exact.keys)) else { return nil }
         var presence: [WindowID: WindowServerPresence] = [:]
         for record in records {
             guard let id = exact[record.windowID] else { continue }
+            if pickerVisit(id) != nil && !record.isVisitCandidate { continue }
             // A reused window number of another process is not this window.
-            if let owner = identities.records[id]?.application.processIdentifier, owner != record.processIdentifier {
-                continue
-            }
+            guard let owner = identities.records[id]?.application ?? pickerVisit(id)?.application,
+                  owner.processIdentifier == record.processIdentifier else { continue }
             presence[id] = WindowServerPresence(isOnScreen: record.isOnscreen, processIdentifier: record.processIdentifier)
         }
         return presence
@@ -3023,5 +3253,95 @@ extension AccessibilityWindowSystem: ApplicationWindowRequesting {
         } : nil
         return .init(title: title, role: role, enabled: enabled, actions: actions ?? [],
                      commandCharacter: character, commandModifiers: modifiers)
+    }
+}
+
+extension AccessibilityWindowSystem {
+    /// Only a requested Dock picture needs this hint. Keep AX outside drawing
+    /// and off the main actor. Never guess the content inset of a custom toolbar.
+    public func dockTitleBarHeight(for id: WindowID, frame: CGRect) async -> CGFloat {
+        guard let window = elements[id] ?? identities.records[id]?.pickerReference, !Task.isCancelled else { return 0 }
+        let content = NSWindow.contentRect(forFrameRect: frame, styleMask: .titled)
+        let height = frame.height - content.height
+        guard let button = await CloseButtonRead(window: window).bounds() else { return 0 }
+        return Self.dockTitleBarHeight(frame: frame, close: button, standard: height)
+    }
+
+    nonisolated static func dockTitleBarHeight(frame: CGRect, close: CGRect, standard: CGFloat) -> CGFloat {
+        guard (20...44).contains(standard), frame.height >= standard * 4, frame.width >= 112,
+              frame.contains(close), (10...18).contains(close.width), (10...18).contains(close.height),
+              (10...25).contains(close.midX - frame.minX),
+              abs(close.midY - frame.minY - standard / 2) <= 1.5 else { return 0 }
+        return standard
+    }
+
+    /// A hidden title bar can still have traffic lights in standard positions.
+    /// Require both references without asking for the text of the title.
+    nonisolated static func titledCloseButton(_ attributes: [AnyObject]) -> AXUIElement? {
+        guard attributes.count == 2, attributes.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) else {
+            return nil
+        }
+        return unsafeDowncast(attributes[0], to: AXUIElement.self)
+    }
+
+    // AX references are immutable. The job holds the exact element for this
+    // read only. It never changes its timeout or accesses the identity maps.
+    private struct CloseButtonRead: @unchecked Sendable {
+        let window: AXUIElement
+
+        @concurrent func bounds() async -> CGRect? {
+            var references: CFArray?
+            guard !Task.isCancelled, gatedCall(window, {
+                AXUIElementCopyMultipleAttributeValues(window, [kAXCloseButtonAttribute, kAXTitleUIElementAttribute] as CFArray,
+                                                       [], &references)
+            }) == .success, let attributes = references as? [AnyObject],
+               let button = titledCloseButton(attributes) else { return nil }
+            var values: CFArray?
+            guard !Task.isCancelled, gatedCall(button, {
+                AXUIElementCopyMultipleAttributeValues(button, [kAXPositionAttribute, kAXSizeAttribute] as CFArray,
+                                                       [], &values)
+            }) == .success, let parts = values as? [Any], parts.count == 2,
+                  let origin: CGPoint = decodedAXValue(parts[0], type: .cgPoint),
+                  let size: CGSize = decodedAXValue(parts[1], type: .cgSize) else { return nil }
+            return CGRect(origin: origin, size: size)
+        }
+    }
+
+    /// Resolve a number from the original picker observation. Never substitute
+    /// a same-app window or rebind a stale card to a newer AX reference.
+    public func thumbnailNumber(for id: WindowID, pid: Int32, asOf revision: UInt64) -> UInt32? {
+        if let visit = pickerVisit(id), visit.revision <= revision, visit.application.processIdentifier == pid {
+            return visit.number
+        }
+        guard !privateAPIsDisabled, pid != getpid(),
+              let record = identities.pickerRecord(for: id, asOf: revision),
+              record.application.processIdentifier == pid, !metadata.minimizedWindowIDs.contains(id)
+        else { return nil }
+        return record.exactWindowID
+    }
+
+    public func permitsThumbnail(_ id: WindowID, target: WindowThumbnailProvider.Target, asOf revision: UInt64) -> Bool {
+        if let visit = pickerVisit(id), target.otherDesktop != visit.space { return false }
+        let number = target.number
+        guard thumbnailNumber(for: id, pid: target.pid, asOf: revision) == number,
+              let records = CGWindowListCreateDescriptionFromArray(makeWindowServerIDArray([number])) as? [[CFString: Any]],
+              records.count == 1, let info = records.first, Self.matchesThumbnail(info, target: target) else { return false }
+        guard let desktop = target.otherDesktop else { return true }
+        guard let app = runningApplicationLookup(target.pid), !app.isHidden, !app.isTerminated,
+              app.bundleIdentifier == target.bundleID, let date = app.launchDate,
+              launchRecords[target.pid]?.launchToken == date.timeIntervalSinceReferenceDate.bitPattern else { return false }
+        return nativeDesktopProvider.confirmsMembership(of: number, onlyOn: desktop)
+    }
+
+    nonisolated static func matchesThumbnail(_ info: [CFString: Any], target: WindowThumbnailProvider.Target) -> Bool {
+        guard (info[kCGWindowNumber] as? NSNumber)?.uint32Value == target.number,
+              (info[kCGWindowOwnerPID] as? NSNumber)?.int32Value == target.pid,
+              (info[kCGWindowLayer] as? NSNumber)?.intValue == 0,
+              let sharing = (info[kCGWindowSharingState] as? NSNumber)?.uint32Value,
+              sharing != CGWindowSharingType.none.rawValue else { return false }
+        // WindowServer omits the key for an offscreen window. The target also
+        // needs a positive Space check and an exact ScreenCaptureKit match.
+        let onScreen = (info[kCGWindowIsOnscreen] as? NSNumber)?.boolValue == true
+        return onScreen == (target.otherDesktop == nil)
     }
 }
