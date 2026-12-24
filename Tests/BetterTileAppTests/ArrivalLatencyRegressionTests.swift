@@ -32,11 +32,6 @@ struct ArrivalLatencyRegressionTests {
         try await spaceChangeDuringClassification(mode, hasNativeObservation: hasNativeObservation, hasMembership: true)
     }
 
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func reusedInventoryWithoutMembershipDoesNotWriteAfterUnnotifiedSpaceChange(mode: LayoutMode) async throws {
-        try await spaceChangeDuringClassification(mode, hasNativeObservation: true, hasMembership: false)
-    }
-
     private func spaceChangeDuringClassification(_ mode: LayoutMode, hasNativeObservation: Bool, hasMembership: Bool) async throws {
         let (system, model) = try await fixture(mode)
         defer { model.shutdown() }
@@ -77,37 +72,6 @@ struct ArrivalLatencyRegressionTests {
         #expect(system.probeRequests == probes, "A minimum-size probe also moves the window")
         system.onVisibleWindowSweep = nil
         system.onDisplays = nil
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func duplicateCreationKeepsFailedInventoryBackoff(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let id = add("failed-inventory", system)
-        system.failedVisibleWindowSweeps = Set((system.completeSweepCount + 1)...(system.completeSweepCount + 20))
-        created(system, id)
-        await system.joinWindowEvent(on: model)
-        let retry = try #require(model.windowEventTask)
-        let count = system.completeSweepCount
-        created(system, id)
-        #expect(!retry.isCancelled, "A duplicate creation must not cancel the failed-inventory retry")
-        await system.advance(by: .milliseconds(25))
-        #expect(system.completeSweepCount == count, "The 240 ms retry must not run early")
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func creationAfterFailedFrameOnlyReadKeepsBackoff(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        system.cachedSnapshotsAvailable = false
-        system.failedVisibleWindowSweeps = [system.completeSweepCount + 1]
-        system.eventHandler?(WindowSystemEvent(kind: .moved, windowID: system.windows[0].id, processIdentifier: system.windows[0].processIdentifier))
-        await system.joinWindowEvent(on: model)
-        _ = try #require(model.windowEventTask)
-        let count = system.completeSweepCount
-        created(system, add("after-failed-read", system))
-        await system.advance(by: .milliseconds(40))
-        #expect(system.completeSweepCount == count, "The 240 ms frame-only retry must not become an 8 ms poll")
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed])

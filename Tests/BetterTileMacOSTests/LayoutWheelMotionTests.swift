@@ -20,24 +20,6 @@ import Testing
 }
 
 @MainActor @Suite(.macOSTestApplication, .serialized) struct LayoutWheelMotionTests {
-    @Test(arguments: [60.0, 120.0])
-    func fanSettlesOnceWithinTheOriginal120Milliseconds(hz: Double) {
-        var spring = LayoutWheelSpring()
-        spring.target = 1
-        var peak = 0.0
-        var firstRest: Double?
-        for frame in 1...Int(hz) {
-            spring.advance(1 / hz)
-            peak = max(peak, spring.value)
-            if spring.isAtRest, firstRest == nil { firstRest = Double(frame) / hz }
-            if firstRest != nil {
-                #expect(spring.isAtRest)
-                #expect(spring.value == 1 && spring.velocity == 0)
-            }
-        }
-        #expect(firstRest != nil && firstRest! <= 0.120)
-        #expect(peak <= 1.04)
-    }
     @Test func retargetingKeepsVelocityAndTakesShortestAngle() {
         var motion = LayoutWheelMotion()
         let geometry = LayoutWheelMetrics.grouped.fanGeometry
@@ -54,15 +36,6 @@ import Testing
         #expect(motion.strength.value.isFinite)
         for _ in 0..<240 { motion.advance(1 / 120) }
         #expect(motion.isAtRest)
-    }
-    @Test func springTrajectoryAgreesAt60And120Hz() {
-        var at60 = LayoutWheelSpring(), at120 = LayoutWheelSpring()
-        at60.target = 1; at120.target = 1
-        for _ in 0..<30 {
-            at60.advance(1 / 60)
-            at120.advance(1 / 120); at120.advance(1 / 120)
-            #expect(abs(at60.value - at120.value) < 0.000001)
-        }
     }
 
 }

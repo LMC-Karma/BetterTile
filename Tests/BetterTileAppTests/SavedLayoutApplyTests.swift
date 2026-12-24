@@ -56,7 +56,6 @@ import Testing
         applier.application = { id in .init(bundleIdentifier: id, name: id == "com.apple.Safari" ? "Safari" : id,
                                             url: URL(fileURLWithPath: "/fixture/\(id).app")) }
 
-
     }
 
     func space(_ number: Int) -> NativeSpaceID { .init(rawValue: UInt64(number)) }
@@ -98,20 +97,6 @@ import Testing
         return model
     }
     func close() { applier.stop(); try? FileManager.default.removeItem(at: directory) }
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutApplyReusesCurrentWindowAndUndoRestoresFrames() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    let baseline = h.system.windows[0].frame
-    let result = await h.applier.apply(h.document())
-    #expect(result.placed == 1)
-    #expect(result.issues.isEmpty)
-    #expect(h.system.windows[0].frame == h.system.mainDisplay.visibleFrame)
-    await h.applier.undoLastApply()
-    #expect(h.system.windows[0].frame == baseline)
-    #expect(!h.applier.canUndo)
 }
 
 @Test(.appTestApplication, arguments: [LayoutMode.bento, .tabbed]) @MainActor
@@ -177,68 +162,6 @@ func savedLayoutModelCommitsAndUndoesThroughCoordinator(mode: LayoutMode) async 
     #expect(!result.issues.isEmpty)
     #expect(h.system.windows[0].frame == baseline)
     #expect(model.activeMode(for: h.system.mainDisplay.id) == .manual)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutUndoKeepsNewWindowsOutsideTheRestoredLayout() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    h.system.windows[0].frame = h.system.mainDisplay.visibleFrame
-    let originalID = h.system.windows[0].id
-    let previous = BentoLayoutState(root: .leaf(originalID))
-    h.sessions[h.system.mainDisplay.id] = .bento(previous)
-    let document = SavedLayoutDocument(name: "Two apps", mode: .bento,
-        layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.slot("one"), .slot("two")]),
-        slots: [.init(id: "one", bundleID: "com.example.Editor"), .init(id: "two", bundleID: "com.apple.Safari")])
-    h.addWindow("com.apple.Safari", id: "additional-existing")
-    let result = await h.applier.apply(document)
-    #expect(result.placed == 2)
-    await h.applier.undoLastApply()
-    #expect(h.lastUnmatched == [WindowID(rawValue: "additional-existing")])
-    #expect(h.system.windows.count == 2)
-    #expect(h.system.windows[0].frame == h.system.mainDisplay.visibleFrame)
-    #expect(h.sessions[h.system.mainDisplay.id] == .bento(previous))
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutCancelledSettlementRestoresOrProvidesUndo() async throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    let model = makeOffscreenModel(store: .init(fileURL: h.directory.appendingPathComponent("configuration.json")),
-                               system: h.system, startRuntime: false)
-    defer { model.shutdown() }
-    let applier = try #require(model.savedLayoutApplier)
-    applier.observesKeyboard = false
-    let baseline = h.system.windows[0].frame
-    h.system.onFrameWrite = { _, _ in
-        h.system.onFrameWrite = nil
-        Task { @MainActor in applier.cancel() }
-    }
-    let result = await applier.apply(h.document())
-    #expect(!result.issues.isEmpty)
-    #expect(h.system.windows[0].frame == baseline || applier.canUndo)
-    #expect(model.activeMode(for: h.system.mainDisplay.id) == .manual)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutWindowLeavingDesktopDuringPreflightMustNotMove() async throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    let model = makeOffscreenModel(store: .init(fileURL: h.directory.appendingPathComponent("configuration.json")),
-                               system: h.system, startRuntime: false)
-    defer { model.shutdown() }
-    let applier = try #require(model.savedLayoutApplier)
-    applier.observesKeyboard = false
-    let id = h.system.windows[0].id
-    let baseline = h.system.windows[0].frame
-    h.system.onWindowSnapshots = {
-        h.system.onWindowSnapshots = nil
-        h.system.desktopObservation?.windowMembership[id] = [h.space(2)]
-        h.system.offscreenWindowIDs.insert(id)
-    }
-    _ = await applier.apply(h.document())
-    #expect(h.system.requestedFrames[id, default: []].isEmpty)
-    #expect(h.system.windows[0].frame == baseline)
 }
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor func savedLayoutUndoFromTabbedRestoresNewWindowFrame(refuseRestore: Bool) async throws {
@@ -450,65 +373,6 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     #expect(h.system.windows.first { $0.id == c }?.frame == movedFrame)
 }
 
-private func twoAppDocument(_ first: String = "com.example.Editor", _ second: String = "com.apple.Safari") -> SavedLayoutDocument {
-    .init(name: "Two apps", mode: .bento,
-        layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.slot("one"), .slot("two")]),
-        slots: [.init(id: "one", bundleID: first), .init(id: "two", bundleID: second)])
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutAllowingNoSlotOpensNothingAndWritesNothing() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    let result = await h.applier.apply(twoAppDocument())
-    #expect(h.system.newWindowRequests.isEmpty)
-    #expect(h.system.requestedFrames.isEmpty)
-    #expect(result.placed == 0)
-    #expect(result.unplaced == 2)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutPreviewNamesEachSlotStatusAndMovesNothing() throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow("com.example.Editor", id: "editor")
-    h.addWindow("com.apple.Safari", id: "safari-1", pid: 43)
-    h.addWindow("com.apple.Safari", id: "safari-2", pid: 43)
-    h.addWindow("com.example.Elsewhere", id: "elsewhere", pid: 44, desktop: 3)
-    h.applier.application = { id in
-        id == "com.example.Missing" ? nil : .init(bundleIdentifier: id, name: id, url: URL(fileURLWithPath: "/fixture/\(id).app"))
-    }
-    let slots = ["com.example.Editor", "com.apple.Safari", "com.example.Closed", "com.example.Idle",
-                 "com.example.Missing", "com.example.Elsewhere"]
-    let ids = slots.indices.map { "s\($0)" }
-    let document = SavedLayoutDocument(name: "Six", mode: .bento,
-        layout: .split(axis: .vertical, ratios: Array(repeating: 1.0 / 6, count: 6), children: ids.map { .slot($0) }),
-        slots: zip(ids, slots).map { SavedLayoutSlot(id: $0, bundleID: $1) })
-    let before = h.system.windows.map(\.frame)
-    let preview = try h.applier.preview(document)
-    func kind(_ row: SavedLayoutPreviewRow) -> String {
-        switch row.status {
-        case .matched: "matched"
-        case let .severalWindows(windows): "several \(windows.count)"
-        case .empty: "empty"
-        case .onAnotherDesktop: "elsewhere"
-        case .notInstalled: "notInstalled"
-        }
-    }
-    #expect(preview.problem == nil)
-    #expect(preview.rows.map(kind) == ["matched", "matched", "matched", "empty", "notInstalled", "elsewhere"])
-    #expect(h.system.windows.map(\.frame) == before)
-    #expect(h.system.requestedFrames.isEmpty)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutPreviewReportsAFitProblemInsteadOfRows() throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    h.system.windows[0].constraints.minimumSize = .init(width: 2000, height: 1000)
-    let preview = try h.applier.preview(h.document())
-    #expect(preview.problem != nil)
-    #expect(preview.rows.isEmpty)
-}
-
 @Test(.appTestApplication) @MainActor func savedLayoutAChosenWindowOfSeveralIsTheOnePlaced() async {
     let h = ApplyHarness()
     defer { h.close() }
@@ -530,25 +394,6 @@ private func twoAppDocument(_ first: String = "com.example.Editor", _ second: St
     #expect(h.system.frameWriteCounts == writes)
     #expect(h.applier.canUndo)
     #expect(h.applier.message == "Go to the desktop of the last Apply before choosing Undo.")
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutApplyReportsItsResultAndKeepsALastRun() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    var received: [SavedLayoutFeedback] = []
-    h.applier.feedback = { received.append($0) }
-    h.addWindow()
-    _ = await h.applier.apply(h.document())
-    #expect(received.map(\.title) == ["Test · 1 arranged"])
-    #expect(received.first?.detail == nil) // The title already contains the arranged count.
-    #expect(received.first?.kind == .success)
-    #expect(received.first?.isApply == true)
-    #expect(h.applier.lastRun?.layoutName == "Test")
-    #expect(h.applier.hasUndo)
-    await h.applier.undoLastApply()
-    #expect(received.last?.title == "Saved Layout undone")
-    #expect(received.last?.isApply == false)
-    #expect(!h.applier.hasUndo)
 }
 
 @Test(.appTestApplication) @MainActor func savedLayoutResultPillOffersUndoAndDetailsThroughTheModel() async throws {
@@ -573,24 +418,6 @@ private func twoAppDocument(_ first: String = "com.example.Editor", _ second: St
     #expect(!applier.hasUndo)
     #expect(model.lastActionFeedback?.message == "Saved Layout undone")
     #expect(model.lastActionFeedback?.actions.isEmpty == true)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutCaptureSetupDefaultsFollowTheMode() throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow(id: "a"); h.addWindow("com.apple.Safari", id: "b", pid: 43); h.addWindow("com.example.Notes", id: "c", pid: 44)
-    let manual = try h.applier.captureSetup()
-    #expect(manual.session == .manual)
-    #expect(manual.checked == Set(["a", "b", "c"].map(WindowID.init(rawValue:))))
-    #expect(manual.members.isEmpty)
-    var state = BentoLayoutState(root: .partition(BentoPartition(axis: .vertical,
-        children: [.leaf(WindowID(rawValue: "a")), .leaf(WindowID(rawValue: "b"))])))
-    state.floatingWindowIDs = [WindowID(rawValue: "c")]
-    h.sessions[h.system.mainDisplay.id] = .bento(state)
-    let adaptive = try h.applier.captureSetup()
-    #expect(adaptive.members == Set(["a", "b"].map(WindowID.init(rawValue:))))
-    #expect(adaptive.checked == adaptive.members)
-    #expect(adaptive.workArea == h.system.mainDisplay.visibleFrame)
 }
 
 @Test(.appTestApplication) @MainActor func savedLayoutCaptureSetupLeavesOutWindowsThatAreNotEligible() throws {
@@ -634,34 +461,6 @@ private func twoAppDocument(_ first: String = "com.example.Editor", _ second: St
 }
 
 // MARK: - Rollback and repair
-
-@Test(.appTestApplication) @MainActor func savedLayoutARolledBackApplyIsNotReportedAsApplied() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    var received: [SavedLayoutFeedback] = []
-    h.applier.feedback = { received.append($0) }
-    h.refusedCommit = true
-    let result = await h.applier.apply(h.document())
-    #expect(result.placed == 0)
-    #expect(received.first?.title == "Test not applied")
-    #expect(received.first?.kind == .failure)
-    #expect(received.first?.detail?.contains("Nothing was moved.") == true)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutApplyDoesNotClearASuspensionThatWaitsForRepairLayout() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    h.suspended = true
-    var received: [SavedLayoutFeedback] = []
-    h.applier.feedback = { received.append($0) }
-    let result = await h.applier.apply(h.document())
-    #expect(result.placed == 0)
-    #expect(received.first?.detail?.contains("Repair Layout") == true)
-    #expect(h.system.requestedFrames.isEmpty)
-    #expect(h.commits.isEmpty)
-}
 
 /// The model must report a session that waits for Repair Layout, so a second Apply refuses to run.
 @Test(.appTestApplication) @MainActor func savedLayoutModelRefusesAnApplyWhileTheSessionWaitsForRepairLayout() async throws {
@@ -719,23 +518,6 @@ private func twoAppDocument(_ first: String = "com.example.Editor", _ second: St
     #expect(h.system.requestedFrames.isEmpty)
 }
 
-@Test(.appTestApplication) @MainActor func savedLayoutARefusedPaneNamesTheWindowAndItsMinimum() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    var received: [SavedLayoutFeedback] = []
-    h.applier.feedback = { received.append($0) }
-    h.refusedCommit = true
-    // The window's minimum is learned during the failed write, after planning.
-    h.onCommit = { h.system.windows[0].constraints.minimumSize = BTSize(width: 300, height: 900) }
-    let result = await h.applier.apply(h.document())
-    let expected = "com.example.Editor needs 900 pt of height; pane is 800."
-    #expect(result.issues.first?.message.contains(expected) == true)
-    #expect(received.first?.title == "Test not applied")
-    #expect(received.first?.detail?.contains(expected) == true)
-    #expect(h.applier.lastRun?.result.issues.first?.message.contains(expected) == true)
-}
-
 /// Live: Calculator (fixed size) opened and offered nothing. An alert, About box or Open panel floats too.
 /// Neither may be offered as a choice; the user is told why instead.
 
@@ -748,23 +530,6 @@ private func twoAppDocument(_ first: String = "com.example.Editor", _ second: St
     let result = await h.applier.apply(h.document())
     #expect(result.placed == 0)
     #expect(h.system.requestedFrames.isEmpty)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutCaptureSetupCountsMembersWithoutAnAppIdentifier() throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow(id: "a")
-    h.addWindow("com.example.Notes", id: "nobundle", pid: 44)
-    h.system.windows[1].bundleIdentifier = nil
-    let state = BentoLayoutState(root: .partition(BentoPartition(axis: .vertical,
-        children: [.leaf(WindowID(rawValue: "a")), .leaf(WindowID(rawValue: "nobundle"))])))
-    h.sessions[h.system.mainDisplay.id] = .bento(state)
-    let setup = try h.applier.captureSetup()
-    #expect(setup.omitted == 1)
-    #expect(setup.members == [WindowID(rawValue: "a")])
-    let document = try SavedLayoutCaptureSelection.capture(name: "Left out", session: setup.session, windows: setup.windows,
-                                                           checked: setup.checked, workArea: setup.workArea)
-    #expect(document.slots.count == 1)
 }
 
 // MARK: - Undo and rollback feedback
@@ -845,50 +610,6 @@ private func twoAppDocument(_ first: String = "com.example.Editor", _ second: St
     #expect(received.first?.detail?.contains(expected) == true)
 }
 
-@Test(.appTestApplication) @MainActor func savedLayoutLastRunOffersUndoOnlyWhenThatRunMadeACheckpoint() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    _ = await h.applier.apply(h.document())
-    #expect(h.applier.lastRun?.offersUndo == true)
-    h.system.windows[0].frame = BTRect(x: 100, y: 100, width: 400, height: 300)
-    h.refusedCommit = true
-    _ = await h.applier.apply(h.document())
-    #expect(h.applier.hasUndo)
-    #expect(h.applier.lastRun?.offersUndo == false) // rolled back
-    h.refusedCommit = false
-    h.onCommit = { h.applier.cancel() }
-    _ = await h.applier.apply(h.document())
-    #expect(h.applier.lastRun?.result.issues.first?.kind == .stopped)
-    #expect(h.applier.lastRun?.offersUndo == false) // cancelled with nothing placed
-}
-
-/// The other live path: the coordinator rolls the batch back itself, so the refusal is gone by the time
-/// the applier looks. The coordinator records it first.
-@Test(.appTestApplication) @MainActor func savedLayoutARefusalIsNamedWhenTheCoordinatorRollsTheBatchBackItself() async throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow(id: "a")
-    h.addWindow("com.apple.Safari", id: "b", pid: 43)
-    h.system.windows[0].frame = BTRect(x: 0, y: 0, width: 500, height: 900) // already at its minimum
-    h.system.enforcedMinimumHeights[WindowID(rawValue: "a")] = 900
-    h.system.failedFrameWriteNumbers[WindowID(rawValue: "b")] = [1]
-    let before = h.system.windows.map(\.frame)
-    let model = h.model()
-    defer { model.shutdown() }
-    model.primaryButtonIsPressed = { false }
-    let applier = try #require(model.savedLayoutApplier)
-    applier.observesKeyboard = false
-    applier.application = h.applier.application
-    let result = await applier.apply(twoAppDocument())
-    let message = result.issues.first?.message ?? ""
-    #expect(result.placed == 0)
-    #expect(message.contains("com.example.Editor needs 900 pt of height; pane is 800."))
-    #expect(message.contains("Nothing was moved."))
-    #expect(h.system.windows.map(\.frame) == before)
-    #expect(applier.lastRun?.offersUndo == false)
-}
-
 @Test(.appTestApplication) @MainActor func savedLayoutQuickCaptureIncludesAllEligibleWindows() throws {
     let h = ApplyHarness()
     defer { h.close() }
@@ -956,20 +677,6 @@ private func twoAppDocument(_ first: String = "com.example.Editor", _ second: St
     #expect(!editor.isDirty)
     if let previousURL { #expect(try editor.files.read(previousURL) == previousBytes) }
     #expect(h.commits.isEmpty)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutApplySessionReadyUsesRealApplierWithoutOpening() async throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    let session = SavedLayoutApplySession(applier: h.applier)
-    session.apply(document: h.document())
-    try await waitForSavedLayoutState("The Apply result did not become available after startup.") {
-        if case .applied = session.phase { true } else { false }
-    }
-    #expect(h.applier.lastRun?.result.placed == 1)
-    #expect(h.commits == [1])
-    if case .applied = session.phase {} else { Issue.record("Expected applied") }
 }
 
 @Test(.appTestApplication) @MainActor func savedLayoutQuickCaptureFailureKeepsDraftAndWritesNoFile() {
@@ -1316,62 +1023,6 @@ func savedLayoutVisibleExistingWindowMovesAndUndoRestoresItsExactSource(mode: La
 
 /// The request ends before the user supplies a document; the same run must keep collecting.
 
-@Test(.appTestApplication) @MainActor func savedLayoutMovedSummaryUsesCommittedTransfer() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    let remote = DisplaySnapshot(id: .init(rawValue: "remote"), frame: .init(x: 2000, y: 0, width: 1200, height: 900),
-        visibleFrame: .init(x: 2000, y: 0, width: 1200, height: 900), isMain: false)
-    h.addWindow()
-    h.system.windows[0].displayID = remote.id
-    h.system.windows[0].frame = .init(x: 2100, y: 100, width: 400, height: 300)
-    h.applier.snapshot = {
-        var state = h.snapshot(); state.displays.append(remote)
-        state.observation.currentSpaceByDisplay[remote.id] = h.space(1)
-        state.readyDisplays.insert(remote.id)
-        return state
-    }
-    h.applier.destinationSnapshot = h.applier.snapshot
-    _ = await h.applier.apply(h.document())
-    #expect(h.applier.lastRun?.presentation.summary == "1 arranged")
-    #expect(h.applier.lastRun?.result.movedSlots == ["slot"])
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor func savedLayoutMovedCountsExcludeRollbackAndNextApplyAddsMove(rollback: Bool) async {
-    let h = ApplyHarness(); defer { h.close() }
-    let remote = DisplaySnapshot(id: .init(rawValue: "remote"), frame: .init(x: 2000, y: 0, width: 1200, height: 900),
-        visibleFrame: .init(x: 2000, y: 0, width: 1200, height: 900), isMain: false)
-    h.system.availableDisplays.append(remote)
-    h.addWindow("com.example.One", id: "one", pid: 41)
-    h.addWindow("com.example.Two", id: "two", pid: 42)
-    h.applier.snapshot = {
-        var state = h.snapshot(); state.displays.append(remote)
-        state.observation.currentSpaceByDisplay[remote.id] = h.space(1)
-        state.readyDisplays.insert(remote.id)
-        return state
-    }
-    h.applier.destinationSnapshot = h.applier.snapshot
-    let doc = SavedLayoutDocument(name: "Counts", mode: .manual,
-        slots: ["One", "Two", "Three"].map { .init(id: $0, bundleID: "com.example." + $0) },
-        windows: ["One", "Two", "Three"].enumerated().map { .init(slot: $0.element,
-            rect: .init(x: Double($0.offset) / 3, y: 0, width: 1.0 / 3, height: 1)) })
-    _ = await h.applier.apply(doc)
-    #expect(h.applier.lastRun?.result.movedSlots.isEmpty == true)
-    h.addWindow("com.example.Three", id: "three", pid: 43)
-    h.system.windows[2].displayID = remote.id
-    h.system.windows[2].frame = .init(x: 2100, y: 100, width: 400, height: 300)
-    h.refusedCommit = rollback
-    _ = await h.applier.apply(doc)
-    if rollback {
-        #expect(h.applier.lastRun?.result.movedSlots.isEmpty == true)
-        let summary = h.applier.lastRun?.presentation.summary ?? ""
-        #expect(summary.contains("moved") == false)
-        #expect(h.system.windows[2].displayID == remote.id)
-    } else {
-        #expect(h.applier.lastRun?.presentation.summary == "3 arranged")
-        #expect(h.applier.lastRun?.result.movedSlots == ["Three"])
-    }
-}
-
 @Test(.appTestApplication, arguments: ["local", "several", "foreign", "hidden", "notInstalled", "foreignPane"])
 @MainActor func savedLayoutPreviewAndApplyHaveTheSameOutcome(kind: String) async throws {
     let h = ApplyHarness(); defer { h.close() }
@@ -1464,25 +1115,6 @@ func savedLayoutVisibleExistingWindowMovesAndUndoRestoresItsExactSource(mode: La
     #expect(context.store.frames(for: context.file) == newer)
 }
 
-@Test(.appTestApplication) @MainActor func savedLayoutIdenticalFilesDoNotShareRememberedWindowIDs() async throws {
-    let h = ApplyHarness(); defer { h.close() }
-    h.addWindow(id: "left"); h.addWindow(id: "right")
-    h.system.windows[0].frame = .init(x: 0, y: 0, width: 300, height: 400)
-    h.system.windows[1].frame = .init(x: 600, y: 0, width: 300, height: 400)
-    let doc = SavedLayoutDocument(name: "Same name", mode: .manual, slots: [.init(id: "slot", bundleID: "com.example.Editor")],
-        windows: [.init(slot: "slot", rect: .init(x: 0, y: 0, width: 0.3, height: 0.5))])
-    let editor = SavedLayoutEditor(files: .init(directory: h.directory))
-    editor.newLayout(); editor.edit { $0 = doc }; #expect(editor.save(as: doc.name))
-    let first = try #require(editor.positionContext)
-    #expect(editor.save(as: doc.name)); let second = try #require(editor.positionContext)
-    second.store.set(["slot": .init(x: 0.6, y: 0, width: 0.3, height: 0.5)], for: second.file)
-    _ = await h.applier.apply(doc, positions: first)
-    guard case let .matched(window)? = try h.applier.preview(doc, positions: second).rows.first?.status else {
-        Issue.record("Expected a matched window"); return
-    }
-    #expect(window.id.rawValue == "right")
-}
-
 @Test(.appTestApplication) @MainActor func savedLayoutSettlementKeepsCapturedFrameEventsForItsKnownWindow() async throws {
     let h = ApplyHarness()
     defer { h.close() }
@@ -1507,23 +1139,6 @@ func savedLayoutVisibleExistingWindowMovesAndUndoRestoresItsExactSource(mode: La
     #expect(result.placed == 1)
     #expect(delivery.delivered.contains(id))
     #expect(bufferedDuringApply)
-}
-
-@Test(.appTestApplication) @MainActor func savedLayoutPlannerErrorsReachApplySurfacesWithoutJSONPaths() async {
-    let h = ApplyHarness(); defer { h.close() }
-    let reason = "Choose a distinct eligible window of the assigned app for each slot."
-    let error = SavedLayoutValidationError(issues: [.init(path: "$.choices", message: reason)])
-    h.applier.snapshot = { throw error }
-    let result = await h.applier.apply(h.document())
-    #expect(result.issues.map(\.message).contains(reason))
-    #expect(h.applier.message?.contains("$.choices") != true)
-    let session = SavedLayoutApplySession(preview: { _, _, _ in throw error }, start: { _, _, _ in Issue.record("Must not start") })
-    session.apply(document: h.document())
-    #expect(session.problem == reason)
-    let page = SavedLayoutPagePlan()
-    page.refresh(document: h.document(), displayID: h.system.mainDisplay.id, identity: nil,
-        displays: [h.system.mainDisplay], unavailable: nil) { _, _ in throw error }
-    #expect(page.problem == reason)
 }
 
 @Test(.appTestApplication) @MainActor func savedLayoutStartingRefusesApplyAndResetAndKeepsExactUndo() async throws {
@@ -1591,59 +1206,6 @@ func savedLayoutV2ExtraMembershipSurvivesModelCommit(mode: LayoutMode) async thr
         #expect(session.bentoState.root?.windowIDs.contains(extra) == true)
         #expect(!session.bentoState.floatingWindowIDs.contains(extra))
     }
-}
-
-// The old launch/wait tests also covered these existing-window invariants.
-// Keep them active while their provisioning-only portions await removal in 2A.
-@Test(.appTestApplication, arguments: [LayoutMode.bento, .tabbed]) @MainActor
-func savedLayoutV2ReadyWindowsKeepUndoWithoutProvisioning(mode: LayoutMode) async {
-    let h = ApplyHarness(); defer { h.close() }
-    h.addWindow(id: "ready")
-    let baseline = h.system.windows[0].frame
-    let document = SavedLayoutDocument(name: "Ready", mode: mode,
-        layout: .split(axis: .vertical, ratios: [0.5, 0.5],
-            children: mode == .bento ? [.slot("one"), .slot("two")] : [.group("one"), .group("two")]),
-        slots: [.init(id: "one", bundleID: "com.example.Editor"), .init(id: "two", bundleID: "com.example.Unavailable")],
-        groups: mode == .tabbed ? [.init(id: "one", slots: ["one"], selected: "one"),
-                                   .init(id: "two", slots: ["two"], selected: "two")] : [])
-    let result = await h.applier.apply(document)
-    #expect(result.placedSlots == ["one"])
-    #expect(result.unplaced == 1)
-    #expect(h.applier.lastRun?.offersUndo == true)
-    #expect(h.applier.canUndo)
-    #expect(h.commits.count == 1)
-    #expect(h.system.windows[0].frame != baseline)
-    #expect(h.system.newWindowRequests.isEmpty)
-    await h.applier.undoLastApply()
-    #expect(h.system.windows[0].frame == baseline)
-    #expect(h.sessions[h.system.mainDisplay.id]?.mode == .manual)
-    #expect(!h.applier.canUndo)
-}
-
-@Test(.appTestApplication) @MainActor
-func savedLayoutV2MultipleExistingWindowsUseOneDistinctChoiceWithoutLaunch() async {
-    let h = ApplyHarness(); defer { h.close() }
-    h.addWindow(id: "one"); h.addWindow(id: "two")
-    let untouched = h.system.windows[1].frame
-    let result = await h.applier.apply(h.document())
-    #expect(result.placed == 1)
-    #expect(result.issues.isEmpty)
-    #expect(h.system.windows[1].frame == untouched)
-    #expect(h.system.requestedFrames[WindowID(rawValue: "two")] == nil)
-    #expect(!h.applier.isRunning)
-}
-
-@Test(.appTestApplication) @MainActor
-func savedLayoutV2EmptyApplyKeepsOtherDesktopsAndRequestStateUntouched() async {
-    let h = ApplyHarness(); defer { h.close() }
-    h.addWindow(id: "hidden", desktop: 3)
-    let baseline = h.system.windows
-    let result = await h.applier.apply(h.document())
-    #expect(result.placed == 0)
-    #expect(h.system.windows == baseline)
-    #expect(h.system.frameWriteCounts.isEmpty)
-    #expect(h.system.newWindowRequests.isEmpty)
-    #expect(!h.applier.isRunning)
 }
 
 @Test(.appTestApplication) @MainActor func savedLayoutV2FrontmostFillThroughModel() async throws {

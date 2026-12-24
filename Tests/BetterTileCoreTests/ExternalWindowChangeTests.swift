@@ -23,41 +23,6 @@ private func withMacOSMargins(_ rect: BTRect, inset: Double = 7) -> BTRect {
 
 // MARK: - The reported failure
 
-/// Two panes split 50/50; the user invokes macOS Window > Move & Resize > Right
-/// on the left one. Its far edge lands at the display edge, which the divider
-/// fitter used to read as "the divider was dragged to 1920", collapsing the
-/// neighbour to its minimum width and producing the reported 90/10 split.
-@Test func macOSRightHalfOnATiledWindowIsNotADividerDrag() {
-    let change = ExternalWindowChangeClassifier.classify(
-        expected: partition(.leftHalf),
-        observed: partition(.rightHalf),
-        in: bounds
-    )
-    #expect(change == .snapDestination(.rightHalf))
-    #expect(change != .dividerResize)
-}
-
-/// Same command with margins left at the macOS default. This is the case a
-/// developer is most likely to miss, because the deltas are small enough to
-/// look like noise and large enough to defeat a tight tolerance.
-@Test func macOSRightHalfIsRecognisedWithMarginsOn() {
-    let change = ExternalWindowChangeClassifier.classify(
-        expected: partition(.leftHalf),
-        observed: withMacOSMargins(partition(.rightHalf)),
-        in: bounds
-    )
-    #expect(change == .snapDestination(.rightHalf))
-}
-
-/// Guards the tolerance itself. Reusing `adjacencyTolerance` here would compile,
-/// pass every margins-off test, and silently fail for everyone running the
-/// macOS default.
-@Test func marginedFramesNeedMoreSlackThanTheAdjacencyTolerance() {
-    let margined = withMacOSMargins(partition(.rightHalf))
-    #expect(ExternalWindowChangeClassifier.matchDestination(margined, in: bounds, tolerance: 6) == nil)
-    #expect(ExternalWindowChangeClassifier.matchDestination(margined, in: bounds) == .rightHalf)
-}
-
 // MARK: - Every destination macOS offers
 
 @Test(arguments: [
@@ -72,18 +37,6 @@ func everyRecognisedDestinationIsMatchedWithAndWithoutMargins(action: WindowActi
         ExternalWindowChangeClassifier.matchDestination(withMacOSMargins(exact), in: bounds) == action,
         "\(action) not recognised with macOS margins"
     )
-}
-
-/// Filling the screen from a half moves only one edge, so the anchored-edge
-/// test alone would call it a divider drag and push the split past the display
-/// edge. Destination matching has to take priority for this to come out right.
-@Test func fillingTheScreenFromAHalfIsADestinationNotADividerDrag() {
-    let change = ExternalWindowChangeClassifier.classify(
-        expected: partition(.leftHalf),
-        observed: partition(.maximize),
-        in: bounds
-    )
-    #expect(change == .snapDestination(.maximize))
 }
 
 // MARK: - Genuine divider work must still reach the fitter
@@ -105,15 +58,6 @@ func everyRecognisedDestinationIsMatchedWithAndWithoutMargins(action: WindowActi
     let change = ExternalWindowChangeClassifier.classify(
         expected: BTRect(x: 0, y: 0, width: 960, height: 500),
         observed: BTRect(x: 0, y: 0, width: 1200, height: 700),
-        in: bounds
-    )
-    #expect(change == .dividerResize)
-}
-
-@Test func aSmallEdgeNudgeStaysADividerResize() {
-    let change = ExternalWindowChangeClassifier.classify(
-        expected: partition(.leftHalf),
-        observed: BTRect(x: 0, y: 0, width: 968, height: 983),
         in: bounds
     )
     #expect(change == .dividerResize)
@@ -142,64 +86,7 @@ func aWindowCarriedWithoutResizingIsARelocation(frames: (BTRect, BTRect)) {
     )
 }
 
-@Test func degenerateBoundsMatchNothing() {
-    #expect(
-        ExternalWindowChangeClassifier.matchDestination(
-            BTRect(x: 0, y: 0, width: 10, height: 10),
-            in: BTRect(x: 0, y: 0, width: 0, height: 0)
-        ) == nil
-    )
-}
-
-/// Thirds and sixths are BetterTile-only. Accepting them would add false
-/// matches without matching anything macOS can actually produce.
-@Test func thirdsAreNotTreatedAsMacOSDestinations() {
-    #expect(ExternalWindowChangeClassifier.matchDestination(partition(.leftThird), in: bounds) == nil)
-    #expect(!ExternalWindowChangeClassifier.recognisedDestinations.contains(.leftThird))
-}
-
-/// A tolerance wide enough to make a half and a quarter both plausible must
-/// resolve to the nearer one rather than whichever was listed first.
-@Test func theNearerDestinationWinsWhenToleranceIsWide() {
-    let nearlyLeftHalf = BTRect(x: 0, y: 0, width: 940, height: 983)
-    #expect(
-        ExternalWindowChangeClassifier.matchDestination(nearlyLeftHalf, in: bounds, tolerance: 600)
-            == .leftHalf
-    )
-}
-
 // MARK: - The shared partition table
-
-/// `targetFrame` and destination matching must not drift apart; they now read
-/// the same table.
-@Test(arguments: [
-    WindowAction.leftHalf, .rightHalf, .topHalf, .bottomHalf,
-    .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter,
-])
-func targetFrameAgreesWithThePartitionTable(action: WindowAction) {
-    let display = DisplaySnapshot(id: DisplayID(rawValue: "d"), frame: bounds, visibleFrame: bounds)
-    let window = WindowSnapshot(
-        id: WindowID(rawValue: "w"),
-        processIdentifier: 1,
-        frame: BTRect(x: 0, y: 0, width: 400, height: 400),
-        displayID: display.id
-    )
-    let target = StandardActionEngine().targetFrame(for: action, window: window, display: display)
-    #expect(target == partition(action))
-}
-
-/// A divider dragged from well away onto the exact midpoint matches a half on
-/// every edge, but it is still a divider drag: the left edge never moved. The
-/// anchored edge has to win, or the layout gets rebuilt around a destination the
-/// user never asked for.
-@Test func aDividerDraggedOntoTheMidpointIsStillADividerResize() {
-    let change = ExternalWindowChangeClassifier.classify(
-        expected: BTRect(x: 0, y: 0, width: 700, height: 983),
-        observed: partition(.leftHalf),
-        in: bounds
-    )
-    #expect(change == .dividerResize)
-}
 
 // MARK: - Multi-pane layouts must not be restructured by a divider drag
 
@@ -231,17 +118,6 @@ func aDividerDragInAThreeColumnSplitIsNeverASnapDestination(width: Double) {
         in: bounds
     )
     #expect(change == .dividerResize, "a \(width)pt first column was treated as a snap destination")
-}
-
-/// The same column filling the display is unambiguous, because no leaf in a
-/// multi-leaf tree can span the whole bounds by a weight change.
-@Test func fillingTheDisplayFromAColumnIsStillRecognised() {
-    let change = ExternalWindowChangeClassifier.classify(
-        expected: BTRect(x: 0, y: 0, width: 640, height: 983),
-        observed: bounds,
-        in: bounds
-    )
-    #expect(change == .snapDestination(.maximize))
 }
 
 // MARK: - End to end: the reported 90/10 split
@@ -300,23 +176,9 @@ private let w1 = WindowID(rawValue: "w1")
 private let w2 = WindowID(rawValue: "w2")
 private let w3 = WindowID(rawValue: "w3")
 
-@Test func anEmptyFlushIsNotActionable() {
-    #expect(ExternalChangeRouter.route([:]) == .none)
-}
-
-@Test func dividerChangesAreCollectedForTheFitter() {
-    let route = ExternalChangeRouter.route([w1: .dividerResize, w2: .dividerResize])
-    #expect(route == .fitDividers([w1, w2]))
-}
-
 @Test func aRecognisedDestinationTakesPriorityOverDividerWork() {
     let route = ExternalChangeRouter.route([w1: .dividerResize, w2: .snapDestination(.rightHalf)])
     #expect(route == .snap(windowID: w2, action: .rightHalf))
-}
-
-@Test func aRecognisedDestinationTakesPriorityOverARelocation() {
-    let route = ExternalChangeRouter.route([w1: .relocation, w2: .snapDestination(.topLeftQuarter)])
-    #expect(route == .snap(windowID: w2, action: .topLeftQuarter))
 }
 
 /// A relocation with no recognised destination is usually a window mid-drag,

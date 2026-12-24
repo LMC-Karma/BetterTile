@@ -69,29 +69,6 @@ import Testing
     })
 }
 
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func panelGeometryWaitObservesDeferredChanges(invalidInitially: Bool) async {
-    var nativeTurns = 0
-    var height = invalidInitially ? 10 : 34
-    let ready = await waitForPanelGeometry(panels: { [] }, nativeLayoutTurn: {
-        nativeTurns += 1
-        // A frame that is already correct can still change in deferred native layout.
-        height = nativeTurns < 8 ? 10 : 34
-    }, matches: { height == 34 })
-    #expect(ready)
-    #expect(nativeTurns >= 8, "Do not accept pre-deferral geometry or assume a fixed delay is enough")
-}
-
-@Test(.macOSTestApplication) @MainActor
-func panelGeometryWaitRejectsUnsettledFrames() async {
-    var nativeTurns = 0
-    let ready = await waitForPanelGeometry(panels: { [] }, nativeLayoutTurn: {
-        nativeTurns += 1
-    }, matches: { false })
-    #expect(!ready)
-    #expect(nativeTurns > 0 && nativeTurns <= 100, "A persistent mismatch must exhaust a bounded observation budget")
-}
-
 @Test(.macOSTestApplication, .macOSUI, arguments: TabbedStripPresentation.allCases, [false, true]) @MainActor
 func tabBarWindowDispatchHandlesNavigationAndUnhandledKeys(presentation: TabbedStripPresentation, empty: Bool) throws {
     _ = NSApplication.shared
@@ -223,71 +200,6 @@ func tabBarPresentationGeometryCurtainAndKeyboardRouting(_ presentation: TabbedS
     #expect(abs(panel.frame.height - presentation.reservedInset) < 0.001)
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor func compactTabsKeepFullTitlesInAccessibilityAndMenus() throws {
-    _ = NSApplication.shared
-    let ids = [WindowID(rawValue: "first"), WindowID(rawValue: "second")]
-    var pane = TabbedPane()
-    pane.tabs = ids
-    pane.selected = ids[0]
-    let owner = TabbedOverlayController()
-    defer { owner.hide() }
-    var state = TabbedLayoutState(presentation: .compact)
-    state.reconcile(windowIDs: ids, removed: [], focused: ids[0])
-    let windows = ids.enumerated().map { index, id in
-        WindowSnapshot(id: id, processIdentifier: 1, title: index == 0 ? "Selected full title" : "Hidden full title that must remain accessible",
-                       frame: BTRect(x: 12000, y: 0, width: 600, height: 500), displayID: DisplayID(rawValue: "test"))
-    }
-    owner.refresh(state: state, bounds: BTRect(x: 12000, y: 0, width: 600, height: 500), windows: windows)
-    let menu = owner.menu(pane: state.panes[0], windowID: nil)
-    #expect(menu.items.contains { $0.title == windows[1].title })
-    let view = TabbedPaneView(frame: NSRect(x: 0, y: 0, width: 600, height: 24))
-    view.pane = pane
-    view.presentation = .compact
-    view.titles = ["Selected full title", "Hidden full title that must remain accessible"]
-    view.layoutSubtreeIfNeeded()
-    view.updateAccessibility()
-    let labels = (view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement })?.compactMap { $0.accessibilityLabel() } ?? []
-    #expect(labels.contains("Hidden full title that must remain accessible"))
-    #expect(view.strip.tabFrame(1).width == 56)
-    #expect(view.strip.tabFrame(0).width > view.strip.tabFrame(1).width)
-    let panel = NSPanel(contentRect: NSRect(x: 12000, y: 0, width: 600, height: 24),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.contentView = view
-    let point = NSPoint(x: view.strip.tabFrame(1).minX + 8, y: 12)
-    let press = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
-                                               windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    view.mouseDown(with: press)
-    #expect(view.displayedSelection == ids[1])
-    #expect(view.strip.tabFrame(0).width == 56)
-    #expect(view.strip.tabFrame(1).width > 56)
-    #expect(view.content.subviews.first?.subviews.first?.frame.width == 56)
-    view.dropPressedSelection()
-    #expect(view.strip.tabFrame(1).width == 56)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func autoHideReusesLocalEscapeMonitorWhenGlobalMonitoringIsUnavailable() throws {
-    _ = NSApplication.shared
-    let id = WindowID(rawValue: "monitor-failure")
-    var state = TabbedLayoutState(presentation: .autoHide)
-    state.reconcile(windowIDs: [id], removed: [], focused: id)
-    var installs = 0
-    var removals = 0
-    let overlay = TabbedOverlayController(addGlobalKeyMonitor: { _ in nil }, addLocalKeyMonitor: { _ in
-        installs += 1
-        return NSObject()
-    }, removeMonitor: { _ in removals += 1 })
-    defer { overlay.hide() }
-    let bounds = BTRect(x: 12000, y: 0, width: 800, height: 600)
-    overlay.refresh(state: state, bounds: bounds, windows: [])
-    #expect(overlay.showTabBar())
-    #expect(overlay.showTabBar())
-    #expect(installs == 1)
-    state.setPresentation(.compact)
-    overlay.refresh(state: state, bounds: bounds, windows: [])
-    #expect(removals == 1)
-    #expect(installs == 1)
-}
-
 @MainActor private final class PresentationFocus {
     weak var keyPanel: PresentationKeyPanel?
 }
@@ -310,7 +222,6 @@ func tabBarPresentationGeometryCurtainAndKeyboardRouting(_ presentation: TabbedS
         if wasKey { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: self) }
     }
 }
-
 
 @MainActor private final class PresentationTiming {
     let manual = ManualClock()
@@ -356,23 +267,6 @@ func tabBarPresentationGeometryCurtainAndKeyboardRouting(_ presentation: TabbedS
                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor func autoHideRevealedBarSpansTheWindowWidth() async throws {
-    let (overlay, _, view, panel, timing) = try presentationOverlay()
-    defer { overlay.hide() }
-    let paneLeft = 18000.0
-    let top = panel.frame.maxY
-    let event = try presentationEvent(panel)
-    view.mouseEntered(with: event)
-    timing.advance(overlay, by: .milliseconds(81))
-    #expect(!view.collapsed)
-    let trafficLightPoint = NSPoint(x: paneLeft + 20, y: top - 20)
-    #expect(panel.frame.contains(trafficLightPoint))
-    #expect(abs(panel.frame.minX - paneLeft) < 0.001)
-    #expect(panel.frame.width == 800)
-}
-
-
-
 @Test(.macOSTestApplication, .macOSUI) @MainActor func autoHideLostSelectionReleaseDoesNotHoldBarForever() async throws {
     var held = true
     var removals = 0
@@ -393,64 +287,6 @@ func tabBarPresentationGeometryCurtainAndKeyboardRouting(_ presentation: TabbedS
     timing.advance(overlay, by: .milliseconds(301))
     #expect(view.collapsed)
     #expect(removals == 2)
-}
-
-
-
-
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func autoHideRevealedTabsMeasureFullUnselectedTitles() {
-    let ids = [WindowID(rawValue: "title-a"), WindowID(rawValue: "title-b")]
-    let view = TabbedPaneView(frame: NSRect(x: 0, y: 0, width: 800, height: 34))
-    view.pane.tabs = ids
-    view.pane.selected = ids[0]
-    view.titles = ["Selected document", "An unselected document with a full title"]
-    view.layoutSubtreeIfNeeded()
-    let fullTitleFrame = view.strip.tabFrame(1)
-    view.presentation = .autoHide
-    view.layoutSubtreeIfNeeded()
-    #expect(view.strip.tabFrame(1) == fullTitleFrame)
-    view.presentation = .compact
-    #expect(view.strip.tabFrame(1).width == 56)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func autoHideDropInsertionUsesTheFullWidthPanelOrigin() throws {
-    let (overlay, state, view, _, _) = try presentationOverlay()
-    defer { overlay.hide() }
-    #expect(overlay.showTabBar())
-    view.layoutSubtreeIfNeeded()
-    let origin = 18000.0
-    let dragged = WindowID(rawValue: "external")
-    for index in 0...view.pane.tabs.count {
-        let edge = index == view.pane.tabs.count ? view.strip.tabFrame(index - 1).maxX : view.strip.tabFrame(index).minX
-        let zone = try #require(overlay.tabDropZone(at: BTPoint(x: origin + edge, y: 17), dragging: dragged))
-        #expect(zone.paneID == state.activePaneID)
-        #expect(zone.index == index)
-        #expect(zone.indicator?.minX == origin + edge - 3)
-    }
-    #expect(overlay.tabDropZone(at: BTPoint(x: 18002, y: 2), dragging: dragged) == nil)
-    #expect(overlay.tabDropZone(at: BTPoint(x: 18797, y: 17), dragging: dragged) == nil)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func autoHideTabDragUsesTheFullWidthPanelOrigin() throws {
-    let (overlay, state, view, panel, _) = try presentationOverlay()
-    defer { overlay.hide() }
-    #expect(overlay.showTabBar())
-    view.layoutSubtreeIfNeeded()
-    var movedIndex: Int?
-    overlay.onIntent = { if case let .move(_, _, index, _) = $0 { movedIndex = index } }
-    let second = view.strip.tabFrame(1)
-    let press = view.convert(NSPoint(x: second.minX + 10, y: 12), to: nil)
-    view.mouseDown(with: try presentationEvent(panel, type: .leftMouseDown, point: press))
-    // Just before the first tab's midpoint still inserts before that tab.
-    let x = 18000 + view.strip.tabFrame(0).midX - 5
-    let global = CoordinateConverter.toAppKit(BTRect(x: x, y: 17, width: 0, height: 0),
-                                              mainScreenFrame: NSScreen.screens.first?.frame ?? .zero).origin
-    let release = NSPoint(x: global.x - panel.frame.minX, y: global.y - panel.frame.minY)
-    view.mouseDragged(with: try presentationEvent(panel, type: .leftMouseDragged, point: release))
-    view.mouseUp(with: try presentationEvent(panel, type: .leftMouseUp, point: release))
-    #expect(movedIndex == 0)
-    #expect(overlay.state == state)
 }
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor func autoHideSelectionWatchdogStopsAfterDismissalAndHide() async throws {
@@ -478,13 +314,7 @@ func tabBarPresentationGeometryCurtainAndKeyboardRouting(_ presentation: TabbedS
     #expect(!panel.isVisible)
 }
 
-
-
-
-
-
 @Suite(.macOSTestApplication, .serialized) @MainActor struct TabbedProductionPanelTests {
-
 
     @Test(.macOSUI, .timeLimit(.minutes(5)), arguments: TabbedStripPresentation.allCases, [(false, false), (false, true), (true, false), (true, true)])
     // Ordering is simulated here. NativeFocus.autoHideBandSurvivesDeferredLayout

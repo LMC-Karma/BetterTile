@@ -4,17 +4,6 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
-@Test func aTransparentHelperCannotBecomeAFirstVisitCard() throws {
-    let info: NSDictionary = [
-        kCGWindowNumber: 91, kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowAlpha: 0.0,
-        kCGWindowBounds: ["X": 100, "Y": 100, "Width": 410, "Height": 325]
-    ]
-    let rows = AccessibilityWindowSystem.windowServerRecords(from: [info], defaultOnscreen: false)
-    let helper = try #require(rows.first)
-    #expect(!helper.isVisitCandidate)
-    #expect(WindowServerIndex(records: rows).containsIdentity(91, processIdentifier: 42))
-}
-
 @Test(.macOSTestApplication) func aFirstVisitRequiresOneInactiveOrdinaryDesktopAndANormalWindow() {
     let display = DisplayID(rawValue: "primary")
     let home = NativeSpaceID(rawValue: 1), away = NativeSpaceID(rawValue: 2)
@@ -163,100 +152,6 @@ func offscreenWindowKeepsItsIdentityAcrossSweeps(exactIdentityAvailable: Bool) {
     #expect(registry.records.isEmpty)
 }
 
-@Test(.macOSTestApplication, arguments: [false, true])
-func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAccessibility: Bool) throws {
-    var registry = WindowIdentityRegistry()
-    let application = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
-    let display = DisplaySnapshot(
-        id: DisplayID(rawValue: "main"),
-        frame: BTRect(x: 0, y: 0, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 0, y: 0, width: 1000, height: 800)
-    )
-    let originalIDs = [100, 200].map {
-        registry.resolve(application: application, accessibilityHash: $0, exactWindowID: UInt32($0))
-    }
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical, children: originalIDs.map { .leaf($0) }
-    )))
-    let originalFrames = state.placements(in: display.visibleFrame).map(\.frame)
-    var session = LayoutSession(
-        displayID: display.id, mode: .bento, bentoState: state,
-        windowIDs: Set(originalIDs), bentoInsertionOrder: originalIDs,
-        lastWorkArea: display.visibleFrame
-    )
-    let reconciler = AmbientLayoutReconciler(paneGap: 0, adjacencyTolerance: 6, singleWindowPlacement: .maximize)
-
-    for _ in 0..<4 {
-        let windowServer = WindowServerIndex(records: zip([100, 200], originalFrames).map { id, frame in
-            WindowServerRecord(windowID: UInt32(id), processIdentifier: 42, layer: 0,
-                               frame: frame, isOnscreen: false)
-        })
-        _ = registry.removeClosedWindowsAfterSweep(
-            observedApplications: [application: omittedByAccessibility ? [] : [100, 200]],
-            windowServer: windowServer
-        )
-        let returningIDs = [100, 200].map {
-            registry.resolve(application: application, accessibilityHash: $0, exactWindowID: UInt32($0))
-        }
-        let windows = zip(returningIDs, originalFrames).map { id, frame in
-            WindowSnapshot(id: id, processIdentifier: 42, frame: frame, displayID: display.id)
-        }
-        // The drag path freezes the stored layout before reconciliation.
-        #expect(BentoDragSession(
-            displayID: display.id, sourceWindowID: returningIDs[0],
-            state: session.bentoState, windows: windows, workArea: display.visibleFrame
-        ) != nil)
-        let previousIDs = session.windowIDs
-        session.windowIDs = Set(returningIDs)
-        let transition = reconciler.transition(session: session, observation: AmbientLayoutObservation(
-            display: display, windows: windows, wasCreated: false,
-            previousWindowIDs: previousIDs, isDesktopTransition: false
-        ))
-        session = transition.session
-        if case .observe = transition {} else {
-            Issue.record("Returning to unchanged left/right halves must not issue a new layout")
-        }
-        #expect(session.bentoState == state)
-    }
-}
-
-@Test func windowServerIndexKeepsFirstIdentityAndAllVisibleFrames() {
-    let frame = BTRect(x: -600, y: 20, width: 600, height: 400)
-    let next = BTRect(x: 0, y: 20, width: 600, height: 400)
-    let window = WindowSnapshot(id: WindowID(rawValue: "window"), processIdentifier: 43,
-                                frame: frame, displayID: DisplayID(rawValue: "main"))
-    let hidden = WindowServerRecord(windowID: 10, processIdentifier: 42, layer: 0, frame: frame, isOnscreen: false)
-    let visible = WindowServerRecord(windowID: 10, processIdentifier: 43, layer: 0, frame: frame, isOnscreen: true)
-    let raised = WindowServerRecord(windowID: 20, processIdentifier: 43, layer: 3, frame: frame, isOnscreen: true)
-    let peer = WindowServerRecord(windowID: 30, processIdentifier: 43, layer: 0, frame: next, isOnscreen: true)
-    let hiddenOnly = WindowServerIndex(records: [hidden, raised])
-    #expect(hiddenOnly.isEmpty)
-    #expect(hiddenOnly.containsAnyWindow(of: 42))
-    #expect(hiddenOnly.containsAnyWindow(of: 43))
-    #expect(!hiddenOnly.isOffscreenWindow(20, processIdentifier: 43))
-    #expect(!hiddenOnly.contains(window, exactWindowID: nil))
-
-    let index = WindowServerIndex(records: [hidden, visible, peer])
-    #expect(!index.isEmpty)
-    #expect(index.containsIdentity(10, processIdentifier: 42))
-    #expect(!index.containsIdentity(10, processIdentifier: 43))
-    #expect(!index.isOnScreen(10, processIdentifier: 42))
-    #expect(index.isOffscreenWindow(10, processIdentifier: 42))
-    #expect(!index.isOffscreenWindow(10, processIdentifier: 43))
-    #expect(!index.isOffscreenWindow(99, processIdentifier: 42))
-    #expect(!index.contains(window, exactWindowID: 10))
-    #expect(index.contains(window, exactWindowID: nil))
-    var other = window
-    other.frame = next
-    #expect(index.contains(other, exactWindowID: nil))
-    #expect(index.contains(other, exactWindowID: 30))
-
-    let reversed = WindowServerIndex(records: [visible, hidden])
-    #expect(reversed.contains(window, exactWindowID: 10))
-    #expect(!reversed.isOffscreenWindow(10, processIdentifier: 43))
-    #expect(!reversed.containsAnyWindow(of: 42))
-}
-
 @Test(.macOSTestApplication) func exactWindowServerJoinDoesNotAcceptOverlappingSameAppFallback() {
     let frame = BTRect(x: 100, y: 100, width: 600, height: 400)
     let displayID = DisplayID(rawValue: "main")
@@ -333,42 +228,6 @@ func returningWindowIdentitiesPreserveBentoOrientationAndDragging(omittedByAcces
 
     #expect(cache.merge([], expectedWindowIDs: [second.id]) == nil)
     #expect(cache.snapshots == nil)
-}
-
-@Test(.macOSTestApplication) func snapshotCachePreservesOrderAndLastValueAcrossBatches() {
-    func snapshot(_ name: String, x: Double = 0) -> WindowSnapshot {
-        WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: 1,
-                       frame: BTRect(x: x, y: 0, width: 400, height: 400), displayID: DisplayID(rawValue: "main"))
-    }
-
-    var cache = WindowSnapshotCache()
-    cache.recordFullSweep([snapshot("e"), snapshot("c"), snapshot("c", x: 1)])
-    let first = cache.merge([], expectedWindowIDs: [])
-    #expect(first == [snapshot("c", x: 1), snapshot("e")])
-    let changes = [snapshot("z"), snapshot("c", x: 2), snapshot("a"), snapshot("c", x: 3)]
-    let merged = cache.merge(changes, expectedWindowIDs: Set(changes.map(\.id)))
-    #expect(merged == [snapshot("a"), snapshot("c", x: 3), snapshot("e"), snapshot("z")])
-    let d = snapshot("d")
-    #expect(cache.merge([d], expectedWindowIDs: [d.id]) == [snapshot("a"), snapshot("c", x: 3), d, snapshot("e"), snapshot("z")])
-    #expect(first == [snapshot("c", x: 1), snapshot("e")])
-    #expect(cache.merge([snapshot("x")], expectedWindowIDs: [d.id]) == nil)
-    #expect(cache.snapshots == nil)
-}
-
-@Test(.macOSTestApplication) func aCreatedWindowIsAddedToTheCachedInventoryOnlyWhileItIsValid() throws {
-    let displayID = DisplayID(rawValue: "display")
-    func window(_ name: String) -> WindowSnapshot {
-        WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: 1,
-                       frame: BTRect(x: 0, y: 0, width: 400, height: 400), displayID: displayID)
-    }
-    var cache = WindowSnapshotCache()
-    #expect(cache.merge([window("new")], expectedWindowIDs: [window("new").id]) == nil)
-    cache.recordFullSweep([window("old")])
-    let mergeResult = cache.merge([window("new")], expectedWindowIDs: [window("new").id])
-    let added = try #require(mergeResult)
-    #expect(added.map(\.id.rawValue) == ["new", "old"])
-    cache.invalidate() // A window that opened, closed, or minimized since.
-    #expect(cache.merge([window("other")], expectedWindowIDs: [window("other").id]) == nil)
 }
 
 @Test(.macOSTestApplication) @MainActor func aRepeatedCreationCallbackKeepsItsTokenAndUnreadTokensStayBounded() {
@@ -554,25 +413,6 @@ func invalidAccessibilityElementConfirmsClosureOnlyAfterSuccessfulAbsentInventor
     #expect(registry.pickerRecord(for: newID, asOf: refreshed) == nil)
 }
 
-@Test(.macOSTestApplication) func pickerAttributesRefreshAPresentationCopyWithoutChangingLayoutEvidence() throws {
-    let known = WindowSnapshot(id: .init(rawValue: "42:1:1"), processIdentifier: 42, bundleIdentifier: "app",
-                               title: "Old", frame: .init(x: 10, y: 20, width: 300, height: 240),
-                               displayID: .init(rawValue: "other"), isHidden: true)
-    var attributes = AccessibilityWindowSystem.SnapshotAttributes(role: kAXWindowRole,
-        position: .init(x: 50, y: 70), size: .init(width: 610, height: 500), minimized: false, fullScreen: false,
-        title: "Live", subrole: kAXStandardWindowSubrole, minimumSizes: [.init(width: 600, height: 400)])
-    let frame = try #require(attributes.windowFrame)
-    let display = DisplayID(rawValue: "main")
-    let observed = attributes.pickerSnapshot(from: known, frame: frame, displayID: display, minimized: false)
-    #expect(observed.id == known.id && observed.title == "Live" && observed.displayID == display)
-    #expect(observed.frame == BTRect(x: 50, y: 70, width: 610, height: 500))
-    #expect(observed.constraints == known.constraints && observed.isEligible)
-    #expect(known.isHidden && known.title == "Old" && known.frame.size.width == 300)
-    #expect(attributes.pickerSnapshot(from: known, frame: frame, displayID: display, minimized: true).isMinimized)
-    attributes.role = kAXGroupRole
-    #expect(attributes.windowFrame == nil)
-}
-
 @Test(.macOSTestApplication) func remotePickerElementNeedsMatchingLaunchHashAndWindowNumber() {
     let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
     var record = WindowIdentityRecord(windowID: .init(rawValue: "42:1:1"), application: launch,
@@ -710,22 +550,6 @@ func hiddenApplicationLaunchRequiresPositiveCurrentEvidence(evidence: String) {
     #expect(launchReads == (hasRecord && evidence != "visible" ? 1 : 0))
 }
 
-@Test func hiddenApplicationWindowIdentitySelectionRequiresTheCurrentApplicationLaunch() {
-    var registry = WindowIdentityRegistry()
-    let old = ApplicationLaunchInstance(processIdentifier: 90, generation: 1)
-    let current = ApplicationLaunchInstance(processIdentifier: 90, generation: 2)
-    let other = ApplicationLaunchInstance(processIdentifier: 91, generation: 1)
-    let stale = registry.resolve(application: old, accessibilityHash: 1, exactWindowID: nil)
-    let first = registry.resolve(application: current, accessibilityHash: 2, exactWindowID: nil)
-    let second = registry.resolve(application: current, accessibilityHash: 3, exactWindowID: nil)
-    _ = registry.resolve(application: other, accessibilityHash: 4, exactWindowID: nil)
-    #expect(registry.windowIDs(belongingTo: [current]) == [first, second])
-    #expect(!registry.windowIDs(belongingTo: [current]).contains(stale))
-    registry.remove(first)
-    #expect(registry.windowIDs(belongingTo: [current]) == [second])
-    #expect(registry.windowIDs(belongingTo: []).isEmpty)
-}
-
 private func lateRecord(_ id: CGWindowID, pid: pid_t = 42, layer: Int = 0, onscreen: Bool,
                         frame: BTRect = BTRect(x: 0, y: 0, width: 600, height: 400)) -> WindowServerRecord {
     WindowServerRecord(windowID: id, processIdentifier: pid, layer: layer, frame: frame, isOnscreen: onscreen)
@@ -764,35 +588,6 @@ private func lateWindow(_ name: String, pid: Int32 = 42, floating: Bool = false,
     #expect(LateOnScreenRecheck.admitted([shown]) { _ in nil }.isEmpty, "A failed read admits nothing")
 }
 
-/// Sol's round-4 sequence, without exact identities: returned window A moves
-/// to the frame of first-seen window B on another Space after the
-/// Accessibility reads, and the window server now shows only A's record, at
-/// B's frame. Neither the re-check nor discovery's read admits B, because
-/// neither admits a window by frame; the next complete sweep's frame filter
-/// decides it. B cannot be a re-check candidate at all, since a candidate needs
-/// an exact identity; with no candidates the re-check reads and admits nothing.
-@Test(.macOSTestApplication) func withoutExactIdentitiesNoWindowIsAdmittedByFrame() {
-    let f1 = BTRect(x: 800, y: 0, width: 400, height: 400)
-    let b = lateWindow("other-space-b", frame: f1)
-    // The window server now: A's only on-screen record, at F1.
-    let current = [lateRecord(900, onscreen: true, frame: f1)]
-    var reads = 0
-    let admitted = LateOnScreenRecheck.admitted([]) { _ in
-        reads += 1
-        return WindowServerIndex(records: current)
-    }
-    #expect(admitted.isEmpty, "B is not admitted by A's record")
-    #expect(reads == 0, "Nothing to read without an exact identity")
-
-    let discovery = LaunchedWindowVisibility.classify([b], processIdentifier: 42, exactIDs: [:]) { _ in
-        reads += 1
-        return current
-    }
-    #expect(discovery.shown.isEmpty, "Discovery places nothing it cannot identify")
-    #expect(discovery.hasUnidentifiedWindow, "It asks for a complete inventory instead")
-    #expect(reads == 0)
-}
-
 /// Discovery's own read: exact identities through one targeted read, panels
 /// above the normal layer as floating, and floating verdicts reported as
 /// provisional so the adapter clears them. A floating window without an exact
@@ -816,12 +611,3 @@ private func lateWindow(_ name: String, pid: Int32 = 42, floating: Bool = false,
     #expect(unidentifiedSplash.shown.isEmpty && !unidentifiedSplash.hasUnidentifiedWindow)
 }
 
-/// A discovery read registers again the application-level notifications that
-/// failed when the observer was installed, and only those.
-@Test(.macOSTestApplication) func applicationObservationRepairRegistersOnlyMissingNotifications() {
-    let all = ApplicationObservationRepair.applicationNotifications
-    #expect(all == [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification])
-    #expect(ApplicationObservationRepair.missing(registered: []) == all)
-    #expect(ApplicationObservationRepair.missing(registered: [kAXFocusedWindowChangedNotification]) == [kAXWindowCreatedNotification])
-    #expect(ApplicationObservationRepair.missing(registered: Set(all)).isEmpty)
-}

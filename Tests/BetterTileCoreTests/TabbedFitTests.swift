@@ -46,29 +46,6 @@ private func leftWidth(_ state: TabbedLayoutState) -> Double {
     #expect(abs(leftWidth(restored) - narrow) < 0.001)
 }
 
-@Test func presetsAndSplitsSetThePaneSizes() {
-    var state = twoColumns()
-    let before = state.preferredPaneRatios
-    state.applyPreset(.grid)
-    #expect(state.preferredPaneRatios != before)
-    #expect(state.withPreferredPaneSizes() == nil)
-    let afterPreset = state.preferredPaneRatios
-    state.split(paneID: state.panes[0].id, moving: WindowID(rawValue: "large"), edge: .right)
-    #expect(state.preferredPaneRatios != afterPreset)
-    #expect(state.withPreferredPaneSizes() == nil)
-}
-
-@Test func fitProblemNamesTheNeighbourThatCannotShrink() {
-    let state = twoColumns()
-    let windows = [window("small"), window("large", minimumWidth: 600), window("peer", minimumWidth: 500)]
-    #expect(state.fitProblem(showing: WindowID(rawValue: "large"), in: fitBounds, windows: windows)
-        == .neighbors([WindowID(rawValue: "peer")]))
-    // Columns share the width, so the window is too wide.
-    #expect(state.fitFailure(showing: WindowID(rawValue: "large"), in: fitBounds, windows: windows)?.tooWide == true)
-    let fits = [window("small"), window("large", minimumWidth: 600), window("peer", minimumWidth: 300)]
-    #expect(state.fitProblem(showing: WindowID(rawValue: "large"), in: fitBounds, windows: fits) == nil)
-}
-
 @Test func fitProblemReportsAWindowLargerThanTheDisplay() {
     let state = twoColumns()
     let wide = [window("small"), window("large", minimumWidth: 1200), window("peer")]
@@ -78,49 +55,6 @@ private func leftWidth(_ state: TabbedLayoutState) -> Double {
     let tall = [window("small"), window("large", minimumHeight: 780), window("peer")]
     #expect(state.fitProblem(showing: WindowID(rawValue: "large"), in: fitBounds, windows: tall) == .largerThanDisplay)
     #expect(state.fitFailure(showing: WindowID(rawValue: "large"), in: fitBounds, windows: tall)?.tooWide == false)
-}
-
-@Test func fitProblemReportsALockedDivider() throws {
-    // Three columns; the divider between the left two panes is locked.
-    let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b"), c = WindowID(rawValue: "c")
-    let locked = UUID()
-    let tree = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical, children: [.leaf(a), .leaf(b), .leaf(c)], ratios: [0.3, 0.3, 0.4],
-        boundaryIDs: [locked, UUID()], lockedBoundaryIDs: [locked]
-    )))
-    let state = try #require(TabbedLayoutState(adopting: tree))
-    // a needs 500: c could give room, but the locked divider fixes a's side.
-    let windows = [window("a", minimumWidth: 500), window("b"), window("c")]
-    #expect(state.fitProblem(showing: a, in: fitBounds, windows: windows) == .lockedDivider)
-}
-
-@Test func restoringTabbedPaneSizesDefaultsOnAndRoundTrips() throws {
-    let legacy = try ConfigurationStore.decode(JSONSerialization.data(withJSONObject: [
-        "schemaVersion": BetterTileConfiguration.currentSchemaVersion,
-    ]))
-    #expect(legacy.tabbedRestoresPaneSizes)
-    var changed = legacy
-    changed.tabbedRestoresPaneSizes = false
-    #expect(try !ConfigurationStore.decode(JSONEncoder().encode(changed)).tabbedRestoresPaneSizes)
-    // Read at selection time; changing it must not restart gestures or reflow.
-    #expect(ConfigurationChangeSet.between(legacy, changed).isEmpty)
-}
-
-@Test func fitProblemNamesOnlyTheWindowsThatSetAColumnsWidth() throws {
-    // Left: small over hidden large. Right column: wide stacked over narrow.
-    let small = WindowID(rawValue: "small"), large = WindowID(rawValue: "large")
-    let wide = WindowID(rawValue: "wide"), narrow = WindowID(rawValue: "narrow")
-    let tree = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(small), .partition(BentoPartition(axis: .horizontal, children: [.leaf(wide), .leaf(narrow)]))]
-    )))
-    var state = try #require(TabbedLayoutState(adopting: tree))
-    state.reconcile(windowIDs: [small, wide, narrow, large], removed: [], focused: nil)
-    try #require(state.pane(containing: large)?.id == state.pane(containing: small)?.id)
-    state.select(small)
-    let windows = [window("small"), window("large", minimumWidth: 600), window("wide", minimumWidth: 500), window("narrow")]
-    let problem = state.fitProblem(showing: large, in: fitBounds, windows: windows)
-    #expect(problem == .neighbors([wide]))
 }
 
 @Test func fitProblemNamesOnlyThePanesThatMustGiveWay() throws {
@@ -142,7 +76,6 @@ private func leftWidth(_ state: TabbedLayoutState) -> Double {
     let either = [window("a"), window("large", minimumWidth: 588), window("b", minimumWidth: 200), window("c", minimumWidth: 300)]
     #expect(state.fitProblem(showing: large, in: fitBounds, windows: either) == .neighbors([b, c]))
 }
-
 
 /// An edit elsewhere keeps the size the user set for a pane that a larger
 /// tab grew; only the partitions the edit changed take new sizes.

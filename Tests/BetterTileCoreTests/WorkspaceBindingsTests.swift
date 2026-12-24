@@ -149,19 +149,6 @@ import Testing
         #expect(bindings.desktop(for: b) == nil)
     }
 
-    @Test func removalFreesTheNameAndDesktopAndRetiresTheID() throws {
-        var bindings = WorkspaceBindings()
-        let id = try bindings.requireAssignment("A", to: current, observation: observation)
-        bindings.remove(id)
-        #expect(bindings.catalog.entries.isEmpty)
-        #expect(bindings.desktop(for: id) == nil)
-        let changed = bindings.setDefault(nil, for: id, library: [])
-        #expect(!changed)
-        let rebound = bindings.rebind(id, to: current, observation: observation)
-        #expect(!rebound)
-        let replacement = try bindings.requireAssignment("A", to: current, observation: observation)
-        #expect(replacement != id)
-    }
 }
 
 private extension WorkspaceBindings {

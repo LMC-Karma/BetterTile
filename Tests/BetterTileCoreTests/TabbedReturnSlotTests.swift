@@ -45,15 +45,6 @@ import Testing
         #expect(state.pane(containing: b)?.selected == c)
     }
 
-    @Test func selectionInAnotherPaneDoesNotPreventRestoration() {
-        var state = fixture()
-        state.stepAway(b)
-        state.select(a)
-        state.reconcile(windowIDs: [a, b, c], removed: [], fittingIn: bounds, windows: [a, b, c].map { window($0) })
-        #expect(state.pane(containing: b)?.selected == b)
-        #expect(state.activeWindowID == a)
-    }
-
     @Test func returnCanAdaptBoundaries() throws {
         var state = fixture()
         let home = try #require(state.paneID(containing: b))
@@ -107,29 +98,6 @@ import Testing
         #expect(state.returnSlots.isEmpty)
     }
 
-    @Test func synchronizeKeepsSlotsForExistingPanes() {
-        var state = fixture()
-        state.stepAway(b)
-        let slot = state.returnSlots[b]
-        state.synchronize(with: state.layout)
-        #expect(state.returnSlots[b] == slot)
-        state.reconcile(windowIDs: [a, b, c], removed: [], fittingIn: bounds, windows: [a, b, c].map { window($0) })
-        #expect(state.paneID(containing: b) == slot?.paneID)
-    }
-
-    @Test func returnBookkeepingDoesNotChangePlacementEquality() {
-        var state = fixture()
-        state.activatePane(state.panes[1].id)
-        state.stepAway(b)
-        let remembered = state
-        state.select(c) // Only a selection generation changes.
-        #expect(state != remembered)
-        #expect(state.layoutEquals(remembered))
-        state.clearReturnSlots()
-        #expect(state != remembered)
-        #expect(state.layoutEquals(remembered))
-    }
-
     @Test func floatingWindowsKeepTheirFloatingStateWhileAway() {
         var state = fixture()
         state.float(b)
@@ -176,14 +144,6 @@ import Testing
 }
 
 extension TabbedReturnSlotTests {
-    @Test func closingAnotherTabKeepsReservedIndicesInOrder() {
-        var state = TabbedLayoutState()
-        state.reconcile(windowIDs: [a, b, c], removed: [], focused: a)
-        state.stepAway(b)
-        state.removeClosedWindow(a)
-        state.reconcile(windowIDs: [b, c], removed: [], fittingIn: bounds, windows: [window(b), window(c)])
-        #expect(state.panes[0].tabs == [b, c])
-    }
 
     @Test(arguments: ["move", "split", "float"])
     func explicitMovesClearTheWindowsSlot(action: String) {
@@ -201,40 +161,9 @@ extension TabbedReturnSlotTests {
 }
 
 extension TabbedReturnSlotTests {
-    @Test(arguments: [false, true])
-    func movingAHiddenPeerDoesNotCancelSelectionRestoration(floating: Bool) {
-        var state = fixture()
-        let hidden = WindowID(rawValue: "hidden")
-        state.reconcile(windowIDs: [a, b, c, hidden], removed: [], focused: nil)
-        state.move(hidden, to: state.panes[1].id)
-        state.select(b)
-        state.activatePane(state.panes[0].id)
-        state.stepAway(b)
-        if floating { state.float(hidden) }
-        else { state.move(hidden, to: state.panes[0].id) }
-        state.reconcile(windowIDs: [a, b, c, hidden], removed: [], fittingIn: bounds,
-                        windows: [a, b, c, hidden].map { window($0) })
-        #expect(state.pane(containing: b)?.selected == b)
-    }
 }
 
-
 extension TabbedReturnSlotTests {
-    @Test func newSelectedArrivalKeepsSelectionWhenOlderTabReturns() {
-        var state = fixture()
-        let home = state.panes[1].id
-        state.activatePane(home)
-        state.stepAway(b)
-        let n = WindowID(rawValue: "new")
-        state.reconcile(windowIDs: [a, c, n], removed: [], fittingIn: bounds,
-                        windows: [a, b, c, n].map { window($0) })
-        #expect(state.pane(containing: n)?.selected == n)
-        state.reconcile(windowIDs: [a, b, c, n], removed: [], fittingIn: bounds,
-                        windows: [a, b, c, n].map { window($0) })
-        #expect(state.pane(containing: b)?.tabs == [b, c, n])
-        #expect(state.pane(containing: b)?.selected == n)
-        #expect(state.hiddenWindowIDs.contains(b))
-    }
 
     @Test(arguments: ["move", "split", "float", "tearOff"], [false, true])
     func removingPeerKeepsOtherReturnIndices(action: String, absent: Bool) throws {

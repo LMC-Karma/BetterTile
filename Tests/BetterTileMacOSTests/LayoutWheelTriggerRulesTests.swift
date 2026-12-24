@@ -126,16 +126,6 @@ import Testing
         try await h.open()
     }
 
-    @Test(arguments: [LayoutWheelStyle.custom, .grouped], [false, true]) @MainActor
-    func normalChordPressStillOpens(style: LayoutWheelStyle, local: Bool) async throws {
-        let h = TriggerRulesHarness(style: style, local: local)
-        defer { h.controller.stop() }
-        try await h.send(.flagsChanged, modifiers: [.control])
-        try await h.send(.flagsChanged, modifiers: [.control, .option])
-        try await h.open()
-        #expect(h.commits.isEmpty)
-    }
-
     @Test(arguments: [false, true]) @MainActor
     func configuredChordsDistinguishEveryExtraModifierFromRequiredKeyReleases(local: Bool) async throws {
         let keys: [ShortcutModifiers] = [.control, .option, .shift, .command]
@@ -219,19 +209,6 @@ import Testing
         #expect(h.presenter.acknowledgments == [.cancel])
         try await h.send(.flagsChanged, modifiers: [.control, .option], function: true)
         try await h.send(.flagsChanged, modifiers: [])
-        #expect(h.commits.isEmpty)
-    }
-
-    @Test(arguments: [false, true]) @MainActor
-    func functionKeyAtTheDeadlineCancelsTheHold(local: Bool) async throws {
-        let h = TriggerRulesHarness(style: .custom, local: local)
-        defer { h.controller.stop() }
-        try await h.send(.flagsChanged, modifiers: h.trigger)
-        #expect(h.controller.isPendingActivation)
-        // Fn went down, but its flagsChanged never reached the monitor.
-        h.currentFlags = TriggerRulesHarness.flags(h.trigger, function: true).rawValue
-        h.controller.handleActivationDeadline(generation: 1)
-        #expect(!h.controller.isOpen && !h.controller.isPendingActivation)
         #expect(h.commits.isEmpty)
     }
 

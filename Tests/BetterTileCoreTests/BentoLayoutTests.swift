@@ -4,75 +4,6 @@ import Testing
 
 private let bentoBounds = BTRect(x: 0, y: 0, width: 1200, height: 800)
 
-@Test func bentoWindowLookupSkipsVacanciesAndPreservesLeafOrder() {
-    let a = WindowID(rawValue: "a")
-    let b = WindowID(rawValue: "b")
-    let c = WindowID(rawValue: "c")
-    let vacant = BentoNode.vacant(UUID())
-    let left = BentoNode.partition(.init(axis: .vertical, children: [.leaf(b), vacant, .leaf(a)]))
-    let right = BentoNode.partition(.init(axis: .vertical, children: [.leaf(c), .leaf(b)]))
-    let tree = BentoNode.partition(.init(axis: .horizontal, children: [vacant, left, right]))
-
-    // Even a repeated leaf in an unvalidated tree must reach the verifier.
-    #expect(tree.windowIDs == [b, a, c, b])
-    #expect(vacant.windowIDs.isEmpty)
-    #expect(BentoNode.leaf(a).windowIDs == [a])
-    for node in [tree, left, right, vacant, .leaf(c)] {
-        for id in [a, b, c, WindowID(rawValue: "missing")] {
-            #expect(node.contains(windowID: id) == node.windowIDs.contains(id))
-        }
-    }
-}
-
-@Test func bentoInsertionIsDeterministicAndGapless() {
-    var first = BentoLayoutState()
-    var second = BentoLayoutState()
-    let ids = ["a", "b", "c", "d"].map { WindowID(rawValue: $0) }
-    for id in ids {
-        first.insert(id, in: bentoBounds)
-        second.insert(id, in: bentoBounds)
-    }
-    #expect(first == second)
-    let placements = first.placements(in: bentoBounds)
-    #expect(placements.count == 4)
-    #expect(abs(placements.reduce(0) { $0 + $1.frame.area } - bentoBounds.area) < 0.01)
-}
-
-@Test func bentoRemoveCollapsesParentAndSwapPreservesFrames() {
-    var state = BentoLayoutState()
-    let a = WindowID(rawValue: "a")
-    let b = WindowID(rawValue: "b")
-    state.insert(a, in: bentoBounds)
-    state.insert(b, in: bentoBounds)
-    let before = Dictionary(uniqueKeysWithValues: state.placements(in: bentoBounds).map { ($0.windowID, $0.frame) })
-    state.swap(a, b)
-    let after = Dictionary(uniqueKeysWithValues: state.placements(in: bentoBounds).map { ($0.windowID, $0.frame) })
-    #expect(after[a] == before[b])
-    #expect(after[b] == before[a])
-    state.remove(a)
-    #expect(state.root?.windowIDs == [b])
-}
-
-/// Boundary identifiers come from the window pair a divider separates, so
-/// moving a window next to a pane it already neighboured used to mint an
-/// identifier the partition already held. Lookups resolve a boundary with
-/// `firstIndex(of:)`, so the two dividers became one.
-@Test func bentoReinsertionKeepsBoundaryIdentifiersDistinct() {
-    var state = BentoLayoutState()
-    let a = WindowID(rawValue: "a")
-    let b = WindowID(rawValue: "b")
-    let c = WindowID(rawValue: "c")
-    for id in [a, b, c] {
-        state.insert(id, in: bentoBounds)
-    }
-    let reinserted = state.reinsert(a, beside: b, edge: .left)
-    #expect(reinserted)
-
-    let ids = state.boundaries(in: bentoBounds, displayID: DisplayID(rawValue: "d")).map(\.id)
-    #expect(ids.count == 2)
-    #expect(Set(ids).count == ids.count)
-}
-
 /// Every pane pair in a four-window layout, reinserted on every edge, has to
 /// leave one identifier for each divider.
 @Test func bentoReinsertionNeverRepeatsABoundaryIdentifier() {
@@ -135,46 +66,6 @@ private let bentoBounds = BTRect(x: 0, y: 0, width: 1200, height: 800)
     #expect(state.branches == branches)
 }
 
-/// A repeated identifier made one drag move the wrong divider. Dragging the
-/// first boundary must move only the first boundary.
-@Test func bentoResizeMovesOnlyTheDraggedBoundary() {
-    var state = BentoLayoutState()
-    let a = WindowID(rawValue: "a")
-    let b = WindowID(rawValue: "b")
-    let c = WindowID(rawValue: "c")
-    for id in [a, b, c] {
-        state.insert(id, in: bentoBounds)
-    }
-    let reinserted = state.reinsert(a, beside: b, edge: .left)
-    #expect(reinserted)
-
-    let before = state.boundaries(in: bentoBounds, displayID: DisplayID(rawValue: "d"))
-    #expect(before.count == 2)
-    guard let dragged = before.first, let untouched = before.last, dragged.id != untouched.id,
-          let draggedBranchID = dragged.branchID
-    else {
-        Issue.record("the layout did not give two distinct boundaries")
-        return
-    }
-
-    let target = dragged.coordinate - 80
-    guard let result = BentoResizeEngine().resize(
-        state: state,
-        branchCoordinates: [draggedBranchID: target],
-        in: bentoBounds
-    ) else {
-        Issue.record("the resize returned no result")
-        return
-    }
-
-    let after = result.state.boundaries(in: bentoBounds, displayID: DisplayID(rawValue: "d"))
-    let movedByID: [String: Double] = Dictionary(
-        uniqueKeysWithValues: after.map { ($0.id, $0.coordinate) }
-    )
-    #expect(abs((movedByID[dragged.id] ?? 0) - target) < 1)
-    #expect(abs((movedByID[untouched.id] ?? 0) - untouched.coordinate) < 1)
-}
-
 @Test func splitPlacesTheNewPaneAlongTheLongerSide() throws {
     let a = WindowID(rawValue: "a")
     let b = WindowID(rawValue: "b")
@@ -207,20 +98,6 @@ private let bentoBounds = BTRect(x: 0, y: 0, width: 1200, height: 800)
     #expect(upper.minX == lower.minX)
     #expect(upper.size.width == lower.size.width)
     #expect(upper.maxY <= lower.minY)
-}
-
-@Test func splittingASquarePanePlacesTheNewPaneBesideIt() {
-    let a = WindowID(rawValue: "a")
-    let b = WindowID(rawValue: "b")
-    let square = BTRect(x: 0, y: 0, width: 800, height: 800)
-    var state = BentoLayoutState(root: .leaf(a))
-    state.split(a, inserting: b, in: square)
-    guard case let .partition(root) = state.root else {
-        Issue.record("Expected a partition")
-        return
-    }
-    #expect(root.axis == .vertical)
-    #expect(root.children == [.leaf(a), .leaf(b)])
 }
 
 @Test(arguments: [

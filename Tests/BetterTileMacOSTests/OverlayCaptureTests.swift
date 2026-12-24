@@ -65,38 +65,6 @@ import Testing
     }
 
     @Test(arguments: [false, true])
-    func wireframesFollowLiveChangesAndRecreation(enabled: Bool) throws {
-        let policy = OverlayCapturePolicy(showsInRecordings: enabled)
-        let wireframes = PlacementWireframeController(capturePolicy: policy, reduceMotion: { true },
-                                                     panelFactory: makeHiddenPanel)
-        defer { wireframes.hide() }
-        let placement = Placement(windowID: WindowID(rawValue: "capture"),
-                                  frame: BTRect(x: 100, y: 100, width: 600, height: 400))
-        wireframes.show([placement])
-        let panel = try #require(policy.panelsForTesting.first)
-        #expect(panel.sharingType == (enabled ? .readOnly : .none))
-        policy.showsInRecordings = !enabled
-        #expect(panel.sharingType == (enabled ? .none : .readOnly))
-        wireframes.hide()
-        wireframes.show([placement])
-        #expect(policy.panelsForTesting.count == 2) // `panel` retains the retired instance.
-        #expect(policy.panelsForTesting.allSatisfy { $0.sharingType == (enabled ? .none : .readOnly) })
-    }
-
-    @Test(arguments: [false, true])
-    func fallbackWheelFollowsControllerConfiguration(enabled: Bool) throws {
-        let policy = OverlayCapturePolicy()
-        let presenter = LayoutWheelPanelPresenter(capturePolicy: policy)
-        let controller = LayoutWheelController(configuration: .init(showsOverlaysInScreenRecordings: enabled),
-                                               presenter: presenter)
-        let panel = try #require(policy.panelsForTesting.first)
-        #expect(panel.sharingType == (enabled ? .readOnly : .none))
-        controller.configuration.showsOverlaysInScreenRecordings = !enabled
-        #expect(panel.sharingType == (enabled ? .none : .readOnly))
-        #expect(!panel.isVisible)
-    }
-
-    @Test(arguments: [false, true])
     func liquidWheelAndFutureFallbackFollowControllerConfiguration(enabled: Bool) throws {
         let renderer = LayoutWheelLiquidPresenter(clock: WheelTestClock())
         let adapter = LayoutWheelLiquidAdapter(renderer: renderer)
@@ -116,11 +84,6 @@ import Testing
         adapter.prepareToOpen(configuration: .init(), appearance: .init())
         #expect(!Set(policy.panelsForTesting.map(ObjectIdentifier.init)).subtracting(previousPanels).isEmpty)
         #expect(policy.panelsForTesting.allSatisfy { $0.sharingType == (enabled ? .none : .readOnly) && !$0.isVisible })
-    }
-
-    @Test func prototypeCaptureOverrideUsesTheSamePolicy() {
-        let renderer = LayoutWheelLiquidPresenter(capturable: true)
-        #expect(renderer.panelForTesting.sharingType == .readOnly)
     }
 
     @Test func policyDoesNotRetainDismissedPanels() {

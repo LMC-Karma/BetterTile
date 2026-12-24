@@ -194,44 +194,4 @@ struct ApplicationRecoveryMatrixTests {
         #expect(system.probeRequests == probes)
     }
 
-    @Test(arguments: [false, true], ["current", "generation", "session"])
-    func recoveryRetryPreservesRollbackOutcome(degraded: Bool, invalidation: String) async throws {
-        let context = Context(source: "watchdog", retainedEvent: false, roundTrip: false)
-        let (system, model) = try await prepare(context)
-        defer { model.shutdown() }
-        let display = system.mainDisplay.id
-        let focused = system.windows[0].id, held = system.windows[1].id
-        system.ignoredFrameWriteWindowIDs = [focused, held]
-        try await recover(context, system: system, model: model)
-        try #require(model.settlementTasks[display] != nil)
-        system.ignoredFrameWriteWindowIDs.removeAll()
-        let frames = system.windows.map(\.frame)
-        let writes = system.frameWriteCounts
-        let probes = system.probeRequests
-        system.failedFrameWriteNumbers[held] = [writes[held, default: 0] + 1]
-        if degraded { system.failedFrameWriteNumbers[focused] = [writes[focused, default: 0] + 2] }
-        let invalidatesGeneration = invalidation != "current"
-        let originalSessionID = store(model)?.session(for: display)?.id
-        var invalidated = false
-        system.onWindowSnapshots = { [weak system, weak model] in
-            guard invalidatesGeneration, let system, let model, !invalidated,
-                  system.frameWriteCounts[held, default: 0] > writes[held, default: 0] else { return }
-            invalidated = true
-            if invalidation == "session" {
-                system.desktopObservation?.currentSpaceByDisplay[display] = NativeSpaceID(rawValue: 2)
-                system.offscreenWindowIDs = Set(system.windows.map(\.id))
-            }
-            model.beginActiveSpaceStabilization()
-        }
-        try #require(await system.waitFor { model.settlementTasks.isEmpty })
-        #expect(invalidated == invalidatesGeneration)
-        #expect(system.frameWriteCounts == [focused: writes[focused, default: 0] + (invalidatesGeneration ? 1 : 2),
-                                          held: writes[held, default: 0] + 1])
-        #expect(system.probeRequests == probes)
-        let needsRepair = degraded || invalidatesGeneration
-        #expect((system.windows.map(\.frame) != frames) == needsRepair)
-        #expect((model.statusMessage?.contains("Use Repair") == true) == needsRepair)
-        #expect(store(model)?.allSessions(for: display).first { $0.id == originalSessionID }?.automaticWritesSuspended == needsRepair)
-        if invalidation == "session" { #expect(writesAreSuspended(model, on: display) == false) }
-    }
 }

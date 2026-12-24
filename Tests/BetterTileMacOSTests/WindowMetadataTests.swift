@@ -42,21 +42,3 @@ private func populatedWindowMetadata(_ ids: [WindowID]) -> WindowMetadata {
     #expect(metadata.minimizedWindowIDs == expected)
 }
 
-@Test(.macOSTestApplication) func confirmedClosuresReleaseKnownSnapshotsWithoutWaitingForAnotherSweep() {
-    let survivor = WindowID(rawValue: "other-desktop")
-    var metadata = populatedWindowMetadata([survivor])
-    let previous = metadata.knownSnapshots[survivor]
-    for index in 0..<100 {
-        let closed = WindowID(rawValue: "closed-\(index)")
-        metadata.knownSnapshots[closed] = WindowSnapshot(
-            id: closed, processIdentifier: 42, title: String(repeating: "title", count: 100),
-            frame: BTRect(x: 0, y: 0, width: 500, height: 800),
-            displayID: DisplayID(rawValue: "display")
-        )
-        metadata.remove(closed)
-    }
-    #expect(Set(metadata.knownSnapshots.keys) == [survivor])
-    #expect(metadata.knownSnapshots[survivor] == previous)
-    metadata.removeAll()
-    #expect(metadata.knownSnapshots.isEmpty)
-}

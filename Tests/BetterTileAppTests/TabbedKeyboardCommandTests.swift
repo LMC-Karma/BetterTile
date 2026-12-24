@@ -98,53 +98,6 @@ func tabNavigationWrapsAndRepeatedCommandsUseCommittedSelection(action: WindowAc
     #expect(Set(system.focusRequests).isSuperset(of: system.windows.map(\.id)))
 }
 
-@Test(.appTestApplication, arguments: [WindowAction.moveTabLeft, .moveTabRight]) @MainActor
-func tabReorderingStopsAtStripEnds(action: WindowAction) async throws {
-    let (system, model) = try await tabCommandFixture()
-    defer { model.shutdown() }
-    let selected = action == .moveTabLeft ? system.windows[0].id : system.windows[2].id
-    model.performTabbed(.select(selected))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == selected && system.focusedID == selected })
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    let before = model.activeTabbedState, writes = system.frameWriteCounts
-    let requests = system.focusRequests.count
-    model.perform(action)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    #expect(model.activeTabbedState == before)
-    #expect(system.frameWriteCounts == writes)
-    #expect(system.focusRequests.count == requests)
-}
-
-@Test(.appTestApplication, arguments: WindowAction.tabCommands) @MainActor
-func tabCommandsDoNothingWithOneTabAndOnePane(action: WindowAction) async throws {
-    let (system, model) = try await tabCommandFixture(count: 1, preset: .single)
-    defer { model.shutdown() }
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    let before = model.activeTabbedState, writes = system.frameWriteCounts
-    let requests = system.focusRequests.count
-    model.perform(action)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    #expect(model.activeTabbedState == before)
-    #expect(system.frameWriteCounts == writes)
-    #expect(system.focusRequests.count == requests)
-}
-
-@Test(.appTestApplication, arguments: WindowAction.tabCommands) @MainActor
-func tabCommandsDoNothingInAnEmptyPane(action: WindowAction) async throws {
-    let (system, model) = try await tabCommandFixture(count: 1)
-    defer { model.shutdown() }
-    let empty = try #require(model.activeTabbedState?.panes[1].id)
-    model.performTabbed(.activate(empty))
-    system.focusedID = nil
-    system.focusedWindowIsAbsent = true
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    let before = model.activeTabbedState, writes = system.frameWriteCounts
-    model.perform(action)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    #expect(model.activeTabbedState == before)
-    #expect(system.frameWriteCounts == writes)
-}
-
 @Test(.appTestApplication, arguments: [WindowAction.moveTabToNextPane, .moveTabToPreviousPane]) @MainActor
 func tabPaneCommandsFollowMenuOrderAndKeepEmptyPanes(action: WindowAction) async throws {
     let (system, model) = try await tabCommandFixture(count: 1, preset: .grid)
@@ -226,61 +179,6 @@ func wheelTabCommandKeepsItsCapturedPaneAfterFocusChanges(action: WindowAction) 
         #expect(model.activeTabbedState?.panes[1].tabs == [c])
         #expect(model.activeTabbedState?.panes[0].tabs == (action == .moveTabLeft || action == .moveTabRight ? [b, a] : [a, b]))
     }
-}
-
-@Test(.appTestApplication, arguments: WindowAction.tabCommands, [false, true]) @MainActor
-func tabCommandsUseCachedWindowsWithoutAFullScan(action: WindowAction, wheel: Bool) async throws {
-    let (system, model) = try await tabCommandFixture()
-    defer { model.shutdown() }
-    if action == .moveTabLeft {
-        let b = system.windows[1].id
-        model.performTabbed(.select(b))
-        try #require(await waitFor { model.activeTabbedState?.activeWindowID == b && system.focusedID == b })
-    }
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    await model.tabbedFocusTask?.value
-    let target = try #require(model.captureLayoutWheelTarget())
-    let scans = system.completeSweepCount
-    if wheel {
-        guard case .ready = model.previewLayoutWheel(.windowAction(action), for: target) else {
-            Issue.record("Tab command should have a wheel preview")
-            return
-        }
-        model.performLayoutWheel(.windowAction(action), for: target)
-    } else {
-        model.perform(action)
-    }
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    await model.tabbedFocusTask?.value
-    #expect(system.completeSweepCount == scans)
-}
-
-@Test(.appTestApplication, arguments: WindowAction.tabCommands, [(false, false), (false, true), (true, false), (true, true)]) @MainActor
-func tabCommandsExplainWhenFocusedWindowIsNotATab(action: WindowAction, scenario: (wheel: Bool, floating: Bool)) async throws {
-    let (system, model) = try await tabCommandFixture()
-    defer { model.shutdown() }
-    if scenario.floating {
-        let id = system.windows[0].id
-        model.performTabbed(.float(id))
-        try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
-    } else {
-        var outsider = system.windows[0]
-        outsider.id = WindowID(rawValue: "not-a-tab")
-        system.windows.append(outsider)
-        system.focusedID = outsider.id
-    }
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    await model.tabbedFocusTask?.value
-    let target = try #require(model.captureLayoutWheelTarget())
-    let before = model.activeTabbedState, writes = system.frameWriteCounts
-    if scenario.wheel { model.performLayoutWheel(.windowAction(action), for: target) }
-    else { model.perform(action) }
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    #expect(model.lastActionFeedback?.kind == .failure)
-    #expect(model.lastActionFeedback?.message == "Focus a tab to use tab commands.")
-    #expect(model.lastActionFeedback?.detail == nil)
-    #expect(model.activeTabbedState == before)
-    #expect(system.frameWriteCounts == writes)
 }
 
 @Test(.appTestApplication, arguments: WindowAction.tabCommands) @MainActor

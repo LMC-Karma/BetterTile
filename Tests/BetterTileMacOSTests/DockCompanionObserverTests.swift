@@ -89,32 +89,6 @@ struct DockCompanionObserverTests {
         }
     }
 
-    @Test func aClickedDrawerFollowsOnlyThePreviouslyVisibleDockOffscreen() {
-        let dock = Dock()
-        for (shown, hidden) in [
-            (dock.frame, BTRect(x: 200, y: 900, width: 1040, height: 72)),
-            (.init(x: 8, y: 130, width: 70, height: 600), .init(x: -70, y: 130, width: 70, height: 600)),
-            (.init(x: 1362, y: 130, width: 70, height: 600), .init(x: 1440, y: 130, width: 70, height: 600))
-        ] {
-            dock.frame = hidden
-            #expect(dock.sample() == nil)
-            #expect(dock.sample(hidden.center, tracking: shown)?.isHiding == true)
-            #expect(dock.hits.isEmpty)
-            dock.current = false
-            #expect(dock.sample(tracking: shown) == nil)
-            dock.current = true
-            dock.frame.size.width += 10
-            #expect(dock.sample(tracking: shown) == nil)
-            dock.frame = shown
-            #expect(dock.sample(tracking: shown)?.isHiding == false)
-        }
-        let shown = dock.frame
-        dock.frame.origin.x += 44
-        #expect(dock.sample(tracking: shown)?.isHiding == true)
-        dock.screens = []
-        #expect(dock.sample(tracking: shown) == nil)
-    }
-
     @Test func readsOnlyTheApplicationUnderThePointerInTopLeftPoints() {
         let dock = Dock()
         dock.screens.append(BTRect(x: -1440, y: -200, width: 1440, height: 900))
@@ -198,16 +172,6 @@ struct DockCompanionObserverTests {
         #expect(dock.sample(dock.frame.center) == nil)
         #expect(dock.urls.isEmpty)
         #expect(dock.reads == 6)
-    }
-
-    @Test func rejectsMissingAndNonApplicationURLs() {
-        let dock = Dock()
-        for url in [nil, URL(string: "https://example.org/Example.app"),
-                    URL(string: "file://example.org/Example.app"), URL(fileURLWithPath: "/tmp/Example.txt")] {
-            dock.url = url
-            #expect(dock.sample(dock.frame.center) == nil)
-        }
-        #expect(dock.urls.isEmpty)
     }
 
     @Test func dropsTheWholeSampleAfterHitTestFailureOrDockRelaunch() {

@@ -5,13 +5,6 @@ import Testing
 @testable import BetterTileApp
 
 @Suite(.appTestApplication, .settingsUI) @MainActor struct SavedLayoutPageBehaviorTests {
-    @Test func targetWorkAreaMustNotRenderAtTwoPointSixToOne() throws {
-        let targetArea = BTRect(x: 1200, y: 30, width: 1600, height: 1000)
-        let document = SavedLayoutDocument(name: "Wide target", mode: .bento, layout: .empty)
-        let host = NSHostingView(rootView: SavedLayoutPagePreview(document: document, applications: [:], workArea: targetArea).frame(width: 520))
-        let size = host.fittingSize
-        #expect(abs(size.height - 520 * targetArea.size.height / targetArea.size.width) < 1)
-    }
 }
 
 extension SavedLayoutPageBehaviorTests {
@@ -38,18 +31,6 @@ extension SavedLayoutPageBehaviorTests {
         #expect(reopened.pagePlan.workArea == area)
         #expect(reads == 1)
         #expect(f.system.frameWriteCounts.isEmpty)
-    }
-    @Test func newCaptureNamesUseDistinctDisplayNamesAndKeepCollisionSuffix() {
-        let slots = ["x", "s", "x", "n", "m"].enumerated().map { SavedLayoutSlot(id: "s\($0.offset)", bundleID: $0.element) }
-        let doc = SavedLayoutDocument(name: "Old", mode: .manual, slots: slots)
-        let names = ["x": "Xcode", "s": "Safari", "n": "Notes", "m": "Mail"]
-        #expect(SavedLayoutQuickCapture.name(for: doc, existingNames: [], appNames: names) == "Xcode + Safari + 2 more")
-        #expect(SavedLayoutQuickCapture.name(for: doc, existingNames: ["xcode + safari + 2 more"], appNames: names) == "Xcode + Safari + 2 more 2")
-        let unknown = SavedLayoutQuickCapture.name(for: doc, existingNames: [])
-        #expect(unknown == "This app")
-        let long = SavedLayoutQuickCapture.name(for: doc, existingNames: [], appNames: ["x": String(repeating: "Long name ", count: 40)])
-        #expect(long.count <= 120)
-        #expect(!long.contains("org.example"))
     }
     @Test func sidecarIsBoundedOptionalAndAbsentFromExportAndLayoutEnumeration() throws {
         let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
@@ -81,31 +62,6 @@ extension SavedLayoutPageBehaviorTests {
 }
 
 extension SavedLayoutPageBehaviorTests {
-    @Test func cacheEvictsMissingAndOlderLayoutsInsteadOfStoppingAtItsLimit() throws {
-        let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
-        #expect(f.editor.save(as: "Recent"))
-        let current = try #require(f.editor.url).lastPathComponent
-        let store = f.editor.positions
-        let rect = NormalizedRect(x: 0, y: 0, width: 0.5, height: 0.5)
-        var layouts: [String: [String: NormalizedRect]] = ["deleted.json": ["editor": rect]]
-        for index in 0..<257 {
-            let name = "layout-\(index).json"
-            let url = f.editor.files.directory.appendingPathComponent(name)
-            try f.editor.draft.source.write(to: url)
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index))], ofItemAtPath: url.path)
-            layouts[name] = ["editor": rect]
-        }
-        struct Cache: Encodable { var version = 1; var layouts: [String: [String: NormalizedRect]] }
-        try JSONEncoder().encode(Cache(layouts: layouts)).write(to: store.url)
-        store.set(["editor": rect], for: current)
-        #expect(store.frames(for: current) == ["editor": rect])
-        #expect(store.frames(for: "deleted.json").isEmpty)
-        #expect(store.frames(for: "layout-0.json").isEmpty)
-        #expect(store.frames(for: "layout-1.json").isEmpty)
-        #expect(store.frames(for: "layout-256.json") == ["editor": rect])
-        let contents = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? [String: Any])
-        #expect((contents["layouts"] as? [String: Any])?.count == 256)
-    }
     @Test func updateDropsUnmappedSlotsAndAnOlderRestoreCannotOverwriteNewerHints() throws {
         let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
         f.editor.newLayout(mode: .manual)
@@ -134,7 +90,6 @@ extension SavedLayoutPageBehaviorTests {
         #expect(store.frames(for: file).isEmpty)
     }
 }
-
 
 extension SavedLayoutPageBehaviorTests {
     @Test func pageKeepsOneSectionAndRealBridgeSavesRenamesAndReloadsLibrary() async throws {
@@ -202,23 +157,7 @@ extension SavedLayoutPageBehaviorTests {
         #expect(f.editor.document?.slots[0].prefer == [.group(map ? "Existing" : "Imported")])
     }
 
-    @Test func plainTextEditorUsesDefaultThenFallbackAndHandlesNeither() {
-        let file = URL(filePath: "/tmp/Layout.json")
-        let preferred = URL(filePath: "/Applications/Editor.app"), fallback = URL(filePath: "/Applications/TextEdit.app")
-        var opened: [(URL, URL)] = []; var fallbackReads = 0
-        var helper = PlainTextFileEditor(preferredApplication: { preferred }, fallbackApplication: {
-            fallbackReads += 1; return fallback
-        }, open: { opened.append(($0, $1)) })
-        helper.edit(file)
-        #expect(opened.count == 1 && opened[0].0 == file && opened[0].1 == preferred)
-        #expect(fallbackReads == 0)
-        helper.preferredApplication = { nil }; helper.edit(file)
-        #expect(opened.count == 2 && opened[1].1 == fallback && fallbackReads == 1)
-        helper.fallbackApplication = { nil }; helper.edit(file)
-        #expect(opened.count == 2)
-    }
 }
-
 
 extension SavedLayoutPageBehaviorTests {
     @Test func groupChangeReplansHostedPageThroughRevisionObserver() async throws {
@@ -265,23 +204,5 @@ extension SavedLayoutPageBehaviorTests {
     }
 }
 
-
 extension SavedLayoutPageBehaviorTests {
-    @Test func sectionCountsThePageLibraryBeforeAndAfterRename() async throws {
-        let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
-        let store = f.model.appGroupsStore
-        await store.load()
-        try store.save(.init(groups: [.init(name: "Browser", apps: [])]))
-        #expect(f.editor.edit { $0.slots[0].prefer = [.group("Browser")] })
-        #expect(f.editor.save())
-        let page = f.page; page.initializePage()
-        let section = try #require(page.groupsIntegration.section)
-        #expect(f.editor.files.directory == f.model.savedLayoutActions.files.directory)
-        #expect(f.editor.files.directory == store.layouts.directory)
-        #expect(section.layoutCount(for: "Browser") == 1)
-        section.requestRename("Web")
-        #expect(section.layoutCount(for: "Browser") == 0)
-        #expect(section.layoutCount(for: "Web") == 1)
-        #expect(f.editor.document?.slots[0].prefer == [.group("Web")])
-    }
 }

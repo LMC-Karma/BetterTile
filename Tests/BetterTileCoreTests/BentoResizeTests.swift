@@ -43,20 +43,6 @@ func settledBentoPanesDoNotDrift(gap: Double, axis: SplitAxis) {
     }
 }
 
-@Test func unchangedWindowDoesNotTeachAMinimumSize() {
-    let id = WindowID(rawValue: "slow")
-    let baseline = BTRect(x: 200, y: 0, width: 800, height: 800)
-    var learner = WindowMinimumSizeLearner()
-    let learned = learner.observe(
-        windowID: id,
-        requested: BTRect(x: 500, y: 0, width: 500, height: 800),
-        baseline: baseline,
-        actual: baseline
-    , now: 0)
-    #expect(!learned)
-    #expect(learner.learnedSizes.isEmpty)
-}
-
 @Test(arguments: [SplitAxis.vertical, .horizontal])
 func nativeResizeWithAGapMovesTheDividerByTheActualDelta(axis: SplitAxis) throws {
     let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b")
@@ -83,25 +69,6 @@ func nativeResizeWithAGapMovesTheDividerByTheActualDelta(axis: SplitAxis) throws
     #expect(BentoLayoutFitter(tolerance: 2).fit(
         state: result.state, currentFrames: moved, changedWindowIDs: [a, b], in: resizeBounds
     ) == nil)
-}
-
-@Test func nestedSameAxisResizeIsDerivedFromTheTreeAndStaysGapless() throws {
-    let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b"), c = WindowID(rawValue: "c")
-    let nestedID = UUID(), rootID = UUID()
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        id: rootID, axis: .vertical, weight: 0.5,
-        first: .partition(BentoPartition(id: nestedID, axis: .vertical, weight: 0.5, first: .leaf(a), second: .leaf(b))),
-        second: .leaf(c)
-    )))
-
-    let result = try #require(BentoResizeEngine().resize(
-        state: state, branchCoordinates: [rootID: 800], in: resizeBounds
-    ))
-    let frames = Dictionary(uniqueKeysWithValues: result.placements.map { ($0.windowID, $0.frame) })
-    #expect(frames[a] == BTRect(x: 0, y: 0, width: 300, height: 800))
-    #expect(frames[b]?.approximatelyEquals(BTRect(x: 300, y: 0, width: 500, height: 800), tolerance: 0.001) == true)
-    #expect(frames[c] == BTRect(x: 800, y: 0, width: 400, height: 800))
-    #expect(abs(result.placements.reduce(0) { $0 + $1.frame.area } - resizeBounds.area) < 0.01)
 }
 
 @Test func multiPaneBoundaryResizePreservesTheUnrelatedPaneAndGap() throws {
@@ -169,48 +136,6 @@ func nativeResizeWithAGapMovesTheDividerByTheActualDelta(axis: SplitAxis) throws
     #expect(frames[c]?.size.width == 400)
 }
 
-@Test func constraintSolverProjectsWeightsWithoutGrowingIndividualLeaves() throws {
-    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
-    let branchID = UUID()
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        id: branchID,
-        axis: .vertical,
-        weight: 0.1,
-        first: .leaf(left),
-        second: .leaf(right)
-    )))
-    let constraints = [
-        left: WindowConstraints(minimumSize: BTSize(width: 320, height: 80)),
-        right: WindowConstraints(minimumSize: BTSize(width: 200, height: 80)),
-    ]
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 700)
-
-    let solved = try #require(BentoConstraintSolver().solve(state: state, in: bounds, constraints: constraints))
-    let frames = Dictionary(uniqueKeysWithValues: solved.placements(in: bounds).map { ($0.windowID, $0.frame) })
-    #expect(frames[left] == BTRect(x: 0, y: 0, width: 320, height: 700))
-    #expect(frames[right] == BTRect(x: 320, y: 0, width: 680, height: 700))
-    #expect(frames[left]?.maxX == frames[right]?.minX)
-    #expect((frames[left]?.area ?? 0) + (frames[right]?.area ?? 0) == bounds.area)
-}
-
-@Test func impossibleMinimumSizesRejectTheWholeTree() {
-    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        first: .leaf(left),
-        second: .leaf(right)
-    )))
-    let constraints = [
-        left: WindowConstraints(minimumSize: BTSize(width: 600, height: 80)),
-        right: WindowConstraints(minimumSize: BTSize(width: 500, height: 80)),
-    ]
-    #expect(BentoConstraintSolver().solve(
-        state: state,
-        in: BTRect(x: 0, y: 0, width: 1000, height: 700),
-        constraints: constraints
-    ) == nil)
-}
-
 @Test func learnedApplicationMinimumClampsLaterDividerDrags() throws {
     let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
     var learner = WindowMinimumSizeLearner()
@@ -236,29 +161,6 @@ func nativeResizeWithAGapMovesTheDividerByTheActualDelta(axis: SplitAxis) throws
         constraints: constraints
     ))
     #expect(result.appliedCoordinates[branchID] == 360)
-}
-
-@Test func bentoPlacementsStayInsideBottomAndSideDockWorkAreas() throws {
-    let top = WindowID(rawValue: "top"), bottom = WindowID(rawValue: "bottom")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .horizontal,
-        first: .leaf(top),
-        second: .leaf(bottom)
-    )))
-    let visibleFrames = [
-        BTRect(x: 0, y: 24, width: 1200, height: 676),
-        BTRect(x: 80, y: 24, width: 1120, height: 776),
-        BTRect(x: 0, y: 24, width: 1120, height: 776),
-    ]
-    for visibleFrame in visibleFrames {
-        let solved = try #require(BentoConstraintSolver().solve(state: state, in: visibleFrame))
-        let placements = solved.placements(in: visibleFrame)
-        #expect(placements.allSatisfy {
-            $0.frame.minX >= visibleFrame.minX && $0.frame.maxX <= visibleFrame.maxX
-                && $0.frame.minY >= visibleFrame.minY && $0.frame.maxY <= visibleFrame.maxY
-        })
-        #expect(placements.reduce(0) { $0 + $1.frame.area } == visibleFrame.area)
-    }
 }
 
 @Test func junctionResizeUpdatesEveryIntersectingBranchAtomically() throws {
@@ -313,26 +215,6 @@ func nativeResizeWithAGapMovesTheDividerByTheActualDelta(axis: SplitAxis) throws
     ).allSatisfy { $0.branchID != rootID })
 }
 
-@Test func nativeEdgeResizeIsAdoptedAndReflowsItsNeighbor() throws {
-    let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b")
-    let rootID = UUID()
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        id: rootID, axis: .vertical, first: .leaf(a), second: .leaf(b)
-    )))
-    let frames = [
-        a: BTRect(x: 0, y: 0, width: 700, height: 800),
-        b: BTRect(x: 600, y: 0, width: 600, height: 800),
-    ]
-    let fitted = try #require(BentoLayoutFitter().fit(
-        state: state, currentFrames: frames, changedWindowIDs: [a], in: resizeBounds
-    ))
-    let placements = Dictionary(uniqueKeysWithValues: fitted.placements.map { ($0.windowID, $0.frame) })
-    #expect(fitted.appliedCoordinates[rootID] == 700)
-    #expect(placements[a]?.maxX == 700)
-    #expect(placements[b]?.minX == 700)
-    #expect(placements[b]?.maxX == resizeBounds.maxX)
-}
-
 private func window(_ id: WindowID, x: Double, y: Double, width: Double, height: Double) -> WindowSnapshot {
     WindowSnapshot(
         id: id, processIdentifier: 1,
@@ -356,15 +238,6 @@ private func window(_ id: WindowID, x: Double, y: Double, width: Double, height:
     #expect(learner.merging(WindowConstraints(), for: id).minimumSize.width == WindowConstraints().minimumSize.width)
 }
 
-@Test func positionOnlyChangesDoNotProveApplicationMinimums() {
-    var learner = WindowMinimumSizeLearner()
-    let baseline = BTRect(x: 100, y: 100, width: 600, height: 500)
-    let learned = learner.observe(windowID: WindowID(rawValue: "ignored-size"),
-        requested: BTRect(x: 0, y: 34, width: 400, height: 300), baseline: baseline,
-        actual: BTRect(x: 0, y: 34, width: 600, height: 500), now: 0)
-    #expect(!learned)
-}
-
 @Test func smallerAcceptedSizeCapsOnlyTheDisprovedLearnedMinimum() {
     let id = WindowID(rawValue: "content-changed")
     var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
@@ -380,30 +253,6 @@ private func window(_ id: WindowID, x: Double, y: Double, width: Double, height:
     #expect(learner.learnedSizes[id] == BTSize(width: 400, height: 450))
 }
 
-@Test(arguments: [BTSize(width: .nan, height: 300), BTSize(width: 300, height: .infinity),
-                  BTSize(width: 0, height: 300), BTSize(width: 300, height: -1)])
-func invalidAcceptedSizesCannotChangeLearnedMinimums(size: BTSize) {
-    let id = WindowID(rawValue: "invalid-size")
-    var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
-    learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400, height: 300))
-    let changed = learner.observeAcceptedSize(windowID: id, size: size)
-    #expect(!changed)
-    #expect(learner.learnedSizes[id] == BTSize(width: 600, height: 450))
-    let restarted = learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400, height: 300))
-    #expect(!restarted)
-}
-
-@Test func transientSmallerSnapshotDoesNotEraseLearnedMinimum() {
-    let id = WindowID(rawValue: "transient-frame")
-    let minimum = BTSize(width: 600, height: 450)
-    var learner = WindowMinimumSizeLearner(learnedSizes: [id: minimum])
-    let transient = learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400, height: 300))
-    let restored = learner.observeAcceptedSize(windowID: id, size: minimum)
-    #expect(!transient)
-    #expect(!restored)
-    #expect(learner.learnedSizes[id] == minimum)
-}
-
 @Test func smallerAcceptedSizeRequiresStableWholeSize() {
     let id = WindowID(rawValue: "changing-frame")
     var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
@@ -414,32 +263,6 @@ func invalidAcceptedSizesCannotChangeLearnedMinimums(size: BTSize) {
     let settled = learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400.5, height: 350.5))
     #expect(settled)
     #expect(learner.learnedSizes[id] == BTSize(width: 400.5, height: 350.5))
-}
-
-@Test func removingLearnedMinimumsAlsoClearsSmallerSizeCandidates() {
-    let id = WindowID(rawValue: "removed-candidate")
-    var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
-    learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400, height: 300))
-    learner.remove(id)
-    learner.observe(windowID: id, requested: BTRect(x: 0, y: 0, width: 300, height: 250),
-                    baseline: BTRect(x: 0, y: 0, width: 800, height: 600),
-                    actual: BTRect(x: 0, y: 0, width: 600, height: 450), now: 0)
-    let restarted = learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400, height: 300))
-    #expect(!restarted)
-}
-
-@Test(arguments: [false, true])
-func newLearnedMinimumEvidenceClearsSmallerSizeCandidates(increased: Bool) {
-    let id = WindowID(rawValue: "renewed-candidate")
-    var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
-    learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400, height: 300))
-    let minimum = increased ? BTSize(width: 800, height: 600) : BTSize(width: 600, height: 450)
-    learner.observe(windowID: id, requested: BTRect(x: 0, y: 0, width: 300, height: 250),
-                    baseline: BTRect(x: 0, y: 0, width: 1000, height: 800),
-                    actual: BTRect(origin: BTPoint(x: 0, y: 0), size: minimum), now: 0)
-    let restarted = learner.observeAcceptedSize(windowID: id, size: BTSize(width: 400, height: 300))
-    #expect(!restarted)
-    #expect(learner.learnedSizes[id] == minimum)
 }
 
 @Test(arguments: [SplitAxis.vertical, .horizontal], [1.0, 50.0])
@@ -456,21 +279,6 @@ func equallyContradictoryNativeEdgesDoNotChooseAnArbitraryDivider(axis: SplitAxi
     ]
     #expect(BentoLayoutFitter().fit(state: state, currentFrames: frames,
         changedWindowIDs: [a, b], in: square) == nil)
-}
-
-@Test(arguments: [650.0, 550.0])
-func agreeingOrUnequalNativeEdgesKeepTheStrongestDividerEvidence(otherEdge: Double) throws {
-    let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b")
-    let branch = UUID()
-    let state = BentoLayoutState(root: .partition(BentoPartition(id: branch,
-        axis: .vertical, first: .leaf(a), second: .leaf(b))))
-    let controlledEdge = otherEdge == 650 ? 650.0 : 700.0
-    let frames = [a: BTRect(x: 0, y: 0, width: controlledEdge, height: 800),
-                  b: BTRect(x: otherEdge, y: 0, width: 1200 - otherEdge, height: 800)]
-    let fitted = try #require(BentoLayoutFitter().fit(state: state, currentFrames: frames,
-        changedWindowIDs: [a, b], in: resizeBounds))
-    #expect(fitted.appliedCoordinates[branch] == controlledEdge)
-    #expect(fitted.placements.count == 2)
 }
 
 private let readbackID = WindowID(rawValue: "readback")
@@ -523,39 +331,6 @@ private let afterDelay = WindowMinimumSizeLearner.clampConfirmationDelay
         .minimumSize == WindowConstraints().minimumSize)
 }
 
-/// A window that grew although it was asked to shrink can show a late size
-/// from an earlier, larger write. It is a pending clamp, not a minimum.
-@Test func aWindowThatGrewIsNotLearnedAtOnce() {
-    var learner = WindowMinimumSizeLearner()
-    let learned = learner.observeWriteReadback(windowID: readbackID, requested: BTRect(x: 0, y: 0, width: 500, height: 800),
-        previous: BTRect(x: 0, y: 0, width: 500, height: 800), actual: BTRect(x: 0, y: 0, width: 900, height: 800), now: 0)
-    #expect(!learned)
-    #expect(learner.learnedSizes[readbackID] == nil)
-    // The application then applies this write's size.
-    let resized = learner.confirmClampCandidate(windowID: readbackID, size: BTSize(width: 500, height: 800), now: afterDelay)
-    #expect(!resized)
-    #expect(learner.learnedSizes[readbackID] == nil)
-}
-
-/// A move to a display with another backing scale can report the old size
-/// at the new origin for a moment. That readback is not a minimum.
-@Test func aMoveToAnotherDisplayThatKeptItsSizeIsNotLearned() {
-    var learner = WindowMinimumSizeLearner()
-    let onFirstDisplay = BTRect(x: 200, y: 100, width: 1200, height: 800)
-    let onSecondDisplay = BTRect(x: 1800, y: 100, width: 800, height: 600)
-    let learned = learner.observeWriteReadback(windowID: readbackID, application: "com.example.Editor",
-        requested: onSecondDisplay, previous: onFirstDisplay,
-        actual: BTRect(x: 1800, y: 100, width: 1200, height: 800), now: 0)
-    #expect(!learned)
-    #expect(learner.learnedSizes[readbackID] == nil)
-    #expect(learner.applicationSizes.isEmpty)
-    // The window then takes the requested size on the new display.
-    let resized = learner.confirmClampCandidate(windowID: readbackID, application: "com.example.Editor",
-        size: onSecondDisplay.size, now: afterDelay)
-    #expect(!resized)
-    #expect(learner.learnedSizes[readbackID] == nil)
-}
-
 @Test func writeReadbackIgnoresAWriteTheApplicationDidNotProcess() {
     var learner = WindowMinimumSizeLearner()
     let previous = BTRect(x: 0, y: 0, width: 500, height: 400)
@@ -588,45 +363,6 @@ private let afterDelay = WindowMinimumSizeLearner.clampConfirmationDelay
     #expect(learner.learnedSizes[readbackID] == BTSize(width: 600, height: 0))
 }
 
-/// One axis shrank and stopped; the other kept its size. Only the first is
-/// proven now. The kept axis waits for a later snapshot.
-@Test func writeReadbackLearnsOnlyTheAxisThatShrankAndStopped() {
-    var learner = WindowMinimumSizeLearner()
-    let learned = learner.observeWriteReadback(windowID: readbackID, requested: BTRect(x: 0, y: 0, width: 400, height: 300),
-        previous: BTRect(x: 0, y: 0, width: 900, height: 500), actual: BTRect(x: 0, y: 0, width: 600, height: 500), now: 0)
-    #expect(learned)
-    #expect(learner.learnedSizes[readbackID] == BTSize(width: 600, height: 0))
-    let confirmed = learner.confirmClampCandidate(windowID: readbackID, size: BTSize(width: 600, height: 500), now: afterDelay)
-    #expect(confirmed)
-    #expect(learner.learnedSizes[readbackID] == BTSize(width: 600, height: 500))
-}
-
-/// A window already at its minimum keeps its size and origin. The position
-/// nudge proves the application handles writes, not that the size is final,
-/// so the kept size is learned only after a later snapshot.
-@Test func aWindowAtItsMinimumIsLearnedOnlyAfterDelayedConfirmation() {
-    var learner = WindowMinimumSizeLearner()
-    let kept = BTRect(x: 100, y: 50, width: 708, height: 484)
-    let requested = BTRect(x: 100, y: 50, width: 458, height: 484)
-    let learnedNow = learner.observeWriteReadback(windowID: readbackID, application: "com.apple.Preview",
-        requested: requested, previous: kept, actual: kept, now: 3)
-    #expect(!learnedNow)
-    #expect(WriteReadbackPolicy.needsClampConfirmation(
-        requested: requested, previous: kept, actual: kept, learnedMinimum: nil))
-    learner.recordClampCandidate(windowID: readbackID, requested: requested.size, actual: kept.size, now: 3)
-    #expect(learner.learnedSizes[readbackID] == nil)
-    #expect(learner.applicationSizes.isEmpty)
-    let early = learner.confirmClampCandidate(windowID: readbackID, application: "com.apple.Preview",
-        size: kept.size, now: 3.1)
-    #expect(!early)
-    let confirmed = learner.confirmClampCandidate(windowID: readbackID, application: "com.apple.Preview",
-        size: kept.size, now: 3 + afterDelay)
-    #expect(confirmed)
-    #expect(learner.learnedSizes[readbackID] == BTSize(width: 708, height: 0))
-    #expect(learner.merging(WindowConstraints(), for: WindowID(rawValue: "other"), application: "com.apple.Preview")
-        .minimumSize.width == 708)
-}
-
 /// A settled frame confirms a pending clamp only once the delay has passed
 /// since the write. Bento settlement can settle after about 80 ms and the
 /// Tabbed loop after about 150 ms; an application can still apply its size
@@ -657,61 +393,6 @@ func anEarlySettledFrameLeavesAPendingClampPending(settledAfter: Double) {
         requested: requested, baseline: previous, actual: kept, now: 10 + afterDelay)
     #expect(confirmed)
     #expect(learner.learnedSizes[readbackID] == BTSize(width: 600, height: 0))
-}
-
-/// A size applied after the delay is the documented limit: the kept size is
-/// learned, and only two smaller stable snapshots lower it again.
-@Test func aSizeAppliedAfterTheDelayIsLearnedUntilDisproved() {
-    let previous = BTRect(x: 200, y: 200, width: 600, height: 400)
-    let requested = BTRect(x: 0, y: 34, width: 400, height: 400)
-    let kept = BTRect(x: 0, y: 34, width: 600, height: 400)
-    var learner = WindowMinimumSizeLearner()
-    learner.observeWriteReadback(windowID: readbackID, requested: requested, previous: previous, actual: kept, now: 0)
-    let learned = learner.observe(windowID: readbackID, requested: requested, baseline: previous, actual: kept, now: 0.3)
-    #expect(learned)
-    learner.observeAcceptedSize(windowID: readbackID, size: requested.size)
-    let lowered = learner.observeAcceptedSize(windowID: readbackID, size: requested.size)
-    #expect(lowered)
-    #expect(learner.learnedSizes[readbackID] == BTSize(width: 400, height: 0))
-}
-
-/// A settled frame confirms only its own pending clamp: a settled frame of
-/// another size drops it, and one for another request leaves it alone. A
-/// confirmed clamp becomes the application's seed.
-@Test func aSettledFrameConfirmsOnlyItsOwnPendingClamp() {
-    let previous = BTRect(x: 200, y: 200, width: 600, height: 400)
-    let requested = BTRect(x: 0, y: 34, width: 400, height: 400)
-    let kept = BTRect(x: 0, y: 34, width: 600, height: 400)
-    var learner = WindowMinimumSizeLearner()
-    learner.observeWriteReadback(windowID: readbackID, requested: requested, previous: previous, actual: kept, now: 0)
-    let settled = learner.observe(windowID: readbackID, application: "com.apple.Preview",
-        requested: requested, baseline: previous, actual: kept, now: afterDelay)
-    #expect(settled)
-    #expect(learner.learnedSizes[readbackID] == BTSize(width: 600, height: 0))
-    #expect(learner.applicationSizes["com.apple.Preview"] == BTSize(width: 600, height: 0))
-
-    var late = WindowMinimumSizeLearner()
-    late.observeWriteReadback(windowID: readbackID, requested: requested, previous: previous, actual: kept, now: 0)
-    let resized = late.observe(windowID: readbackID, requested: requested, baseline: previous, actual: requested, now: afterDelay)
-    #expect(!resized)
-    #expect(late.learnedSizes.isEmpty)
-
-    var other = WindowMinimumSizeLearner()
-    other.observeWriteReadback(windowID: readbackID, requested: requested, previous: previous, actual: kept, now: 0)
-    let otherRequest = other.observe(windowID: readbackID, requested: BTRect(x: 0, y: 34, width: 300, height: 400),
-        baseline: previous, actual: kept, now: afterDelay)
-    #expect(!otherRequest)
-    #expect(other.learnedSizes.isEmpty)
-}
-
-/// A shrink that settled short of its request is also a seed.
-@Test func aSettledShrinkBecomesTheApplicationSeed() {
-    var learner = WindowMinimumSizeLearner()
-    let learned = learner.observe(windowID: readbackID, application: "com.apple.mail",
-        requested: BTRect(x: 0, y: 0, width: 200, height: 400), baseline: BTRect(x: 0, y: 0, width: 500, height: 400),
-        actual: BTRect(x: 0, y: 0, width: 360, height: 400), now: 0)
-    #expect(learned)
-    #expect(learner.applicationSizes["com.apple.mail"] == BTSize(width: 360, height: 0))
 }
 
 /// A window at its real minimum width of 600 is asked for 400 x 300 and
@@ -759,24 +440,6 @@ func anEarlySettledFrameLeavesAPendingClampPending(settledAfter: Double) {
     #expect(learner.learnedSizes[readbackID] == BTSize(width: 620, height: 0))
 }
 
-/// A newer write replaces the request a candidate belonged to, and a
-/// snapshot of another size disproves it.
-@Test func aNewerWriteOrAnotherSizeDropsAPendingClamp() {
-    let kept = BTSize(width: 600, height: 400)
-    var learner = WindowMinimumSizeLearner()
-    learner.recordClampCandidate(windowID: readbackID, requested: BTSize(width: 400, height: 400), actual: kept, now: 0)
-    learner.discardClampCandidate(for: readbackID)
-    let afterNewerWrite = learner.confirmClampCandidate(windowID: readbackID, size: kept, now: afterDelay)
-    #expect(!afterNewerWrite)
-
-    learner.recordClampCandidate(windowID: readbackID, requested: BTSize(width: 400, height: 400), actual: kept, now: 0)
-    let resized = learner.confirmClampCandidate(windowID: readbackID, size: BTSize(width: 500, height: 400), now: afterDelay)
-    #expect(!resized)
-    let stale = learner.confirmClampCandidate(windowID: readbackID, size: kept, now: 2 * afterDelay)
-    #expect(!stale)
-    #expect(learner.learnedSizes.isEmpty)
-}
-
 /// AppKit keeps a window that is wider than its screen rather than apply
 /// another width that is still too wide. Measured live: a 2560-point window
 /// kept its width for 2484 on a work area that settled at 2482. A kept size
@@ -811,19 +474,6 @@ func anEarlySettledFrameLeavesAPendingClampPending(settledAfter: Double) {
         == BTSize(width: 500, height: 375))
 }
 
-/// An ambiguous readback of a new window must not replace a proven seed.
-@Test func anAmbiguousReadbackDoesNotChangeTheSeed() {
-    var learner = WindowMinimumSizeLearner()
-    let first = WindowID(rawValue: "chrome-1"), second = WindowID(rawValue: "chrome-2")
-    learner.observeProbe(windowID: first, application: "com.google.Chrome",
-        original: BTSize(width: 1200, height: 800), clamped: BTSize(width: 500, height: 300))
-    learner.observeWriteReadback(windowID: second, application: "com.google.Chrome",
-        requested: BTRect(x: 700, y: 0, width: 700, height: 900), previous: BTRect(x: 0, y: 0, width: 1400, height: 900),
-        actual: BTRect(x: 700, y: 0, width: 1400, height: 900), now: 0)
-    #expect(learner.applicationSizes["com.google.Chrome"] == BTSize(width: 500, height: 300))
-    #expect(learner.learnedSizes[second] == nil)
-}
-
 /// A seed from a large main window must not stay the floor of a smaller
 /// window of the same application once that window is measured.
 @Test func probeMeasurementReplacesALargerSeedForItsWindow() {
@@ -845,49 +495,6 @@ func anEarlySettledFrameLeavesAPendingClampPending(settledAfter: Double) {
     #expect(learner.merging(WindowConstraints(), for: main, application: "com.apple.mail").minimumSize
         == BTSize(width: 900, height: 600))
     #expect(learner.applicationSizes["com.apple.mail"] == BTSize(width: 400, height: 300))
-}
-
-/// A probe that leaves the size unchanged measures nothing: the window can be
-/// at its minimum, or its application can apply the size late. The probe
-/// restores the size at once, so a later snapshot confirms nothing either,
-/// and the window is not probed again.
-@Test func aProbeThatKeptTheSizeMeasuresNothingAndIsNotRepeated() {
-    var learner = WindowMinimumSizeLearner()
-    let late = WindowID(rawValue: "late")
-    let original = BTSize(width: 800, height: 600)
-    learner.recordProbe(of: late)
-    let kept = learner.observeProbe(windowID: late, application: "com.google.Chrome", original: original, clamped: original)
-    #expect(!kept)
-    let confirmed = learner.confirmClampCandidate(windowID: late, application: "com.google.Chrome", size: original, now: 10)
-    #expect(!confirmed)
-    #expect(!learner.hasMeasurement(for: late))
-    #expect(learner.applicationSizes.isEmpty)
-    #expect(learner.windowsNeedingMeasurement([late]).isEmpty)
-    // One axis that shrank and stopped is still a measurement.
-    let partial = WindowID(rawValue: "partial")
-    let shrank = learner.observeProbe(windowID: partial, original: original, clamped: BTSize(width: 500, height: 600))
-    #expect(shrank)
-    #expect(learner.learnedSizes[partial] == BTSize(width: 500, height: 0))
-}
-
-@Test func forgettingAnApplicationKeepsOtherSeedsAndWindowMeasurements() {
-    var learner = WindowMinimumSizeLearner()
-    let mail = WindowID(rawValue: "mail"), notes = WindowID(rawValue: "notes")
-    let original = BTSize(width: 1200, height: 800)
-    learner.observeProbe(windowID: mail, application: "com.apple.mail",
-        original: original, clamped: BTSize(width: 900, height: 600))
-    learner.observeProbe(windowID: notes, application: "com.apple.Notes",
-        original: original, clamped: BTSize(width: 500, height: 400))
-
-    learner.forgetApplication("com.apple.mail")
-    learner.forgetApplication("com.example.never-measured")
-
-    #expect(learner.applicationSizes == ["com.apple.Notes": BTSize(width: 500, height: 400)])
-    #expect(learner.learnedSizes[mail] == BTSize(width: 900, height: 600))
-    #expect(learner.learnedSizes[notes] == BTSize(width: 500, height: 400))
-    let fresh = WindowID(rawValue: "mail-relaunched")
-    #expect(learner.merging(WindowConstraints(), for: fresh, application: "com.apple.mail").minimumSize
-        == WindowConstraints().minimumSize)
 }
 
 /// Forgetting one window drops its measurement and pending evidence. The

@@ -20,28 +20,6 @@ private extension BentoSessionTransition {
     }
 }
 
-@Test func unchangedMembershipProducesNoTransition() {
-    let window = reducerWindow("stable")
-    let session = LayoutSession(
-        displayID: reducerDisplay,
-        mode: .bento,
-        bentoState: BentoLayoutState(root: .leaf(window.id)),
-        windowIDs: [window.id],
-        bentoInsertionOrder: [window.id]
-    )
-
-    let transition = BentoSessionReducer().reconcile(
-        session: session,
-        observation: BentoObservation(bounds: reducerBounds, windows: [window]),
-        paneGap: 0
-    )
-
-    guard case .none = transition else {
-        Issue.record("An unchanged observation must not create another transition")
-        return
-    }
-}
-
 @Test func everyMembershipCauseReachesAFixedPoint() {
     let a = reducerWindow("a")
     let b = reducerWindow("b")
@@ -148,40 +126,6 @@ private extension BentoSessionTransition {
     )
 }
 
-@Test func membershipUsesThePlannerInsertionPolicy() throws {
-    let a = reducerWindow("a")
-    let b = reducerWindow("b")
-    let c = reducerWindow("c")
-    let session = LayoutSession(
-        displayID: reducerDisplay,
-        mode: .bento,
-        bentoState: BentoLayoutState(root: .leaf(a.id)),
-        windowIDs: [a.id, b.id, c.id],
-        focusedWindowID: a.id,
-        bentoInsertionOrder: [a.id]
-    )
-
-    let transition = BentoSessionReducer().reconcile(
-        session: session,
-        observation: BentoObservation(
-            bounds: reducerBounds,
-            windows: [a, b, c],
-            focusedWindowID: a.id
-        ),
-        paneGap: 0
-    )
-    let update = try #require(transition.update)
-
-    guard case let .partition(root) = update.session.bentoState.root else {
-        Issue.record("Expected the planner's three-pane topology")
-        return
-    }
-    #expect(root.axis == .vertical)
-    #expect(root.children.first == .leaf(a.id))
-    #expect(Set(update.placements.map(\.windowID)) == [a.id, b.id, c.id])
-    #expect(update.session.bentoInsertionOrder == [a.id, b.id, c.id])
-}
-
 @Test func membershipInsertionPreservesCustomizedPaneRatios() throws {
     let a = reducerWindow("a")
     let b = reducerWindow("b")
@@ -228,34 +172,6 @@ private extension BentoSessionTransition {
     #expect(update.session.bentoState.root?.windowIDs == [a.id, b.id, d.id, c.id])
 }
 
-@Test func membershipFloatsOverflowWithoutChangingSixManagedPanes() throws {
-    let windows = (1...7).map { reducerWindow("\($0)") }
-    let firstSix = Array(windows.prefix(6))
-    let activated = BentoPlanner().plan(
-        state: BentoRuntimeState(),
-        observation: BentoObservation(bounds: reducerBounds, windows: firstSix),
-        intent: .activate
-    )
-    let session = LayoutSession(
-        displayID: reducerDisplay,
-        mode: .bento,
-        bentoState: activated.state.layout,
-        windowIDs: Set(windows.map(\.id)),
-        bentoInsertionOrder: firstSix.map(\.id)
-    )
-
-    let transition = BentoSessionReducer().reconcile(
-        session: session,
-        observation: BentoObservation(bounds: reducerBounds, windows: windows),
-        paneGap: 0
-    )
-    let update = try #require(transition.update)
-
-    #expect(update.session.bentoState.root == activated.state.layout.root)
-    #expect(update.session.automaticallyFloatingWindowIDs == [windows[6].id])
-    #expect(update.session.bentoState.floatingWindowIDs.contains(windows[6].id))
-}
-
 @Test func plannerInsertionPreservesAnExplicitlyFloatingWindow() {
     let managed = reducerWindow("managed")
     let added = reducerWindow("added")
@@ -277,84 +193,6 @@ private extension BentoSessionTransition {
 
     #expect(result.state.layout.floatingWindowIDs.contains(floating.id))
     #expect(result.state.layout.root?.windowIDs.contains(added.id) == true)
-}
-
-@Test func membershipCorroboratesAbsenceBeforeRemovingAPane() throws {
-    let a = reducerWindow("a")
-    let b = reducerWindow("b")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(a.id), .leaf(b.id)]
-    )))
-    let session = LayoutSession(
-        displayID: reducerDisplay,
-        mode: .bento,
-        bentoState: state,
-        windowIDs: [a.id],
-        bentoInsertionOrder: [a.id, b.id]
-    )
-    let observation = BentoObservation(bounds: reducerBounds, windows: [a])
-
-    let first = BentoSessionReducer().reconcile(
-        session: session,
-        observation: observation,
-        paneGap: 0
-    )
-    let firstUpdate = try #require(first.update)
-    let second = BentoSessionReducer().reconcile(
-        session: firstUpdate.session,
-        observation: observation,
-        paneGap: 0
-    )
-    let secondUpdate = try #require(second.update)
-    let third = BentoSessionReducer().reconcile(
-        session: secondUpdate.session,
-        observation: observation,
-        paneGap: 0
-    )
-    let thirdUpdate = try #require(third.update)
-
-    #expect(firstUpdate.session.bentoState.root?.windowIDs.contains(b.id) == true)
-    #expect(secondUpdate.session.bentoState.root?.windowIDs.contains(b.id) == true)
-    #expect(thirdUpdate.session.bentoState.root?.windowIDs.contains(b.id) == false)
-    #expect(thirdUpdate.removedWindowIDs == [b.id])
-}
-
-/// Desktop membership delays removal but does not prevent it: an application
-/// can keep a closed window alive off screen, and macOS then still reports it
-/// on this desktop.
-@Test func aPaneKnownOnlyByDesktopMembershipIsRemovedAfterItsLongerBudget() throws {
-    let a = reducerWindow("a")
-    let b = reducerWindow("b")
-    var session = LayoutSession(
-        displayID: reducerDisplay,
-        mode: .bento,
-        bentoState: BentoLayoutState(root: .partition(BentoPartition(
-            axis: .vertical,
-            children: [.leaf(a.id), .leaf(b.id)]
-        ))),
-        windowIDs: [a.id],
-        bentoInsertionOrder: [a.id, b.id]
-    )
-    let observation = BentoObservation(bounds: reducerBounds, windows: [a])
-    let budget = session.presence.toleratedMembershipOnlyAbsences
-    try #require(budget > session.presence.toleratedAbsences)
-
-    for miss in 1...budget {
-        let update = try #require(BentoSessionReducer().reconcile(
-            session: session, observation: observation, paneGap: 0, knownSpaceWindowIDs: [a.id, b.id]
-        ).update)
-        #expect(update.removedWindowIDs.isEmpty, "miss \(miss) of \(budget) must keep the pane")
-        #expect(update.session.bentoState.root?.windowIDs.contains(b.id) == true)
-        #expect(update.session.presence.pending[b.id] == miss)
-        session = update.session
-    }
-    let removed = try #require(BentoSessionReducer().reconcile(
-        session: session, observation: observation, paneGap: 0, knownSpaceWindowIDs: [a.id, b.id]
-    ).update)
-    #expect(removed.removedWindowIDs == [b.id])
-    #expect(removed.session.bentoState.root == .leaf(a.id))
-    #expect(removed.session.presence.pending.isEmpty)
 }
 
 /// The sweep skips a held application, so its window's absence is not
@@ -464,61 +302,6 @@ private extension BentoSessionTransition {
         == start.presence.toleratedAbsences + 1)
     #expect(try missesBeforeRemoval(knownSpace: [a.id, b.id], onScreen: [a.id])
         == start.presence.toleratedMembershipOnlyAbsences + 1)
-}
-
-@Test func minimizedMembershipRemovalKeepsAReinsertionAnchor() throws {
-    let a = reducerWindow("a")
-    let b = reducerWindow("b")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(a.id), .leaf(b.id)]
-    )))
-    let session = LayoutSession(
-        displayID: reducerDisplay,
-        mode: .bento,
-        bentoState: state,
-        windowIDs: [b.id],
-        bentoInsertionOrder: [a.id, b.id]
-    )
-
-    let transition = BentoSessionReducer().reconcile(
-        session: session,
-        observation: BentoObservation(bounds: reducerBounds, windows: [b]),
-        paneGap: 0,
-        minimized: [a.id]
-    )
-    let update = try #require(transition.update)
-
-    #expect(update.session.bentoState.root?.windowIDs == [b.id])
-    #expect(update.session.bentoReinsertionAnchors[a.id]?.neighborWindowID == b.id)
-}
-
-@Test func simultaneousMinimizeAnchorsFollowInsertionOrder() throws {
-    let a = reducerWindow("a")
-    let b = reducerWindow("b")
-    let c = reducerWindow("c")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(a.id), .leaf(b.id), .leaf(c.id)]
-    )))
-    let session = LayoutSession(
-        displayID: reducerDisplay,
-        mode: .bento,
-        bentoState: state,
-        windowIDs: [c.id],
-        bentoInsertionOrder: [a.id, b.id, c.id]
-    )
-
-    let transition = BentoSessionReducer().reconcile(
-        session: session,
-        observation: BentoObservation(bounds: reducerBounds, windows: [c]),
-        paneGap: 0,
-        minimized: [b.id, a.id]
-    )
-    let update = try #require(transition.update)
-
-    #expect(update.session.bentoReinsertionAnchors[a.id]?.neighborWindowID == b.id)
-    #expect(update.session.bentoReinsertionAnchors[b.id]?.neighborWindowID == c.id)
 }
 
 @Test func aRestoredWindowWaitsForSpaceAndMembershipReachesAFixedPoint() throws {

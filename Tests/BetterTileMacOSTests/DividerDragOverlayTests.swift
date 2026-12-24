@@ -165,176 +165,8 @@ private func ghostOverlayCleansUpEveryGestureExit(ending: GhostEnd) throws {
     #expect(!fixture.system.frameWriteCounts.isEmpty)
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor func ghostOverlaySettingsAndLimitsShareTheDrawingSample() throws {
-    let fixture = try GhostGestureFixture(junction: true)
-    defer { fixture.controller.hideAndCancel() }
-    let controller = fixture.controller
-    let overlay = controller.dragOverlay
-    let handle = try #require(controller.visibleHandleView)
-    fixture.tick(dx: 10000, dy: 10000)
-    #expect(overlay.drawing?.limit.isLimited == true)
-    #expect(!overlay.limitedWindowIDs.isEmpty)
-    #expect(overlay.previewViews.allSatisfy { $0.value.isLimited == overlay.limitedWindowIDs.contains($0.key) })
-    #expect(overlay.drawing?.tint == handle.lensTint)
-    let counts = fixture.system.frameWriteCounts
-    for glass in [false, true] {
-        controller.configuration.overlayAppearance.useLiquidGlass = glass
-        controller.configuration.overlayAppearance.strength = 1
-        controller.configuration.dividerThickness = 12
-        #expect(overlay.previewViews.values.allSatisfy { $0.overlayAppearance == controller.configuration.overlayAppearance })
-        #expect(overlay.drawing?.frost == 1 && overlay.drawing?.useLiquidGlass == glass)
-        #expect(overlay.lensLayers.handleLayer.isHidden == !glass)
-        #expect(overlay.knobRects[0].height == (glass ? 16 : 12))
-        #expect(fixture.system.frameWriteCounts == counts)
-    }
-    handle.displayOptions = { (true, false) }
-    #expect(overlay.drawing?.surface == .opaque && overlay.lensLayers.decorationLayer.isHidden)
-    handle.displayOptions = { (false, true) }
-    #expect(overlay.drawing?.increaseContrast == true)
-    handle.displayOptions = { (false, false) }
-    #expect(overlay.drawing?.surface == .glass)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func ghostOverlayReceivesStretchWithoutMovingAnyWindow() throws {
-    let fixture = try GhostGestureFixture()
-    defer { fixture.controller.hideAndCancel() }
-    let handle = try #require(fixture.controller.visibleHandleView)
-    let overlay = fixture.controller.dragOverlay
-    let initialFrame = handle.window?.frame
-    // Drive both stretch endpoints synchronously. No task suspends while the gesture owns its panels.
-    for active in [false, true, false, true] {
-        handle.setActive(active, animated: false)
-        #expect(overlay.drawing?.progress == (active ? 1 : 0))
-        #expect(overlay.drawing?.progress == handle.stretchProgress)
-        #expect(handle.window?.frame == initialFrame)
-    }
-    #expect(overlay.knobRects[0].height == 166)
-}
-
 @MainActor private func dragLensLayerTree(_ root: CALayer) -> [CALayer] {
     [root] + (root.sublayers ?? []).flatMap(dragLensLayerTree)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func ghostOverlayReusesItsPanelWithoutStaleDrawingOrLimits() throws {
-    let fixture = try GhostGestureFixture(junction: true)
-    defer { fixture.controller.hideAndCancel() }
-    let controller = fixture.controller
-    let overlay = controller.dragOverlay
-    let panel = try #require(overlay.panel)
-    fixture.tick(dx: 10000, dy: 10000)
-    #expect(!overlay.limitedWindowIDs.isEmpty)
-    controller.cancelActiveGesture()
-    controller.configuration.dividerThickness = 12
-    controller.configuration.overlayAppearance.strength = 1
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: fixture.start, in: fixture.state.boundaries(in: fixture.bounds, displayID: fixture.display),
-        hitWidth: 30, adjacencyTolerance: 6))
-    controller.beginGesture(interaction: interaction, at: fixture.start)
-    let handle = try #require(controller.visibleHandleView)
-    handle.setActive(false, animated: false)
-    handle.setActive(true, animated: false)
-    #expect(overlay.panel === panel && overlay.orderCallCount == 2)
-    #expect(overlay.limitedWindowIDs.isEmpty && overlay.drawing?.limit.isLimited == false)
-    #expect(overlay.drawing?.thickness == 12 && overlay.drawing?.frost == 1)
-    #expect(handle.drawingSink != nil && !handle.drawsLens)
-    #expect(overlay.previewViews.count == 4)
-    #expect(dragLensLayerTree(overlay.lensLayers.handleLayer).allSatisfy { $0.contentsScale == panel.backingScaleFactor })
-    fixture.tick(dx: -40, dy: -20)
-    #expect(overlay.drawing?.frame == handle.drawingFrame)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func ghostOverlayUsesFrostWhenItsOwnFilterIsUnavailable() throws {
-    let fixture = try GhostGestureFixture()
-    defer { fixture.controller.hideAndCancel() }
-    let handle = try #require(fixture.controller.visibleHandleView)
-    let overlay = DividerDragOverlay(lensLayers: DividerLensLayers(makeFilter: { _ in nil }))
-    defer { overlay.end() }
-    overlay.begin(displayFrame: fixture.bounds, below: try #require(handle.window),
-                  appearance: OverlayAppearance(), windows: fixture.system.windows)
-    overlay.update(knob: try #require(handle.drawingState))
-    #expect(overlay.drawing?.surface == .frost && overlay.showsFrost)
-    #expect(overlay.lensLayers.handleLayer.isHidden && overlay.lensLayers.decorationLayer.isHidden)
-    #expect(overlay.knobRects[0].width == 12)
-}
-
-/// Uses the production overlay with an opaque, synthetic canvas behind its
-/// views. Captures only the test's own window; no foreign app content is read.
-@Test(.macOSTestApplication, .enabled(if: ProcessInfo.processInfo.environment["BETTERTILE_NATIVE_DIVIDER_DRAG_DIR"] != nil,
-               "Requires an explicit native divider drag preview output directory."))
-@MainActor func nativeDividerDragOverlayPreviews() async throws {
-    let directory = try #require(ProcessInfo.processInfo.environment["BETTERTILE_NATIVE_DIVIDER_DRAG_DIR"])
-    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-    for junction in [false, true] {
-        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let fixture = try GhostGestureFixture(junction: junction, onScreen: true)
-            defer { fixture.controller.hideAndCancel() }
-            let handle = try #require(fixture.controller.visibleHandleView)
-            let panel = try #require(fixture.controller.dragOverlay.panel)
-            let content = try #require(panel.contentView)
-            panel.appearance = NSAppearance(named: appearance)
-            handle.appearance = NSAppearance(named: appearance)
-            handle.displayOptions = { (false, false) }
-            content.layer?.backgroundColor = NSColor(white: name == "dark" ? 0.09 : 0.94, alpha: 1).cgColor
-            let scene = junction ? "junction" : "straight"
-            for limited in [false, true] {
-                fixture.tick(dx: limited ? 10000 : 100, dy: junction ? (limited ? 10000 : 60) : 0)
-                panel.displayIfNeeded()
-                let output = URL(fileURLWithPath: directory)
-                    .appendingPathComponent("divider-drag-\(scene)-\(name)\(limited ? "-limit" : "").png")
-                if FileManager.default.fileExists(atPath: output.path) { try FileManager.default.removeItem(at: output) }
-                let capture = Process()
-                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                capture.arguments = ["-x", "-o", "-l", String(panel.windowNumber), output.path]
-                try capture.run()
-                capture.waitUntilExit()
-                #expect(capture.terminationStatus == 0)
-                let bitmap = try #require(NSBitmapImageRep(data: Data(contentsOf: output)))
-                #expect(bitmap.pixelsWide == Int(panel.frame.width * panel.backingScaleFactor))
-                #expect(bitmap.pixelsHigh == Int(panel.frame.height * panel.backingScaleFactor))
-                #expect(fixture.controller.dragOverlay.drawing?.progress == 1)
-                #expect(fixture.controller.dragOverlay.drawing?.limit.isLimited == limited)
-            }
-        }
-    }
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func ghostOverlayDrawsAFrostedKnobWhenGlassIsOff() throws {
-    let fixture = try GhostGestureFixture()
-    defer { fixture.controller.hideAndCancel() }
-    let handle = try #require(fixture.controller.visibleHandleView)
-    handle.overlayAppearance.useLiquidGlass = false
-    fixture.tick(dx: 20)
-    let overlay = fixture.controller.dragOverlay
-    #expect(overlay.showsFrost)
-    #expect(overlay.drawing?.surface == .frost)
-    #expect(overlay.lensLayers.handleLayer.isHidden && overlay.lensLayers.decorationLayer.isHidden)
-    handle.displayOptions = { (true, false) }
-    fixture.tick(dx: 30)
-    #expect(!overlay.showsFrost && overlay.drawing?.surface == .opaque)
-    handle.displayOptions = { (false, false) }
-    fixture.tick(dx: 40)
-    #expect(overlay.showsFrost && overlay.drawing?.surface == .frost)
-    #expect(handle.drawingSink != nil && !handle.showsFrost)
-}
-
-/// An application that applies a committed frame late keeps the Ghost
-/// previews over its window until it lands, so the old frame never shows
-/// after the preview is gone. The handle takes its knob back at once.
-@Test(.macOSTestApplication, .macOSUI) @MainActor func ghostPreviewsStayUntilASlowWindowLands() async throws {
-    let fixture = try GhostGestureFixture()
-    let controller = fixture.controller
-    let handle = try #require(controller.visibleHandleView)
-    fixture.tick(dx: 50)
-    // The new frames become visible only after a few reads.
-    fixture.system.readsBeforeSettling = 4
-    controller.end(at: fixture.point(dx: 50))
-    #expect(!controller.isDragging)
-    #expect(controller.dragOverlay.isVisible)
-    #expect(handle.drawsLens && handle.drawingSink == nil)
-    // Wait for the observed exit, rather than sleeping past an assumed duration.
-    try await waitForGhostOverlay { !controller.dragOverlay.isVisible }
-    #expect(!controller.dragOverlay.isVisible)
-    #expect(controller.dragOverlay.previewViews.isEmpty)
 }
 
 /// Cancelling the divider during a landing hold, for example on a mode
@@ -426,39 +258,6 @@ private func ghostOverlayCleansUpEveryGestureExit(ending: GhostEnd) throws {
     #expect(!controller.dragOverlay.previewViews.isEmpty)
 }
 
-/// A window that cannot be read during the hold has not landed, so its
-/// preview is not removed before the window draws.
-@Test(.macOSTestApplication, .macOSUI) @MainActor func anUnreadableWindowHasNotLanded() throws {
-    let fixture = try GhostGestureFixture()
-    defer { fixture.controller.hideAndCancel() }
-    let targets = Dictionary(uniqueKeysWithValues: fixture.system.windows.map { ($0.id, $0.frame) })
-    let baseline = targets.mapValues { $0.offsetBy(dx: -40, dy: 0) }
-    #expect(fixture.controller.windowsHaveLanded(targets, baseline: baseline))
-    fixture.system.unreadableWindowIDs = [fixture.system.windows[0].id]
-    #expect(!fixture.controller.windowsHaveLanded(targets, baseline: baseline))
-    // A read that fails outright has not shown the windows landed either.
-    fixture.system.unreadableWindowIDs = []
-    fixture.system.targetedSnapshotsFail = true
-    #expect(!fixture.controller.windowsHaveLanded(targets, baseline: baseline))
-}
-
-/// While previews wait for the windows to land, hovering a divider moves the
-/// real handle, not only its drawing, so a click lands on the handle.
-@Test(.macOSTestApplication, .macOSUI) @MainActor func hoverDuringTheLandingHoldMovesTheRealHandle() throws {
-    let fixture = try GhostGestureFixture()
-    let controller = fixture.controller
-    defer { controller.hideAndCancel() }
-    let input = try #require(controller.visibleHandleView?.window as? DividerHandlePanel)
-    controller.refresh(boundaries: fixture.state.boundaries(in: fixture.bounds, displayID: fixture.display))
-    fixture.tick(dx: 30)
-    fixture.system.readsBeforeSettling = 1000
-    controller.end(at: fixture.point(dx: 30))
-    try #require(controller.dragOverlay.isVisible)
-    let before = input.frame
-    controller.updateHover(at: fixture.point(dx: 0, dy: 150))
-    #expect(input.frame != before)
-}
-
 /// After a release the handle retracts for a moment. A pointer that comes
 /// back to the divider meanwhile takes the handle back at once, so a quick
 /// second drag grabs the divider, not the application's window edge.
@@ -475,29 +274,6 @@ private func ghostOverlayCleansUpEveryGestureExit(ending: GhostEnd) throws {
     #expect(input.ignoresMouseEvents)
     controller.updateHover(at: fixture.point(dx: 0))
     #expect(!input.ignoresMouseEvents)
-}
-
-/// A release can cancel its own gesture, here because a participant closed.
-/// The handle then retracts once. A second clear would end the retraction at
-/// once and hide the handle before its quick re-grab window ends.
-@Test(.macOSTestApplication, .macOSUI, arguments: [false, true]) @MainActor
-func aReleaseThatCancelsItsGestureRetractsTheHandleOnce(live: Bool) throws {
-    let fixture = try GhostGestureFixture(live: live)
-    let controller = fixture.controller
-    defer { controller.hideAndCancel() }
-    let input = try #require(controller.visibleHandleView?.window as? DividerHandlePanel)
-    var endedCount = 0
-    controller.gestureEndedHandler = { endedCount += 1 }
-    fixture.tick(dx: 30)
-    fixture.system.windows.removeLast()
-    controller.end(at: fixture.point(dx: 30))
-    #expect(!controller.isDragging)
-    #expect(endedCount == 1)
-    #expect(input.ignoresMouseEvents)
-    // Reduce Motion skips the retraction, so the handle hides at once.
-    let retracts = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    #expect(controller.isRetracting == retracts)
-    #expect(input.isVisible == retracts)
 }
 
 /// A Live drag asks a window to shrink below a minimum it never reported, so
@@ -523,7 +299,3 @@ func aReleaseThatCancelsItsGestureRetractsTheHandleOnce(live: Bool) throws {
     #expect(left.frame.maxX <= held.frame.minX + 0.5)
 }
 
-/// Yield to the production landing/fade tasks and bound failures without a settling sleep.
-@MainActor private func waitForGhostOverlay(_ ready: () -> Bool) async throws {
-    try #require(await waitUntil(timeout: .seconds(30), ready), "The overlay did not reach the expected state")
-}

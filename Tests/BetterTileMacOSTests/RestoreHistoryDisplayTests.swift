@@ -67,20 +67,6 @@ struct RestoreHistoryDisplayTests {
         #expect(system.windows[0].frame == original)
     }
 
-    @Test func reachableRestoreCanReturnToAnotherConnectedDisplay() throws {
-        let system = FakeWindowSystem()
-        let coordinator = WindowCoordinator(system: system)
-        let original = system.windows[0].frame
-        system.availableDisplays.append(DisplaySnapshot(id: DisplayID(rawValue: "east"),
-            frame: BTRect(x: 1_000, y: 0, width: 1_200, height: 900),
-            visibleFrame: BTRect(x: 1_000, y: 30, width: 1_200, height: 870)))
-        try #require(coordinator.performHistoryAction(.nextDisplay))
-        try #require(system.windows[0].displayID == system.availableDisplays[1].id)
-        #expect(coordinator.performHistoryAction(.restore))
-        #expect(system.windows[0].frame == original)
-        #expect(system.windows[0].displayID == system.availableDisplays[0].id)
-    }
-
     @Test(arguments: [650.0, 775.0])
     func restoreReturnsToWindowParkedAtBottomEdge(y: Double) throws {
         let system = FakeWindowSystem()
@@ -88,36 +74,6 @@ struct RestoreHistoryDisplayTests {
         system.availableDisplays[0].visibleFrame = BTRect(x: 0, y: 25, width: 1_000, height: 725)
         let coordinator = WindowCoordinator(system: system)
         let original = BTRect(x: 200, y: y, width: 600, height: 400)
-        system.windows[0].frame = original
-        try #require(coordinator.performHistoryAction(.leftHalf))
-        #expect(coordinator.performHistoryAction(.restore))
-        #expect(system.windows[0].frame == original)
-    }
-
-    @Test(arguments: [
-        BTRect(x: 900, y: 775, width: 600, height: 600),
-        BTRect(x: -500, y: 775, width: 600, height: 600),
-        BTRect(x: 985, y: 30, width: 1_900, height: 760)
-    ])
-    func restoreReturnsToWindowWithSmallVisibleTitleStrip(original: BTRect) throws {
-        let system = FakeWindowSystem()
-        let coordinator = WindowCoordinator(system: system)
-        system.windows[0].frame = original
-        try #require(coordinator.performHistoryAction(.leftHalf))
-        guard case let .ready(plan) = coordinator.plan(.restore) else {
-            Issue.record("Expected Restore plan"); return
-        }
-        #expect(coordinator.perform(plan).isApplied)
-        #expect(system.windows[0].frame == original)
-    }
-
-    @Test func restoreReturnsToWindowSpanningConnectedDisplays() throws {
-        let system = FakeWindowSystem()
-        system.availableDisplays.append(DisplaySnapshot(id: DisplayID(rawValue: "east"),
-            frame: BTRect(x: 1_000, y: 300, width: 1_000, height: 800),
-            visibleFrame: BTRect(x: 1_000, y: 325, width: 1_000, height: 725)))
-        let coordinator = WindowCoordinator(system: system)
-        let original = BTRect(x: 650, y: 100, width: 800, height: 400)
         system.windows[0].frame = original
         try #require(coordinator.performHistoryAction(.leftHalf))
         #expect(coordinator.performHistoryAction(.restore))

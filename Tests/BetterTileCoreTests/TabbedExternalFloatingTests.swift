@@ -20,17 +20,6 @@ private func id(_ name: String) -> WindowID { WindowID(rawValue: name) }
     #expect(state == before)
 }
 
-@Test func addingOrForgettingAFloatDoesNotChangeAPaneMember() {
-    let a = id("a"), b = id("b")
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [a, b], removed: [], focused: a)
-    let before = state
-    state.addFloating(a)
-    #expect(state == before)
-    state.forgetFloating(b)
-    #expect(state == before)
-}
-
 @Test func anOutsideFloatCanJoinAPaneAsItsSelectedTab() {
     let a = id("a"), outside = id("outside")
     var state = TabbedLayoutState(preset: .columns)

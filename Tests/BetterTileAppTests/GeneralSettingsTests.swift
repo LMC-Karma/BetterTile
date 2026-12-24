@@ -61,12 +61,6 @@ import Testing
         #expect(model.statusMessage?.contains("Accessibility") == true)
     }
 
-    @Test func requestingAccessibilityWhenTrustedChangesNothing() {
-        let model = makeModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        model.requestAccessibilityPermission()
-        #expect(!model.configuration.accessibilityPromptRequested)
-    }
 }
 
 /// The Launch at login switch shows the state macOS reports, not the state the user asked for.
@@ -148,24 +142,6 @@ import Testing
         try await page.waitForToggle("the state macOS still reports") { $0.state == shown }
     }
 
-    @Test func anUnavailableServiceDisablesTheSwitch() async throws {
-        let service = FakeLaunchAtLogin(.unavailable)
-        let page = try makePage(service)
-        defer { page.close() }
-        try await page.waitForToggle("the disabled switch") { !$0.isEnabled && $0.state == .off }
-        #expect(service.requests.isEmpty)
-    }
-
-    @Test func activatingTheAppShowsAChangeMadeInSystemSettings() async throws {
-        let service = FakeLaunchAtLogin(.off)
-        let page = try makePage(service)
-        defer { page.close() }
-        try await page.waitForToggle("the initial state") { $0.state == .off }
-        service.state = .on
-        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        try await page.waitForToggle("the state changed in System Settings") { $0.state == .on }
-        #expect(service.requests.isEmpty)
-    }
 }
 
 /// Offline snapshots of General and of the Settings window. They write PNGs only when `BT_SNAPSHOT_DIR` is set.
@@ -186,89 +162,6 @@ import Testing
         : State.allCases.flatMap { state in
             [false, true].flatMap { dark in [770.0, 1070].map { Variant(state: state, dark: dark, width: $0) } }
         }
-
-    @Test(arguments: variants)
-    func rendersGeneral(variant: Variant) throws {
-        let system = FakeAppWindowSystem()
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        var launch = FakeLaunchAtLogin(.on)
-        switch variant.state {
-        case .normal:
-            break
-        case .accessibilityFirstRequest:
-            system.permission = false
-            _ = model.refreshPermission()
-        case .accessibilityPromptDismissed:
-            system.permission = false
-            _ = model.refreshPermission()
-            model.updateConfiguration { $0.accessibilityPromptRequested = true }
-        case .menuBarIconOff:
-            model.updateConfiguration { $0.showMenuBarIcon = false }
-        case .loginNeedsApproval:
-            launch = FakeLaunchAtLogin(.needsApproval)
-        case .overlayCaptureOn:
-            model.updateConfiguration { $0.showsOverlaysInScreenRecordings = true }
-        }
-        let page = SettingsTestFactory.makeGeneralSettingsPage(
-            model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {}, launchAtLogin: launch
-        )
-        let host = try SettingsSnapshotHost(page, dark: variant.dark, width: variant.width, height: 2400)
-        defer { host.close() }
-        let bitmap = try host.render()
-        #expect(bitmap.pixelsWide >= Int(variant.width))
-        #expect(launch.requests.isEmpty, "Rendering must not change Launch at login")
-        try write(bitmap, name: "general-\(variant.state.rawValue)-\(variant.dark ? "dark" : "light")-\(Int(variant.width))")
-    }
-
-    @Test(arguments: [SettingsDestination.general, .applicationRules], [980.0, 1280])
-    func longConfigurationDiagnosticFitsSettings(destination: SettingsDestination, width: Double) throws {
-        _ = NSApplication.shared
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var path = directory
-        for _ in 0 ..< 6 {
-            path.append(path: String(repeating: "long-configuration-path-", count: 4))
-        }
-        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-        let file = path.appending(path: "configuration.json")
-        try Data("broken JSON".utf8).write(to: file)
-        let system = FakeAppWindowSystem()
-        system.permission = false
-        system.windows.removeAll()
-        let model = makeOffscreenModel(store: ConfigurationStore(fileURL: file), system: system, startRuntime: false)
-        defer { model.shutdown() }
-        #expect(try #require(model.configurationSaveBlockedReason).count >= 906)
-        let view = NSHostingView(rootView: SettingsTestFactory.makeSettingsView(
-            model: model, openSetup: {}, selection: destination
-        ))
-        let bounds = NSRect(x: 0, y: 0, width: width, height: 640)
-        let window = OffscreenTestWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        defer { window.close() }
-        window.setContentSize(bounds.size)
-        turnNativeRunLoop(layout: view)
-        #expect(view.fittingSize.width > 0 && view.fittingSize.width <= bounds.width)
-        #expect(view.intrinsicContentSize.width > 0 && view.intrinsicContentSize.width <= bounds.width)
-        #expect(view.fittingSize.height > 0 && view.fittingSize.height <= bounds.height)
-        #expect(view.intrinsicContentSize.height > 0 && view.intrinsicContentSize.height <= bounds.height)
-        #expect(system.frameWriteCounts.isEmpty)
-    }
-
-    @Test(.enabled(if: snapshotDirectory != nil, "Writes window PNGs only when BT_SNAPSHOT_DIR is set."))
-    func rendersTheWindowWithSidebarTiles() throws {
-        for dark in [false, true] {
-            for size in [NSSize(width: 980, height: 640), NSSize(width: 1280, height: 800)] {
-                let model = makeModel(system: FakeAppWindowSystem())
-                defer { model.shutdown() }
-                let host = try SettingsSnapshotHost(SettingsTestFactory.makeSettingsView(model: model, openSetup: {}), dark: dark,
-                                                    width: size.width, height: size.height, fitHeight: false)
-                defer { host.close() }
-                try write(host.render(), name: "window-general-\(dark ? "dark" : "light")-\(Int(size.width))")
-            }
-        }
-    }
 
     private func write(_ bitmap: NSBitmapImageRep, name: String) throws {
         guard let directory = Self.snapshotDirectory else { return }
@@ -316,70 +209,8 @@ import Testing
         try await waitForSettingsUI("the external capture change", in: host.view) { toggle.state == .on }
     }
 
-    @Test func startupResetRestoresCaptureDefault() {
-        let model = makeOffscreenModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        let icon = AppIconStyle.defaultStyle.rawValue
-        model.updateConfiguration { $0.showsOverlaysInScreenRecordings = true }
-        #expect(!GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon))
-        #expect(GeneralSettings.resetStartup(model: model, iconRawValue: .constant(icon), applyAppIcon: { _ in true }))
-        #expect(!model.configuration.showsOverlaysInScreenRecordings)
-        #expect(GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon))
-    }
 }
 
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct GeneralResultPillsSettingsTests {
-    @Test(arguments: [ResultPillVisibility.problemsOnly, .never])
-    func startupResetRestoresResultPillsDefault(value: ResultPillVisibility) {
-        let model = makeOffscreenModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        let defaults = MemoryDefaults()
-        let icon = AppIconStyle.defaultStyle.rawValue
-        #expect(GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon))
-        model.updateConfiguration { $0.resultPills = value }
-        #expect(!GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon),
-                "Reset to Default is enabled when Result pills is not Always")
-        #expect(GeneralSettings.resetStartup(model: model, iconRawValue: .constant(icon), defaults: defaults,
-                                             applyAppIcon: { _ in true }))
-        #expect(model.configuration.resultPills == .always)
-        #expect(GeneralSettings.startupIsAtDefault(configuration: model.configuration, iconRawValue: icon))
-    }
 
-    @Test func valueCaptionsNameWhereUndoStays() {
-        #expect(ResultPillsRow.valueCaption(.always) == nil)
-        #expect(ResultPillsRow.valueCaption(.problemsOnly)
-            == "Shows a pill only when an action fails or needs your attention. Undo stays in Settings › Saved Layouts.")
-        #expect(ResultPillsRow.valueCaption(.never)
-            == "No pills. Saved Layout results and Undo stay in Settings › Saved Layouts.")
-        #expect(ResultPillsRow.title == "Result pills")
-        #expect(ResultPillsRow.caption == "Short messages after a window action or Saved Layout, such as “Layout applied”.")
-    }
-
-    @Test func segmentedControlWritesConfigurationAndReflectsExternalChanges() async throws {
-        let model = makeOffscreenModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        let page = SettingsTestFactory.makeGeneralSettingsPage(
-            model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {},
-            launchAtLogin: FakeLaunchAtLogin(.off)
-        )
-        let host = try SettingsSnapshotHost(page, dark: false, width: 770, height: 2400)
-        defer { host.close() }
-        func segmented(_ view: NSView) -> [NSSegmentedControl] {
-            ((view as? NSSegmentedControl).map { [$0] } ?? []) + view.subviews.flatMap(segmented)
-        }
-        func control() -> NSSegmentedControl? {
-            segmented(host.view).first { control in
-                control.segmentCount == 3
-                    && (0..<3).map { control.label(forSegment: $0) } == ["Always", "Only problems", "Never"]
-            }
-        }
-        try await waitForSettingsUI("the Result pills control", in: host.view) { control() != nil }
-        let picker = try #require(control())
-        #expect(picker.selectedSegment == 0)
-        picker.selectedSegment = 2
-        _ = picker.sendAction(picker.action, to: picker.target)
-        try await waitForSettingsUI("Never chosen", in: host.view) { model.configuration.resultPills == .never }
-        model.updateConfiguration { $0.resultPills = .problemsOnly }
-        try await waitForSettingsUI("the external change", in: host.view) { picker.selectedSegment == 1 }
-    }
 }

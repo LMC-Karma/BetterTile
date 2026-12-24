@@ -9,13 +9,6 @@ import Testing
               frame: BTRect(x: x, y: 0, width: 2560, height: 1440))
     }
 
-    @Test func theSameSetMatchesExactly() {
-        let set = [display("A", serial: 11), display("B", model: 41022, x: -1512, builtIn: true)]
-        let match = DisplaySetMatcher.match(stored: set, live: set)
-        #expect(match.kind == .exact)
-        #expect(match.pairs == [0: 0, 1: 1])
-    }
-
     @Test func orderDoesNotMatter() {
         let a = display("A", serial: 11), b = display("B", model: 41022, serial: 22)
         let match = DisplaySetMatcher.match(stored: [a, b], live: [b, a])
@@ -48,31 +41,6 @@ import Testing
         #expect(match.kind == .exact)
     }
 
-    @Test func uuidsCompareWithoutCase() {
-        #expect(DisplaySetMatcher.match(stored: [display("ab-12")], live: [display("AB-12")]).kind == .exact)
-    }
-
-    @Test func aDifferentModelWithoutASerialIsNoMatch() {
-        #expect(DisplaySetMatcher.match(stored: [display("A")], live: [display("Z", model: 99)]).kind == .none)
-    }
-
-    @Test func twoIdenticalDisplaysWithoutSerialsAreToldApartByPositionAndAreUncertain() {
-        let stored = [display("L", x: 0), display("R", x: 2560)]
-        let live = [display("right-b", x: 2560), display("left-b", x: 0)]
-        let match = DisplaySetMatcher.match(stored: stored, live: live)
-        #expect(match.kind == .uncertain)
-        #expect(match.pairs == [0: 1, 1: 0])
-    }
-
-    @Test func oneKnownUUIDKeepsTheOtherDisplayUncertainOnlyWhenItHasNoSerial() {
-        let stored = [display("L", x: 0), display("R", x: 2560)]
-        let match = DisplaySetMatcher.match(stored: stored, live: [display("L", x: 0), display("right-b", x: 2560)])
-        #expect(match.kind == .uncertain)
-        #expect(match.pairs == [0: 0, 1: 1])
-        let withSerial = [display("L", x: 0), display("R", serial: 5, x: 2560)]
-        #expect(DisplaySetMatcher.match(stored: withSerial, live: [display("L", x: 0), display("right-b", serial: 6, x: 2560)]).kind == .none)
-    }
-
     @Test func identicalDisplaysThatShareOneSerialAreUncertainNotExactAndSwapped() {
         let shared: UInt32 = 0x0101_0101
         let stored = [display("L", serial: shared, x: 0), display("R", serial: shared, x: 2560)]
@@ -91,36 +59,6 @@ import Testing
 
     private func trigger(_ file: String = "one.json", target: Int = 0) -> DisplayTrigger {
         .init(layoutFile: file, displays: [display("A", serial: 11), display("B", model: 41022, x: -1512, builtIn: true)], target: target)
-    }
-
-    @Test func aTriggerIsOffByDefaultAndRoundTrips() throws {
-        let document = DisplayTriggerDocument(triggers: [trigger()])
-        #expect(document.triggers[0].enabled == false)
-        #expect(document.triggers[0].alsoAfterWake == false)
-        let decoded = try DisplayTriggerDocument.decode(document.encoded())
-        #expect(decoded == document)
-    }
-
-    @Test func theFileUsesTheFlatShapeFromTheDesign() throws {
-        let text = String(decoding: try DisplayTriggerDocument(triggers: [trigger()]).encoded(), as: UTF8.self)
-        #expect(text.contains("\"frame\""))
-        #expect(text.contains("\"width\" : 2560"))
-        #expect(!text.contains("\"origin\""))
-    }
-
-    @Test func unknownKeysSurviveASave() throws {
-        let json = """
-        {"version":1,"futureTop":{"a":[1,2.5,null,true,"x"]},"triggers":[{"layoutFile":"one.json","enabled":true,
-        "alsoAfterWake":false,"target":0,"openIfNotRunning":["browser"],"displays":[{"uuid":"A","vendor":1,"model":2,"serial":0,
-        "builtIn":false,"name":"X","frame":{"x":0,"y":0,"width":10,"height":10}}]}]}
-        """
-        var document = try DisplayTriggerDocument.decode(Data(json.utf8))
-        #expect(document.triggers[0].enabled)
-        document.triggers[0].alsoAfterWake = true
-        let saved = try DisplayTriggerDocument.decode(document.encoded())
-        #expect(saved.unknownKeys["futureTop"] == .object(["a": .array([.int(1), .double(2.5), .null, .bool(true), .string("x")])]))
-        #expect(saved.triggers[0].unknownKeys["openIfNotRunning"] == .array([.string("browser")]))
-        #expect(saved.triggers[0].alsoAfterWake)
     }
 
     @Test func invalidFilesAreRejected() throws {

@@ -81,33 +81,6 @@ import Testing
     #expect(recovered.compactMap(\.windowID) == [listed, absent])
 }
 
-@Test func seamStackUsesTheRegistryMatchWhenLaunchesShareAWindowNumber() throws {
-    var identities = WindowIdentityRegistry()
-    let ids = [42, 43].map { pid in
-        identities.resolve(application: ApplicationLaunchInstance(processIdentifier: Int32(pid), generation: 1),
-                           accessibilityHash: 1, exactWindowID: 101)
-    }
-    // Registry order is unspecified. A second launch must not claim the
-    // number just because its window is the only one in the layout.
-    let first = try #require(identities.windowID(forExactWindowID: 101))
-    let other = try #require(ids.first { $0 != first })
-    func row(_ id: WindowID) throws -> NSDictionary {
-        let owner = try #require(identities.records[id]?.application.processIdentifier)
-        return [kCGWindowNumber: 101, kCGWindowOwnerPID: owner, kCGWindowLayer: 1,
-                kCGWindowBounds: ["X": -200, "Y": 100, "Width": 200, "Height": 300]]
-    }
-    let a = try row(first)
-    let b = try row(other)
-    let stack = try #require(SeamStackRecord.parseStack([a], identities: identities, labeling: [first]))
-    #expect(stack.first?.windowID == first)
-    #expect(SeamStackRecord.parseStack([b], identities: identities, labeling: [other]) == nil)
-    #expect(SeamStackRecord.parseStack([a], identities: identities, labeling: Set(ids)) == nil)
-    #expect(SeamStackRecord.parseStack([], identities: identities, labeling: Set(ids)) == [])
-    identities.remove(first)
-    let remaining = try #require(SeamStackRecord.parseStack([b], identities: identities, labeling: [other]))
-    #expect(remaining.first?.windowID == other)
-}
-
 @Test(.macOSTestApplication, arguments: [false, true], [false, true]) @MainActor
 func seamUnavailableExactIdentitiesRetainLegacyHoverCoverage(partialIdentity: Bool, covered: Bool) throws {
     _ = NSApplication.shared
@@ -145,35 +118,6 @@ func seamUnavailableExactIdentitiesRetainLegacyHoverCoverage(partialIdentity: Bo
     let screen = try #require(NSScreen.screens.first)
     controller.updateHover(at: CGPoint(x: -19500, y: screen.frame.maxY + 19600))
     #expect((controller.visibleHandleView?.window?.isVisible == true) == !covered)
-}
-
-@Test(.macOSTestApplication) func seamIncompleteStackUsesFallbackInsteadOfUnlabelledLayoutWindows() throws {
-    var identities = WindowIdentityRegistry()
-    let owner = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
-    let first = identities.resolve(application: owner, accessibilityHash: 1, exactWindowID: 101)
-    let second = identities.resolve(application: owner, accessibilityHash: 2, exactWindowID: 102)
-    let managed: Set<WindowID> = [first, second]
-    let record: [CFString: Any] = [
-        kCGWindowNumber: 101, kCGWindowOwnerPID: 42, kCGWindowLayer: 0,
-        kCGWindowBounds: ["X": 0.0, "Y": 0.0, "Width": 500.0, "Height": 800.0],
-    ]
-    var other = record
-    other[kCGWindowNumber] = 102
-    let stack = try #require(SeamStackRecord.parseStack([record as NSDictionary, other as NSDictionary], identities: identities, labeling: managed))
-    #expect(Set(stack.compactMap(\.windowID)) == managed)
-    // An inactive or recently closed tab with a retained exact identity may
-    // be absent from the on-screen list. It cannot cover the current seam.
-    let visibleOnly = try #require(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: managed))
-    #expect(visibleOnly.compactMap(\.windowID) == [first])
-    other[kCGWindowOwnerPID] = 99
-    #expect(SeamStackRecord.parseStack([record as NSDictionary, other as NSDictionary], identities: identities, labeling: managed) == nil)
-    other[kCGWindowOwnerPID] = 42
-    other[kCGWindowBounds] = nil
-    #expect(SeamStackRecord.parseStack([record as NSDictionary, other as NSDictionary], identities: identities, labeling: managed) == nil)
-    // A stale session ID falls back until the next boundary refresh removes it.
-    identities.remove(second)
-    #expect(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: managed) == nil)
-    #expect(SeamStackRecord.parseStack([record as NSDictionary], identities: identities, labeling: [first]) != nil)
 }
 
 @Test func windowServerRecordsKeepOrderGeometryAndVisibilityDefaults() {

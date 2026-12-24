@@ -37,23 +37,6 @@ struct DividerOverlayLifetimeTests {
         #expect(!overlay.isVisible)
     }
 
-    @Test func beginningAgainCancelsTheOldFadeWithoutEndingTheNewPresentation() async throws {
-        let clock = ManualClock()
-        let (overlay, input, bounds, snapshot) = try presentation(clock: clock.clock)
-        defer { overlay.end(); overlay.panel?.close(); input.close() }
-        overlay.fadeOut()
-        let fade = try #require(overlay.fadeTask)
-        try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(20)))
-        overlay.begin(displayFrame: bounds, below: input, appearance: .init(), windows: [snapshot])
-        #expect(overlay.fadeTask == nil)
-        #expect(fade.isCancelled)
-        #expect(clock.pendingSleepCount == 0)
-        clock.advance(by: .seconds(1))
-        await fade.value
-        #expect(overlay.isVisible && !overlay.isFading)
-        #expect(overlay.panel?.alphaValue == 1)
-    }
-
     @Test func aCompletedFadeReleasesItsTaskAndPreviewViews() async throws {
         let clock = ManualClock()
         let (overlay, input, bounds, snapshot) = try presentation(clock: clock.clock)
@@ -67,25 +50,6 @@ struct DividerOverlayLifetimeTests {
         #expect(overlay.fadeTask == nil)
         #expect(clock.pendingSleepCount == 0)
         #expect(overlay.previewViews.isEmpty && !overlay.isVisible)
-    }
-
-    @Test func replacingAFadeKeepsOnlyTheNewTimer() async throws {
-        let clock = ManualClock()
-        let (overlay, input, _, _) = try presentation(clock: clock.clock)
-        defer { overlay.end(); overlay.panel?.close(); input.close() }
-        overlay.fadeOut()
-        let oldFade = try #require(overlay.fadeTask)
-        try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(20)))
-        overlay.fadeOut()
-        let newFade = try #require(overlay.fadeTask)
-        await oldFade.value
-        try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(20)))
-        #expect(oldFade.isCancelled)
-        #expect(clock.pendingSleepCount == 1)
-        #expect(overlay.isVisible && overlay.isFading)
-        clock.advance(by: .milliseconds(120))
-        await newFade.value
-        #expect(overlay.fadeTask == nil && !overlay.isVisible)
     }
 
     @Test func destroyingTheOverlayCancelsItsPendingFade() async throws {

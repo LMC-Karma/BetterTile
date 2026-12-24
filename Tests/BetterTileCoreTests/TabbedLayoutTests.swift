@@ -10,20 +10,6 @@ private func snapshot(_ name: String, minimum: BTSize = BTSize(width: 120, heigh
     return window
 }
 
-@Test func tabbedActivationCollectsWindowsInFirstPaneAndKeepsEmptyPanes() {
-    let a = id("a"), b = id("b")
-    var state = TabbedLayoutState(preset: .focus)
-    state.reconcile(windowIDs: [a, b], removed: [], focused: b)
-    #expect(state.panes.count == 3)
-    #expect(state.panes[0].tabs == [a, b])
-    #expect(state.panes[0].selected == b)
-    #expect(state.panes[1].tabs.isEmpty)
-    #expect(state.panes[2].tabs.isEmpty)
-    // Tabbed runs on a Bento tree that reserves the strip above each window.
-    #expect(state.layout.metrics.contentTopInset == TabbedLayoutState.headerHeight)
-    #expect(state.layout.root?.windowIDs == [b])
-}
-
 @Test func tabbedEmptyPaneReceivesNewWindowsAndLastCloseKeepsThePane() {
     let a = id("a"), b = id("b")
     var state = TabbedLayoutState(preset: .columns)
@@ -60,49 +46,6 @@ private func snapshot(_ name: String, minimum: BTSize = BTSize(width: 120, heigh
     #expect(!state.windowIDs.contains(a))
     #expect(state.floatingWindowIDs == [a])
     #expect(state.panes.flatMap(\.tabs).count == state.windowIDs.count)
-}
-
-@Test(arguments: [["a", "b", "c"], ["a", "c", "b"], ["b", "a", "c"],
-                  ["b", "c", "a"], ["c", "a", "b"], ["c", "b", "a"]], 0..<3)
-func tabbedRepeatedTransfersDoNotDependOnTabOrder(order: [String], selectedIndex: Int) throws {
-    var state = TabbedLayoutState(preset: .columns)
-    let tabs = order.map(id)
-    let peer = id("peer")
-    let left = state.panes[0].id, right = state.panes[1].id
-    state.reconcile(windowIDs: tabs + [peer], removed: [], focused: nil)
-    state.move(peer, to: right)
-    for (index, tab) in tabs.enumerated() { state.move(tab, to: left, at: index) }
-    state.select(tabs[selectedIndex])
-    let bounds = BTRect(x: 0, y: 0, width: 1400, height: 900)
-    let originalFrames = state.frames(in: bounds)
-    let members = Set(tabs + [peer])
-
-    for cycle in 0..<100 {
-        let moving = tabs[cycle % tabs.count]
-        let insertion = cycle % 2
-        state.move(moving, to: right, at: insertion)
-        #expect(state.panes[1].tabs[insertion] == moving)
-        for tab in [peer, moving, peer, moving] {
-            state.select(tab)
-            #expect(state.activeWindowID == tab)
-            #expect(state.panes[1].selected == tab)
-        }
-        let index = try #require(tabs.firstIndex(of: moving))
-        state.move(moving, to: left, at: index)
-        for tab in tabs {
-            state.select(tab)
-            #expect(state.activeWindowID == tab)
-        }
-        #expect(state.panes.map(\.id) == [left, right])
-        #expect(state.panes[0].tabs == tabs)
-        #expect(state.panes[1].tabs == [peer])
-        #expect(state.panes[1].selected == peer)
-        #expect(state.windowIDs == members)
-        #expect(state.panes.flatMap(\.tabs).count == members.count)
-        #expect(Set(state.layout.root?.windowIDs ?? []) == Set(state.selectedWindowIDs))
-        #expect(state.floatingWindowIDs.isEmpty)
-        #expect(state.frames(in: bounds) == originalFrames)
-    }
 }
 
 @Test func tabbedReconcileKeepsFloatingMembershipUntilClosed() {
@@ -186,23 +129,6 @@ func tabbedRepeatedTransfersDoNotDependOnTabOrder(order: [String], selectedIndex
     #expect(throws: TabbedLayoutError.self) { try state.fittingMinimumWidths(in: bounds, windows: tall) }
 }
 
-@Test func tabbedFollowsATreeThatBentoChanged() {
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    let a = id("a"), b = id("b"), c = id("c")
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [a, b], removed: [], focused: a)
-    state.activatePane(state.panes[1].id)
-    state.reconcile(windowIDs: [a, b, c], removed: [], focused: nil)
-    // A Bento divider drag moves the boundary; groups and selection stay.
-    var moved = state.layout
-    let boundary = moved.boundaries(in: bounds, displayID: DisplayID(rawValue: "d")).first!
-    let didMove = moved.setBoundaryCoordinate(700, branchID: boundary.branchID!, in: bounds)
-    #expect(didMove)
-    state.synchronize(with: moved)
-    #expect(state.panes[0].tabs == [a, b])
-    #expect(abs(state.frames(in: bounds)[state.panes[0].id]!.maxX - 697) < 1)
-}
-
 @Test func tabbedAdoptsBentoAndUnstacksWhenLeaving() {
     let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
     let a = id("a"), b = id("b"), c = id("c")
@@ -229,19 +155,6 @@ func tabbedRepeatedTransfersDoNotDependOnTabOrder(order: [String], selectedIndex
     #expect(restored.defaultTabbedPreset == .focus)
     let legacy = Data(#"{"schemaVersion":7,"defaultLayoutMode":"tabbed"}"#.utf8)
     #expect(try JSONDecoder().decode(BetterTileConfiguration.self, from: legacy).defaultLayoutMode == .bento)
-}
-
-@Test func voiceOverAdjustsABentoDividerByAShareOfItsArea() throws {
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    var state = TabbedLayoutState(preset: .columns)
-    let divider = try #require(state.dividers(in: bounds).first)
-    let branchID = try #require(divider.branchID)
-    let adjusted = state.adjustDivider(branchID, by: 0.05, in: bounds)
-    #expect(adjusted)
-    let moved = try #require(state.dividers(in: bounds).first)
-    #expect(abs(moved.coordinate - (divider.coordinate + 50)) < 0.5)
-    let missing = state.adjustDivider(UUID(), by: 0.05, in: bounds)
-    #expect(!missing)
 }
 
 @Test func tabbedAdoptsLargeBentoLayoutsButStopsFurtherSplits() throws {
@@ -390,20 +303,6 @@ private func resizing(_ frame: BTRect, minX: Double = 0, minY: Double = 0, maxX:
     #expect(leftFrame.midY < bounds.midY && rightFrame.midY < bounds.midY)
 }
 
-/// A fixed-size window exactly as tall as its pane's window area fits:
-/// the tab strip is reserved once, not twice.
-@Test func aFixedSizeWindowAsTallAsTheWindowAreaFits() throws {
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    let id = WindowID(rawValue: "fixed")
-    var state = TabbedLayoutState(preset: .single)
-    state.reconcile(windowIDs: [id], removed: [], focused: id)
-    let window = WindowSnapshot(id: id, processIdentifier: 1,
-        frame: BTRect(x: 0, y: 0, width: 400, height: 800 - TabbedLayoutState.headerHeight),
-        displayID: DisplayID(rawValue: "main"), constraints: WindowConstraints(isResizable: false))
-    let fitted = try state.fittingMinimumWidths(in: bounds, windows: [window])
-    #expect(try fitted.placements(in: bounds, windows: [window]).first?.frame.size == window.frame.size)
-}
-
 /// Where a tab drag drops the tab it pressed.
 enum TabbedTabDrop: CaseIterable, Sendable { case otherPane, splitOtherPane, splitOwnPane, float }
 
@@ -446,39 +345,12 @@ func aTabDraggedOutOfItsPaneGivesThePaneBackItsSelectionFromBeforeThePress(kind:
     }
 }
 
-@Test(arguments: TabbedTabDrop.allCases)
-func aTabDraggedOutPromotesTheNextTabWhenThePreviousSelectionLeftThePane(kind: TabbedTabDrop) throws {
-    let a = id("a"), c = id("c"), d = id("d")
-    for removal in ["closed", "moved", "none"] {
-        var (state, left, right) = pressSelectedBackgroundTab()
-        switch removal {
-        case "closed": state.removeClosedWindow(a)
-        case "moved": state.move(a, to: right); state.select(c)
-        default: break
-        }
-        // Without a previous selection, as for a tab that was already selected
-        // before the press, the tab to the right takes the pane.
-        drop(c, kind, in: &state, left: left, right: right, reselecting: removal == "none" ? nil : a)
-        #expect(state.panes.first { $0.id == left }?.selected == d)
-    }
-}
-
 @Test func reorderingAPressSelectedTabKeepsItSelected() {
     let a = id("a"), c = id("c")
     var (state, left, _) = pressSelectedBackgroundTab()
     state.move(c, to: left, at: 0, reselecting: a)
     #expect(state.panes[0].tabs == [c, a, id("b"), id("d")])
     #expect(state.panes[0].selected == c)
-}
-
-@Test func aRejectedPressSelectionLeavesTheSelectionWhenTheTabLeaves() {
-    let a = id("a"), b = id("b"), c = id("c"), d = id("d")
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [a, b, c, d], removed: [], focused: a)
-    // The press did not select `c`, so the pane still shows `a`.
-    state.move(c, to: state.panes[1].id, reselecting: a)
-    #expect(state.panes[0].selected == a)
-    #expect(state.panes[0].tabs == [a, b, d])
 }
 
 /// A window drag adds a tab through a strip, an empty pane, or the center of

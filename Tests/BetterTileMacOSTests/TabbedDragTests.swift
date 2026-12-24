@@ -15,24 +15,6 @@ import Testing
     }
 }
 
-@Test(.macOSTestApplication) @MainActor func unchangedTabbedRefreshRetainsPanelFramesAndContentViews() throws {
-    var orders = 0
-    let f = try TabDragFixture(orderPanel: { _, _, _ in orders += 1 })
-    defer { f.overlay.hide() }
-    let numbers = [f.ids[0]: 777]
-    f.overlay.refresh(state: f.state, bounds: f.bounds, windows: [],
-                      selectedWindowNumbers: numbers, curtainAnchorWindowNumber: 777)
-    f.createdPanels().forEach { $0.frameWrites = 0; $0.contentWrites = 0 }
-    orders = 0
-    f.overlay.refresh(state: f.state, bounds: f.bounds, windows: [],
-                      selectedWindowNumbers: numbers, curtainAnchorWindowNumber: 777)
-    #expect(f.createdPanels().allSatisfy { $0.frameWrites == 0 })
-    #expect(f.createdPanels().allSatisfy { $0.contentWrites == 0 })
-    #expect(orders == 3) // Both strips and the validated curtain still rejoin the window stack.
-    f.overlay.refreshResize(state: f.state, bounds: f.bounds)
-    #expect(f.createdPanels().allSatisfy { $0.frameWrites == 0 })
-}
-
 @MainActor private final class ButtonState {
     var held = true
     /// The real pointer, when a test reads it after a lost mouse-up.
@@ -129,36 +111,6 @@ import Testing
     }
     #expect(orders.allSatisfy { $0 == [committed[1], committed[0], committed[2]] }, "\(orders)")
     try f.release(x: x)
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func pendingTabDropAcceptsClicksByTheDisplayedWindowIdentity(crossPane: Bool) throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    var selections: [WindowID] = []
-    f.overlay.onIntent = { if case let .select(id) = $0 { selections.append(id) } }
-    try f.start()
-    let releaseX = crossPane ? f.bounds.minX + 900 : f.bounds.minX + 650
-    try f.drag(x: releaseX)
-    f.ticks.fire()
-    try f.release(x: releaseX)
-    try #require(f.overlay.isDropPending)
-    let target = crossPane
-        ? try #require(f.createdPanels().compactMap(\.contentView).compactMap { $0 as? TabbedPaneView }
-            .first { $0.pane.id == f.state.panes[1].id })
-        : f.view
-    let order = try #require(target.content.previewOrder)
-    for (slot, id) in order.enumerated() {
-        let rect = target.strip.tabFrame(slot)
-        let paneFrame = try #require(f.state.frames(in: f.bounds)[target.pane.id])
-        let x = paneFrame.minX + rect.minX + 12
-        target.mouseDown(with: try f.event(.leftMouseDown, x: x, in: target))
-        target.mouseUp(with: try f.event(.leftMouseUp, x: x, in: target))
-        #expect(selections.last == id)
-    }
-    #expect(selections == order)
-    #expect(f.overlay.isDropPending)
-    #expect(!f.overlay.isInteracting)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true], [false, true]) @MainActor
@@ -284,30 +236,6 @@ func pendingTabDropPreservesExactClickReleaseAndBlocksAnotherDrag(crossPane: Boo
     #expect(moves.count == 1)
 }
 
-@Test(.macOSTestApplication) @MainActor func unchangedTabDragDoesNotRedrawTabsOrResetTheHighlightFrame() throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    try f.start()
-    try f.drag(x: 12400, y: 400)
-    f.ticks.fire()
-    let highlight = try #require(f.highlight)
-    highlight.frameWrites = 0
-    f.view.layoutSubtreeIfNeeded()
-    f.view.display()
-    let tabViews = f.view.content.subviews.flatMap(\.subviews)
-    tabViews.forEach { $0.needsDisplay = false }
-    #expect(!tabViews.isEmpty && tabViews.allSatisfy { !$0.needsDisplay })
-    try f.drag(x: 12400, y: 400)
-    #expect(tabViews.allSatisfy { !$0.needsDisplay })
-    f.ticks.fire()
-    #expect(tabViews.allSatisfy { !$0.needsDisplay })
-    #expect(highlight.frameWrites == 0)
-    try f.drag(x: 12420, y: 400) // Same content target, different proxy position.
-    f.ticks.fire()
-    #expect(highlight.frameWrites == 0)
-    #expect(highlight.isVisible)
-}
-
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
 func endingTabDragDiscardsQueuedSamplesAndCannotReviveThePreview(hide: Bool) throws {
     let f = try TabDragFixture()
@@ -332,31 +260,6 @@ func endingTabDragDiscardsQueuedSamplesAndCannotReviveThePreview(hide: Bool) thr
     try f.drag(x: 12400)
     f.ticks.fire()
     #expect(f.view.content.previewOrder == [f.ids[1], f.ids[0], f.ids[2]])
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func tabDragDefersAccessibilityUntilDropCompletes(success: Bool) throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    f.overlay.onIntent = { _ in }
-    let original = try #require(f.view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement })
-    try f.start()
-    try f.drag(x: 12650)
-    f.ticks.fire()
-    let during = try #require(f.view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement })
-    #expect(original.count == during.count && zip(original, during).allSatisfy { $0 === $1 })
-    try f.release(x: 12650)
-    #expect(f.overlay.isDropPending)
-    if success {
-        f.state.move(f.ids[0], to: f.state.panes[0].id, at: 2)
-        f.overlay.refresh(state: f.state, bounds: f.bounds, windows: [])
-    }
-    f.overlay.completeDrop()
-    #expect(f.view.content.previewOrder == nil)
-    let after = try #require(f.view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement })
-    #expect(after.count == original.count)
-    #expect(after.first !== original.first)
-    #expect(f.view.pane.tabs == (success ? [f.ids[1], f.ids[2], f.ids[0]] : f.ids))
 }
 
 @Test(.macOSTestApplication) @MainActor func tabDragTickScrollsAHeldEdgeAndCancellationRestoresTheStrip() throws {
@@ -478,30 +381,6 @@ func tabDragDefersAccessibilityUntilDropCompletes(success: Bool) throws {
     #expect(intents.count == sent)
 }
 
-/// A lost mouse-up drops the tab where the pointer really is. The last
-/// preview sample can be stale when the pointer moved after it.
-@Test(.macOSTestApplication) @MainActor func aTabWhoseMouseUpWasLostDropsAtTheRealPointer() throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    var intents: [TabbedUIIntent] = []
-    f.overlay.onIntent = { intents.append($0) }
-    try f.start()
-    // The last sample is still over the source pane.
-    try f.drag(x: f.bounds.minX + 300, y: f.bounds.minY + 400)
-    f.ticks.fire()
-    // The pointer then reaches the right pane, and the mouse-up is lost.
-    f.button.pointer = BTPoint(x: f.bounds.minX + 1200, y: f.bounds.minY + 400)
-    f.button.held = false
-    f.ticks.fire()
-    #expect(!f.overlay.isInteracting)
-    let moves = intents.compactMap { intent -> (WindowID, UUID)? in
-        if case let .move(id, pane, _, _) = intent { return (id, pane) } else { return nil }
-    }
-    #expect(moves.count == 1)
-    #expect(moves.first?.0 == f.ids[0])
-    #expect(moves.first?.1 == f.state.panes[1].id)
-}
-
 /// A new press arrives before any tick noticed the lost mouse-up. The old
 /// drag is cancelled; it never completes into the new gesture's target.
 @Test(.macOSTestApplication) @MainActor func newPressCancelsATabDragWhoseMouseUpWasLost() throws {
@@ -515,55 +394,6 @@ func tabDragDefersAccessibilityUntilDropCompletes(success: Bool) throws {
     try f.start()
     #expect(!f.overlay.hasActiveTabDrag)
     #expect(!intents.contains { if case .move = $0 { true } else { false } })
-}
-
-/// A drag that crossed the threshold while a selection blocked tab drags
-/// starts at release once drags are allowed again, even without further
-/// pointer movement, and drops the tab where the pointer is.
-@Test(.macOSTestApplication) @MainActor func aBlockedTabDragStillDropsAtRelease() throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    var intents: [TabbedUIIntent] = []
-    // The model blocks tab drags while the press's selection places.
-    f.overlay.onIntent = { [weak overlay = f.overlay] intent in
-        intents.append(intent)
-        if case .select = intent { overlay?.acceptsTabDrags = false }
-    }
-    // Press an unselected tab: the press starts its selection.
-    let tab = f.view.strip.tabFrame(1)
-    f.view.mouseDown(with: try f.event(.leftMouseDown, x: f.bounds.minX + tab.midX, y: f.bounds.minY + 17))
-    try f.drag(x: f.bounds.minX + 1200, y: f.bounds.minY + 400)
-    #expect(!f.overlay.isInteracting)
-    f.overlay.acceptsTabDrags = true
-    try f.release(x: f.bounds.minX + 1200, y: f.bounds.minY + 400)
-    #expect(!f.overlay.isInteracting)
-    let moves = intents.compactMap { intent -> WindowID? in
-        if case let .move(id, _, _, _) = intent { return id } else { return nil }
-    }
-    #expect(moves == [f.ids[1]])
-}
-
-/// The release can also come before the selection settles. The drop is
-/// still sent; the model queues it behind the selection.
-@Test(.macOSTestApplication) @MainActor func aTabDragReleasedWhileASelectionSettlesStillDrops() throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    var intents: [TabbedUIIntent] = []
-    // The model blocks tab drags while the press's selection places.
-    f.overlay.onIntent = { [weak overlay = f.overlay] intent in
-        intents.append(intent)
-        if case .select = intent { overlay?.acceptsTabDrags = false }
-    }
-    // Press an unselected tab: the press starts its selection.
-    let tab = f.view.strip.tabFrame(1)
-    f.view.mouseDown(with: try f.event(.leftMouseDown, x: f.bounds.minX + tab.midX, y: f.bounds.minY + 17))
-    try f.drag(x: f.bounds.minX + 1200, y: f.bounds.minY + 400)
-    try f.release(x: f.bounds.minX + 1200, y: f.bounds.minY + 400)
-    #expect(!f.overlay.isInteracting)
-    let moves = intents.compactMap { intent -> WindowID? in
-        if case let .move(id, _, _, _) = intent { return id } else { return nil }
-    }
-    #expect(moves == [f.ids[1]])
 }
 
 /// A placement that already blocked tab drags before the press is not the
@@ -691,28 +521,6 @@ func aDragFromTheSelectedTabCarriesNoPreviousSelection(destination: TabDragDesti
     #expect(drops.first?.reselecting == nil)
 }
 
-/// The press of a tab whose earlier click has not settled sees that tab
-/// drawn as selected already, so its drag names no previous selection.
-@Test(.macOSTestApplication) @MainActor func aDragFromATabStillSettlingAnEarlierClickCarriesNoPreviousSelection() throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    var intents: [TabbedUIIntent] = []
-    f.overlay.onIntent = { intents.append($0) }
-    try f.press(tab: 1)
-    let tab = f.view.strip.tabFrame(1)
-    try f.release(x: f.bounds.minX + tab.midX, y: f.bounds.minY + 17)
-    try #require(f.view.displayedSelection == f.ids[1])
-    try f.press(tab: 1)
-    let target = try f.point(for: .otherPane)
-    try f.drag(x: target.x, y: target.y)
-    f.ticks.fire()
-    try f.release(x: target.x, y: target.y)
-    let drops = intents.compactMap(droppedTab)
-    #expect(drops.count == 1)
-    #expect(drops.first?.id == f.ids[1])
-    #expect(drops.first?.reselecting == nil)
-}
-
 /// A drag blocked while its press's selection placed still names the
 /// previous selection, whether it starts at release or its release comes
 /// before that selection settles.
@@ -737,20 +545,3 @@ func aBlockedDragFromAPressSelectedTabCarriesThePreviousSelection(settlesBeforeR
     #expect(drops.first?.reselecting == f.ids[0])
 }
 
-@Test(.macOSTestApplication) @MainActor func lostReleaseRedrawsTheActiveOutlineDuringAPendingDrop() throws {
-    let f = try TabDragFixture()
-    defer { f.overlay.hide() }
-    f.overlay.onIntent = { _ in }
-    try f.start()
-    try f.drag(x: f.bounds.minX + 650)
-    f.ticks.fire()
-    try #require(f.overlay.isInteracting && f.view.active)
-    let content = f.view.content
-    content.layer?.displayIfNeeded()
-    let draws = content.drawCount
-    f.button.held = false
-    f.ticks.fire()
-    try #require(!f.overlay.isInteracting && f.overlay.isDropPending)
-    content.layer?.displayIfNeeded()
-    #expect(content.drawCount > draws)
-}

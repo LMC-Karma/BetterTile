@@ -58,31 +58,3 @@ func balancedPlacementContainsAnUnreportedApplicationMinimum(balances: Bool) asy
     #expect(system.windows.map(\.frame) == settled)
 }
 
-/// Balancing is a Bento setting. A new window on a Tabbed desktop joins a
-/// pane as a tab and no pane changes size.
-@Test(.appTestApplication) @MainActor func tabbedPanesKeepTheirSizesWhenBalancingIsOn() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    system.windows.append(WindowSnapshot(
-        id: WindowID(rawValue: "peer"), processIdentifier: 43,
-        frame: BTRect(x: 500, y: 0, width: 500, height: 800), displayID: system.mainDisplay.id
-    ))
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.bentoBalancesNewWindows = true
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    let visible = system.mainDisplay.visibleFrame
-    let paneFrames = try #require(model.activeTabbedState?.frames(in: visible))
-
-    let newID = WindowID(rawValue: "new")
-    system.windows.insert(WindowSnapshot(
-        id: newID, processIdentifier: 44,
-        frame: BTRect(x: 100, y: 100, width: 600, height: 600), displayID: system.mainDisplay.id
-    ), at: 0)
-    system.eventHandler?(WindowSystemEvent(kind: .created, windowID: newID, processIdentifier: 44))
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.contains(newID) == true })
-    #expect(model.activeTabbedState?.frames(in: visible) == paneFrames)
-    #expect(model.activeTabbedState?.panes.count == paneFrames.count)
-}

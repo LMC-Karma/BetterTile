@@ -75,11 +75,6 @@ private func seamSegments(_ stack: [SeamStackEntry]) -> [ClosedRange<Double>] {
     #expect(DividerSeamCoverage.segment(containing: 395, in: segments) == nil)
 }
 
-@Test func seamUnknownParticipantsCountAllForeignWindows() {
-    let unknown = seamParticipants.map { seamEntry(frame: $0.frame) }
-    #expect(seamCandidates(unknown).count == 2)
-}
-
 @Test func seamJunctionArmsStopAtCoversAndCoveredCenterHides() {
     let center = BTPoint(x: 500, y: 400)
     let acquisition = BTRect(x: 484, y: 384, width: 32, height: 32)

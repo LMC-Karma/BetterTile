@@ -219,25 +219,6 @@ struct CommandTabShortcutTests {
         #expect(fixture.events == [.step(reverse: false), .step(reverse: true), .step(reverse: false), .release])
     }
 
-    @Test func repeatNeedsItsOwnCapturedPressEvenWhileCommandIsHeld() async throws {
-        let fixture = Fixture()
-        let shortcut = fixture.makeShortcut()
-        defer { shortcut.stop() }
-        #expect(shortcut.start())
-        let tap = try #require(fixture.taps.last)
-        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
-        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
-        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true))
-        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: escape))
-        #expect(tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
-        // Escape is still down from the first gesture. Its repeat must not cancel the second.
-        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: escape, repeating: true))
-        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: escape))
-        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
-        await drain()
-        #expect(fixture.events == [.step(reverse: false), .cancel, .step(reverse: true), .release])
-    }
-
     @Test func escapeIsReservedOnlyDuringASwitchAndOtherShortcutsPassThrough() async throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()

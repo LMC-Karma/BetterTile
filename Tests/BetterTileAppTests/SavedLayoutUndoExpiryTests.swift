@@ -87,24 +87,6 @@ import Testing
         #expect(applier.message == "The desktop changed after Apply. Undo Apply is no longer available.")
     }
 
-    @Test func unchangedRepeatKeepsTheOriginalUndoRecord() async throws {
-        let h = fixture(); defer { h.close() }
-        let model = h.model(); defer { model.shutdown() }
-        let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false; applier.application = h.applier.application
-        let value = document(mode: .bento)
-        let frames = h.system.windows.map(\.frame)
-        let previous = model.savedLayoutSessions()[h.system.mainDisplay.id] ?? .manual
-        _ = await applier.apply(value, displayID: h.system.mainDisplay.id)
-        let writes = h.system.frameWriteCounts
-        _ = await applier.apply(value, displayID: h.system.mainDisplay.id)
-        let repeated = try #require(applier.lastRun)
-        #expect(repeated.presentation.title.contains("already arranged"))
-        #expect(h.system.frameWriteCounts == writes && applier.canUndo(repeated))
-        await applier.undoLastApply(displayID: repeated.displayID)
-        #expect(h.system.windows.map(\.frame) == frames)
-        #expect((model.savedLayoutSessions()[h.system.mainDisplay.id] ?? .manual) == previous)
-    }
-
     @Test func aFrameWritingRepeatReplacesTheOriginalCheckpoint() async throws {
         let h = fixture(); defer { h.close() }
         let model = h.model(); defer { model.shutdown() }

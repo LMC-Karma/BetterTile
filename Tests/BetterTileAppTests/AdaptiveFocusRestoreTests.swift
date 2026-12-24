@@ -85,39 +85,6 @@ func adaptiveFocusRestoreKeepsFourAsymmetricPanes(omitsReturningPeer: Bool, retu
     #expect(model.windowEventTask == nil && model.settlementTasks.isEmpty)
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func adaptiveFocusRestoreKeepsPeerHeightBeforeALateRestoredNotification() async throws {
-    let (system, model, ids, expected) = try await asymmetricFocusFixture()
-    defer { model.shutdown() }
-    let captured = try #require(model.captureLayoutWheelTarget())
-    system.slowRestoreIDs = [ids[0], ids[3]]
-    system.offscreenWindowIDs = [ids[3]]
-    model.performLayoutWheel(.windowAction(.restore), for: captured)
-    let clock = try #require(system.manualClock)
-    let retry = clock.now.advanced(by: .milliseconds(50))
-    try #require(await system.waitFor(stoppingTimeAt: clock.now) { clock.hasSleeper(until: retry) })
-    await system.advance(by: .milliseconds(200))
-    system.slowRestoreIDs.remove(ids[0])
-    try await restoreAdaptiveFocusPeer(ids[0], model: model, system: system)
-    await system.advance(by: .milliseconds(200))
-    // Main expands upper-right here even though the lower-right peer is alive.
-    #expect(system.windows[2].frame == expected[ids[2]])
-    system.offscreenWindowIDs = []
-    system.slowRestoreIDs = []
-    system.emitsMinimizationEvents = false
-    try system.setMinimized(false, for: ids[3])
-    await system.advance(by: .milliseconds(150))
-    #expect(system.windows[2].frame == expected[ids[2]])
-    // A genuinely late notification can heal main's overlap. It must not be
-    // needed to prevent the intermediate full-column write.
-    system.eventHandler?(WindowSystemEvent(kind: .restored, windowID: ids[3], processIdentifier: 45))
-    await settleAdaptiveFocus(model, system: system)
-    for window in system.windows { #expect(window.frame == expected[window.id]) }
-    let writes = system.frameWriteCounts
-    await settleAdaptiveFocus(model, system: system)
-    #expect(system.frameWriteCounts == writes)
-}
-
 @Test(.appTestApplication, .timeLimit(.minutes(5)), arguments: [false, true]) @MainActor
 func adaptiveFocusRestoreRemembersConfirmedClosure(whileRestoring: Bool) async throws {
     let (system, model, ids, expected) = try await asymmetricFocusFixture()

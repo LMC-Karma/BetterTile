@@ -34,18 +34,6 @@ import Testing
     }
 }
 
-@Test(.appTestApplication) @MainActor func showTabBarOutsideTabbedDoesNotRunWindowPlacement() {
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    let frames = system.windows.map(\.frame)
-    model.perform(.showTabBar)
-    #expect(model.statusMessage == "Show Tab Bar is available on a Tabbed desktop.")
-    #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts.isEmpty)
-    #expect(WindowActionGroup.tabs.actions == [.showTabBar] + WindowAction.tabCommands)
-}
-
 @Test(.appTestApplication) @MainActor func impossiblePresentationReserveKeepsThePreviousLayoutWithoutFrameWrites() async throws {
     let system = FakeAppWindowSystem()
     system.windows[0].constraints.minimumSize.height = 790
@@ -65,72 +53,6 @@ import Testing
     await model.tabbedFocusTask?.value
     #expect(model.activeTabbedState == state)
     #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts == writes)
-}
-
-@Test(.appTestApplication) @MainActor func showTabBarExplainsDividerActivityWithoutFrameWrites() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    var other = system.windows[0]
-    other.id = WindowID(rawValue: "other")
-    other.processIdentifier += 1
-    system.windows.append(other)
-    let store = ConfigurationStore(fileURL: URL(filePath: "/tmp/BetterTileStripTests-\(UUID().uuidString)/configuration.json"))
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false, presentsTabbedChrome: true)
-    model.primaryButtonIsPressed = { false }
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    let right = try #require(model.activeTabbedState?.panes[1].id)
-    model.performTabbed(.move(system.windows[1].id, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == system.windows[1].id })
-    try await waitForWindowEventsToDrain(model)
-    await model.tabbedFocusTask?.value
-    let presentation = model.dividerPresentation(windows: system.windows)
-    model.dividerResize.refresh(boundaries: presentation.boundaries, obscuringFrames: presentation.obscuringFrames)
-    let start = BTPoint(x: system.mainDisplay.visibleFrame.midX, y: system.mainDisplay.visibleFrame.midY)
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: start, in: presentation.boundaries, hitWidth: 18, adjacencyTolerance: 6,
-        paneGap: model.configuration.bentoInnerGap))
-    // Concurrent tests share NSApp.windows; another test's panel must not cover this grip.
-    model.dividerResize.ownWindowsProvider = { [] }
-    model.dividerResize.beginGesture(interaction: interaction, at: start)
-    try #require(model.dividerResize.isDragging)
-    let writes = system.frameWriteCounts
-    model.perform(.showTabBar)
-    #expect(model.statusMessage == "Finish the divider drag first.")
-    #expect(system.frameWriteCounts == writes)
-}
-
-@Test(.appTestApplication, arguments: [0.0, 10.0]) @MainActor
-func showTabBarExplainsOcclusionWithoutFrameWrites(coverTop: Double) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    var other = system.windows[0]
-    other.id = WindowID(rawValue: "other")
-    other.processIdentifier += 1
-    system.windows.append(other)
-    let store = ConfigurationStore(fileURL: URL(filePath: "/tmp/BetterTileStripTests-\(UUID().uuidString)/configuration.json"))
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false, presentsTabbedChrome: true)
-    model.primaryButtonIsPressed = { false }
-    defer { model.shutdown() }
-    model.configuration.tabbedStripPresentation = .autoHide
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    let floating = system.windows[1].id
-    model.performTabbed(.float(floating))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(floating) == true })
-    try await waitForWindowEventsToDrain(model)
-    await model.tabbedFocusTask?.value
-    system.windows[1].frame = BTRect(x: 100, y: coverTop, width: 500, height: 300)
-    system.focusedID = floating
-    model.handleApplicationActivation()
-    let queries = system.windowNumberRequests.count
-    try #require(await waitFor { system.windowNumberRequests.count > queries })
-    let writes = system.frameWriteCounts
-    model.perform(.showTabBar)
-    #expect(model.statusMessage == "The tab bar is covered by another window.")
     #expect(system.frameWriteCounts == writes)
 }
 

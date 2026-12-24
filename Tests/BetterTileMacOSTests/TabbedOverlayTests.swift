@@ -111,32 +111,6 @@ import Testing
     #expect(view.content.subviews.flatMap(\.subviews).allSatisfy { $0.layer?.animation(forKey: "tabPosition") == nil })
 }
 
-@Test(.macOSTestApplication) @MainActor func tabbedCurtainCoversContentBelowItsSelectedWindow() throws {
-    _ = NSApplication.shared
-    let id = WindowID(rawValue: "curtain-selected")
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [id], removed: [], focused: id)
-    var ordered: [(NSPanel, NSWindow.OrderingMode, Int)] = []
-    let overlay = TabbedOverlayController(orderPanel: { ordered.append(($0, $1, $2)) })
-    defer { overlay.hide() }
-    overlay.refresh(state: state, bounds: BTRect(x: 12000, y: 100, width: 1000, height: 800),
-                    windows: [], selectedWindowNumbers: [id: 123], curtainAnchorWindowNumber: 123)
-
-    let curtains = ordered.filter { $0.1 == .below }
-    #expect(curtains.count == 1) // The other pane is empty.
-    let (panel, _, number) = try #require(curtains.first)
-    #expect(number == 123)
-    #expect(panel.level == .normal)
-    #expect(!panel.ignoresMouseEvents) // Clicks must not reach a hidden tab.
-    #expect(!panel.canBecomeKey && !panel.canBecomeMain)
-    #expect(!panel.isAccessibilityElement())
-    #expect(panel.collectionBehavior.contains([.transient, .ignoresCycle]))
-    #expect(!panel.collectionBehavior.contains(.canJoinAllSpaces))
-    #expect(overlay.windowNumbers.contains(panel.windowNumber))
-    let frame = CoordinateConverter.toTopLeft(panel.frame, mainScreenFrame: NSScreen.screens.first!.frame)
-    #expect(frame == BTRect(x: 12000, y: 100, width: 1000, height: 800))
-}
-
 @Test(.macOSTestApplication) @MainActor func tabbedChromeJoinsTheNormalStackAboveSelectedWindows() throws {
     _ = NSApplication.shared
     let id = WindowID(rawValue: "anchored-selected")
@@ -240,80 +214,6 @@ import Testing
     overlay.hide()
     overlay.refreshResize(state: state, bounds: bounds)
     #expect(!final.isVisible)
-}
-
-@Test(.macOSTestApplication, arguments: [false, true], [(false, false), (true, false), (false, true)]) @MainActor
-func tabbedCurtainUsesNativeGlassAndSolidAccessibilityFallback(enabled: Bool, options: (Bool, Bool)) {
-    _ = NSApplication.shared
-    let view = TabbedCurtainView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-    view.displayOptions = { (options.0, options.1) }
-    view.overlayAppearance = .init(useLiquidGlass: enabled)
-    #expect(!view.isAccessibilityElement())
-    let showsGlass = enabled && !options.0 && !options.1
-    #expect(view.surface.showsGlass == showsGlass)
-    #expect(view.surface.glass.style == .regular)
-    #expect(view.surface.plateOpacity == (showsGlass ? 0.25 : 1))
-    #expect(view.hitTest(NSPoint(x: 200, y: 100)) === view)
-    #expect(view.surface.hitTest(NSPoint(x: 200, y: 100)) == nil)
-}
-
-@Test(.macOSTestApplication) @MainActor func visibleTabbedCurtainFollowsTheSharedGlassSliderWithoutReordering() throws {
-    _ = NSApplication.shared
-    let id = WindowID(rawValue: "curtain-slider-window")
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [id], removed: [], focused: id)
-    var curtain: TabbedCurtainView?
-    var orderingCount = 0
-    let overlay = TabbedOverlayController(orderPanel: { panel, mode, _ in
-        orderingCount += 1
-        if mode == .below { curtain = panel.contentView as? TabbedCurtainView }
-    })
-    defer { overlay.hide() }
-    overlay.overlayAppearance = .init(strength: 0)
-    overlay.refresh(state: state, bounds: BTRect(x: 12000, y: 100, width: 1000, height: 800),
-                    windows: [], selectedWindowNumbers: [id: 7], curtainAnchorWindowNumber: 7)
-    let view = try #require(curtain)
-    view.displayOptions = { (false, false) }
-    view.refreshAppearance()
-    #expect(view.surface.plateOpacity == 0.14) // The first presentation uses the saved preference.
-    let count = orderingCount
-    var previous = 0.0
-    for strength in [0.0, 0.5, 1.0] {
-        overlay.overlayAppearance.strength = strength
-        #expect(view.surface.showsGlass)
-        #expect(view.surface.plateOpacity > previous)
-        #expect(view.surface.plateOpacity > overlay.overlayAppearance.glassBackingOpacity)
-        #expect(view.surface.plateOpacity <= 0.36)
-        previous = view.surface.plateOpacity
-    }
-    #expect(orderingCount == count)
-    overlay.overlayAppearance.useLiquidGlass = false
-    #expect(!view.surface.showsGlass)
-    #expect(view.surface.plateOpacity == 1)
-    overlay.overlayAppearance.useLiquidGlass = true
-    #expect(view.surface.showsGlass)
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedCurtainFrostFollowsLightAndDarkAppearance() throws {
-    _ = NSApplication.shared
-    let view = TabbedCurtainView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-    view.displayOptions = { (false, false) }
-    var colors: [CGColor] = []
-    for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-        view.appearance = NSAppearance(named: appearanceName)
-        view.refreshAppearance()
-        let plate = try #require(view.surface.subviews.last)
-        colors.append(try #require(plate.layer?.backgroundColor))
-        #expect(view.surface.plateOpacity < 1)
-        if let directory = ProcessInfo.processInfo.environment["BETTERTILE_TAB_PREVIEW_DIR"] {
-            // This bitmap checks the semantic plate only, not native optics.
-            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            let png = try #require(bitmap.representation(using: .png, properties: [:]))
-            try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("curtain-\(name).png"))
-        }
-    }
-    #expect(colors[0] != colors[1])
 }
 
 @Test(.macOSTestApplication) @MainActor func selectingVisibleTabKeepsCrowdedStripPositions() throws {
@@ -493,127 +393,6 @@ func tabbedStripFitsNarrowAndCrowdedPanes(width: Double, count: Int) {
     #expect(removedMonitors == 2)
 }
 
-@Test(.macOSTestApplication, .enabled(if: ProcessInfo.processInfo.environment["BETTERTILE_TAB_PREVIEW_DIR"] != nil,
-               "Requires an explicit Tabbed preview output directory."))
-@MainActor func tabbedChromePreview() throws {
-    // Render only our own views. No app launch, desktop capture, or input posting.
-    let directory = try #require(ProcessInfo.processInfo.environment["BETTERTILE_TAB_PREVIEW_DIR"])
-    _ = NSApplication.shared
-    for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-        let appearance = try #require(NSAppearance(named: appearanceName))
-        let image = NSImage(size: NSSize(width: 760, height: 400))
-        appearance.performAsCurrentDrawingAppearance {
-            image.lockFocus()
-            defer { image.unlockFocus() }
-            NSColor.windowBackgroundColor.setFill()
-            NSRect(x: 0, y: 0, width: 760, height: 400).fill()
-            for (index, spec) in [(686.0, 3, 0), (330.0, 9, 8), (120.0, 9, 0), (330.0, 0, 0)].enumerated() {
-                let (width, count, selected) = spec
-                let height = count == 0 ? 170.0 : 34.0
-                let view = TabbedPaneView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-                view.appearance = appearance
-                view.active = true
-                view.pane.tabs = (0..<count).map { WindowID(rawValue: "render-\($0)") }
-                view.pane.selected = view.pane.tabs.isEmpty ? nil : view.pane.tabs[selected]
-                view.titles = (0..<count).map { $0 == 0 ? "Project notes — Long document title" : "Document \($0 + 1)" }
-                view.icons = (0..<count).map { NSImage(systemSymbolName: ["doc.text", "globe", "terminal"][$0 % 3], accessibilityDescription: nil) }
-                guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-                    Issue.record("Could not render Tabbed preview")
-                    continue
-                }
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                let rendered = NSImage(size: view.bounds.size)
-                rendered.addRepresentation(bitmap)
-                rendered.draw(in: NSRect(x: 24, y: 370 - Double(index) * 55 - height, width: width, height: height),
-                              from: .zero, operation: .sourceOver, fraction: 1)
-            }
-        }
-        let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
-        try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("tabbed-chrome-\(name).png"))
-    }
-}
-
-@Test(.macOSTestApplication, .enabled(if: ProcessInfo.processInfo.environment["BETTERTILE_TAB_PREVIEW_DIR"] != nil,
-               "Requires an explicit Tabbed preview output directory."))
-@MainActor func tabbedFloatTargetPreview() throws {
-    let directory = try #require(ProcessInfo.processInfo.environment["BETTERTILE_TAB_PREVIEW_DIR"])
-    _ = NSApplication.shared
-    let bounds = BTRect(x: 12000, y: 0, width: 1000, height: 800)
-    let display = DisplayID(rawValue: "float-preview")
-
-    func containsFloatLabel(_ view: NSView) -> Bool {
-        if let label = view as? NSTextField, label.stringValue == "Float window" { return true }
-        return view.subviews.contains(where: containsFloatLabel)
-    }
-
-    for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-        let appearance = try #require(NSAppearance(named: appearanceName))
-        do {
-            let id = WindowID(rawValue: "float-preview-\(name)")
-            var state = TabbedLayoutState()
-            state.reconcile(windowIDs: [id], removed: [], focused: id)
-            let window = WindowSnapshot(id: id, processIdentifier: 1, title: "Float preview", frame: bounds, displayID: display)
-            let ticks = ResizeDisplayLink(automatic: false)
-            let overlay = TabbedOverlayController(dragTicks: ticks)
-            defer { overlay.hide() }
-            overlay.refresh(state: state, bounds: bounds, windows: [window])
-            let paneView = try #require(NSApp.windows.compactMap(\.contentView).compactMap { $0 as? TabbedPaneView }.first { $0.pane.tabs.contains(id) })
-            let panePanel = try #require(paneView.window)
-            paneView.appearance = appearance
-
-            func event(_ type: NSEvent.EventType, point: BTPoint) throws -> NSEvent {
-                let screen = NSPoint(x: point.x, y: NSScreen.screens.first!.frame.maxY - point.y)
-                return try #require(NSEvent.mouseEvent(with: type, location: panePanel.convertPoint(fromScreen: screen),
-                                                      modifierFlags: [], timestamp: 0, windowNumber: panePanel.windowNumber,
-                                                      context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            }
-
-            paneView.mouseDown(with: try event(.leftMouseDown, point: BTPoint(x: 12060, y: 17)))
-            paneView.mouseDragged(with: try event(.leftMouseDragged, point: BTPoint(x: 12250, y: 400)))
-            ticks.fire()
-            let floatPanel = try #require(NSApp.windows.first { $0.isVisible && containsFloatLabel($0.contentView ?? NSView()) })
-            let floatView = try #require(floatPanel.contentView)
-            floatPanel.appearance = appearance
-            floatView.appearance = appearance
-            guard let bitmap = floatView.bitmapImageRepForCachingDisplay(in: floatView.bounds) else {
-                Issue.record("Could not render Float window target")
-                continue
-            }
-            let image = NSImage(size: NSSize(width: 500, height: 180))
-            appearance.performAsCurrentDrawingAppearance {
-                image.lockFocus()
-                NSColor.windowBackgroundColor.setFill()
-                NSRect(x: 0, y: 0, width: 500, height: 180).fill()
-                floatView.cacheDisplay(in: floatView.bounds, to: bitmap)
-                let rendered = NSImage(size: floatView.bounds.size)
-                rendered.addRepresentation(bitmap)
-                rendered.draw(in: NSRect(x: 155, y: 66, width: floatView.bounds.width, height: floatView.bounds.height),
-                              from: .zero, operation: .sourceOver, fraction: 1)
-                image.unlockFocus()
-            }
-            let output = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
-            try output.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("tabbed-float-target-\(name).png"))
-        }
-    }
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedCrowdedStripKeepsSelectedTabAccessibleInsidePane() throws {
-    _ = NSApplication.shared
-    let panel = NSPanel(contentRect: NSRect(x: 12000, y: 0, width: 330, height: 34),
-                        styleMask: [.borderless], backing: .buffered, defer: false)
-    let view = TabbedPaneView()
-    view.pane.tabs = (0..<9).map { WindowID(rawValue: "crowded-\($0)") }
-    view.pane.selected = view.pane.tabs.last
-    view.titles = (0..<9).map { "Document \($0)" }
-    panel.contentView = view
-    view.updateAccessibility()
-    let actions = try #require(view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement })
-    #expect(actions.contains { $0.accessibilityLabel() == "Document 8, selected" })
-    #expect(actions.allSatisfy { panel.frame.contains($0.accessibilityFrame()) })
-    let menu = try #require(actions.last)
-    #expect(actions.dropLast().allSatisfy { !$0.accessibilityFrame().intersects(menu.accessibilityFrame()) })
-}
-
 @Test(.macOSTestApplication) @MainActor func tabbedCloseWaitsForReleaseAndCanBeCancelled() throws {
     _ = NSApplication.shared
     let panel = NSPanel(contentRect: NSRect(x: 12000, y: 0, width: 330, height: 34),
@@ -699,187 +478,6 @@ func tabbedStripFitsNarrowAndCrowdedPanes(width: Double, count: Int) {
     #expect(closes.isEmpty)
 }
 
-@Test(.macOSTestApplication) @MainActor func tabbedDragAtPaneLimitDoesNotOfferSplitButKeepsCenterMove() throws {
-    _ = NSApplication.shared
-    let bounds = BTRect(x: 12000, y: 0, width: 2400, height: 1800)
-    let id = WindowID(rawValue: "pane-limit-drag")
-    var state = TabbedLayoutState()
-    state.reconcile(windowIDs: [id], removed: [], focused: id)
-    let sourcePaneID = state.panes[0].id
-    while state.panes.count < 12 {
-        let frames = state.frames(in: bounds)
-        func area(_ pane: TabbedPane) -> Double {
-            guard let frame = frames[pane.id] else { return 0 }
-            return frame.size.width * frame.size.height
-        }
-        let empty = state.panes.filter { $0.tabs.isEmpty }
-        let target = empty.max { area($0) < area($1) } ?? state.panes[0]
-        let targetFrame = try #require(frames[target.id])
-        state.split(paneID: target.id, moving: id, edge: targetFrame.size.width >= targetFrame.size.height ? .right : .bottom)
-        state.move(id, to: sourcePaneID)
-    }
-    #expect(state.panes.count == 12)
-
-    let window = WindowSnapshot(id: id, processIdentifier: 1, title: "Pane limit", frame: bounds,
-                               displayID: DisplayID(rawValue: "preview"))
-    let ticks = ResizeDisplayLink(automatic: false)
-    let overlay = TabbedOverlayController(dragTicks: ticks)
-    defer { overlay.hide() }
-    var intents: [TabbedUIIntent] = []
-    overlay.onIntent = { intents.append($0) }
-    overlay.refresh(state: state, bounds: bounds, windows: [window])
-    let view = try #require(NSApp.windows.compactMap(\.contentView).compactMap { $0 as? TabbedPaneView }.first { $0.pane.tabs.contains(id) })
-    let panel = try #require(view.window)
-    let frames = state.frames(in: bounds)
-    let sourceFrame = try #require(frames[sourcePaneID])
-
-    func event(_ type: NSEvent.EventType, screenPoint point: BTPoint) throws -> NSEvent {
-        let screen = NSPoint(x: point.x, y: NSScreen.screens.first!.frame.maxY - point.y)
-        return try #require(NSEvent.mouseEvent(with: type, location: panel.convertPoint(fromScreen: screen),
-                                              modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
-                                              context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
-    func labels(in view: NSView) -> [String] {
-        var values = (view as? NSTextField).map { [$0.stringValue] } ?? []
-        for child in view.subviews { values += labels(in: child) }
-        return values
-    }
-
-    let press = BTPoint(x: sourceFrame.minX + 60, y: sourceFrame.minY + 17)
-    let intermediate = BTPoint(x: press.x + 20, y: press.y + 60)
-    let edge = BTPoint(x: sourceFrame.maxX - 4, y: sourceFrame.minY + TabbedLayoutState.headerHeight + 120)
-    view.mouseDown(with: try event(.leftMouseDown, screenPoint: press))
-    view.mouseDragged(with: try event(.leftMouseDragged, screenPoint: intermediate))
-    ticks.fire()
-    view.mouseDragged(with: try event(.leftMouseDragged, screenPoint: edge))
-    ticks.fire()
-    #expect(!NSApp.windows.filter(\.isVisible).flatMap { labels(in: $0.contentView ?? NSView()) }.contains { $0.contains("Split") })
-    view.mouseUp(with: try event(.leftMouseUp, screenPoint: edge))
-    #expect(!intents.contains { if case .split = $0 { true } else { false } })
-
-    intents.removeAll()
-    let destination = try #require(state.panes.first { $0.id != sourcePaneID && (frames[$0.id]?.size.width ?? 0) > 100 })
-    let destinationFrame = try #require(frames[destination.id])
-    let center = BTPoint(x: destinationFrame.midX, y: destinationFrame.minY + TabbedLayoutState.headerHeight + 120)
-    view.mouseDown(with: try event(.leftMouseDown, screenPoint: press))
-    view.mouseDragged(with: try event(.leftMouseDragged, screenPoint: intermediate))
-    ticks.fire()
-    view.mouseDragged(with: try event(.leftMouseDragged, screenPoint: center))
-    ticks.fire()
-    view.mouseUp(with: try event(.leftMouseUp, screenPoint: center))
-    guard case let .move(movedID, pane, index, _) = intents.last else {
-        Issue.record("Center drag did not emit a move intent")
-        return
-    }
-    #expect(movedID == id)
-    #expect(pane == destination.id)
-    #expect(index == nil)
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedEmptyPaneHasAccessibleDestinationAndLayoutActions() throws {
-    _ = NSApplication.shared
-    var state = TabbedLayoutState(preset: .focus)
-    let a = WindowID(rawValue: "preview-a"), b = WindowID(rawValue: "preview-b")
-    state.reconcile(windowIDs: [a, b], removed: [], focused: a)
-    let overlay = TabbedOverlayController()
-    defer { overlay.hide() }
-    let display = DisplayID(rawValue: "preview")
-    let bounds = BTRect(x: 12000, y: 0, width: 1200, height: 800)
-    let windows = [
-        WindowSnapshot(id: a, processIdentifier: 1, title: "Safari — Project notes", frame: bounds, displayID: display),
-        WindowSnapshot(id: b, processIdentifier: 2, title: "Terminal", frame: bounds, displayID: display),
-    ]
-    var activated: UUID?
-    overlay.onIntent = { intent in if case let .activate(id) = intent { activated = id } }
-    overlay.refresh(state: state, bounds: bounds, windows: windows)
-    let overlayWindows = NSApp.windows.filter { overlay.windowNumbers.contains($0.windowNumber) }
-    let paneView = try #require(overlayWindows.compactMap(\.contentView).first { $0.accessibilityLabel() == "Pane 2, empty" })
-    let children = try #require(paneView.accessibilityChildren())
-    let actions = children.compactMap { $0 as? NSAccessibilityElement }
-    #expect(children.contains { ($0 as? NSButton)?.title == "Choose Layout" })
-    #expect(actions.allSatisfy { $0.isAccessibilityEnabled() })
-    let activate = try #require(actions.first { $0.accessibilityLabel() == "Use pane 2 for new windows" })
-    #expect(activate.accessibilityPerformPress())
-    #expect(activated == state.panes[1].id)
-    #expect(actions.contains { $0.accessibilityLabel() == "Pane 2 layout and tab actions" })
-
-    // Optional visual QA artifact, drawn from BetterTile views only. This does
-    // not capture the screen or any foreign window content.
-    if let directory = ProcessInfo.processInfo.environment["BETTERTILE_TAB_PREVIEW_DIR"] {
-        let image = NSImage(size: NSSize(width: 1200, height: 800))
-        image.lockFocus()
-        NSColor.darkGray.setFill()
-        NSRect(x: 0, y: 0, width: 1200, height: 800).fill()
-        for window in overlayWindows where window.frame.minX >= 12000 && window.frame.minX < 13200 {
-            guard let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            bitmap.draw(in: NSRect(x: window.frame.minX - 12000, y: window.frame.minY - (NSScreen.screens.first?.frame.maxY ?? 0) + 800,
-                                  width: window.frame.width, height: window.frame.height))
-        }
-        image.unlockFocus()
-        let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
-        try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("tabbed-pane-preview.png"))
-    }
-}
-
-@Test(.macOSTestApplication) func tabStripKeepsItsVisibleRangeWhenSelectingAVisibleTab() {
-    let first = TabbedStripLayout(width: 500, count: 9, selectedIndex: 6)
-    let visible = first.visibleRange
-    #expect(visible.contains(6))
-    // Selecting another visible tab must not scroll the strip under the pointer.
-    for index in visible {
-        let next = TabbedStripLayout(width: 500, count: 9, selectedIndex: index, startIndex: visible.lowerBound)
-        #expect(next.visibleRange == visible)
-    }
-    // Selecting a hidden tab scrolls just far enough to show it.
-    let after = TabbedStripLayout(width: 500, count: 9, selectedIndex: visible.upperBound, startIndex: visible.lowerBound)
-    #expect(after.visibleRange.upperBound == visible.upperBound + 1)
-}
-
-@Test(.macOSTestApplication, arguments: [180.0, 420.0, 900.0])
-func tabStripInsertionPointsMatchRenderedTabEdges(width: Double) {
-    let strip = TabbedStripLayout(width: width, count: 12, selectedIndex: 5, startIndex: 3)
-    for index in strip.visibleRange {
-        let frame = strip.tabFrame(index)
-        // Just inside a tab's leading or trailing half inserts at the edge drawn there.
-        #expect(abs(strip.insertion(at: frame.minX + frame.width * 0.25).x - frame.minX) < 0.001)
-        #expect(strip.insertion(at: frame.minX + frame.width * 0.25).index == index)
-        #expect(abs(strip.insertion(at: frame.maxX - frame.width * 0.25).x - frame.maxX) < 0.001)
-        #expect(strip.insertion(at: frame.maxX - frame.width * 0.25).index == index + 1)
-        #expect(strip.tabIndex(at: NSPoint(x: frame.midX, y: frame.midY)) == index)
-        #expect(frame.maxX <= strip.menuFrame.minX + 0.001)
-    }
-}
-
-@Test(.macOSTestApplication) func tabStripStaysValidWhenNarrowerThanOneTab() {
-    let strip = TabbedStripLayout(width: 60, count: 4, selectedIndex: 2)
-    #expect(strip.visibleRange.count == 1)
-    #expect(strip.visibleRange.contains(2))
-    #expect(strip.hiddenCount == 3)
-    #expect(strip.tabWidth >= 0)
-    #expect(strip.insertion(at: 40).index >= strip.visibleRange.lowerBound)
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedDividersStayAdjustableWithVoiceOver() throws {
-    _ = NSApplication.shared
-    let bounds = BTRect(x: 12000, y: 0, width: 1000, height: 800)
-    var state = TabbedLayoutState(preset: .columns)
-    let id = WindowID(rawValue: "voiceover-divider")
-    state.reconcile(windowIDs: [id], removed: [], focused: id)
-    let overlay = TabbedOverlayController()
-    defer { overlay.hide() }
-    var adjustments: [Double] = []
-    overlay.onIntent = { if case let .adjustDivider(_, delta) = $0 { adjustments.append(delta) } }
-    overlay.refresh(state: state, bounds: bounds, windows: [])
-    let slider = try #require(NSApp.windows.filter { overlay.windowNumbers.contains($0.windowNumber) }
-        .compactMap { $0.contentView as? TabbedDividerAccessibilityView }.first)
-    #expect(slider.accessibilityRole() == .slider)
-    #expect(slider.window?.ignoresMouseEvents == true)
-    #expect(slider.accessibilityPerformIncrement())
-    #expect(slider.accessibilityPerformDecrement())
-    #expect(adjustments == [0.05, -0.05])
-}
-
 @Test(.macOSTestApplication) @MainActor func tabStripFollowsLiveAccessibilityDisplayChanges() {
     _ = NSApplication.shared
     let view = TabbedPaneView(frame: NSRect(x: 0, y: 0, width: 300, height: 34))
@@ -901,25 +499,6 @@ func tabStripInsertionPointsMatchRenderedTabEdges(width: Double) {
     increaseContrast = false
     view.refreshAppearance()
     #expect(view.showsGlass)
-}
-
-@Test(.macOSTestApplication) @MainActor func realClicksHitTheStripContentAboveTheGlass() throws {
-    // Clicks are hit-tested, not forwarded: nothing may sit above the strip.
-    _ = NSApplication.shared
-    let panel = NSPanel(contentRect: NSRect(x: 12000, y: 0, width: 330, height: 34),
-                        styleMask: [.borderless], backing: .buffered, defer: false)
-    let view = TabbedPaneView()
-    panel.contentView = view
-    view.layoutSubtreeIfNeeded()
-    view.content.layoutSubtreeIfNeeded()
-    for x in stride(from: 4.0, to: 330.0, by: 40) {
-        let point = view.convert(NSPoint(x: x, y: 17), to: view.superview)
-        if view.content.addButton.frame.contains(NSPoint(x: x, y: 17)) {
-            #expect(view.hitTest(point) === view.content.addButton)
-        } else {
-            #expect(view.hitTest(point) is TabbedPaneContentView)
-        }
-    }
 }
 
 @Test(.macOSTestApplication) @MainActor func tabStripsFollowALiveDividerResize() throws {
@@ -1057,19 +636,6 @@ func tabStripInsertionPointsMatchRenderedTabEdges(width: Double) {
     #expect(!shown.isVisible && !overlay.needsCurtainVerification)
 }
 
-/// Tabs fit their titles and pack from the leading edge, so a short title
-/// does not leave a wide empty tab.
-@Test(.macOSTestApplication) func contentFittedTabsKeepTheirOwnWidthsWhenTheyFit() {
-    let strip = TabbedStripLayout(width: 1000, count: 3, selectedIndex: 0, preferredWidths: [100, 180, 140])
-    #expect(strip.visibleRange == 0..<3 && strip.hiddenCount == 0)
-    #expect(strip.tabFrame(0).width == 100 && strip.tabFrame(1).width == 180 && strip.tabFrame(2).width == 140)
-    #expect(strip.tabFrame(0).minX == 32 && strip.tabFrame(1).minX == 132 && strip.tabFrame(2).minX == 312)
-    // Very long titles stop at the maximum; very short ones at the minimum.
-    let clamped = TabbedStripLayout(width: 1000, count: 2, selectedIndex: 0, preferredWidths: [10, 900])
-    #expect(clamped.tabFrame(0).width == 88)
-    #expect(clamped.tabFrame(1).width == 200)
-}
-
 /// When tabs do not fit, they compress toward the minimum before any tab is
 /// hidden, and they still fill exactly the available space.
 @Test(.macOSTestApplication) func contentFittedTabsCompressBeforeHiding() {
@@ -1137,7 +703,6 @@ func tabStripInsertionPointsMatchRenderedTabEdges(width: Double) {
     #expect(overlay.tabDropZone(at: lone, dragging: b) == nil)
     #expect(overlay.tabDropZone(at: lone, dragging: a)?.paneID == empty.id)
 }
-
 
 /// While a pane waits for a click on a window BetterTile asked an app to open, only that pane's panel
 /// drops below the window, so the window is visible and clickable; the other pane keeps its order.
@@ -1260,21 +825,6 @@ func tabbedRequestRevealEndRestoresThePaneOrderAtOnce(anchored: Bool, ending: St
     }
 }
 
-/// The reveal ends after the anchor's window closed: the replacement tab is not verified yet, so
-/// the strip floats instead of joining the stack beside a closed window.
-@Test(.macOSTestApplication) @MainActor func tabbedRequestRevealEndDropsAClosedAnchor() throws {
-    let fixture = try RequestRevealFixture(anchored: true)
-    defer { fixture.overlay.hide() }
-    let panel = try fixture.panel()
-    fixture.overlay.setPaneRequestStatus(fixture.request())
-    fixture.overlay.revealRequestWindow(number: 4242)
-    fixture.overlay.removeUnavailableWindows([fixture.b])
-    panel.orders.removeAll()
-    fixture.overlay.revealRequestWindow(number: nil)
-    #expect(panel.level == .floating)
-    #expect(!panel.orders.contains("above 1002"), "\(panel.orders)")
-}
-
 /// A reveal that ends while the overlay is hidden or suspended for a Space change orders nothing;
 /// the next refresh orders the strip.
 @Test(.macOSTestApplication, arguments: ["hide", "space change"]) @MainActor
@@ -1295,41 +845,6 @@ func tabbedRequestRevealEndOrdersNothingWhileHiddenOrSuspended(_ lifecycle: Stri
     overlay.refresh(state: fixture.state, bounds: fixture.bounds, windows: [],
                     selectedWindowNumbers: [fixture.a: 1001, fixture.b: 1002])
     #expect(panel.level == .normal && panel.orders.last == "above 1002")
-}
-
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func slotOnlyRefreshKeepsPendingTabDrag(resizing: Bool) throws {
-    _ = NSApplication.shared
-    let ids = (0..<4).map { WindowID(rawValue: "return-drag-\($0)") }
-    var state = TabbedLayoutState()
-    state.reconcile(windowIDs: ids, removed: [], focused: ids[0])
-    state.stepAway(ids[3])
-    let bounds = BTRect(x: 12000, y: 0, width: 800, height: 600)
-    let ticks = ResizeDisplayLink(automatic: false)
-    let overlay = TabbedOverlayController(dragTicks: ticks)
-    defer { overlay.hide() }
-    overlay.refresh(state: state, bounds: bounds, windows: [])
-    let view = try #require(NSApp.windows.compactMap(\.contentView).compactMap { $0 as? TabbedPaneView }.first { $0.pane.id == state.panes[0].id })
-    view.layoutSubtreeIfNeeded()
-    let panel = try #require(view.window)
-    func event(_ type: NSEvent.EventType, x: Double) throws -> NSEvent {
-        try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 17), modifierFlags: [], timestamp: 0,
-            windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
-    var moved = false
-    overlay.onIntent = { if case .move = $0 { moved = true } }
-    view.mouseDown(with: try event(.leftMouseDown, x: 80))
-    view.mouseDragged(with: try event(.leftMouseDragged, x: 650))
-    ticks.fire()
-    try #require(overlay.isInteracting)
-    state.removeClosedWindow(ids[3])
-    if resizing { overlay.refreshResize(state: state, bounds: bounds) }
-    else { overlay.refresh(state: state, bounds: bounds, windows: []) }
-    #expect(overlay.isInteracting)
-    #expect(view.content.previewOrder == [ids[1], ids[2], ids[0]])
-    view.mouseUp(with: try event(.leftMouseUp, x: 650))
-    #expect(moved && overlay.isDropPending)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true])

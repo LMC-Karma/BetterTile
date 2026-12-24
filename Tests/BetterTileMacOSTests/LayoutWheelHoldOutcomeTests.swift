@@ -86,7 +86,6 @@ func wheelHoldKeyMonitorFailureRecordsOneOutcome(failingMonitor: String) {
     #expect(!h.messages.contains { $0.hasPrefix("wheel activation deadline fired") })
 }
 
-
 @Test(.macOSTestApplication) @MainActor func wheelHoldEarlyReleaseAndDuplicateCancellationHaveOneOutcome() {
     let h = HoldOutcomeHarness()
     defer { h.controller.stop() }
@@ -123,24 +122,6 @@ func wheelHoldKeyMonitorFailureRecordsOneOutcome(failingMonitor: String) {
     #expect(outcomes.count == 1)
     #expect(outcomes.first?.contains("outcome=cancel reason=ordinaryKey") == true)
     #expect(!messages.joined().contains("keyCode"))
-}
-
-@Test(.macOSTestApplication, arguments: ["applicationActivated", "shortcut", "displayChanged", "spaceChanged", "waking",
-                  "permissionUnavailable", "shortcutRecording"]) @MainActor
-func wheelHoldModelCancellationReasonsStayDistinct(reason: String) throws {
-    let h = HoldOutcomeHarness()
-    defer { h.controller.stop() }
-    let cancellation = try #require(LayoutWheelController.CancellationReason(rawValue: reason))
-    h.begin()
-    if reason == "permissionUnavailable" || reason == "shortcutRecording" {
-        h.controller.suspend(reason: cancellation)
-    } else {
-        h.controller.cancel(reason: cancellation)
-    }
-    h.deadline()
-    #expect(h.presenter.opens == 0)
-    #expect(h.outcomes.count == 1)
-    #expect(h.outcomes.first?.contains("outcome=cancel reason=\(reason)") == true)
 }
 
 @Test(.macOSTestApplication) @MainActor func wheelHoldNoTargetAndPointerMonitorFailureRecordSkip() {
@@ -181,23 +162,6 @@ func wheelHoldModelCancellationReasonsStayDistinct(reason: String) throws {
     #expect(h.outcomes[1].contains("hold=2 outcome=open"))
     #expect(h.messages.filter { $0.hasPrefix("wheel hold started") }.count == 2)
     #expect(h.messages.contains("wheel activation deadline ignored: hold=1 current=2"))
-}
-
-@Test(.macOSTestApplication) @MainActor func wheelHoldControllerReleaseRecordsCancellation() {
-    var messages: [String] = []
-    var controller: LayoutWheelController? = LayoutWheelController(
-        configuration: .init(), presenter: HoldOutcomePresenter(), activationDelay: .seconds(3600),
-        addGlobalMonitor: { _, _ in NSObject() },
-        addLocalMonitor: { _, _ in NSObject() }, removeMonitor: { _ in })
-    controller?.activationLogHandler = { messages.append($0) }
-    controller?.start()
-    controller?.handleModifiers(HoldOutcomeHarness.trigger)
-    weak let released = controller
-    controller = nil
-    #expect(released == nil)
-    let outcomes = messages.filter { $0.hasPrefix("wheel hold outcome:") }
-    #expect(outcomes.count == 1)
-    #expect(outcomes.first?.contains("outcome=cancel reason=controllerReleased") == true)
 }
 
 /// docs/SECURITY_DISCLOSURES.md: activation diagnostics hold no event

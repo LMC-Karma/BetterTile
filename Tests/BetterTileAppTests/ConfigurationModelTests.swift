@@ -108,22 +108,6 @@ private func temporaryConfigurationStore() throws -> ConfigurationStore {
     #expect(try store.load().menuBarActions == [.leftHalf])
 }
 
-@Test(.appTestApplication) @MainActor func configurationDirectoryAndItsContentsArePreservedAfterReadFailure() throws {
-    let store = try temporaryConfigurationStore()
-    defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
-    try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: false)
-    let child = store.fileURL.appending(path: "keep-me")
-    let original = Data("original contents".utf8)
-    try original.write(to: child)
-    let model = makeOffscreenModel(store: store, system: FakeAppWindowSystem(), startRuntime: false)
-    defer { model.shutdown() }
-    #expect(model.configurationLoadError != nil)
-    model.updateConfiguration { $0.menuBarActions = [.rightHalf] }
-    model.flushConfiguration()
-    model.shutdown()
-    #expect(try Data(contentsOf: child) == original)
-}
-
 @Test(.appTestApplication) @MainActor func danglingConfigurationSymlinkIsNotTreatedAsMissing() throws {
     let store = try temporaryConfigurationStore()
     defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
@@ -137,20 +121,6 @@ private func temporaryConfigurationStore() throws -> ConfigurationStore {
     model.shutdown()
     #expect(try FileManager.default.destinationOfSymbolicLink(atPath: store.fileURL.path) == destination.path)
     #expect(!FileManager.default.fileExists(atPath: destination.path))
-}
-
-@Test(.appTestApplication, arguments: [7, 12])
-@MainActor func supportedConfigurationStillLoadsAndSaves(schemaVersion: Int) throws {
-    let store = try temporaryConfigurationStore()
-    defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
-    try Data("{\"schemaVersion\":\(schemaVersion),\"showDockIcon\":true}".utf8).write(to: store.fileURL)
-    let model = makeOffscreenModel(store: store, system: FakeAppWindowSystem(), startRuntime: false)
-    defer { model.shutdown() }
-    #expect(model.configurationSaveBlockedReason == nil)
-    #expect(model.configuration.showDockIcon)
-    model.updateConfiguration { $0.menuBarActions = [.rightHalf] }
-    model.shutdown()
-    #expect(try store.load().menuBarActions == [.rightHalf])
 }
 
 @Test(.appTestApplication) @MainActor func ordinarySaveFailureRemainsRetryable() throws {

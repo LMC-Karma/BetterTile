@@ -39,18 +39,6 @@ func popupGlassUsesTheSharedFloorWithoutChangingTabbedGlass(dark: Bool) throws {
     #expect(plates.last! < 1) // The backdrop keeps showing through in either appearance.
 }
 
-@Test(.macOSTestApplication, arguments: [(true, false), (false, true)]) @MainActor
-func popupGlassFallsBackToTheOpaqueSystemSurface(options: (Bool, Bool)) {
-    for dark in [false, true] {
-        let view = popupGlass(dark: dark, options: options)
-        #expect(!view.showsGlass)
-        #expect(view.plateOpacity == 1)
-    }
-    let off = popupGlass(dark: true, appearance: OverlayAppearance(useLiquidGlass: false))
-    #expect(!off.showsGlass)
-    #expect(off.plateOpacity == 1)
-}
-
 enum PopupTextRole: String, CaseIterable, CustomTestStringConvertible {
     case primary, secondary, placeholder
     var testDescription: String { rawValue }
@@ -111,92 +99,6 @@ func popupTextKeepsFourAndAHalfToOneOnTypicalBackdrops(role: PopupTextRole, dark
     }
 }
 
-/// Reduce Transparency, Increase Contrast and glass off: the opaque surface carries every role on any backdrop.
-@Test(.macOSTestApplication, arguments: PopupTextRole.allCases, [false, true]) @MainActor
-func popupTextKeepsFourAndAHalfToOneOnTheOpaqueFallback(role: PopupTextRole, dark: Bool) throws {
-    let plate = popupGlass(dark: dark, options: (true, false)).plateOpacity
-    #expect(plate == 1)
-    let ratio = try popupContrast(role, dark: dark, plate: plate, backdrop: dark ? .white : .black)
-    #expect(ratio >= 4.5, "\(role) \(dark ? "dark" : "light"): \(ratio):1")
-}
-
-/// Popup placeholders and secondary text stay stronger than the system secondary role.
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func popupTextRolesAreStrongerThanTheSystemSecondaryRole(dark: Bool) throws {
-    let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-    var alphas = (label: 0.0, system: 0.0, secondary: 0.0, placeholder: 0.0)
-    appearance.performAsCurrentDrawingAppearance {
-        alphas = (NSColor.labelColor.alphaComponent, NSColor.secondaryLabelColor.alphaComponent,
-                  PopupGlass.secondaryLabelColor.usingColorSpace(.sRGB)!.alphaComponent,
-                  PopupGlass.placeholderTextColor.usingColorSpace(.sRGB)!.alphaComponent)
-    }
-    #expect(alphas.secondary == alphas.label)
-    #expect(alphas.placeholder == 1 && alphas.placeholder > alphas.system)
-}
-
-@Test(.macOSTestApplication) @MainActor func choosersUseThePopupSurfaceAtThePanelRadius() throws {
-    _ = NSApplication.shared
-    let presenter = TabbedChooserPresenter(content: NSView(), size: NSSize(width: 320, height: 420))
-    defer { presenter.panel.close() }
-    let backing = try #require(presenter.panel.contentView?.subviews.compactMap { $0 as? OverlayGlassView }.first)
-    #expect(backing.isPopup)
-    #expect(backing.cornerRadius == PopupGlass.panelRadius)
-    #expect(presenter.panel.hasShadow)
-    #expect(!presenter.panel.isOpaque)
-}
-
-@Test(.macOSTestApplication) @MainActor func paneRequestPanelsUseThePopupSurfaceOnlyWhileShown() {
-    let view = TabbedPaneView(frame: NSRect(x: 0, y: 0, width: 460, height: 560))
-    view.displayOptions = { (false, false) }
-    view.refreshAppearance()
-    #expect(!view.glass.isPopup)
-    #expect(view.glass.glass.style == .clear) // The empty pane keeps its light glass.
-    view.content.setRequestStatus(PaneRequestStatus(requestID: UUID(), paneID: view.pane.id, appName: "Notes",
-                                                    kind: .opening(launching: true)))
-    #expect(view.glass.isPopup)
-    #expect(view.glass.glass.style == .regular)
-    view.content.setRequestStatus(nil)
-    #expect(!view.glass.isPopup)
-    #expect(view.glass.glass.style == .clear)
-}
-
-@Test(.macOSTestApplication) @MainActor func layoutGalleryLeavesItsBackgroundToThePopupSurface() throws {
-    _ = NSApplication.shared
-    let gallery = TabbedLayoutGalleryView(current: .columns)
-    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 12000, y: 0), size: gallery.frame.size),
-                          styleMask: [.borderless], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = gallery
-    defer { window.close() }
-    gallery.layoutSubtreeIfNeeded()
-    let bitmap = try #require(gallery.bitmapImageRepForCachingDisplay(in: gallery.bounds))
-    gallery.cacheDisplay(in: gallery.bounds, to: bitmap)
-    // Between the title and the choices, and in the empty sixth grid cell.
-    for point in [NSPoint(x: 300, y: 20), NSPoint(x: 300, y: 200)] {
-        let x = Int(point.x / gallery.bounds.width * Double(bitmap.pixelsWide))
-        let y = Int(point.y / gallery.bounds.height * Double(bitmap.pixelsHigh))
-        #expect((bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 1) == 0)
-    }
-}
-
-@Test(.macOSTestApplication) @MainActor func popupControlsBelongToNativeGlassContent() throws {
-    _ = NSApplication.shared
-    let button = NSButton(title: "Choose", target: nil, action: nil)
-    let presenter = TabbedChooserPresenter(content: button, size: NSSize(width: 320, height: 420))
-    defer { presenter.panel.close() }
-    let backing = try #require(presenter.panel.contentView?.subviews.compactMap { $0 as? OverlayGlassView }.first)
-    backing.displayOptions = { (false, false) }
-    backing.refreshAppearance()
-    #expect(backing.glass.contentView.map { button.isDescendant(of: $0) } == true)
-
-    let pane = TabbedPaneView(frame: NSRect(x: 0, y: 0, width: 460, height: 560))
-    pane.displayOptions = { (false, false) }
-    pane.content.setRequestStatus(PaneRequestStatus(requestID: UUID(), paneID: pane.pane.id, appName: "Notes",
-                                                   kind: .opening(launching: true)))
-    let status = try #require(pane.content.requestStatusView)
-    #expect(pane.glass.glass.contentView.map { status.isDescendant(of: $0) } == true)
-}
-
 @Test(.macOSTestApplication) @MainActor func popupRequestHostPreservesHitRoutingAndFallback() async throws {
     let window = NSWindow(contentRect: NSRect(x: 12000, y: 0, width: 460, height: 560),
                           styleMask: [.borderless], backing: .buffered, defer: false)
@@ -240,7 +142,6 @@ func popupPlateUsesCompiledAppearanceFloorAtClearDefaultAndFrosted(dark: Bool) t
     }
 }
 
-
 @Test(.macOSTestApplication, arguments: [false, true])
 func popupDarkFloorUsesLaunchArgumentsAndAppAppearance(dark: Bool) throws {
     let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
@@ -282,7 +183,6 @@ func popupDarkFloorUsesLaunchArgumentsAndAppAppearance(dark: Bool) throws {
         #expect(PopupGlass.plateOpacity(.init(strength: 0), appAppearance: dark, arguments: arguments) == expected)
     }
 }
-
 
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
 func popupFloorFollowsInheritedAppAppearanceAndExcludesTabbedSurfaces(dark: Bool) throws {

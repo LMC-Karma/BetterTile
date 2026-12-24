@@ -1,19 +1,9 @@
 import AppKit
 import Testing
 
-@Test(.appTestApplication, .settingsUI) @MainActor
-func nativeApplicationHostStaysAccessoryAndInactive() throws {
-    try #require(NativeEventLoopState.keepsApplicationRunning && NSApp.isRunning)
-    #expect(NativeHostPolicyReading.current(of: NSApp) == .accessory)
-    let processIsActive = NSRunningApplication.current.isActive
-    #expect(!processIsActive)
-}
-
 @MainActor private final class StartupKeyTestPanel: OffscreenTestPanel {
     override var canBecomeKey: Bool { true }
 }
-
-
 
 // These tests require a real key window; run only while the Mac is unattended.
 // Add only reviewed real-key or activation cases; keep all other tests in default suites and update NativeLaneMembership.

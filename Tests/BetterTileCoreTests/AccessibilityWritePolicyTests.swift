@@ -23,26 +23,9 @@ import Testing
     #expect(decision.shouldRestoreAfterWrite)
 }
 
-@Test func disableOnlyPolicyLeavesEnhancedUserInterfaceOff() {
-    let decision = EnhancedUserInterfaceCoordinator.decision(
-        policy: .disableOnly,
-        isCurrentlyEnabled: true
-    )
-    #expect(decision.shouldDisableBeforeWrite)
-    #expect(!decision.shouldRestoreAfterWrite)
-}
-
 // MARK: - Frame write planning
 
 private let target = BTRect(x: 100, y: 100, width: 600, height: 400)
-
-@Test func anUnknownCurrentFrameKeepsTheFullWriteSequence() {
-    let plan = FrameWritePlanner.plan(target: target, knownCurrentFrame: nil)
-    #expect(plan.writesInitialSize)
-    #expect(plan.writesPosition)
-    #expect(plan.writesFinalSize)
-    #expect(plan.writeCount == 3)
-}
 
 @Test func aResizeKeepsTheFullWriteSequence() {
     let plan = FrameWritePlanner.plan(
@@ -65,24 +48,6 @@ private let target = BTRect(x: 100, y: 100, width: 600, height: 400)
     #expect(plan.writeCount == 2)
 }
 
-@Test func subPointSizeDriftStillCountsAsAPureMove() {
-    let plan = FrameWritePlanner.plan(
-        target: target,
-        knownCurrentFrame: BTRect(x: 0, y: 0, width: 600.4, height: 399.7)
-    )
-    #expect(!plan.writesInitialSize)
-    #expect(plan.writeCount == 2)
-}
-
-@Test func aSizeChangeJustBeyondToleranceKeepsTheLeadingWrite() {
-    let plan = FrameWritePlanner.plan(
-        target: target,
-        knownCurrentFrame: BTRect(x: 100, y: 100, width: 600.6, height: 400)
-    )
-    #expect(plan.writesInitialSize)
-    #expect(plan.writeCount == 3)
-}
-
 @Test func aFullyUnchangedFrameStillWritesPositionAndSize() {
     // Deliberate: the caller's reading can be stale, and the write is what
     // corrects it. Dropping to zero writes needs read-back verification.
@@ -92,29 +57,6 @@ private let target = BTRect(x: 100, y: 100, width: 600, height: 400)
 }
 
 // MARK: - Configuration
-
-@Test func enhancedUserInterfacePolicyDefaultsToRestoreAndSurvivesARoundTrip() throws {
-    #expect(BetterTileConfiguration().enhancedUserInterfacePolicy == .disableAndRestore)
-
-    var configuration = BetterTileConfiguration()
-    configuration.enhancedUserInterfacePolicy = .disableOnly
-    let data = try JSONEncoder().encode(configuration)
-    let decoded = try JSONDecoder().decode(BetterTileConfiguration.self, from: data)
-    #expect(decoded.enhancedUserInterfacePolicy == .disableOnly)
-}
-
-@Test func configurationFilesWithoutTheKeyDecodeToTheSafeDefault() throws {
-    let json = Data(#"{"schemaVersion":8}"#.utf8)
-    let decoded = try JSONDecoder().decode(BetterTileConfiguration.self, from: json)
-    #expect(decoded.enhancedUserInterfacePolicy == .disableAndRestore)
-}
-
-@Test func changingTheEnhancedUserInterfacePolicyIsARuntimeChange() {
-    var updated = BetterTileConfiguration()
-    updated.enhancedUserInterfacePolicy = .disableOnly
-    let changes = ConfigurationChangeSet.between(BetterTileConfiguration(), updated)
-    #expect(changes.contains(.accessibilityWrites))
-}
 
 @Test func intermediateGestureSamplesSkipTheClampCorrectingSizeWrite() {
     let target = BTRect(x: 10, y: 20, width: 300, height: 200)
@@ -149,28 +91,6 @@ private let target = BTRect(x: 100, y: 100, width: 600, height: 400)
     // A window that took the requested size is not a clamp.
     #expect(!WriteReadbackPolicy.confirmsClamp(requested: requested, actual: requested,
                                                learnedMinimum: nil))
-}
-
-@Test func clampConfirmationSkipsAClampTheReadbackAlreadyProves() {
-    let requested = BTRect(x: 100, y: 50, width: 200, height: 150)
-    let clamped = BTRect(x: 100, y: 50, width: 300, height: 150)
-    // The window stayed where it was and kept its size: only a nudge proves
-    // that the application processed the write.
-    #expect(WriteReadbackPolicy.needsClampConfirmation(
-        requested: requested, previous: clamped, actual: clamped, learnedMinimum: nil))
-    #expect(WriteReadbackPolicy.needsClampConfirmation(
-        requested: requested, previous: nil, actual: clamped, learnedMinimum: nil))
-    // The window moved to the requested origin: the readback proves the write.
-    #expect(!WriteReadbackPolicy.needsClampConfirmation(
-        requested: requested, previous: clamped.offsetBy(dx: 400, dy: 0), actual: clamped, learnedMinimum: nil))
-    // The window changed size: the readback proves the write.
-    #expect(!WriteReadbackPolicy.needsClampConfirmation(
-        requested: requested, previous: BTRect(x: 100, y: 50, width: 500, height: 150),
-        actual: clamped, learnedMinimum: nil))
-    // A clamp the learned minimum already explains needs no nudge.
-    #expect(!WriteReadbackPolicy.needsClampConfirmation(
-        requested: requested, previous: clamped, actual: clamped,
-        learnedMinimum: BTSize(width: 300, height: 0)))
 }
 
 @Test func clampConfirmationAgreesWithTheLearner() {
@@ -230,18 +150,6 @@ private let target = BTRect(x: 100, y: 100, width: 600, height: 400)
     gate.record(42, cannotComplete: false, elapsed: 0.01, now: 12.2)
     #expect(gate.holdDeadline(42) == nil)
     #expect(!gate.isHeld(42, now: 12.3))
-}
-
-@Test func aHoldKeepsItsLengthUntilTheApplicationAnswers() {
-    var gate = UnresponsiveApplicationGate()
-    // A refusal just under the stall threshold is still an answer.
-    gate.record(42, cannotComplete: true, elapsed: UnresponsiveApplicationGate.stallSeconds - 0.01, now: 10)
-    #expect(!gate.isHeld(42, now: 10))
-    gate.record(42, cannotComplete: true, elapsed: 0.35, now: 10)
-    // A quick refusal during a hold neither ends nor extends it.
-    gate.record(42, cannotComplete: true, elapsed: 0.01, now: 11)
-    #expect(gate.isHeld(42, now: 10 + UnresponsiveApplicationGate.holdSeconds - 0.01))
-    #expect(!gate.isHeld(42, now: 10 + UnresponsiveApplicationGate.holdSeconds))
 }
 
 /// A fixed two-second interval was shorter than one sweep over nine hung

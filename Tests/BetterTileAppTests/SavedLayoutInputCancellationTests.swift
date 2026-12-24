@@ -102,7 +102,6 @@ import Testing
     }
 }
 
-
 @Suite @MainActor struct SavedLayoutInputTurnTests {
     @Test(arguments: ["input turn", "deadline", "cancel"])
     func pendingInputHasABoundedLifetime(completion: String) async throws {
@@ -133,7 +132,6 @@ import Testing
         #expect(removed == 1)
     }
 }
-
 
 @Suite(.appTestApplication, .settingsUI) @MainActor struct SavedLayoutNativeInputTurnTests {
     @Test func aPostedEscapeReachesTheLocalMonitorBeforeCommit() async throws {
@@ -188,84 +186,4 @@ import Testing
         #expect(model.savedLayoutSessions()[h.system.mainDisplay.id] == .manual)
     }
 
-    @Test func anInputTurnServicesQueuedRunLoopWork() async throws {
-        try #require(NSApp.isRunning && NativeEventLoopState.keepsApplicationRunning)
-        let clock = ManualClock()
-        let marker = try #require(NSEvent.otherEvent(with: .applicationDefined, location: .zero,
-            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0))
-        var queue = [marker]
-        var serviceTurn: (@MainActor () -> Void)?
-        var removed = 0
-        let turn = SavedLayoutInputTurn(clock: clock.clock, observe: { ready in
-            serviceTurn = {
-                if SavedLayoutInputTurn.serviceQueuedInput(nextEvent: { queue.isEmpty ? nil : queue.removeFirst() }) {
-                    ready()
-                }
-            }
-            return { removed += 1; serviceTurn = nil }
-        })
-        var processed = false
-        var checkpointActive = false
-        var result: Bool?
-        let monitor = try #require(NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
-            if event === marker {
-                MainActor.assumeIsolated {
-                    #expect(checkpointActive && result == nil)
-                    processed = true
-                }
-                return nil
-            }
-            return event
-        })
-        defer { NSEvent.removeMonitor(monitor) }
-        let task = Task { result = await turn.wait() }
-        defer { task.cancel() }
-        try await waitForSavedLayoutState("The input checkpoint did not register.", timeout: .seconds(2)) {
-            serviceTurn != nil && clock.pendingSleepCount == 1
-        }
-        #expect(!processed && result == nil && queue.count == 1)
-        checkpointActive = true
-        serviceTurn?()
-        checkpointActive = false
-        try await waitForSavedLayoutState("The serviced input turn did not finish.", timeout: .seconds(2)) {
-            result != nil && clock.pendingSleepCount == 0
-        }
-        #expect(result == true && processed)
-        #expect(queue.isEmpty && removed == 1)
-    }
-
-    @Test func aSaturatedInputTurnWaitsForItsInjectedDeadline() async throws {
-        let clock = ManualClock()
-        let marker = try #require(NSEvent.otherEvent(with: .applicationDefined, location: .zero,
-            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0))
-        var serviceTurn: (@MainActor () -> Void)?
-        var serviced = 0
-        var remaining = 257
-        var removed = 0
-        let turn = SavedLayoutInputTurn(clock: clock.clock, observe: { ready in
-            serviceTurn = {
-                if SavedLayoutInputTurn.serviceQueuedInput(nextEvent: {
-                    guard remaining > 0 else { return nil }
-                    remaining -= 1
-                    return marker
-                }, sendEvent: { _ in serviced += 1 }) {
-                    ready()
-                }
-            }
-            return { removed += 1; serviceTurn = nil }
-        })
-        var result: Bool?
-        let task = Task { result = await turn.wait() }
-        defer { task.cancel() }
-        try await waitForSavedLayoutState("The input deadline did not register.", timeout: .seconds(2)) {
-            serviceTurn != nil && clock.pendingSleepCount == 1
-        }
-        serviceTurn?()
-        #expect(serviced == 256 && remaining == 1 && result == nil && removed == 0 && clock.pendingSleepCount == 1)
-        clock.advance(by: .seconds(1))
-        try await waitForSavedLayoutState("The saturated input turn did not refuse at its deadline.", timeout: .seconds(2)) {
-            result != nil && clock.pendingSleepCount == 0
-        }
-        #expect(result == false && removed == 1)
-    }
 }

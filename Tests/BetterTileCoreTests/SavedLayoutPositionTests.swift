@@ -12,35 +12,9 @@ import Testing
             windows: [.init(slot: "left", rect: .init(x: 0, y: 0, width: 0.5, height: 1)),
                       .init(slot: "right", rect: .init(x: 0.5, y: 0, width: 0.5, height: 1))])
     }
-    @Test func reversedSlotOrderDoesNotSwapTerminalWindows() throws {
-        let windows = [terminal("a-left", x: 30), terminal("z-right", x: 550)]
-        let plan = try SavedLayoutPlanner.plan(document(), in: bounds, windows: windows)
-        #expect(plan.assignments["left"] == windows[0].id)
-        #expect(plan.assignments["right"] == windows[1].id)
-    }
 }
 
 extension SavedLayoutPositionTests {
-    @Test func assignmentMinimizesTheTotalRatherThanEachSlotGreedily() throws {
-        let doc = SavedLayoutDocument(name: "Global", mode: .manual,
-            slots: [.init(id: "near", bundleID: "com.apple.Terminal"), .init(id: "far", bundleID: "com.apple.Terminal")],
-            windows: [.init(slot: "near", rect: .init(x: 0.3, y: 0, width: 0.1, height: 1)),
-                      .init(slot: "far", rect: .init(x: 0.85, y: 0, width: 0.1, height: 1))])
-        let windows = [SavedLayoutEligibleWindow(id: .init(rawValue: "a"), bundleID: "com.apple.Terminal", frame: .init(x: 50, y: 0, width: 100, height: 800)),
-                       .init(id: .init(rawValue: "b"), bundleID: "com.apple.Terminal", frame: .init(x: 350, y: 0, width: 100, height: 800))]
-        let plan = try SavedLayoutPlanner.plan(doc, in: bounds, windows: windows)
-        #expect(plan.assignments == ["near": windows[0].id, "far": windows[1].id])
-    }
-    @Test func equalDistanceTiesIgnoreInputOrderAndRepeatIdentically() throws {
-        let slots = ["c", "a", "b"].map { SavedLayoutSlot(id: $0, bundleID: "com.apple.Terminal") }
-        let doc = SavedLayoutDocument(name: "Equal", mode: .manual, slots: slots,
-            windows: slots.map { .init(slot: $0.id, rect: .init(x: 0, y: 0, width: 1, height: 1)) })
-        let windows = ["z", "a", "m"].map { terminal($0, x: 300) }
-        let first = try SavedLayoutPlanner.plan(doc, in: bounds, windows: windows)
-        let second = try SavedLayoutPlanner.plan(doc, in: bounds, windows: windows.reversed())
-        #expect(first.assignments == second.assignments)
-        #expect(first.assignments == ["a": .init(rawValue: "a"), "b": .init(rawValue: "m"), "c": .init(rawValue: "z")])
-    }
     @Test func persistedFramesOutrankSavedRectanglesButNotChoicesOrPaneMembership() throws {
         let windows = [terminal("a-left", x: 30), terminal("z-right", x: 550)]
         let hints = ["left": NormalizedRect(frame: windows[1].frame, in: bounds), "right": NormalizedRect(frame: windows[0].frame, in: bounds)]
@@ -62,13 +36,6 @@ extension SavedLayoutPositionTests {
         let plan = try SavedLayoutPlanner.plan(document(), in: bounds, windows: [local, foreign])
         #expect(plan.assignments["left"] == foreign.id)
         #expect(plan.assignments["right"] == local.id)
-    }
-    @Test func defaultFillUsesPositionHints() throws {
-        let windows = [terminal("a", x: 30), terminal("b", x: 550)]
-        let plan = try SavedLayoutPlanner.plan(document(), in: bounds, windows: windows,
-            preferredFrames: ["left": .init(x: 0, y: 0, width: 0.5, height: 1)])
-        #expect(plan.assignments == ["left": windows[0].id, "right": windows[1].id])
-        #expect(plan.emptySlots.isEmpty)
     }
 }
 

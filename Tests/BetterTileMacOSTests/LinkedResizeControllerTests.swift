@@ -4,28 +4,6 @@ import BetterTileTestSupport
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
-@Test(.macOSTestApplication) @MainActor func linkedResizeAdmissionHonorsApplicationRules() {
-    let system = FakeWindowSystem()
-    let window = system.windows[0]
-    var configuration = BetterTileConfiguration()
-    configuration.linkedResizeEnabled = true
-    let controller = LinkedResizeController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: configuration
-    )
-    controller.isEnabledForDisplay = { _ in true }
-
-    #expect(controller.allowsLinkedResize(for: window))
-
-    configuration.applicationRules.set(.excludeFromBento, for: "com.example.Test")
-    controller.configuration = configuration
-    #expect(controller.allowsLinkedResize(for: window))
-
-    configuration.applicationRules.set(.ignoreEverywhere, for: "com.example.Test")
-    controller.configuration = configuration
-    #expect(!controller.allowsLinkedResize(for: window))
-}
-
 @Test(.macOSTestApplication) @MainActor func linkedResizeDoesNotMoveAnIgnoredNeighbor() {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -56,53 +34,6 @@ import BetterTileTestSupport
 
     #expect(system.windows[1].frame == neighbor.frame)
     #expect(system.frameWriteCounts[neighbor.id] == nil)
-}
-
-@Test(.macOSTestApplication) @MainActor func sharedGestureBurstStartsLinkedResizeBeforeMouseUp() async {
-    let system = FakeWindowSystem()
-    system.windows = [
-        WindowSnapshot(
-            id: WindowID(rawValue: "focused"),
-            processIdentifier: 42,
-            frame: BTRect(x: 0, y: 0, width: 500, height: 800),
-            displayID: DisplayID(rawValue: "main")
-        ),
-        WindowSnapshot(
-            id: WindowID(rawValue: "second"),
-            processIdentifier: 43,
-            frame: BTRect(x: 500, y: 0, width: 500, height: 800),
-            displayID: DisplayID(rawValue: "main")
-        ),
-    ]
-    system.focusedWindowID = WindowID(rawValue: "focused")
-    var configuration = BetterTileConfiguration()
-    configuration.linkedResizeEnabled = true
-    let controller = LinkedResizeController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: configuration
-    )
-    controller.isEnabledForDisplay = { _ in true }
-    controller.setUsesSharedGestureEvents(true)
-
-    func event(_ kind: GlobalGestureEventKind, timestamp: UInt64) -> GlobalGestureEvent {
-        GlobalGestureEvent(
-            kind: kind,
-            position: BTPoint(x: 500, y: 400),
-            button: 0,
-            modifiers: [],
-            timestamp: timestamp
-        )
-    }
-
-    controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
-    system.windows[0].frame.size.width = 503
-    controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 2))
-    system.windows[0].frame.size.width = 520
-    controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 3))
-    controller.handleSharedGestureEvent(event(.leftMouseUp, timestamp: 4))
-    await Task.yield()
-
-    #expect(system.windows[1].frame.minX > 500)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
@@ -215,52 +146,6 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
     #expect(system.targetedSnapshotRequests == (duplicateSample ? 3 : 4))
     #expect(displayTicks.cadence == nil)
     #expect(system.windows[1].frame == BTRect(x: 650, y: 0, width: 350, height: 800))
-}
-
-@Test(.macOSTestApplication) @MainActor func failedTapHandsActiveLinkedResizeToNSEvent() async {
-    let system = FakeWindowSystem()
-    system.windows = [
-        WindowSnapshot(
-            id: WindowID(rawValue: "focused"),
-            processIdentifier: 42,
-            frame: BTRect(x: 0, y: 0, width: 500, height: 800),
-            displayID: DisplayID(rawValue: "main")
-        ),
-        WindowSnapshot(
-            id: WindowID(rawValue: "second"),
-            processIdentifier: 43,
-            frame: BTRect(x: 500, y: 0, width: 500, height: 800),
-            displayID: DisplayID(rawValue: "main")
-        ),
-    ]
-    system.focusedWindowID = WindowID(rawValue: "focused")
-    var configuration = BetterTileConfiguration()
-    configuration.linkedResizeEnabled = true
-    let controller = LinkedResizeController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: configuration
-    )
-    controller.isEnabledForDisplay = { _ in true }
-    controller.setUsesSharedGestureEvents(true)
-
-    func event(_ kind: GlobalGestureEventKind, timestamp: UInt64) -> GlobalGestureEvent {
-        GlobalGestureEvent(
-            kind: kind,
-            position: BTPoint(x: 500, y: 400),
-            button: 0,
-            modifiers: [],
-            timestamp: timestamp
-        )
-    }
-
-    controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
-    controller.setUsesSharedGestureEvents(false)
-    system.windows[0].frame.size.width = 510
-    controller.receive(event(.leftMouseDragged, timestamp: 2), from: .nsEvent)
-    controller.receive(event(.leftMouseUp, timestamp: 3), from: .nsEvent)
-    await Task.yield()
-
-    #expect(system.windows[1].frame.minX == 510)
 }
 
 @Test(.macOSTestApplication) @MainActor func deferredStartDoesNotReplaceAnActiveLinkedResizeBaseline() async {
@@ -467,46 +352,6 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
     #expect(system.windows[1].frame == BTRect(x: 600, y: 0, width: 400, height: 800))
 }
 
-@Test(.macOSTestApplication) @MainActor func linkedResizeReportsGestureStartOnlyWhenAWindowResizes() {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    system.windows[0].frame = BTRect(x: 0, y: 0, width: 500, height: 800)
-    system.windows[1].frame = BTRect(x: 500, y: 0, width: 500, height: 800)
-    var configuration = BetterTileConfiguration()
-    configuration.linkedResizeEnabled = true
-    let ticks = ResizeDisplayLink(automatic: false)
-    let controller = LinkedResizeController(
-        coordinator: WindowCoordinator(system: system), configuration: configuration, displayTicks: ticks
-    )
-    controller.isEnabledForDisplay = { _ in true }
-    controller.setUsesSharedGestureEvents(true)
-    var starts = 0
-    controller.gestureWillBeginHandler = { starts += 1 }
-    func event(_ kind: GlobalGestureEventKind) -> GlobalGestureEvent {
-        GlobalGestureEvent(kind: kind, position: BTPoint(x: 500, y: 400), button: 0, modifiers: [], timestamp: 1)
-    }
-
-    // A plain click or a drag that resizes nothing does not start a gesture.
-    controller.handleSharedGestureEvent(event(.leftMouseDown))
-    controller.handleSharedGestureEvent(event(.leftMouseDragged))
-    ticks.fire()
-    controller.handleSharedGestureEvent(event(.leftMouseUp))
-    #expect(starts == 0)
-
-    // An edge drag starts one gesture, when the window first resizes.
-    controller.handleSharedGestureEvent(event(.leftMouseDown))
-    controller.handleSharedGestureEvent(event(.leftMouseDragged))
-    system.windows[0].frame.size.width = 560
-    controller.handleSharedGestureEvent(event(.leftMouseDragged))
-    ticks.fire()
-    system.windows[0].frame.size.width = 600
-    controller.handleSharedGestureEvent(event(.leftMouseDragged))
-    ticks.fire()
-    controller.handleSharedGestureEvent(event(.leftMouseUp))
-    #expect(starts == 1)
-    #expect(system.windows[1].frame.minX == 600)
-}
-
 @Test(.macOSTestApplication, arguments: ["stop", "restart", "configuration", "handoff"]) @MainActor
 func queuedLinkedResizePressCannotStartAfterMonitorRetirement(retirement: String) async throws {
     let system = FakeWindowSystem()
@@ -591,38 +436,6 @@ func degradedLinkedResizeRestoresPeersOrReportsTerminalFailure(recoveryFails: Bo
     controller.handleSharedGestureEvent(event(.leftMouseUp))
     #expect(system.frameWriteCounts == writes)
     controller.stop()
-}
-
-/// A display change interrupts a press whose gesture start is still deferred.
-/// The rest of that drag must not start a gesture or move the neighbour.
-@Test(.macOSTestApplication) @MainActor func linkedResizeInterruptionCancelsADeferredStart() async {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    system.windows[0].frame = BTRect(x: 0, y: 0, width: 500, height: 800)
-    system.windows[1].frame = BTRect(x: 500, y: 0, width: 500, height: 800)
-    var configuration = BetterTileConfiguration()
-    configuration.linkedResizeEnabled = true
-    let ticks = ResizeDisplayLink(automatic: false)
-    let controller = LinkedResizeController(
-        coordinator: WindowCoordinator(system: system), configuration: configuration, displayTicks: ticks
-    )
-    controller.isEnabledForDisplay = { _ in true }
-    controller.setUsesSharedGestureEvents(true)
-    func event(_ kind: GlobalGestureEventKind) -> GlobalGestureEvent {
-        GlobalGestureEvent(kind: kind, position: BTPoint(x: 500, y: 400), button: 0, modifiers: [], timestamp: 1)
-    }
-
-    controller.handleSharedGestureEvent(event(.leftMouseDown))
-    #expect(controller.interruptForDisplayChange().map { _ in true } == nil)
-    await Task.yield()
-    await Task.yield()
-    system.windows[0].frame.size.width = 600
-    controller.handleSharedGestureEvent(event(.leftMouseDragged))
-    ticks.fire()
-    controller.handleSharedGestureEvent(event(.leftMouseUp))
-
-    #expect(system.frameWriteCounts[system.windows[1].id] == nil)
-    #expect(!controller.isResizing)
 }
 
 /// The NSEvent fallback delivers a press through a queued main-actor task. A

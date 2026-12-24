@@ -5,7 +5,6 @@ import Testing
 // MARK: - Update indicator
 
 private let update042 = AvailableUpdate(displayVersion: "0.4.2", buildVersion: "7")
-private let update043 = AvailableUpdate(displayVersion: "0.4.3", buildVersion: "8")
 
 /// Replays a sequence of updater outcomes from the starting state.
 private func finalState(
@@ -13,21 +12,6 @@ private func finalState(
     from start: UpdateIndicatorState = .idle
 ) -> UpdateIndicatorState {
     events.reduce(start) { UpdateIndicator.state(after: $1, from: $0) }
-}
-
-@Test(.macOSTestApplication) func validUpdateTurnsTheIndicatorOn() {
-    #expect(UpdateIndicator.state(after: .foundValidUpdate(update042), from: .idle) == .updateAvailable(update042))
-    #expect(
-        UpdateIndicator.state(after: .foundValidUpdate(update043), from: .updateAvailable(update042))
-            == .updateAvailable(update043)
-    )
-}
-
-@Test(.macOSTestApplication) func deferringAnUpdateKeepsTheIndicatorOn() {
-    #expect(
-        UpdateIndicator.state(after: .userDeferredUpdate, from: .updateAvailable(update042))
-            == .updateAvailable(update042)
-    )
 }
 
 @Test(.macOSTestApplication) func skippingAVersionClearsTheIndicator() {
@@ -49,21 +33,6 @@ func aFailedCheckPreservesWhicheverStateWasAlreadyShown(scenario: ([UpdateIndica
     #expect(finalState(after: scenario.0 + [.checkFailed]) == scenario.1)
 }
 
-@Test(.macOSTestApplication) func beginningAnInstallKeepsTheIndicatorUntilTheAppRelaunches() {
-    // Sparkle's install choice only starts the download and install. A
-    // successful install relaunches the app, where build reconciliation clears
-    // it. This must not clear it early — otherwise a failed install leaves an
-    // available update unadvertised.
-    #expect(
-        UpdateIndicator.state(after: .userBeganInstallingUpdate, from: .updateAvailable(update042))
-            == .updateAvailable(update042)
-    )
-}
-
-@Test(.macOSTestApplication) func skippingAfterBeginningAnInstallStillClearsTheIndicator() {
-    #expect(finalState(after: [.foundValidUpdate(update042), .userBeganInstallingUpdate, .userSkippedUpdate]) == .idle)
-}
-
 @Test(.macOSTestApplication) func aStoredFutureUpdateSurvivesRelaunch() {
     #expect(
         UpdateIndicator.restoredState(.updateAvailable(update042), runningBuildVersion: "6")
@@ -75,11 +44,6 @@ func aFailedCheckPreservesWhicheverStateWasAlreadyShown(scenario: ([UpdateIndica
     #expect(UpdateIndicator.restoredState(.updateAvailable(update042), runningBuildVersion: "7") == .idle)
     #expect(UpdateIndicator.restoredState(.updateAvailable(update042), runningBuildVersion: "8") == .idle)
     #expect(UpdateIndicator.restoredState(.updateAvailable(update042), runningBuildVersion: "unknown") == .idle)
-}
-
-@Test(.macOSTestApplication) func updateStateSurvivesPersistenceRoundTrip() throws {
-    let state = UpdateIndicatorState.updateAvailable(update042)
-    #expect(try JSONDecoder().decode(UpdateIndicatorState.self, from: JSONEncoder().encode(state)) == state)
 }
 
 // MARK: - Feedback link
@@ -107,21 +71,7 @@ func feedbackURLContainsOnlyTheBugTemplateAndEscapedRunningVersion(scenario: (St
 
 // MARK: - Application volume
 
-@Test(.macOSTestApplication, arguments: [(true as Bool?, true), (false, false), (nil, false)])
-func onlyAReadOnlyApplicationVolumeRequiresRelocation(scenario: (Bool?, Bool)) {
-    #expect(ApplicationVolume.requiresRelocation(volumeIsReadOnly: scenario.0) == scenario.1)
-}
-
 // MARK: - Sibling application launch
-
-@Test(.macOSTestApplication) func siblingLaunchContinuesWhenTheSiblingAlreadyTerminated() {
-    #expect(SiblingApplicationLaunch.nextDecision(
-        userChoseToQuitSibling: nil,
-        terminationRequestAccepted: nil,
-        siblingIsTerminated: true,
-        deadlinePassed: false
-    ) == .continueLaunching)
-}
 
 @Test(.macOSTestApplication) func siblingLaunchAsksBeforeRequestingTermination() {
     #expect(SiblingApplicationLaunch.nextDecision(

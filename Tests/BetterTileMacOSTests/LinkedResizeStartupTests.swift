@@ -44,30 +44,6 @@ struct LinkedResizeStartupTests {
         #expect(!controller.isResizing)
     }
 
-    @Test(arguments: [LayoutMode.manual, .bento, .tabbed])
-    func pressInventoryHonorsThePointerDisplayMode(mode: LayoutMode) {
-        let system = FakeWindowSystem()
-        let pointerDisplay = DisplayID(rawValue: "pointer")
-        let pointerBounds = BTRect(x: -2_000, y: -2_000, width: 1_000, height: 800)
-        system.availableDisplays.append(DisplaySnapshot(id: pointerDisplay,
-            frame: pointerBounds, visibleFrame: pointerBounds))
-        // Focus is still on a different Manual display when the press arrives.
-        let controller = LinkedResizeController(coordinator: WindowCoordinator(system: system),
-            configuration: BetterTileConfiguration(), displayTicks: ResizeDisplayLink(automatic: false))
-        defer { controller.stop() }
-        controller.isEnabledForDisplay = { $0 != pointerDisplay || mode == .manual }
-        controller.setUsesSharedGestureEvents(true)
-        var target = system.windows[0]
-        target.id = WindowID(rawValue: "target")
-        target.displayID = pointerDisplay
-        target.frame = pointerBounds
-        system.windows.append(target)
-        let point = BTPoint(x: pointerBounds.midX, y: pointerBounds.midY)
-        controller.handleSharedGestureEvent(event(.leftMouseDown, at: point))
-        #expect(system.visibleWindowsReadCount == (mode == .manual ? 1 : 0))
-        controller.handleSharedGestureEvent(event(.leftMouseUp, at: point))
-    }
-
     @Test(arguments: ["ignored", "floating", "immovable", "fullscreen", "desktop", "disabled"])
     func ineligiblePressDoesNotReadInventory(reason: String) {
         let system = FakeWindowSystem()

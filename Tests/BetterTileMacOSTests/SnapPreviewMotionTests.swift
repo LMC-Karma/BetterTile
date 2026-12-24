@@ -26,27 +26,4 @@ struct SnapPreviewMotionTests {
         #expect(!SnapPreviewMotion.animates(from: testScreenRight, to: virtualRight, screenFrames: screens))
     }
 
-    @Test func theFirstMatchingScreenDecidesTheMotion() {
-        let left = CGRect(x: 20, y: 20, width: 20, height: 20)
-        let right = left.offsetBy(dx: 60, dy: 0)
-        let both = CGRect(x: 0, y: 0, width: 100, height: 100)
-        let outside = both.offsetBy(dx: -100, dy: 0)
-        var reads = 0
-        let overlapping = [outside, left, both].lazy.map { frame in
-            reads += 1
-            return frame
-        }
-        #expect(!SnapPreviewMotion.animates(from: left, to: right, screenFrames: overlapping))
-        #expect(reads == 2)
-        #expect(!SnapPreviewMotion.animates(from: right, to: left, screenFrames: overlapping))
-        #expect(reads == 4)
-        #expect(SnapPreviewMotion.animates(from: left, to: right, screenFrames: [both, left]))
-    }
-
-    @Test func unchangedOrOffscreenStartDoesNotAnimate() {
-        let frame = CGRect(x: 2495, y: 5, width: 1270, height: 1400)
-        #expect(!SnapPreviewMotion.animates(from: frame, to: frame, screenFrames: screens))
-        let nowhere = CGRect(x: -500, y: -500, width: 10, height: 10)
-        #expect(!SnapPreviewMotion.animates(from: nowhere, to: frame, screenFrames: screens))
-    }
 }

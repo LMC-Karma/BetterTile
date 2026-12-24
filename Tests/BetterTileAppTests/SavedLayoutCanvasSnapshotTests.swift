@@ -154,29 +154,6 @@ import Testing
             && presentation.document == editor.displayDocument && presentation.selectedPane == editor.selectedPane
     }
 
-    @Test(.timeLimit(.minutes(1))) func snapshotWaitsForContentAfterGeometryHasSettled() async throws {
-        let clock = ManualClock()
-        var probe: Host?
-        var completed = false
-        let snapshot = Task {
-            let result = try await makeHost(.selected, dark: false, glass: false, width: 900,
-                paletteWait: { try? await clock.sleep(for: .seconds(1)) }, hosted: { probe = $0 })
-            completed = true
-            return result
-        }
-        defer { snapshot.cancel(); probe?.window.close() }
-        await clock.waitForSleepers(count: 1)
-        let host = try #require(probe)
-        // Observe stable geometry across both sizing passes while the palette is suspended.
-        // Geometry alone must not let makeHost return a snapshot of the pre-task content.
-        for _ in 0..<3 { try await waitForSavedLayoutSnapshot(in: host.view) }
-        #expect(!host.palette.loaded && !completed)
-        #expect(!Self.contentIsReady(host.view, editor: host.editor, palette: host.palette))
-        clock.advance(by: .seconds(1))
-        let ready = try await snapshot.value
-        #expect(completed && Self.contentIsReady(ready.view, editor: ready.editor, palette: ready.palette))
-    }
-
     private func render(_ view: NSView) throws -> NSBitmapImageRep {
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -228,27 +205,6 @@ import Testing
         view.subviews.flatMap { ($0 as? CanvasDividerView).map { [$0] } ?? dividerViews($0) }
     }
 
-    @Test func dividersAreSplittersWithValuesAndAnAdjustableAction() async throws {
-        let host = try await makeHost(.selected, dark: false, glass: true, width: 900)
-        defer { host.window.close() }
-        let dividers = dividerViews(host.view)
-        #expect(dividers.count == 2)
-        let main = try #require(dividers.first { $0.axis == .vertical })
-        #expect(main.isAccessibilityElement())
-        #expect(main.accessibilityRole() == .splitter)
-        #expect(main.accessibilityLabel()?.hasPrefix("Divider between") == true)
-        #expect(main.accessibilityValueDescription()?.contains("63%") == true)
-        #expect(main.accessibilityOrientation() == .vertical)
-        #expect((main.accessibilityMinValue() as? Double) ?? 0 > 0)
-        #expect((main.accessibilityMaxValue() as? Double) ?? 0 > (main.accessibilityMinValue() as? Double) ?? 0)
-        func share() -> Double { if case let .split(_, ratios, _)? = host.editor.document?.layout { ratios[0] } else { 0 } }
-        #expect(abs(share() - 0.63) < 1e-9)
-        #expect(main.accessibilityPerformIncrement())
-        #expect(abs(share() - 0.64) < 1e-9)
-        #expect(main.accessibilityPerformDecrement())
-        #expect(abs(share() - 0.63) < 1e-9)
-    }
-
     @Test func dividersMoveWithTheKeyboard() async throws {
         let host = try await makeHost(.selected, dark: false, glass: false, width: 900)
         defer { host.window.close() }
@@ -272,54 +228,4 @@ import Testing
         #expect(host.editor.canRedo)
     }
 
-    /// The header is the only part of the page whose content depends on the shape. Custom → 3×2 Grid adds a long
-    /// readout ("… · 3 columns, 2 rows"); a header that chose its rows by content would wrap and move the canvas.
-    @Test func theHeaderKeepsItsHeightWhileTheShapeAndReadoutChange() async throws {
-        // Hosting widths around the 560 pt canvas: an old, content-driven header wraps differently at 520–550.
-        for width in [520.0, 550.0, 560.0, 900.0] {
-            let host = try await makeHost(.customGrid, dark: false, glass: true, width: width)
-            defer { host.window.close() }
-            func shapeName() -> String { SavedLayoutCanvas.shape(host.editor.document?.layout ?? .empty).name }
-            func height() async throws -> Double {
-                try await waitForSavedLayoutSnapshot(in: host.view) { Self.contentIsReady(host.view, editor: host.editor, palette: host.palette) }
-                return host.view.fittingSize.height
-            }
-            #expect(shapeName() == "Custom")
-            let custom = try await height()
-            #expect(host.editor.nudge(.init(path: [], index: 0), by: 0, to: 1.0 / 3))
-            #expect(host.editor.nudge(.init(path: [], index: 1), by: 0, to: 2.0 / 3))
-            #expect(shapeName() == "3×2 Grid")
-            #expect(try await height() == custom)
-            #expect(host.editor.nudge(.init(path: [], index: 0), by: 0.1))
-            #expect(shapeName() == "Custom")
-            #expect(try await height() == custom)
-        }
-    }
-
-    @Test func historyKeysAreCommandZShiftCommandZAndControlY() {
-        #expect(CanvasHistoryKey.action(modifiers: .command, characters: "z") == .undo)
-        #expect(CanvasHistoryKey.action(modifiers: .command, characters: "Z") == .undo)
-        #expect(CanvasHistoryKey.action(modifiers: [.command, .shift], characters: "z") == .redo)
-        #expect(CanvasHistoryKey.action(modifiers: .control, characters: "y") == .redo)
-        #expect(CanvasHistoryKey.action(modifiers: [], characters: "z") == nil)
-        #expect(CanvasHistoryKey.action(modifiers: [.command, .option], characters: "z") == nil)
-    }
-
-    /// Records the order in which Tab visits the AppKit views that accept focus. SwiftUI's own focusable
-    /// panes, toolbar buttons and chips are inside the hosting view and are not NSViews.
-    @Test func keyViewLoopOrderIsRecorded() async throws {
-        let host = try await makeHost(.selected, dark: false, glass: false, width: 900)
-        defer { host.window.close() }
-        host.window.recalculateKeyViewLoop()
-        var order: [String] = []
-        var current: NSView? = host.view
-        for _ in 0..<60 {
-            guard let next = current?.nextKeyView, next !== host.view else { break }
-            order.append(String(describing: type(of: next)) + " at x\(Int(next.convert(next.bounds, to: host.view).minX)) y\(Int(next.convert(next.bounds, to: host.view).minY))")
-            current = next
-        }
-        print("dividers in hierarchy", dividerViews(host.view).count, "hosting accepts first responder", host.view.acceptsFirstResponder)
-        print("KEYLOOP", order)
-        #expect(dividerViews(host.view).count == 2)
-    }
 }

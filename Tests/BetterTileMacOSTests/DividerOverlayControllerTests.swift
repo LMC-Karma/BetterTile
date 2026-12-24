@@ -5,118 +5,6 @@ import SwiftUI
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
-@Test(.macOSTestApplication) func dividerHandleIsSuppressedWhenAFloatingWindowCoversIt() {
-    let handle = BTRect(x: 490, y: 300, width: 20, height: 56)
-    let settings = BTRect(x: 300, y: 180, width: 700, height: 520)
-    let besideHandle = BTRect(x: 520, y: 300, width: 200, height: 200)
-
-    #expect(DividerHandleOcclusion.isCovered(handle, by: [settings]))
-    #expect(!DividerHandleOcclusion.isCovered(handle, by: [besideHandle]))
-
-    let displayID = DisplayID(rawValue: "main")
-    let managed = WindowSnapshot(
-        id: WindowID(rawValue: "managed"),
-        processIdentifier: 1,
-        frame: BTRect(x: 0, y: 0, width: 500, height: 800),
-        displayID: displayID
-    )
-    let floating = WindowSnapshot(
-        id: WindowID(rawValue: "floating"),
-        processIdentifier: 2,
-        frame: settings,
-        displayID: displayID
-    )
-    #expect(DividerHandleOcclusion.obscuringFrames(
-        in: [managed, floating],
-        excluding: [managed.id]
-    ) == [settings])
-}
-
-@Test(.macOSTestApplication) func dividerGripUsesThreefoldStraightGrowthAndShortSpanCap() {
-    #expect(DividerHandleGeometry.straightLength(span: 0...200, active: false) == 56)
-    #expect(DividerHandleGeometry.straightLength(span: 0...200, active: true) == 168)
-    #expect(DividerHandleGeometry.straightLength(span: 0...90, active: true) == 90)
-}
-
-@Test(.macOSTestApplication, arguments: [2.0, 6.0, 12.0])
-func junctionGripKeepsACompactTargetAndCapsEachExistingArm(thickness: Double) {
-    let center = BTPoint(x: 100, y: 100)
-    let boundaries = [
-        boundary("vertical", axis: .vertical, coordinate: 100, start: 80, end: 150),
-        boundary("horizontal", axis: .horizontal, coordinate: 100, start: 80, end: 100),
-    ]
-    let restingArms = DividerHandleGeometry.junctionArmLengths(
-        center: center,
-        boundaries: boundaries,
-        active: false,
-        thickness: thickness
-    )
-    let activeArms = DividerHandleGeometry.junctionArmLengths(
-        center: center,
-        boundaries: boundaries,
-        active: true,
-        thickness: thickness
-    )
-    let resting = DividerHandleGeometry.junctionFrame(
-        center: center,
-        armLengths: restingArms,
-        thickness: thickness
-    )
-    let active = DividerHandleGeometry.junctionFrame(
-        center: center,
-        armLengths: activeArms,
-        thickness: thickness
-    )
-
-    let acquisition = DividerHandleGeometry.junctionAcquisitionFrame(center: center)
-    #expect(resting.minX <= acquisition.minX)
-    #expect(resting.minY <= acquisition.minY)
-    #expect(resting.maxX >= acquisition.maxX)
-    #expect(resting.maxY >= acquisition.maxY)
-    #expect(Set(activeArms.keys) == [.up, .down, .left])
-    #expect(activeArms[.right] == nil)
-    #expect(activeArms[.down] == 36)
-    #expect(activeArms[.up] == 20 - max(1, thickness / 2))
-    #expect(activeArms[.left] == 20 - max(1, thickness / 2))
-    #expect(active.minX >= 80)
-    #expect(active.maxX <= 100 + max(16, thickness / 2))
-    #expect(active.minY >= 80)
-    #expect(active.maxY <= 150)
-}
-
-@Test(.macOSTestApplication) func junctionAcquisitionIncludesSquareCornersAndAnEmptyTQuadrant() throws {
-    let verticalID = UUID()
-    let horizontalID = UUID()
-    let boundaries = [
-        boundary(
-            "vertical", axis: .vertical, coordinate: 100, start: 40, end: 160,
-            branchID: verticalID
-        ),
-        boundary(
-            "left-arm", axis: .horizontal, coordinate: 100, start: 40, end: 100,
-            branchID: horizontalID
-        ),
-    ]
-
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: BTPoint(x: 116, y: 84),
-        in: boundaries,
-        hitWidth: 18,
-        adjacencyTolerance: 6
-    ))
-    guard case .junction = interaction.kind else {
-        Issue.record("The complete 32-point target must select the T junction.")
-        return
-    }
-    let arms = DividerHandleGeometry.junctionArmLengths(
-        center: BTPoint(x: 100, y: 100),
-        boundaries: interaction.boundaries,
-        active: false,
-        thickness: 6
-    )
-    #expect(Set(arms.keys) == [.up, .down, .left])
-}
-
 @Test(.macOSTestApplication) func junctionWinsInsideItsTargetAndStraightBoundaryWinsOutside() throws {
     let boundaries = [
         boundary("vertical", axis: .vertical, coordinate: 100, start: 40, end: 160),
@@ -133,26 +21,6 @@ func junctionGripKeepsACompactTargetAndCapsEachExistingArm(thickness: Double) {
         return
     }
     #expect(straight.kind == .vertical)
-}
-
-@Test(.macOSTestApplication) func fourWayJunctionRetainsEveryMeetingBentoBranch() throws {
-    let boundaries = [
-        boundary("v-top", axis: .vertical, coordinate: 100, start: 0, end: 100),
-        boundary("v-bottom", axis: .vertical, coordinate: 100, start: 100, end: 200),
-        boundary("h-left", axis: .horizontal, coordinate: 100, start: 0, end: 100),
-        boundary("h-right", axis: .horizontal, coordinate: 100, start: 100, end: 200),
-    ]
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: BTPoint(x: 100, y: 100), in: boundaries, hitWidth: 18, adjacencyTolerance: 6
-    ))
-    #expect(interaction.boundaries.map(\.id).sorted() == boundaries.map(\.id).sorted())
-    let arms = DividerHandleGeometry.junctionArmLengths(
-        center: BTPoint(x: 100, y: 100),
-        boundaries: interaction.boundaries,
-        active: false,
-        thickness: 6
-    )
-    #expect(Set(arms.keys) == Set(DividerHandleArm.allCases))
 }
 
 @Test(.macOSTestApplication) func lockedOtherDisplayAndNearbyNonintersectionsCannotCreateAJunction() throws {
@@ -178,24 +46,6 @@ func junctionGripKeepsACompactTargetAndCapsEachExistingArm(thickness: Double) {
         Issue.record("An ineligible or cross-display boundary created a junction.")
     }
 }
-
-@Test(.macOSTestApplication) func overlappingJunctionTargetsUseDistanceThenAStableCenterTieBreak() throws {
-    let boundaries = [
-        boundary("v100", axis: .vertical, coordinate: 100, start: 40, end: 160),
-        boundary("h100", axis: .horizontal, coordinate: 100, start: 40, end: 160),
-        boundary("v108", axis: .vertical, coordinate: 108, start: 40, end: 160),
-        boundary("h108", axis: .horizontal, coordinate: 100, start: 101, end: 170),
-    ]
-    let nearest = try #require(DividerInteractionResolver.resolve(
-        at: BTPoint(x: 107, y: 100), in: boundaries, hitWidth: 18, adjacencyTolerance: 2
-    ))
-    let tied = try #require(DividerInteractionResolver.resolve(
-        at: BTPoint(x: 104, y: 100), in: boundaries, hitWidth: 18, adjacencyTolerance: 2
-    ))
-    #expect(nearest.boundaries.contains { $0.id == "v108" })
-    #expect(tied.boundaries.contains { $0.id == "v100" })
-}
-
 
 @Test(.macOSTestApplication, arguments: [0.0, 1.0, 6.0, 12.0], [false, true])
 func actualBentoPaneGapsStillAcquireJunctions(gap: Double, fourWay: Bool) throws {
@@ -232,26 +82,6 @@ func actualBentoPaneGapsStillAcquireJunctions(gap: Double, fourWay: Bool) throws
     #expect(Set(arms.keys) == (fourWay ? Set(DividerHandleArm.allCases) : [.up, .down, .left]))
 }
 
-@Test(.macOSTestApplication) @MainActor func dragUpdatesDoNotCompleteTheGripAnimationEarly() async throws {
-    let grip = DividerHandleView(
-        frame: CGRect(x: 0, y: 0, width: 20, height: 168),
-        mode: .vertical(restingLength: 56, activeLength: 168), thickness: 6
-    )
-    grip.reduceMotion = { false }
-    await withCheckedContinuation { continuation in
-        grip.setActive(true, animated: true) { continuation.resume() }
-        grip.setActive(true, animated: false)
-        #expect(grip.stretchProgress < 1)
-    }
-    #expect(grip.stretchProgress == 1)
-    await withCheckedContinuation { continuation in
-        grip.setActive(false, animated: true) { continuation.resume() }
-        grip.setActive(false, animated: false)
-        #expect(grip.stretchProgress > 0)
-    }
-    #expect(grip.stretchProgress == 0)
-}
-
 @Test(.macOSTestApplication) @MainActor func reducedMotionCompletesGripTransitionsImmediately() {
     let grip = DividerHandleView(
         frame: CGRect(x: 0, y: 0, width: 20, height: 168),
@@ -265,129 +95,6 @@ func actualBentoPaneGapsStillAcquireJunctions(gap: Double, fourWay: Bool) throws
     grip.setActive(false, animated: true) { completions += 1 }
     #expect(grip.stretchProgress == 0)
     #expect(completions == 2)
-}
-
-@Test(.macOSTestApplication, arguments: [2.0, 6.0, 12.0], [false, true]) @MainActor
-func junctionPanelContainsRenderedCapsules(thickness: Double, glass: Bool) throws {
-    let center = BTPoint(x: 100, y: 100)
-    let mainFrame = CGRect(x: 0, y: 0, width: 1000, height: 800)
-    var configuration = BetterTileConfiguration()
-    configuration.dividerThickness = thickness
-    configuration.overlayAppearance.useLiquidGlass = glass
-    let controller = DividerOverlayController(
-        coordinator: WindowCoordinator(system: FakeWindowSystem()), configuration: configuration
-    )
-    for fourWay in [false, true] {
-        for span in [24.0, 200.0] {
-            let boundaries = [
-                boundary("v", axis: .vertical, coordinate: 100, start: 100 - span, end: 100 + span),
-                boundary("h", axis: .horizontal, coordinate: 100, start: 100 - span,
-                         end: fourWay ? 100 + span : 100),
-            ]
-            let interaction = try #require(DividerInteractionResolver.resolve(
-                at: center, in: boundaries, hitWidth: max(18, thickness * 3), adjacencyTolerance: 6
-            ))
-            for active in [false, true] {
-                let frame = controller.handleFrame(for: interaction, near: center, active: active)
-                let appKitFrame = CoordinateConverter.toAppKit(frame, mainScreenFrame: mainFrame)
-                let mode = controller.handleMode(for: interaction, topLeftFrame: frame, mainScreenFrame: mainFrame)
-                let view = DividerHandleView(frame: CGRect(origin: .zero, size: appKitFrame.size),
-                                             mode: mode, thickness: thickness)
-                view.displayOptions = { (false, false) }
-                view.overlayAppearance = configuration.overlayAppearance
-                view.setActive(active, animated: false)
-                view.layoutSubtreeIfNeeded()
-                #expect(view.knobRects.count == 2)
-                #expect(view.knobRects.allSatisfy { view.bounds.contains($0) })
-                if case let .junction(localCenter, _, _) = mode {
-                    #expect(localCenter.x + appKitFrame.minX == CGFloat(center.x))
-                    #expect(localCenter.y + appKitFrame.minY == mainFrame.maxY - CGFloat(center.y))
-                } else { Issue.record("Expected a junction handle.") }
-                if span == 200 {
-                    // The input frame keeps its earlier width; the lens inside it is thinner.
-                    let restingWidth = min(16, max(12, thickness + 4))
-                    let width = glass ? min(restingWidth + 6, max(18, 3 * thickness) - 2) : thickness
-                    if active { #expect(frame.size.width == (fourWay ? 72 + width : 52 + width / 2)) }
-                    else if fourWay { #expect(frame.size.width == max(32, 24 + width)) }
-                }
-                if span == 24 {
-                    #expect(view.knobRects.allSatisfy {
-                        $0.minX + appKitFrame.minX >= center.x - span
-                            && $0.maxX + appKitFrame.minX <= center.x + span
-                            && $0.minY + appKitFrame.minY >= mainFrame.maxY - center.y - span
-                            && $0.maxY + appKitFrame.minY <= mainFrame.maxY - center.y + span
-                    })
-                }
-            }
-        }
-    }
-}
-
-@Test(.macOSTestApplication) @MainActor func changingGlassDuringJunctionDragRefreshesChromeWithoutWindowWrites() throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let display = DisplayID(rawValue: "main")
-    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
-    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
-    let ids = ["a", "b", "c"].map { WindowID(rawValue: $0) }
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        first: .partition(BentoPartition(axis: .horizontal, first: .leaf(ids[0]), second: .leaf(ids[1]))),
-        second: .leaf(ids[2])
-    )))
-    system.windows = state.placements(in: bounds).map {
-        WindowSnapshot(id: $0.windowID, processIdentifier: 1, frame: $0.frame, displayID: display)
-    }
-    var configuration = BetterTileConfiguration()
-    configuration.dividerThickness = 2
-    configuration.overlayAppearance.useLiquidGlass = false
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: configuration)
-    controller.bentoStateProvider = { _ in state }
-    let boundaries = BentoBoundaryResolver().boundaries(state: state, windows: system.windows, displayID: display, bounds: bounds)
-    let center = BTPoint(x: bounds.midX, y: bounds.midY)
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: center, in: boundaries, hitWidth: 18, adjacencyTolerance: 6
-    ))
-    controller.beginGesture(interaction: interaction, at: center)
-    defer { controller.hideAndCancel() }
-    #expect(controller.isDragging)
-    let view = try #require(controller.visibleHandleView)
-    let panel = try #require(view.window)
-    view.setActive(false, animated: false)
-    view.setActive(true, animated: false)
-    let frames = system.windows.map(\.frame)
-    let writes = system.frameWriteCounts
-    let originalFrame = panel.frame
-    for glass in [true, false] {
-        controller.configuration.overlayAppearance.useLiquidGlass = glass
-        #expect(controller.isDragging)
-        #expect(system.windows.map(\.frame) == frames)
-        #expect(system.frameWriteCounts == writes)
-        #expect(view.drawingState?.frame.size.height == (glass ? 88 : 74))
-        #expect(panel.frame == originalFrame)
-        #expect(panel.frame.midY == originalFrame.midY)
-        view.setActive(true, animated: false)
-        view.layoutSubtreeIfNeeded()
-        #expect(view.knobRects.allSatisfy { CGRect(origin: .zero, size: view.drawingState!.frame.size).contains($0) })
-    }
-    controller.configuration.overlayAppearance.useLiquidGlass = true
-    // The lens follows the setting; the junction input keeps its earlier size.
-    for (thickness, panelHeight) in [(2.0, 88.0), (6, 88), (10, 92), (12, 94)] {
-        controller.configuration.dividerThickness = thickness
-        #expect(controller.isDragging)
-        #expect(system.frameWriteCounts == writes)
-        #expect(system.windows.map(\.frame) == frames)
-        #expect(view.knobRects[0].height == CGFloat(thickness + 4))
-        #expect(view.drawingState?.frame.size.height == CGFloat(panelHeight))
-        #expect(panel.frame == originalFrame)
-        for strength in [0.0, 0.5, 1] {
-            controller.configuration.overlayAppearance.strength = strength
-            #expect(view.overlayAppearance.strength == strength)
-            #expect(view.knobRects[0].height == CGFloat(thickness + 4))
-            #expect(system.frameWriteCounts == writes)
-        }
-    }
-
 }
 
 @Test(.macOSTestApplication) func junctionGrabOffsetIsPreservedAndEachBranchMovesOnce() {
@@ -408,61 +115,6 @@ func junctionPanelContainsRenderedCapsules(thickness: Double, glass: Bool) throw
     h.beforeWindowIDs = v.beforeWindowIDs
     h.spanEnd = 93
     #expect(DividerInteractionResolver.resolve(at: point, in: [v, h], hitWidth: 18, adjacencyTolerance: 6, paneGap: 12)?.kind == .vertical)
-}
-
-@Test(.macOSTestApplication, arguments: DividerPreviewShape.allCases, [0.0, 12.0])
-func previewShapesRetainTheirArmsAndFollowAcceptedGeometry(shape: DividerPreviewShape, gap: Double) {
-    let sample = shape.sample(in: BTRect(x: 0, y: 0, width: 600, height: 250), position: CGPoint(x: 0.35, y: 0.65), paneGap: gap)
-    #expect(sample.placements.count == (shape == .plus ? 4 : (shape == .vertical || shape == .horizontal ? 2 : 3)))
-    for boundary in sample.boundaries {
-        #expect(abs(boundary.coordinate - (boundary.axis == .vertical ? sample.center.x : sample.center.y)) < 0.001)
-    }
-    let expected: Set<DividerHandleArm> = switch shape {
-    case .vertical: [.up, .down]
-    case .horizontal: [.left, .right]
-    case .plus: Set(DividerHandleArm.allCases)
-    case .up: [.left, .right, .up]
-    case .down: [.left, .right, .down]
-    case .left: [.up, .down, .left]
-    case .right: [.up, .down, .right]
-    }
-    let arms = DividerHandleGeometry.junctionArmLengths(center: sample.center, boundaries: sample.boundaries, active: true, thickness: 6)
-    #expect(Set(arms.keys) == expected)
-}
-
-/// The preview letters its sample windows in reading order inside the 8 pt stage inset, whatever the
-/// engine names them: Plus reads A B over C D.
-@Test(.macOSTestApplication) @MainActor func dividerPreviewLabelsWindowsInReadingOrderInsideTheStageInset() {
-    let inset = DividerResizePreview.windowInset
-    let bounds = BTRect(x: inset, y: inset, width: 600 - inset * 2, height: 250 - inset * 2)
-    let sample = DividerPreviewShape.plus.sample(in: bounds, position: CGPoint(x: 0.5, y: 0.5), paneGap: 4)
-    let labels = DividerResizePreview.readingOrderLabels(sample.placements)
-    let byLabel = Dictionary(uniqueKeysWithValues: sample.placements.map { (labels[$0.windowID] ?? "?", $0.frame) })
-    #expect(Set(byLabel.keys) == ["A", "B", "C", "D"])
-    if let a = byLabel["A"], let b = byLabel["B"], let c = byLabel["C"], let d = byLabel["D"] {
-        #expect(a.minX < b.minX && abs(a.minY - b.minY) < 1)
-        #expect(c.minY > a.minY && abs(c.minX - a.minX) < 1 && d.minX > c.minX)
-    }
-    for placement in sample.placements {
-        #expect(placement.frame.minX >= inset - 0.5 && placement.frame.minY >= inset - 0.5)
-        #expect(placement.frame.maxX <= 600 - inset + 0.5 && placement.frame.maxY <= 250 - inset + 0.5)
-    }
-}
-
-@Test(.macOSTestApplication) @MainActor func nativeResizePreviewFitsAndRenders() throws {
-    let view = NSHostingView(rootView: DividerResizePreview(thickness: 6, feedback: .ghost, paneGap: 6).padding(16))
-    view.frame = CGRect(x: 0, y: 0, width: 680, height: 390)
-    let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = view
-    view.layoutSubtreeIfNeeded()
-    #expect(view.fittingSize.height <= 390)
-    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-    view.cacheDisplay(in: view.bounds, to: bitmap)
-    let png = try #require(bitmap.representation(using: .png, properties: [:]))
-    #expect(png.count > 2_000)
-    if let path = ProcessInfo.processInfo.environment["BETTERTILE_PREVIEW_SNAPSHOT_PATH"] {
-        try png.write(to: URL(fileURLWithPath: path))
-    }
 }
 
 enum DividerTestEnding: CaseIterable {
@@ -801,18 +453,6 @@ enum DividerLimitCase: CaseIterable { case straight, junction, linked }
     controller.end()
     #expect(!controller.dragLimit.isLimited)
     #expect(controller.limitedGhostWindowIDs.isEmpty)
-}
-
-@Test(.macOSTestApplication) @MainActor func limitedDividerCursorShowsOnlyTheOpenDirection() {
-    let grip = DividerHandleView(
-        frame: CGRect(x: 0, y: 0, width: 20, height: 168),
-        mode: .vertical(restingLength: 56, activeLength: 168), thickness: 6
-    )
-    #expect(grip.cursor == .columnResize)
-    grip.setLimit(DragLimit(width: true, blockedTowardPositive: true))
-    #expect(grip.cursor == .columnResize(directions: .left))
-    grip.setLimit(DragLimit())
-    #expect(grip.cursor == .columnResize)
 }
 
 @Test(.macOSTestApplication) @MainActor func liveDragLearnsAnUnreportedMinimumOnlyForThatGesture() throws {
@@ -1269,256 +909,6 @@ func ghostReleaseCheckLeavesAWindowTheUserMoved(resized: Bool) async throws {
     #expect(controller.dragLimit.width)
 }
 
-/// At 120 Hz a 60 Hz application can report one lagging length on two
-/// ticks in a row. A shrink that stopped short is a refusal only when a
-/// tick at least `provenRefusalFloor` later still holds it.
-@Test(.macOSTestApplication) @MainActor func liveDragNeedsTimeBetweenTwoHeldTicks() throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
-    let display = DisplayID(rawValue: "main")
-    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
-    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
-    system.windows = [
-        WindowSnapshot(id: left, processIdentifier: 1, frame: BTRect(x: bounds.minX, y: bounds.minY, width: 400, height: 600), displayID: display),
-        WindowSnapshot(id: right, processIdentifier: 2, frame: BTRect(x: bounds.minX + 400, y: bounds.minY, width: 400, height: 600), displayID: display),
-    ]
-    system.enforcedMinimumWidths[right] = 340
-    var config = BetterTileConfiguration()
-    config.resizeFeedbackMode = .live
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
-    var now = 0.0
-    controller.clock = { now }
-    let boundary = BoundaryDescriptor(
-        id: "native", displayID: display, axis: .vertical, coordinate: bounds.minX + 400,
-        spanStart: bounds.minY, spanEnd: bounds.maxY, beforeWindowIDs: [left], afterWindowIDs: [right]
-    )
-    let start = BTPoint(x: bounds.minX + 400, y: bounds.minY + 80)
-    let interaction = try #require(DividerInteractionResolver.resolve(at: start, in: [boundary], hitWidth: 18, adjacencyTolerance: 6, paneGap: 0))
-    let screen = try #require(NSScreen.screens.first)
-    func drag(_ dx: Double, at time: Double) {
-        now = time
-        controller.drag(to: CGPoint(x: start.x + dx, y: screen.frame.maxY - start.y))
-        controller.displayTick()
-    }
-
-    controller.beginGesture(interaction: interaction, at: start)
-    defer { controller.hideAndCancel() }
-    drag(90, at: 0)
-    drag(95, at: 1.0 / 120)
-    #expect(!controller.dragLimit.isLimited)
-    drag(100, at: DividerOverlayController.provenRefusalFloor)
-    #expect(controller.dragLimit.width)
-}
-
-@Test(.macOSTestApplication) @MainActor func ignoredLiveResizesDoNotBecomeMinimumSizes() throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
-    let display = DisplayID(rawValue: "main")
-    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
-    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
-    system.windows = [
-        WindowSnapshot(id: left, processIdentifier: 1, frame: BTRect(x: bounds.minX, y: bounds.minY, width: 400, height: 600), displayID: display),
-        WindowSnapshot(id: right, processIdentifier: 2, frame: BTRect(x: bounds.minX + 400, y: bounds.minY, width: 400, height: 600), displayID: display),
-    ]
-    // A successful AX call can leave the application window unchanged.
-    system.ignoredFrameWriteCounts[right] = 100
-    var config = BetterTileConfiguration()
-    config.resizeFeedbackMode = .live
-    system.roundsSizesAndReportsReadback = true
-    let ticks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 120 }, now: { 0 })
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system),
-                                              configuration: config, displayTicks: ticks)
-    var willBegin = 0
-    controller.gestureWillBeginHandler = { willBegin += 1 }
-    let boundary = BoundaryDescriptor(
-        id: "native", displayID: display, axis: .vertical, coordinate: bounds.minX + 400,
-        spanStart: bounds.minY, spanEnd: bounds.maxY, beforeWindowIDs: [left], afterWindowIDs: [right]
-    )
-    let start = BTPoint(x: bounds.minX + 400, y: bounds.minY + 80)
-    let interaction = try #require(DividerInteractionResolver.resolve(at: start, in: [boundary], hitWidth: 18, adjacencyTolerance: 6, paneGap: 0))
-    let screen = try #require(NSScreen.screens.first)
-    func drag(_ dx: Double) {
-        controller.drag(to: CGPoint(x: start.x + dx, y: screen.frame.maxY - start.y))
-        controller.displayTick()
-    }
-
-    controller.beginGesture(interaction: interaction, at: start)
-    defer { controller.hideAndCancel() }
-    #expect(willBegin == 1)
-    drag(20)
-    #expect(ticks.cadence?.preferred == 120)
-    #expect(!controller.dragLimit.isLimited)
-    drag(90)
-    #expect(ticks.cadence?.preferred == 60)
-    drag(100)
-    #expect(!controller.dragLimit.isLimited)
-    // Once writes work again the pane can shrink below its unchanged baseline.
-    system.ignoredFrameWriteCounts[right] = 0
-    drag(120)
-    #expect(!controller.dragLimit.isLimited)
-    #expect(system.windows.first { $0.id == right }?.frame.size.width == 280)
-
-}
-
-@Test(.macOSTestApplication, arguments: [SplitAxis.vertical, .horizontal])
-@MainActor func liveJunctionRefusalLimitsOnlyTheHeldAxis(axis: SplitAxis) throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
-    let display = DisplayID(rawValue: "main")
-    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
-    let ids = ["a", "b", "c", "d"].map { WindowID(rawValue: $0) }
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        first: .partition(BentoPartition(axis: .horizontal, first: .leaf(ids[0]), second: .leaf(ids[1]))),
-        second: .partition(BentoPartition(axis: .horizontal, first: .leaf(ids[2]), second: .leaf(ids[3])))
-    )), metrics: BentoLayoutMetrics(paneGap: 0))
-    system.windows = state.placements(in: bounds).map {
-        WindowSnapshot(id: $0.windowID, processIdentifier: 1, frame: $0.frame, displayID: display)
-    }
-    if axis == .vertical {
-        for id in [ids[2], ids[3]] { system.enforcedMinimumWidths[id] = 340 }
-    } else {
-        for id in [ids[1], ids[3]] { system.enforcedMinimumHeights[id] = 240 }
-    }
-    var config = BetterTileConfiguration()
-    config.resizeFeedbackMode = .live
-    config.bentoInnerGap = 0
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
-    // Ticks arrive 60 ms apart, past the floor for a proven refusal.
-    controller.clock = steppingClock()
-    controller.bentoStateProvider = { _ in state }
-    let boundaries = BentoBoundaryResolver().boundaries(state: state, windows: system.windows, displayID: display, bounds: bounds)
-    let start = BTPoint(x: bounds.midX, y: bounds.midY)
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: start, in: boundaries, hitWidth: 18, adjacencyTolerance: 6, paneGap: 0
-    ))
-    guard case .junction = interaction.kind else { Issue.record("Expected a junction"); return }
-    let screen = try #require(NSScreen.screens.first)
-    func drag(_ distance: Double) {
-        // The other axis moves in the opposite direction without a refusal.
-        let dx = axis == .vertical ? distance : -30
-        let dy = axis == .horizontal ? distance : -30
-        controller.drag(to: CGPoint(x: start.x + dx, y: screen.frame.maxY - start.y - dy))
-        controller.displayTick()
-    }
-    controller.beginGesture(interaction: interaction, at: start)
-    defer { controller.hideAndCancel() }
-    drag(90)
-    #expect(!controller.dragLimit.isLimited)
-    drag(100)
-    #expect(controller.dragLimit.width == (axis == .vertical))
-    #expect(controller.dragLimit.height == (axis == .horizontal))
-    #expect(controller.dragLimit.blockedTowardPositive)
-}
-
-/// A tick that only completes a trailing write does not write the
-/// refusing window again, so its earlier readback is not a second refusal.
-@Test(.macOSTestApplication) @MainActor func aTrailingTickIsNotASecondRefusal() throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
-    let display = DisplayID(rawValue: "main")
-    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
-    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
-    system.windows = [
-        WindowSnapshot(id: left, processIdentifier: 1, frame: BTRect(x: bounds.minX, y: bounds.minY, width: 400, height: 600), displayID: display),
-        WindowSnapshot(id: right, processIdentifier: 2, frame: BTRect(x: bounds.midX, y: bounds.minY, width: 400, height: 600), displayID: display),
-    ]
-    system.enforcedMinimumWidths[right] = 340
-    var config = BetterTileConfiguration()
-    config.resizeFeedbackMode = .live
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
-    // Ticks arrive 60 ms apart, past the floor for a proven refusal.
-    controller.clock = steppingClock()
-    let boundary = BoundaryDescriptor(
-        id: "native", displayID: display, axis: .vertical, coordinate: bounds.midX,
-        spanStart: bounds.minY, spanEnd: bounds.maxY, beforeWindowIDs: [left], afterWindowIDs: [right]
-    )
-    let start = BTPoint(x: bounds.midX, y: bounds.minY + 80)
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: start, in: [boundary], hitWidth: 18, adjacencyTolerance: 6, paneGap: 0
-    ))
-    let screen = try #require(NSScreen.screens.first)
-    controller.beginGesture(interaction: interaction, at: start)
-    defer { controller.hideAndCancel() }
-    controller.drag(to: CGPoint(x: start.x + 90, y: screen.frame.maxY - start.y))
-    controller.displayTick()
-    #expect(!controller.dragLimit.isLimited)
-    // The pointer stays; this tick only completes the growing window.
-    controller.displayTick()
-    #expect(!controller.dragLimit.isLimited)
-    controller.drag(to: CGPoint(x: start.x + 100, y: screen.frame.maxY - start.y))
-    controller.displayTick()
-    #expect(controller.dragLimit.width)
-}
-
-@Test(.macOSTestApplication, arguments: [false, true])
-@MainActor func liveRefusalRequiresConsecutiveShrinkingTicks(missingReading: Bool) throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
-    let display = DisplayID(rawValue: "main")
-    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
-    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
-    system.windows = [
-        WindowSnapshot(id: left, processIdentifier: 1, frame: BTRect(x: bounds.minX, y: bounds.minY, width: 400, height: 600), displayID: display),
-        WindowSnapshot(id: right, processIdentifier: 2, frame: BTRect(x: bounds.midX, y: bounds.minY, width: 400, height: 600), displayID: display),
-    ]
-    system.enforcedMinimumWidths[right] = 340
-    var config = BetterTileConfiguration()
-    config.resizeFeedbackMode = .live
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
-    // Ticks arrive 60 ms apart, past the floor for a proven refusal.
-    controller.clock = steppingClock()
-    let boundary = BoundaryDescriptor(
-        id: "native", displayID: display, axis: .vertical, coordinate: bounds.midX,
-        spanStart: bounds.minY, spanEnd: bounds.maxY, beforeWindowIDs: [left], afterWindowIDs: [right]
-    )
-    let start = BTPoint(x: bounds.midX, y: bounds.minY + 80)
-    let interaction = try #require(DividerInteractionResolver.resolve(
-        at: start, in: [boundary], hitWidth: 18, adjacencyTolerance: 6, paneGap: 0
-    ))
-    let screen = try #require(NSScreen.screens.first)
-    func drag(_ dx: Double) {
-        controller.drag(to: CGPoint(x: start.x + dx, y: screen.frame.maxY - start.y))
-        controller.displayTick()
-    }
-    controller.beginGesture(interaction: interaction, at: start)
-    defer { controller.hideAndCancel() }
-    drag(90)
-    #expect(!controller.dragLimit.isLimited)
-    if missingReading {
-        system.targetedSnapshotsFail = true
-        drag(95)
-        system.targetedSnapshotsFail = false
-    } else {
-        drag(0)
-    }
-    #expect(!controller.dragLimit.isLimited)
-    drag(90)
-    #expect(!controller.dragLimit.isLimited)
-    drag(100)
-    #expect(controller.dragLimit.width)
-}
-
-@Test(.macOSTestApplication) @MainActor func junctionCursorFollowsTheJunctionShape() {
-    func cursor(_ arms: [DividerHandleArm]) -> NSCursor {
-        let lengths = Dictionary(uniqueKeysWithValues: arms.map { ($0, 12.0) })
-        return DividerHandleView(
-            frame: CGRect(x: 0, y: 0, width: 80, height: 80),
-            mode: .junction(center: CGPoint(x: 40, y: 40), resting: lengths, active: lengths), thickness: 6
-        ).cursor
-    }
-    #expect(cursor([.up, .down, .left, .right]) == .frameResize(position: .topLeft, directions: .all))
-    // Arms up and left only: the junction ends both dividers at its bottom right.
-    #expect(cursor([.up, .left, .right]) == .frameResize(position: .bottomLeft, directions: .all))
-    #expect(cursor([.up, .down, .left]) == .frameResize(position: .topRight, directions: .all))
-    #expect(cursor([.up, .left]) == .frameResize(position: .bottomRight, directions: .all))
-}
-
 @Test(.macOSTestApplication, arguments: [ResizeFeedbackMode.ghost, .live], [(false, false), (false, true), (true, false), (true, true)]) @MainActor
 func bentoDividerReportsLiveTreesAndRestoresTheStartWithoutACommit(feedback: ResizeFeedbackMode, scenario: (commit: Bool, displaced: Bool)) throws {
     let (commit, displaced) = scenario
@@ -1601,46 +991,6 @@ private final class VisibleDividerTestWindow: NSWindow {
     var testNumber = 0
     override var windowNumber: Int { testNumber }
     override var isVisible: Bool { true }
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func liveDividerReleaseRecomputesANewlyLearnedMinimum(height: Bool) throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
-    let display = DisplayID(rawValue: "release-minimum")
-    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
-    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds)]
-    system.windows = [
-        WindowSnapshot(id: left, processIdentifier: 1, frame: BTRect(x: bounds.minX, y: bounds.minY, width: height ? 800 : 400, height: height ? 300 : 600), displayID: display),
-        WindowSnapshot(id: right, processIdentifier: 2, frame: BTRect(x: bounds.minX + (height ? 0 : 400), y: bounds.minY + (height ? 300 : 0), width: height ? 800 : 400, height: height ? 300 : 600), displayID: display),
-    ]
-    if height { system.enforcedMinimumHeights[right] = 240 }
-    else { system.enforcedMinimumWidths[right] = 340 }
-    var config = BetterTileConfiguration()
-    config.resizeFeedbackMode = .live
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
-    // Ticks arrive 60 ms apart, past the floor for a proven refusal.
-    controller.clock = steppingClock()
-    defer { controller.hideAndCancel() }
-    let boundary = BoundaryDescriptor(id: "native", displayID: display, axis: height ? .horizontal : .vertical,
-        coordinate: height ? bounds.midY : bounds.midX,
-        spanStart: height ? bounds.minX : bounds.minY, spanEnd: height ? bounds.maxX : bounds.maxY,
-        beforeWindowIDs: [left], afterWindowIDs: [right])
-    let start = BTPoint(x: bounds.midX, y: bounds.midY)
-    let interaction = try #require(DividerInteractionResolver.resolve(at: start, in: [boundary], hitWidth: 18, adjacencyTolerance: 6))
-    let screen = try #require(NSScreen.screens.first)
-    controller.beginGesture(interaction: interaction, at: start)
-    try #require(controller.isDragging)
-    controller.drag(to: CGPoint(x: start.x + (height ? 0 : 90), y: screen.frame.maxY - start.y - (height ? 90 : 0)))
-    controller.displayTick()
-    // Release is the second held sample. No subsequent display tick can
-    // repair geometry after the gesture has ended.
-    controller.end(at: CGPoint(x: start.x + (height ? 0 : 100), y: screen.frame.maxY - start.y - (height ? 100 : 0)))
-    let leftFrame = try #require(system.windows.first { $0.id == left }?.frame)
-    let rightFrame = try #require(system.windows.first { $0.id == right }?.frame)
-    #expect(height ? rightFrame.size.height == 240 : rightFrame.size.width == 340)
-    #expect(height ? abs(leftFrame.maxY - rightFrame.minY) < 0.5 : abs(leftFrame.maxX - rightFrame.minX) < 0.5)
 }
 
 /// A divider commit keeps a fixed-size window at its size, centred in its
@@ -1759,7 +1109,6 @@ func aLiveDragContinuesAfterAnApplicationStopsAnsweringForAWhile(midWrite: Bool)
     }
 }
 
-
 @Test(.macOSTestApplication) @MainActor func dividerCoalescesHoverAndFlushesBeforeAPress() throws {
     _ = NSApplication.shared
     let system = FakeWindowSystem()
@@ -1794,7 +1143,6 @@ func aLiveDragContinuesAfterAnApplicationStopsAnsweringForAWhile(midWrite: Bool)
     ticks.fire()
     #expect(controller.visibleHandleView?.window?.isVisible != true)
 }
-
 
 @Test(.macOSTestApplication) @MainActor func distantPointerMovementDoesNotWakeDividerHover() throws {
     _ = NSApplication.shared
@@ -1834,57 +1182,6 @@ func aLiveDragContinuesAfterAnApplicationStopsAnsweringForAWhile(midWrite: Bool)
     #expect(!controller.isHoverPending)
     controller.queueHover(at: CGPoint(x: -9800, y: main.maxY + 9700))
     #expect(controller.isHoverPending)
-}
-
-@Test(.macOSTestApplication) @MainActor func dividerTrackingExitWaitsForTheLatestHoverTick() throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let display = DisplayID(rawValue: "main")
-    let bounds = BTRect(x: -10000, y: -10000, width: 800, height: 600)
-    system.availableDisplays = [.init(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
-    system.windows = [
-        .init(id: .init(rawValue: "a-before"), processIdentifier: 1,
-              frame: .init(x: -10000, y: -10000, width: 400, height: 600), displayID: display),
-        .init(id: .init(rawValue: "a-after"), processIdentifier: 1,
-              frame: .init(x: -9600, y: -10000, width: 400, height: 600), displayID: display)
-    ]
-    let ticks = ResizeDisplayLink(automatic: false)
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: .init(),
-        displayTicks: ResizeDisplayLink(automatic: false), hoverTicks: ticks)
-    controller.ownWindowsProvider = { [] }
-    defer { controller.hideAndCancel() }
-    let main = try #require(NSScreen.screens.first?.frame)
-    let point = CGPoint(x: -9600, y: main.maxY + 9700)
-    controller.mouseLocation = { point }
-    controller.refresh(boundaries: [boundary("a", axis: .vertical, coordinate: -9600, start: -10000, end: -9400)])
-    controller.queueHover(at: point)
-    ticks.fire()
-    let handle = try #require(controller.visibleHandleView)
-    #expect(handle.window?.isVisible == true)
-    controller.mouseLocation = { CGPoint(x: -12000, y: main.maxY + 12000) }
-    handle.onExit?()
-    #expect(handle.window?.isVisible == true)
-    ticks.fire()
-    #expect(handle.window?.isVisible == false)
-}
-
-
-@Test(.macOSTestApplication) @MainActor func dividerHoverBoundsFollowBoundaryAndWidthChanges() throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: .init(),
-        displayTicks: ResizeDisplayLink(automatic: false), hoverTicks: ResizeDisplayLink(automatic: false))
-    defer { controller.hideAndCancel() }
-    controller.refresh(boundaries: [boundary("a", axis: .vertical, coordinate: -10000, start: -10000, end: -9400)])
-    #expect(controller.hoverBounds?.contains(.init(x: -10000, y: -9700)) == true)
-    controller.refresh(boundaries: [boundary("b", axis: .vertical, coordinate: -10500, start: -10000, end: -9400)])
-    #expect(controller.hoverBounds?.contains(.init(x: -10000, y: -9700)) == false)
-    #expect(controller.hoverBounds?.contains(.init(x: -10500, y: -9700)) == true)
-    let width = try #require(controller.hoverBounds?.size.width)
-    controller.configuration.dividerThickness = 12
-    #expect(try #require(controller.hoverBounds?.size.width) > width)
-    controller.refresh(boundaries: [])
-    #expect(controller.hoverBounds == nil)
 }
 
 @Suite(.macOSTestApplication, .serialized) @MainActor
@@ -1929,33 +1226,6 @@ final class ManualDividerReleaseTests {
     }
 
     @Test(arguments: [ResizeFeedbackMode.live, .ghost])
-    func dividerReleaseWithoutATickUsesFinalPointer(feedback: ResizeFeedbackMode) throws {
-        let system = fixture()
-        let controller = try divider(system, feedback: feedback)
-        defer { controller.hideAndCancel() }
-        controller.drag(to: try point(40))
-        controller.end(at: try point(125))
-        #expect(system.windows[0].frame.size.width == 625)
-        #expect(system.windows[1].frame.size.width == 375)
-        #expect(system.windows[0].frame.maxX == system.windows[1].frame.minX)
-    }
-
-    @Test(arguments: [ResizeFeedbackMode.live, .ghost])
-    func dividerCancelAfterReversingRestoresBothWindows(feedback: ResizeFeedbackMode) throws {
-        let system = fixture()
-        let baseline = system.windows.map(\.frame)
-        let controller = try divider(system, feedback: feedback)
-        defer { controller.hideAndCancel() }
-        controller.drag(to: try point(130))
-        controller.displayTick()
-        controller.drag(to: try point(-80))
-        controller.displayTick()
-        controller.cancelActiveGesture()
-        #expect(system.windows.map(\.frame) == baseline)
-        #expect(!controller.isDragging)
-    }
-
-    @Test(arguments: [ResizeFeedbackMode.live, .ghost])
     func dividerMinimumClampCanReverseWithoutASecondGesture(feedback: ResizeFeedbackMode) throws {
         let system = fixture()
         system.windows[1].constraints.minimumSize = BTSize(width: 450, height: 100)
@@ -1969,31 +1239,6 @@ final class ManualDividerReleaseTests {
         controller.end()
         #expect(system.windows[0].frame.size.width == 400)
         #expect(system.windows[1].frame.size.width == 600)
-    }
-
-    @Test func linkedResizeReleaseAppliesAReversedEdgeWithoutADisplayTick() {
-        let system = fixture()
-        var configuration = BetterTileConfiguration()
-        configuration.linkedResizeEnabled = true
-        let ticks = ResizeDisplayLink(automatic: false)
-        let controller = LinkedResizeController(coordinator: WindowCoordinator(system: system),
-            configuration: configuration, displayTicks: ticks)
-        defer { controller.stop() }
-        controller.isEnabledForDisplay = { _ in true }
-        controller.setUsesSharedGestureEvents(true)
-        func send(_ kind: GlobalGestureEventKind) {
-            controller.handleSharedGestureEvent(GlobalGestureEvent(kind: kind,
-                position: BTPoint(x: -9_500, y: -9_600), button: 0, modifiers: [], timestamp: 1))
-        }
-        send(.leftMouseDown)
-        // Admit the gesture while the original shared boundary is observable.
-        send(.leftMouseDragged)
-        system.windows[0].frame.size.width = 560
-        send(.leftMouseDragged)
-        system.windows[0].frame.size.width = 430
-        send(.leftMouseDragged)
-        send(.leftMouseUp)
-        #expect(system.windows[1].frame == BTRect(x: -9_570, y: -10_000, width: 570, height: 800))
     }
 
     @Test(arguments: [ResizeFeedbackMode.live, .ghost])

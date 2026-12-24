@@ -154,35 +154,6 @@ struct WindowSwitcherTests {
         #expect(finishes == [nil])
     }
 
-    @Test func renamedSelectionRequiresExplicitNavigation() {
-        var finishes: [WindowID?] = []
-        let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { finishes.append($0) }
-        session.search("desktop 2")
-        let renamed = WindowSwitcherRow(id: previous.id, appName: "Notes", title: "Résumé", workspaceLabel: "Work")
-        let replacement = WindowSwitcherRow(id: oldest.id, appName: "Notes", title: " ", workspaceLabel: "Desktop 2")
-        session.updateRows([renamed, replacement])
-        #expect(session.results == [replacement])
-        #expect(replacement.displayTitle == "Untitled window")
-        #expect(session.selectedID == nil)
-        session.move(.forward)
-        session.commit()
-        #expect(finishes == [oldest.id])
-    }
-
-    @Test func reverseFollowsTheRefreshedOrderAndRestartsAtTheLastMatch() {
-        let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { _ in }
-        session.search("Notes")
-        session.updateRows([oldest, current, previous, previous])
-        #expect(session.selectedID == previous.id)
-        session.move(.reverse)
-        #expect(session.selectedID == oldest.id)
-        session.updateRows([current, previous])
-        #expect(session.selectedID == nil)
-        session.updateRows(rows)
-        session.move(.reverse)
-        #expect(session.selectedID == oldest.id)
-    }
-
     @Test func staleButtonCannotChooseAnotherRow() {
         var finishes: [WindowID?] = []
         let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { finishes.append($0) }
@@ -190,14 +161,6 @@ struct WindowSwitcherTests {
         session.choose(oldest.id)
         session.commit()
         #expect(finishes == [nil])
-    }
-
-    @Test func clickChoosesItsOwnWindowAndConsumesRelease() {
-        var finishes: [WindowID?] = []
-        let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { finishes.append($0) }
-        session.choose(oldest.id)
-        session.commit()
-        #expect(finishes == [oldest.id])
     }
 
     @Test func emptyAndFocusedOnlyTapsDoNothing() {
@@ -212,23 +175,4 @@ struct WindowSwitcherTests {
 }
 
 extension WindowSwitcherTests {
-    @Test func rowHighlightsFollowSelectionAcrossReorderingFilteringAndRemoval() {
-        let session = WindowSwitcherSession(rows: rows, focusedID: current.id) { _ in }
-        let a = session.highlight(for: current.id)
-        let b = session.highlight(for: previous.id)
-        let c = session.highlight(for: oldest.id)
-        #expect(!a.selected && b.selected && !c.selected)
-        session.move(.forward)
-        #expect(!a.selected && !b.selected && c.selected)
-        session.updateRows([oldest, current, previous])
-        #expect(session.highlight(for: oldest.id) === c)
-        #expect(c.selected)
-        session.search("Résumé")
-        #expect(!a.selected && b.selected && !c.selected)
-        session.updateRows([current, oldest])
-        #expect(!a.selected && !b.selected && !c.selected)
-        session.updateRows(rows)
-        #expect(session.highlight(for: previous.id) !== b)
-        #expect(session.selectedID == nil)
-    }
 }

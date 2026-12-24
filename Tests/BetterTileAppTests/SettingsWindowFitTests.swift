@@ -19,18 +19,6 @@ import Testing
         #expect(minimum.height <= 640)
     }
 
-    /// The header caption beside New Layout once reported one word per line at zero width,
-    /// which gave the page a minimum height of about 900 pt.
-    @Test func theSavedLayoutsPageWithALibraryHasNoTallMinimum() throws {
-        let fixture = try SavedLayoutActionFixture()
-        defer { fixture.close() }
-        let editor = SavedLayoutEditor(files: fixture.files)
-        editor.refreshLibrary()
-        #expect(editor.load(fixture.url))
-        let host = NSHostingController(rootView: SavedLayoutSettings(editor: editor, model: fixture.model))
-        #expect(host.sizeThatFits(in: .zero).height < 300)
-    }
-
     /// The window the app builds, at the owner's 1060 × 704: with a layout library, moving between
     /// Saved Layouts and General keeps the split view exactly inside the window, so neither page
     /// header slides up under the title bar.

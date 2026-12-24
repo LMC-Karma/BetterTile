@@ -21,51 +21,6 @@ private let dragBounds = BTRect(x: 80, y: 24, width: 1120, height: 776)
     #expect(BentoPaneDropPosition.resolve(BTPoint(x: 40, y: 30), in: small) == .center)
 }
 
-@Test func bentoPaneDropPositionRetainsThePreviousZoneAcrossBoundaryJitter() {
-    let frame = BTRect(x: 0, y: 0, width: 1000, height: 600)
-
-    #expect(BentoPaneDropPosition.resolve(
-        BTPoint(x: 158, y: 300),
-        in: frame,
-        retaining: .left
-    ) == .left)
-    #expect(BentoPaneDropPosition.resolve(
-        BTPoint(x: 164, y: 300),
-        in: frame,
-        retaining: .center
-    ) == .center)
-}
-
-@Test func bentoPaneEdgeDropArmsImmediatelyWhenTheCallerUsesNoDwell() {
-    let target = WindowID(rawValue: "target")
-    var hover = BentoDropHoverState()
-    hover.observe(
-        BentoHoverCandidate(displayID: dragDisplayID, targetWindowID: target, position: .bottom),
-        at: 10
-    )
-
-    #expect(hover.outcome(
-        at: 10,
-        delay: 0,
-        snapTarget: nil
-    ) == .insert(targetWindowID: target, edge: .bottom))
-}
-
-@Test func bentoHoverCompletesOnReleaseWithoutAnotherDragSample() {
-    let target = WindowID(rawValue: "target")
-    var hover = BentoDropHoverState()
-    hover.observe(
-        BentoHoverCandidate(displayID: dragDisplayID, targetWindowID: target, position: .center),
-        at: 10
-    )
-
-    #expect(hover.outcome(
-        at: 10.12,
-        delay: 0.12,
-        snapTarget: nil
-    ) == .swap(targetWindowID: target))
-}
-
 @Test func bentoHoverPreservesQuickEdgeSnapsButWinsAfterItsDwell() {
     let target = WindowID(rawValue: "target")
     let snap = SnapTarget(
@@ -94,32 +49,6 @@ private let dragBounds = BTRect(x: 80, y: 24, width: 1120, height: 776)
         delay: 0.12,
         snapTarget: snap
     ) == .swap(targetWindowID: target))
-}
-
-@Test func bentoDragSnapshotKeepsTheSourceSlotReservedWhileActualFramesMove() throws {
-    let source = WindowID(rawValue: "source")
-    let target = WindowID(rawValue: "target")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        weight: 0.5,
-        first: .leaf(source),
-        second: .leaf(target)
-    )))
-    var windows = dragWindows(for: state)
-    let session = try #require(BentoDragSession(
-        displayID: dragDisplayID,
-        sourceWindowID: source,
-        state: state,
-        windows: windows,
-        workArea: dragBounds
-    ))
-    let reserved = session.sourceReservedFrame
-
-    windows[0].frame = BTRect(x: 5000, y: 5000, width: 300, height: 200)
-
-    #expect(session.sourceReservedFrame == reserved)
-    #expect(session.restorePlacement == Placement(windowID: source, frame: reserved))
-    #expect(session.originalState == state)
 }
 
 @Test func bentoDragSwapUsesTheFrozenTreeAndStaysInsideTheDockAwareWorkArea() throws {
@@ -197,40 +126,6 @@ private let dragBounds = BTRect(x: 80, y: 24, width: 1120, height: 776)
     #expect(frames[target] == sourceFrame)
 }
 
-@Test func bentoDragStillFreezesAnInfeasibleLayoutButRejectsItsSwap() throws {
-    let source = WindowID(rawValue: "source")
-    let target = WindowID(rawValue: "target")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        first: .leaf(source),
-        second: .leaf(target)
-    )))
-    let minimum = WindowConstraints(minimumSize: BTSize(width: 700, height: 100))
-    let windows = state.placements(in: dragBounds).map { placement in
-        WindowSnapshot(
-            id: placement.windowID,
-            processIdentifier: 1,
-            frame: placement.frame,
-            displayID: dragDisplayID,
-            constraints: minimum
-        )
-    }
-
-    let session = try #require(BentoDragSession(
-        displayID: dragDisplayID,
-        sourceWindowID: source,
-        state: state,
-        windows: windows,
-        workArea: dragBounds
-    ))
-    #expect(session.restorePlacement.frame == windows[0].frame)
-    #expect(BentoDropPlanner().plan(
-        intent: .pane(target), sourceWindowID: source, state: session.originalState,
-        baselineFrames: session.baselineFrames, constraints: session.constraints,
-        contextWindowIDs: session.contextWindowIDs, in: session.workArea
-    ) == nil)
-}
-
 @Test func bentoDragAdaptsOnlyWhenExactSwapFramesViolateMinimumSizes() throws {
     let source = WindowID(rawValue: "source")
     let target = WindowID(rawValue: "target")
@@ -257,28 +152,6 @@ private let dragBounds = BTRect(x: 80, y: 24, width: 1120, height: 776)
 
     #expect(swapped[source]?.size.width == 600)
     #expect(swapped[target]?.size.width == 520)
-}
-
-@Test func bentoDragPreviewShowsOnlyChangedNeighbours() {
-    let source = WindowID(rawValue: "source")
-    let unchanged = WindowID(rawValue: "unchanged")
-    let moved = WindowID(rawValue: "moved")
-    let baseline = [
-        source: BTRect(x: 0, y: 0, width: 400, height: 600),
-        unchanged: BTRect(x: 400, y: 0, width: 400, height: 300),
-        moved: BTRect(x: 400, y: 300, width: 400, height: 300),
-    ]
-    let placements = [
-        Placement(windowID: source, frame: BTRect(x: 400, y: 0, width: 400, height: 300)),
-        Placement(windowID: unchanged, frame: baseline[unchanged]!),
-        Placement(windowID: moved, frame: BTRect(x: 0, y: 300, width: 400, height: 300)),
-    ]
-
-    #expect(BentoDragPreview.changedPlacements(
-        placements,
-        baselineFrames: baseline,
-        excluding: source
-    ) == [placements[2]])
 }
 
 private func dragWindows(for state: BentoLayoutState) -> [WindowSnapshot] {

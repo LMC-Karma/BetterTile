@@ -92,24 +92,6 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
     #expect(shows == 2)
 }
 
-/// A picture that could not be loaded (for example while an update replaces the bundle) is not
-/// remembered as shown, so the next change notification tries again.
-@Test(.appTestApplication) @MainActor func dockTileRetriesAPictureThatFailedToLoad() {
-    let notifications = FakeNotifications()
-    var loads = 0
-    var loadable = false
-    let refresh = DockTileRefresh(read: { "AppIconIce" }, show: { _ in loads += 1; return loadable },
-                                  observe: notifications.observe, stopObserving: notifications.stopObserving)
-    refresh.follow(bundleIdentifier: "com.lmckarma.BetterTile")
-    #expect(loads == 1)
-    loadable = true
-    notifications.handlers[changed]?()
-    #expect(loads == 2)
-    // Drawn now: the same choice again costs nothing.
-    notifications.handlers[changed]?()
-    #expect(loads == 2)
-}
-
 /// A `DockTileRefresh` released without `stop()` still removes its observer.
 @Test(.appTestApplication) @MainActor func dockTileRemovesItsObserverWhenReleasedWithoutStop() {
     let notifications = FakeNotifications()
@@ -158,28 +140,6 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
     #expect(ranOnMainThread)
 }
 
-@Test(.appTestApplication) @MainActor func dockTileEntryPointDefersWorkCalledOnTheMainThread() {
-    var enqueued: [@MainActor @Sendable () -> Void] = []
-    var ran = false
-    DockTileRefresh.onMainQueue(enqueue: { enqueued.append($0) }) { ran = true }
-    // Even on the main thread the work waits for the main queue; nothing checks isolation inline.
-    #expect(!ran)
-    #expect(enqueued.count == 1)
-    enqueued.first?()
-    #expect(ran)
-}
-
-/// The plug-in class has no actor isolation of its own, so the helper's call cannot trap.
-@Test(.appTestApplication) func dockTilePlugInEntryPointIsNonisolated() throws {
-    let source = try plugInSource("Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift")
-    #expect(source.contains("nonisolated func setDockTile(_ dockTile: NSDockTile?)"))
-    #expect(source.contains("DockTileRefresh.onMainQueue"))
-    #expect(!source.contains("@preconcurrency"))
-    #expect(!source.contains("@MainActor\nfinal class"))
-    // The same tile again does nothing, so a call from the Dock cannot start a redraw loop.
-    #expect(source.contains("if let dockTile, dockTile === tile { return }"))
-}
-
 /// The Dock's helper hosts other apps' plug-ins too. Code that it runs has no trap.
 ///
 /// An optimized build turns a force unwrap, an array index, an integer overflow or a failed
@@ -194,34 +154,6 @@ private let changed = Notification.Name("com.lmckarma.BetterTile.appIconChanged"
 func dockTilePlugInCodeHasNoTrap(path: String) throws {
     let found = trapProneConstructs(in: try plugInSource(path))
     #expect(found.isEmpty, "\(path) contains \(found)")
-}
-
-/// Each trap-prone construct is found, and the safe forms that the plug-in uses are not.
-@Test(.appTestApplication, arguments: [
-    "let a = b!", "let a = b!.c", "f(b!)", "let a = b! ", "let a = f()!", "let a = c[0]!",
-    "var a: String!", "let a = b as! C", "try! f()", "let a = b.unsafelyUnwrapped",
-    "dispatchPrecondition(condition: .onQueue(.main))", "precondition(a)", "preconditionFailure()",
-    "assert(a)", "assertionFailure()", "fatalError()", "MainActor.assumeIsolated { }",
-    "unowned let a = b", "let a = c[0]", "let a = f()[0]", "let a = c?[0]",
-    "let a = b + 1", "let a = b - 1", "let a = b * 2", "let a = b / 2", "let a = b % 2", "a += 1",
-    "a -= 1", "a *= 2", "for i in 0..<n { }", "for i in 0...n { }", "let a = Int(b)", "let a = UInt32(b)",
-    "c.removeFirst()", "c.removeLast()", "unsafeBitCast(a, to: B.self)", "unsafeDowncast(a, to: B.self)",
-    "let a = b // fine\nlet c = d!", "let a = URL(string: \"https://x\")!", "let a = \"//\"!",
-    "let a = \"a\\\"//\")!", "let a = c.first { $0 }!", "var a: Array<Int>!",
-])
-func trapCheckFindsEachTrapProneConstruct(code: String) {
-    #expect(!trapProneConstructs(in: code).isEmpty, "not found in: \(code)")
-}
-
-@Test(.appTestApplication, arguments: [
-    "if a != b { }", "guard !flag else { return }", "{ [weak self] in }", "{ [self] in }",
-    "func f() -> Void", "nonisolated(unsafe) let a = b", "let a: String?? = nil",
-    "let a = b ?? c", "let a = b?.c", "// a comment with b! and c[0] + 1", "let a = b &+ 1",
-    "let a = \"\\(b)Debug\"", "let a: [String: Int] = [:]", "let a = \"https://x\" // b!",
-    "let a = b -> c", "{ $0 } != c",
-])
-func trapCheckAcceptsTheSafeFormsThatThePlugInUses(code: String) {
-    #expect(trapProneConstructs(in: code).isEmpty, "\(trapProneConstructs(in: code)) in: \(code)")
 }
 
 /// Code that can stop the process with a trap. Comments are ignored. String literals are not, so

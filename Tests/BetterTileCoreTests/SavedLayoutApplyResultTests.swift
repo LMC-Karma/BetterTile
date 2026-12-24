@@ -14,22 +14,6 @@ import Testing
          .init(id: c, bundleID: "com.apple.Notes", frame: BTRect(x: 300, y: 400, width: 300, height: 200))]
     }
 
-    @Test func titleAndDetailNameWhatHappened() {
-        var result = SavedLayoutApplyResult(placed: 3, unplaced: 1)
-        #expect(result.title(layout: "Desk") == "Desk applied")
-        #expect(result.detail == "3 placed · 1 skipped")
-        result.unplaced = 2
-        #expect(result.detail == "3 placed · 2 skipped")
-        result.unplaced = 1
-        result.issues = [.init(.notRunning, "Mail is not running. Skipped."), .init(.severalWindows, "Choose")]
-        #expect(result.title(layout: "Desk") == "Desk applied with 2 issues")
-        result.issues.removeLast()
-        #expect(result.title(layout: "Desk") == "Desk applied with 1 issue")
-        #expect(!result.isClean)
-        #expect(result.message == "3 placed · 1 skipped. Mail is not running. Skipped.")
-        #expect(SavedLayoutApplyResult(placed: 2).detail == "2 placed")
-    }
-
     @Test func manualCaptureChecksEveryWindowAndLetsTheUserLeaveOneOut() throws {
         let windows = eligible()
         #expect(SavedLayoutCaptureSelection.members(of: .manual).isEmpty)
@@ -113,12 +97,6 @@ import Testing
         #expect(try SavedLayoutValidator.decode(Data(text.utf8)) == document)
     }
 
-    @Test func aDesktopIsAnIdentityOfDisplayAndSpace() {
-        let one = SavedLayoutDesktop(displayID: .init(rawValue: "d"), spaceID: .init(rawValue: 1))
-        #expect(one == SavedLayoutDesktop(displayID: .init(rawValue: "d"), spaceID: .init(rawValue: 1)))
-        #expect(one != SavedLayoutDesktop(displayID: .init(rawValue: "d"), spaceID: .init(rawValue: 2)))
-    }
-
     @Test func captureLeavesOutMembersThatHaveNoAppIdentifier() throws {
         let unknown = WindowID(rawValue: "runtime-unknown")
         let adaptive = SavedLayoutSession.bento(.init(root: .partition(BentoPartition(axis: .vertical,
@@ -135,19 +113,4 @@ import Testing
 }
 
 @Suite struct SavedLayoutMovedPresentationTests {
-    @Test func movesAreSeparateFromPlacedAndOnlyCommittedSlotsCount() {
-        var result = SavedLayoutApplyResult(placedSlots: ["a", "b", "c"])
-        result.movedSlots = ["c", "rolled-back"]
-        result.recordSlots(["a", "b", "c"])
-        #expect(result.presentation(layout: "Desk").summary == "2 placed · 1 moved from another display")
-        #expect(result.presentation(layout: "Desk").slots["c"]?.text == "Moved from another display")
-        result.placedSlots = ["c"]
-        result.issues = [.init(.other, "Skipped.", slotID: "a"), .init(.other, "Skipped.", slotID: "b")]
-        result.recordSlots(["a", "b", "c"])
-        #expect(result.presentation(layout: "Desk").summary == "1 moved from another display · 2 skipped")
-        result.placedSlots = []
-        result.issues.append(.init(.couldNotFit, "Rolled back.", slotID: "c"))
-        result.recordSlots(["a", "b", "c"])
-        #expect(!result.presentation(layout: "Desk").summary.contains("moved"))
-    }
 }

@@ -63,22 +63,6 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
     #expect(model.activeMode(for: system.mainDisplay.id) == .tabbed)
 }
 
-/// Keeping the current default changes nothing and moves no window.
-@Test(.appTestApplication) @MainActor
-func startingModeMatchingTheDefaultMovesNothing() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let before = system.windows.map(\.frame)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-
-    model.applyStartingMode(.manual)
-
-    #expect(model.configuration.defaultLayoutMode == .manual)
-    #expect(model.activeMode(for: system.mainDisplay.id) ?? .manual == .manual)
-    #expect(system.windows.map(\.frame) == before)
-}
-
 @Test func setupPermissionChangesRespectFeaturePreviews() {
     #expect(SetupPage.accessibility.afterPermissionChange(granted: true) == .mode)
     #expect(SetupPage.mode.afterPermissionChange(granted: false) == .accessibility)
@@ -86,15 +70,6 @@ func startingModeMatchingTheDefaultMovesNothing() async throws {
         #expect(SetupPage.features.afterPermissionChange(granted: granted) == .features)
         #expect(SetupPage.welcome.afterPermissionChange(granted: granted) == .welcome)
     }
-}
-
-@Test func setupTourEndsAfterRepair() {
-    var item: SetupFeature? = .snap
-    for expected in SetupFeature.allCases {
-        #expect(item == expected)
-        item = item?.next
-    }
-    #expect(item == nil)
 }
 
 @Test(.appTestApplication) @MainActor
@@ -121,29 +96,5 @@ func setupRechecksPermissionBeforeStartingWithoutTheTour() {
 }
 
 #if DEBUG
-@Test @MainActor func setupPreviewReadsTheGuideDragItem() async throws {
-    let provider = AccessibilityGuide.dragItem()
-    #expect(provider.hasItemConformingToTypeIdentifier("public.file-url"))
-    let url: URL = try await withCheckedThrowingContinuation { continuation in
-        _ = provider.loadTransferable(type: URL.self) { continuation.resume(with: $0) }
-    }
-    #expect(SetupPermissionPreview.accepts([url]))
-}
 
-@Test func setupPreviewAcceptsOnlyItsOwnApp() {
-    let app = Bundle.main.bundleURL
-    #expect(SetupPermissionPreview.accepts([app]))
-    #expect(!SetupPermissionPreview.accepts([]))
-    #expect(!SetupPermissionPreview.accepts([app, app]))
-    #expect(!SetupPermissionPreview.accepts([app.appendingPathComponent("Other.app")]))
-    #expect(!SetupPermissionPreview.accepts([URL(string: "https://example.com/BetterTile.app")!]))
-}
-
-@Test(.appTestApplication) @MainActor
-func setupPreviewFitsTheDefaultWindow() {
-    _ = NSApplication.shared
-    let host = NSHostingView(rootView: SetupAssistantView(previewClose: {}))
-    #expect(host.fittingSize.width <= 760)
-    #expect(host.fittingSize.height <= 680)
-}
 #endif

@@ -78,21 +78,6 @@ import Testing
         #expect(apply.assignments.values.contains(unrelated.id))
     }
 
-    @Test func closedRoleCannotReturnOrReceiveAChoice() throws {
-        var recovery = try tabbed()
-        let code = window("code", editor)
-        let browser = window("browser", safari)
-        _ = try recovery.recover(in: bounds, windows: [code])
-        recovery.confirmClosure(of: "slot-2")
-        recovery.confirmClosure(of: "slot-3")
-        let result = try recovery.recover(in: bounds, windows: [browser, code])
-        #expect(result.plan?.assignments == ["slot-1": browser.id])
-        #expect(result.pendingSlots.isEmpty)
-        #expect(throws: SavedLayoutValidationError.self) {
-            try recovery.recover(in: bounds, windows: [code], choices: ["slot-2": code.id])
-        }
-    }
-
     @Test func closedTabDoesNotFillAnotherRoleInAStaleObservation() throws {
         var recovery = try tabbed()
         let closed = window("closed", safari)

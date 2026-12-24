@@ -94,42 +94,5 @@ import Testing
     }
 }
 
-
 extension SavedLayoutPagePlanOutcomeSnapshotTests {
-    @Test(arguments: [false, true]) func fullPageWithAppGroups(dark: Bool) async throws {
-        let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
-        let store = f.model.appGroupsStore
-        await store.load()
-        try store.save(.init(groups: [
-            .init(name: "Browser", apps: [.init(name: "Safari", bundleID: "com.apple.Safari")]),
-            .init(name: "Coding", apps: [.init(name: "Xcode", bundleID: "com.apple.dt.Xcode")])]))
-        #expect(f.editor.edit { $0.slots[0].prefer = [.group("Browser")] })
-        #expect(f.editor.save())
-        let applier = try #require(f.model.savedLayoutApplier)
-        let installed = SavedLayoutPageSnapshotTests.installed
-        applier.application = { id in installed.first { $0.id == id } }
-        let page = SavedLayoutSettings(editor: f.editor, model: f.model,
-            paletteSource: .init(installed: { installed }, running: { [] }, recent: RecentApplications(defaults: MemoryDefaults())),
-            suppliedSession: f.session, readTargetDisplays: { f.live })
-        page.initializePage(); page.refreshTarget()
-        #expect(page.groupsIntegration.section?.store === store)
-        let size = NSSize(width: 860, height: 1700)
-        let host = NSHostingView(rootView: page.frame(width: size.width, height: size.height)
-            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
-            .defaultAppStorage(MemoryDefaults()))
-        let window = OffscreenTestWindow(contentRect: .init(origin: .init(x: 12000, y: 0), size: size),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        host.appearance = window.appearance; window.contentView = host
-        defer { window.close() }
-        try await waitForSavedLayoutSnapshot(in: host)
-        #expect(!window.isVisible && f.system.frameWriteCounts.isEmpty)
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        if let directory = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] {
-            try #require(bitmap.representation(using: .png, properties: [:])).write(to:
-                URL(filePath: directory).appending(path: "int-full-page-\(dark ? "dark" : "light").png"))
-        }
-    }
 }

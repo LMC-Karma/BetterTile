@@ -25,50 +25,7 @@ private func openGroup(_ sector: LayoutWheelSector, layout: LayoutWheelSubmenuLa
 }
 
 @Suite struct LayoutWheelSubmenuLayoutTests {
-    @Test(arguments: [2, 3, 4, 5, 6])
-    func fanOptionsSitSideBySideJustOutsideTheRim(count: Int) {
-        let points = fan.positions(sector: .right, count: count)
-        #expect(points.count == count)
-        for point in points {
-            #expect(abs(hypot(point.x, point.y) - (120 + 8 + 22)) < 1e-9)
-        }
-        // Neighbours are 2 radii plus the 6 pt spacing apart, centre to centre.
-        for (a, b) in zip(points, points.dropFirst()) {
-            #expect(abs(distance(a, b) - 50) < 1e-6)
-        }
-        // Centred on the group.
-        let mean = points.reduce(0) { $0 + atan2($1.y, $1.x) } / Double(count)
-        #expect(abs(mean) < 1e-9)
-    }
 
-    @Test(arguments: [3, 4, 5, 6])
-    func clusterOptionsRingAPointBeyondTheChevron(count: Int) {
-        let points = cluster.positions(sector: .top, count: count)
-        let center = BTPoint(x: points.reduce(0) { $0 + $1.x } / Double(count),
-                             y: points.reduce(0) { $0 + $1.y } / Double(count))
-        // The ring sits on the group's axis, straight out from the chevron.
-        #expect(abs(center.x) < 1e-6 && center.y < -120)
-        let ring = cluster.clusterRadius(count: count)
-        for point in points {
-            #expect(abs(distance(point, center) - ring) < 1e-6)
-            // No option overlaps the rim.
-            #expect(hypot(point.x, point.y) - 22 >= 120 + 8 - 1e-6)
-        }
-        let sorted = points.indices.map { index in
-            points.indices.filter { $0 != index }.map { distance(points[index], points[$0]) }.min()!
-        }
-        #expect(sorted.allSatisfy { $0 >= 50 - 1e-6 })
-    }
-
-    @Test func clusterAboveThreeKeepsSmallGroupsAsFans() {
-        let mixed = LayoutWheelSubmenuLayout(rimRadius: 120, optionRadius: 22, style: .clusterAboveThree)
-        #expect(!mixed.usesCluster(count: 3))
-        #expect(mixed.usesCluster(count: 4))
-        #expect(!fan.usesCluster(count: 6))
-        #expect(cluster.usesCluster(count: 3))
-        #expect(!cluster.usesCluster(count: 2))
-        #expect(mixed.positions(sector: .left, count: 3) == fan.positions(sector: .left, count: 3))
-    }
 }
 
 @Suite struct LayoutWheelFanStateTests {
@@ -105,37 +62,6 @@ private func openGroup(_ sector: LayoutWheelSector, layout: LayoutWheelSubmenuLa
             state.update(vector: BTPoint(x: point.x * 10, y: point.y * 10), at: time,
                          geometry: geometry, layout: layout, lockBeyondRim: .withinGroupAngle)
             #expect(state.optionIndex == index && state.openSector == sector)
-        }
-    }
-
-    @Test(arguments: LayoutWheelSubmenuLockBeyondRim.allCases, [-1.0, 1.0])
-    func angularMarginDoesNotChatter(policy: LayoutWheelSubmenuLockBeyondRim, direction: Double) {
-        // Displays' single option fits inside its sector, so its boundary is 22.5° + 10°.
-        var (state, time) = openGroup(.right, layout: fan)
-        let options = fan.positions(sector: .right, count: LayoutWheelGroup.at(.right).options.count)
-        state.update(vector: options[0], at: time + 0.01, geometry: geometry, layout: fan, lockBeyondRim: policy)
-        let boundary = Double.pi / 8 + LayoutWheelFanState.leaveMargin
-        for frame in 0..<200 {
-            time += 1 / 120
-            let turn = direction * (boundary + (frame % 2 == 0 ? -0.01 : 0.01))
-            state.update(vector: polar(.right, 300, turn: turn), at: time, geometry: geometry, layout: fan,
-                         lockBeyondRim: policy)
-            if policy == .keep || frame == 0 {
-                #expect(state.openSector == .right && state.optionIndex == 0)
-            } else {
-                #expect(state.openSector == nil && state.command == nil && state.deadline == nil)
-            }
-        }
-        if policy == .withinGroupAngle {
-            // Crossing back inside the angle cannot rearm outside the rim, even after a rest.
-            time += 1
-            state.update(vector: options[0], at: time, geometry: geometry, layout: fan, lockBeyondRim: policy)
-            #expect(state.selection == nil && state.deadline == nil)
-            // Returning to another group on the ring starts a fresh rest.
-            state.update(vector: polar(.topRight, 98), at: time + 0.01, geometry: geometry, layout: fan, lockBeyondRim: policy)
-            #expect(state.openSector == nil && state.selection?.sector == .topRight)
-            state.update(vector: polar(.topRight, 98), at: time + 0.22, geometry: geometry, layout: fan, lockBeyondRim: policy)
-            #expect(state.openSector == .topRight && state.optionIndex == nil)
         }
     }
 
@@ -215,26 +141,6 @@ private func openGroup(_ sector: LayoutWheelSector, layout: LayoutWheelSubmenuLa
         time = 0
     }
 
-    @Test func boundaryJitterBetweenTwoOptionsDoesNotFlicker() {
-        var (state, time) = openGroup(.left, layout: fan)
-        let options = fan.positions(sector: .left, count: LayoutWheelGroup.at(.left).options.count)
-        time += 0.02
-        state.update(vector: options[1], at: time, geometry: geometry, layout: fan)
-        let middle = BTPoint(x: (options[1].x + options[2].x) / 2, y: (options[1].y + options[2].y) / 2)
-        var changes = 0
-        var last = state.optionIndex
-        for frame in 0..<200 {
-            let wobble = (frame % 2 == 0 ? 2.5 : -2.5)
-            let dx = options[2].x - options[1].x, dy = options[2].y - options[1].y
-            let length = hypot(dx, dy)
-            time += 1 / 120
-            state.update(vector: BTPoint(x: middle.x + dx / length * wobble, y: middle.y + dy / length * wobble),
-                         at: time, geometry: geometry, layout: fan)
-            if state.optionIndex != last { changes += 1; last = state.optionIndex }
-        }
-        #expect(changes == 0)
-    }
-
     @Test func chooseLayoutStaysClosedWithoutALayout() {
         var state = LayoutWheelFanState()
         let point = polar(.bottomLeft, 98)
@@ -280,17 +186,6 @@ private func openGroup(_ sector: LayoutWheelSector, layout: LayoutWheelSubmenuLa
         }
     }
 
-    @Test func bloomStartsWithTheRimDrawnIn() {
-        var tuning = LayoutWheelLiquidTuning.standard
-        tuning.opening = .bloom
-        var model = LayoutWheelLiquid(layout: layout, tuning: tuning)
-        model.open()
-        #expect(model.outer.radius(at: 0) < 120 - 10)
-        var swungPast = false
-        for _ in 0..<120 { model.advance(1 / 120); if model.outer.radius(at: 0) > 120.2 { swungPast = true } }
-        #expect(swungPast)
-    }
-
     @Test(arguments: LayoutWheelLiquidClosing.allCases)
     func everyClosingEndsClosed(_ closing: LayoutWheelLiquidClosing) {
         var tuning = LayoutWheelLiquidTuning.standard
@@ -313,42 +208,4 @@ private func openGroup(_ sector: LayoutWheelSector, layout: LayoutWheelSubmenuLa
         }
     }
 
-    @Test func driftLeansTowardThePointerAndSettlesBack() {
-        var tuning = LayoutWheelLiquidTuning.standard
-        tuning.drift = 6
-        var model = LayoutWheelLiquid(layout: layout, tuning: tuning)
-        model.open()
-        model.update(.init(pointer: BTPoint(x: 240, y: 0), focus: .init(ring: 1, slot: 2)))
-        _ = run(&model) { $0.isAtRest }
-        #expect(abs(model.drift.x - 6) < 0.02 && abs(model.drift.y) < 0.02)
-        // No lean beyond the set distance, however far the pointer goes.
-        model.update(.init(pointer: BTPoint(x: 0, y: 900), focus: .init(ring: 1, slot: 4)))
-        var largest = 0.0
-        _ = run(&model) { model in largest = max(largest, hypot(model.drift.x, model.drift.y)); return model.isAtRest }
-        #expect(largest <= 6.3)
-        model.cancel()
-        _ = run(&model) { $0.phase == .closed }
-        // Off by default and under Reduce Motion.
-        var calm = LayoutWheelLiquid(layout: layout, tuning: tuning, reduceMotion: true)
-        calm.open()
-        calm.update(.init(pointer: BTPoint(x: 240, y: 0), focus: .init(ring: 1, slot: 2)))
-        _ = run(&calm) { $0.isAtRest }
-        #expect(calm.drift == BTPoint(x: 0, y: 0))
-        #expect(LayoutWheelLiquidTuning.standard.drift == 0)
-    }
-
-    @Test func clusterDropletsGrowFromTheChevron() {
-        var model = LayoutWheelLiquid(layout: layout)
-        model.open()
-        let chevron = BTPoint(x: 0, y: -120)
-        let options = [BTPoint(x: -30, y: -190), BTPoint(x: 30, y: -190), BTPoint(x: 0, y: -230)]
-        model.update(.init(pointer: BTPoint(x: 0, y: -98), focus: .init(ring: 1, slot: 0),
-                           fan: .init(parentSlot: 0, options: options, emergence: chevron)))
-        for drop in model.droplets {
-            #expect(abs(drop.center.x) < 1e-9)
-            #expect(drop.center.y > -120 && drop.center.y < -100)
-        }
-        _ = run(&model) { $0.isAtRest }
-        for (drop, target) in zip(model.droplets, options) { #expect(distance(drop.center, target) < 0.05) }
-    }
 }

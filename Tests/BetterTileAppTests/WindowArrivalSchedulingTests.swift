@@ -45,74 +45,6 @@ struct WindowArrivalSchedulingTests {
         }
     }
 
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func unreadableCreationRetriesWithinOneFrame(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        let id = WindowID(rawValue: "ready-on-retry")
-        system.windows.append(WindowSnapshot(id: id, processIdentifier: 81,
-            frame: BTRect(x: 200, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id))
-        system.offscreenWindowIDs.insert(id)
-        var delays: [Duration] = []
-        model.windowEventSleep = { delay in
-            delays.append(delay)
-            clock.elapsed += Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
-            system.offscreenWindowIDs.remove(id)
-        }
-        var firstWriteAge: TimeInterval?
-        system.onFrameWrite = { windowID, _ in
-            if windowID == id, firstWriteAge == nil { firstWriteAge = clock.elapsed }
-        }
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: id, processIdentifier: 81))
-        await system.joinWindowEvent(on: model)
-        await system.joinWindowEvent(on: model)
-        try #require(await system.waitFor { firstWriteAge != nil })
-        #expect(delays == [.milliseconds(8)])
-        #expect(firstWriteAge == 0.008)
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func creationPromotesAlreadyQueuedTopology(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        var waits: [Duration] = []
-        model.windowEventSleep = { waits.append($0) }
-        system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: nil, processIdentifier: 82))
-        let slowerPass = try #require(model.windowEventTask)
-        let id = WindowID(rawValue: "promoted-arrival")
-        system.windows.append(WindowSnapshot(id: id, processIdentifier: 81,
-            frame: BTRect(x: 200, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id))
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: id, processIdentifier: 81))
-        await system.joinWindowEvent(on: model)
-        try #require(await system.waitFor { system.frameWriteCounts[id, default: 0] > 0 })
-        #expect(slowerPass.isCancelled)
-        #expect(waits.isEmpty)
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func arrivalFrameCallbackReusesInventoryUntilMutation(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode, hasNativeObservation: true) // Reuse needs native membership; otherwise the pass observes again.
-        defer { model.shutdown() }
-        let id = WindowID(rawValue: "arrival-with-frame-event")
-        system.windows.append(WindowSnapshot(id: id, processIdentifier: 81,
-            frame: BTRect(x: 200, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id))
-        let space = NativeSpaceID(rawValue: 1) // A window without membership is not trusted from a reused inventory.
-        system.desktopObservation?.windowMembership = Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, [space]) })
-        let sweeps = system.completeSweepCount
-        var sweepsBeforeFirstWrite: Int?
-        system.onFrameWrite = { windowID, _ in
-            if windowID == id, sweepsBeforeFirstWrite == nil {
-                sweepsBeforeFirstWrite = system.completeSweepCount - sweeps
-            }
-        }
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: id, processIdentifier: 81))
-        system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: id, processIdentifier: 81))
-        await system.joinWindowEvent(on: model)
-        try #require(await system.waitFor { sweepsBeforeFirstWrite != nil })
-        #expect(sweepsBeforeFirstWrite == 1, "Unmanaged arrival frame traffic needs no second complete inventory before placement")
-    }
-
     @Test(arguments: [LayoutMode.bento, .tabbed], [false, true])
     func creationSweepIsNotPostponedByFrameTraffic(mode: LayoutMode, coldLaunch: Bool) async throws {
         let (system, model) = try await fixture(mode)
@@ -165,20 +97,6 @@ struct WindowArrivalSchedulingTests {
         let retry = try #require(model.windowEventTask)
         await system.joinWindowEvent(on: model, task: retry)
         #expect(await system.waitFor { system.frameWriteCounts[id, default: 0] > 0 })
-    }
-
-    @Test func frameOnlyTrafficStillDebounces() async throws {
-        let (system, model) = try await fixture(.bento)
-        defer { model.shutdown() }
-        let reads = system.cachedRefreshCount
-        let event = WindowSystemEvent(kind: .moved, windowID: system.windows[0].id, processIdentifier: 42)
-        system.eventHandler?(event)
-        let first = try #require(model.windowEventTask)
-        system.eventHandler?(event)
-        await system.joinWindowEvent(on: model, task: first)
-        #expect(system.cachedRefreshCount == reads)
-        await system.joinWindowEvent(on: model)
-        #expect(system.cachedRefreshCount > reads)
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed])

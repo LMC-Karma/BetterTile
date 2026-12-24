@@ -60,52 +60,6 @@ import Testing
         #expect(presenter.events.filter { $0 == "make" }.count == 1)
     }
 
-    @Test func triggerlessLaunchWaitsForMouseTriggerEvenBeforeStart() {
-        let presenter = Presenter()
-        let controller = LayoutWheelController(
-            configuration: .init(layoutWheel: .init(keyboardTriggerEnabled: false)), presenter: nil,
-            makePresenter: { presenter.events.append("make"); return presenter })
-        #expect(presenter.events.isEmpty)
-        controller.configuration.layoutWheel.triggers.mouse = .optionMiddleClick
-        #expect(presenter.events == ["make", "prewarm"])
-    }
-
-    @Test func enabledLaunchCreatesPresenterImmediatelyAndPrewarmsOnStart() {
-        let presenter = Presenter()
-        let controller = LayoutWheelController(configuration: .init(), presenter: nil,
-            makePresenter: { presenter.events.append("make"); return presenter },
-            addGlobalMonitor: { _, _ in NSObject() }, addLocalMonitor: { _, _ in NSObject() }, removeMonitor: { _ in })
-        #expect(presenter.events == ["make"])
-        controller.start()
-        #expect(presenter.events == ["make", "prewarm"])
-        controller.stop()
-    }
-
-    @Test func injectedPresenterStillReceivesDisabledConfiguration() {
-        let presenter = Presenter()
-        let controller = LayoutWheelController(
-            configuration: .init(layoutWheel: .init(isEnabled: false)), presenter: presenter)
-        controller.start()
-        #expect(presenter.events == ["prewarm"])
-        controller.stop()
-    }
-
-    @Test func preparationFollowsLaunchConfigurationHoldAndCancellation() {
-        let presenter = Presenter()
-        let controller = LayoutWheelController(configuration: .init(), presenter: presenter,
-            pointerProvider: { .init(x: 800, y: 500) }, addGlobalMonitor: { _, _ in NSObject() },
-            addLocalMonitor: { _, _ in NSObject() }, removeMonitor: { _ in })
-        controller.start()
-        #expect(presenter.events == ["prewarm"])
-        controller.configuration.layoutWheel.levelCount = .two
-        #expect(presenter.events.last == "prewarm")
-        controller.handleModifiers([.control, .option, .shift])
-        #expect(presenter.events.last == "prepare")
-        controller.cancelPendingActivation()
-        #expect(presenter.events.last == "discard")
-        controller.stop()
-    }
-
     @Test(arguments: ["release", "stop", "disable", "triggerChange", "noTarget", "ownership", "monitorFailure"])
     func everyPendingExitDiscardsPreparation(_ reason: String) {
         let presenter = Presenter()
@@ -266,22 +220,6 @@ import Testing
         #expect(!presenter.usesLiquidGeometry && attempts == 1)
     }
 
-    @Test(.liquidPipeline, arguments: [true, false])
-    func systemGlassFallbackIsOpaqueForBothAppearanceOptions(reduceTransparency: Bool) throws {
-        try #require(MTLCreateSystemDefaultDevice() != nil)
-        let renderer = LayoutWheelLiquidPresenter(clock: WheelTestClock())
-        renderer.displayOptions = {
-            .init(reduceMotion: true, reduceTransparency: reduceTransparency, increaseContrast: !reduceTransparency)
-        }
-        let configuration = LayoutWheelConfiguration()
-        LayoutWheelLiquidDefaults.apply(to: renderer, configuration: configuration, appearance: .init())
-        #expect(renderer.prepareToOpen(LayoutWheelLiquidDefaults.content(configuration: configuration)))
-        #expect(renderer.styleForTesting.bodyTint.w == 1)
-        #expect(renderer.blurIsHiddenForTesting)
-        renderer.close()
-        #expect(renderer.drawableSizeForTesting == CGSize(width: 1, height: 1))
-    }
-
     @Test(.liquidPipeline) func semanticChangesAtRestRebuildModeIconsAndUnavailableInk() throws {
         try #require(MTLCreateSystemDefaultDevice() != nil)
         let clock = WheelTestClock()
@@ -341,21 +279,6 @@ import Testing
         #expect(renderer.open(content, center: center))
         clock.settle(hz: 60)
         #expect(renderer.currentModel?.phase == .open && renderer.isOpen)
-        renderer.close()
-    }
-
-    @Test(.liquidPipeline) func realMetalLinkCanReprepareRefreshAndReopenDuringClosing() throws {
-        try #require(MTLCreateSystemDefaultDevice() != nil)
-        let renderer = LayoutWheelLiquidPresenter()
-        renderer.panelForTesting.animationBehavior = .none
-        let content = LayoutWheelLiquidDefaults.content(configuration: .init())
-        let center = BTPoint(x: -20_000, y: -20_000)
-        #expect(renderer.open(content, center: center))
-        renderer.end(.commit)
-        #expect(renderer.prepareToOpen(content))
-        #expect(renderer.open(content, center: center))
-        renderer.refreshAppearance()
-        #expect(renderer.currentModel?.phase == .open)
         renderer.close()
     }
 

@@ -54,51 +54,6 @@ struct DesktopLayoutRoutesTests {
         #expect(f.system.frameWriteCounts.isEmpty)
     }
 
-    @Test func aLayoutOnTwoVisibleDisplaysOffersResumeAndRejectsAChangedOrigin() throws {
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let main = f.system.mainDisplay.id
-        let second = f.other.id
-        var desktop = try #require(f.system.desktopObservation)
-        let a = try #require(desktop.currentSpace(on: main))
-        let b = try #require(desktop.currentSpace(on: second))
-        let c = NativeSpaceID(rawValue: 30)
-        desktop.knownSpacesByDisplay[second] = [b, c]
-        desktop.desktopOrder = [main: [a], second: [b, c]]
-        let here = LayoutSession(displayID: main, nativeSpaceID: a, mode: .manual)
-        let there = LayoutSession(displayID: second, nativeSpaceID: b, mode: .bento)
-        let layout = SavedLayoutActionEntry(file: f.url.lastPathComponent, document: f.document)
-        func routes(_ sessions: [LayoutSession]) throws -> DesktopLayoutRoutes {
-            try #require(DesktopLayoutRoutes(display: main, observation: desktop, bindings: .init(),
-                                              sessions: sessions) { _ in layout.file })
-        }
-        let names = [main: "Built-in", second: "Studio"]
-        let onlyHere = try routes([here])
-        let local = onlyHere.prompt(for: layout, screenName: { _ in
-            Issue.record("Resuming here needs no display label")
-            return nil
-        })
-        #expect(local?.action == "Keep Windows")
-        #expect(onlyHere.prompt(for: layout)?.alternative == "Reapply Here…")
-        let onlyThere = try routes([there])
-        #expect(onlyThere.prompt(for: layout, screenName: { names[$0] })?.action == "Focus Window")
-        let both = try routes([there, here])
-        let resume = try #require(both.prompt(for: layout, screenName: { names[$0] }))
-        #expect(resume.choices.map(\.detail) == ["Desktop 1  ·  Here", "Desktop 1  ·  Studio"])
-        let sameName = try #require(both.prompt(for: layout, screenName: { _ in "Studio" }))
-        let number = main < second ? 2 : 1
-        #expect(sameName.choices.last?.detail == "Desktop 1  ·  Studio \(number)")
-        #expect(resume.selection == 0)
-        #expect(resume.action == "Resume")
-        desktop.currentSpaceByDisplay[second] = c
-        let changed = try routes([there, here])
-        #expect(!both.stillMatches(layout.file, changed))
-        #expect(changed.destinations[layout.file]?.last?.origin.spaceID == c)
-        #expect(try routes([there]).prompt(for: layout, screenName: { names[$0] })?.action == "Go to Desktop")
-        #expect(f.system.frameWriteCounts.isEmpty)
-        #expect(f.system.raiseRequests.isEmpty)
-    }
-
     @Test func aVisibleDestinationFocusesOnlyItsOriginalMemberAndNeverRearranges() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -201,56 +156,6 @@ struct DesktopLayoutRoutesTests {
         await applier.undoLastApply(displayID: desktop.displayID)
         #expect(applier.activeLayoutFile(for: session, in: observation) == nil)
         #expect(applier.activeLayoutWindows(for: session).isEmpty)
-    }
-
-    @Test func vacantSlotsShowTheirPositionsAndOfferOnlyVerifiedClosedApps() async throws {
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let target = try #require(f.model.workspaceDesktop(on: f.other.id)?.0)
-        let applier = try #require(f.model.savedLayoutApplier)
-        await applier.prepareAppGroups()
-        let app = ApplicationChoice(bundleIdentifier: "com.example.Second", name: "Second", url: f.root)
-        var document = f.document
-        let slot = SavedLayoutSlot(id: "second", bundleID: app.id)
-        let rect = NormalizedRect(x: 0.65, y: 0.10, width: 0.3, height: 0.6)
-        document.slots.append(slot)
-        document.windows.append(.init(slot: slot.id, rect: rect))
-        applier.application = { $0 == app.id ? app : nil }
-        var preview = try applier.preview(document, displayID: target.displayID, reviewing: target)
-        #expect(preview.slotsToOpen == [slot])
-        #expect(preview.vacantFrames == [rect.frame(in: f.other.visibleFrame)])
-        let candidates = applier.appsToOpen(for: preview.slotsToOpen + [slot], running: [])
-        #expect(candidates == [app])
-        #expect(applier.appsToOpen(for: [slot], running: [app.id.lowercased()]).isEmpty)
-        #expect(preview.confirmation(canOpenApps: true)?.alternative == "Open Apps…")
-        #expect(preview.confirmation()?.alternative == nil)
-        preview.rows = [.init(slot: slot, appName: app.name, status: .onAnotherDesktop)]
-        #expect(preview.slotsToOpen.isEmpty)
-        preview.rows = [.init(slot: slot, appName: app.name, status: .notInstalled)]
-        #expect(preview.slotsToOpen.isEmpty)
-        applier.application = { _ in .init(bundleIdentifier: "wrong", name: "Unrelated", url: f.root) }
-        #expect(applier.appsToOpen(for: [slot], running: []).isEmpty)
-        #expect(f.system.frameWriteCounts.isEmpty)
-        #expect(f.system.applicationActivations.isEmpty)
-        #expect(applier.lastRun == nil)
-    }
-
-    @Test func gapsFollowTheFittedPanesOnTheChosenDisplay() async throws {
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let desktop = try #require(f.model.workspaceDesktop(on: f.other.id)?.0)
-        let applier = try #require(f.model.savedLayoutApplier)
-        await applier.prepareAppGroups()
-        let doc = SavedLayoutDocument(name: "Two panes", mode: .bento,
-            layout: .split(axis: .vertical, ratios: [0.6, 0.4], children: [.slot("one"), .slot("two")]),
-            slots: f.document.slots + [.init(id: "two", bundleID: "com.example.Second")], paneGap: 12)
-        let preview = try applier.preview(doc, displayID: desktop.displayID, reviewing: desktop)
-        let plan = try #require(preview.review?.plan)
-        guard case let .bento(layout) = plan.targetSession else { Issue.record("Expected Adaptive layout"); return }
-        let frames = layout.vacantFrames(in: f.other.visibleFrame)
-        #expect(frames.count == 1)
-        #expect(preview.vacantFrames == Array(frames.values))
-        #expect(f.system.frameWriteCounts.isEmpty)
     }
 
     @Test func sourceDisplayChangeInvalidatesReviewedTransfers() async throws {

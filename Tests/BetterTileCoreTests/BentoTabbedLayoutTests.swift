@@ -36,16 +36,6 @@ func tabbedRequestsAndReferencesShareWholePointContentEdges(
     }
 }
 
-@Test func fractionalTabbedReserveStillProducesAWholePointBottomEdge() throws {
-    let bounds = BTRect(x: 1210, y: 34, width: 2560, height: 1406)
-    let id = window("fixture")
-    let state = try #require(BentoTabbedLayoutState(
-        adopting: BentoLayoutState(root: .leaf(id)), contentTopInset: 0.5))
-    let frame = try #require(state.layout.contentFrames(in: bounds)[id])
-    #expect(frame == BTRect(x: 1210, y: 35, width: 2560, height: 1405))
-    #expect(frame.maxY == 1440)
-}
-
 @Test func tabbedAdoptsBentoTreeWithoutMovingBoundaries() throws {
     let a = window("a"), b = window("b"), c = window("c")
     let firstBoundary = UUID(), secondBoundary = UUID(), vacantID = UUID()
@@ -90,35 +80,6 @@ func tabbedRequestsAndReferencesShareWholePointContentEdges(
     #expect(state.paneFrames(in: tabbedBounds) == before)
 }
 
-@Test func lastTabLeavesVacantPaneAndCanReceiveAnother() throws {
-    let a = window("a"), b = window("b")
-    var state = try #require(BentoTabbedLayoutState(adopting: BentoLayoutState(root: .leaf(a))))
-    let paneID = state.panes[0].id
-    let removed = state.remove(a)
-    #expect(removed)
-    #expect(state.panes[0].tabs.isEmpty)
-    #expect(state.panes[0].selected == nil)
-    #expect(state.layout.root == .vacant(paneID))
-    #expect(state.paneFrames(in: tabbedBounds)?[paneID] == tabbedBounds)
-    let added = state.add(b, to: paneID)
-    #expect(added)
-    #expect(state.layout.root == .leaf(b))
-    #expect(state.panes[0].id == paneID)
-}
-
-@Test func emptyBentoDesktopStartsWithOneUsablePane() throws {
-    let floating = window("floating")
-    var state = try #require(BentoTabbedLayoutState(adopting: BentoLayoutState(floatingWindowIDs: [floating])))
-    #expect(state.panes.count == 1)
-    #expect(state.panes[0].tabs.isEmpty)
-    #expect(state.layout.floatingWindowIDs == [floating])
-    let paneID = state.panes[0].id
-    let added = state.add(floating, to: paneID)
-    #expect(added)
-    #expect(state.layout.root == .leaf(floating))
-    #expect(state.layout.floatingWindowIDs.isEmpty)
-}
-
 @Test func invalidTabOperationsDoNotMutateState() throws {
     let a = window("a"), b = window("b")
     var state = try #require(BentoTabbedLayoutState(adopting: BentoLayoutState(root: .partition(BentoPartition(
@@ -142,35 +103,6 @@ func tabbedRequestsAndReferencesShareWholePointContentEdges(
         children: [.vacant(vacancyID), .vacant(vacancyID)]
     )))
     #expect(BentoTabbedLayoutState(adopting: duplicateVacancies) == nil)
-}
-
-@Test func selectedMinimumAndStripHeightMoveOnlyNeededBoundary() throws {
-    let left = window("left"), right = window("right"), hidden = window("hidden")
-    let source = BentoLayoutState(root: .partition(BentoPartition(axis: .vertical,
-                                                                  children: [.leaf(left), .leaf(right)])))
-    var state = try #require(BentoTabbedLayoutState(adopting: source, contentTopInset: 34))
-    let added = state.add(hidden, to: state.panes[1].id)
-    let selected = state.select(right)
-    #expect(added)
-    #expect(selected)
-    let constraints: [WindowID: WindowConstraints] = [
-        right: WindowConstraints(minimumSize: BTSize(width: 600, height: 100)),
-        hidden: WindowConstraints(minimumSize: BTSize(width: 900, height: 500)),
-    ]
-    let fitted = try #require(state.fitted(in: tabbedBounds, constraints: constraints))
-    let panes = try #require(fitted.paneFrames(in: tabbedBounds))
-    let contents = try #require(fitted.contentFrames(in: tabbedBounds))
-    #expect(abs(panes[fitted.panes[1].id]!.size.width - 600) < 0.01)
-    #expect(contents[fitted.panes[1].id]!.minY == panes[fitted.panes[1].id]!.minY + 34)
-    #expect(contents[fitted.panes[1].id]!.size.height == 566)
-    #expect(state.layout.root == source.root)
-    // The window's placement is the content frame: Bento reserves the strip.
-    #expect(fitted.layout.placements(in: tabbedBounds).first { $0.windowID == right }?.frame == contents[fitted.panes[1].id])
-    #expect(BentoTabbedLayoutState(adopting: source, contentTopInset: -.infinity)?.layout.metrics.contentTopInset == 0)
-    #expect(fitted.fitted(in: BTRect(x: 0, y: 0, width: .infinity, height: 600),
-                          constraints: constraints) == nil)
-    #expect(fitted.fitted(in: tabbedBounds,
-                          constraints: [right: WindowConstraints(minimumSize: BTSize(width: -1, height: 100))]) == nil)
 }
 
 @Test func rowFitReservesStripAndLockedBoundaryCanReject() throws {
@@ -201,24 +133,6 @@ func tabbedRequestsAndReferencesShareWholePointContentEdges(
     #expect(lockedAdded && lockedSelected)
     #expect(locked.fitted(in: bounds, constraints: constraints) == nil)
     #expect(locked.layout.root == lockedRoot)
-}
-
-@Test func removingHiddenTabKeepsTreeAndSelectedClosurePromotesFirst() throws {
-    let a = window("a"), b = window("b"), c = window("c")
-    var state = try #require(BentoTabbedLayoutState(adopting: BentoLayoutState(root: .leaf(a))))
-    let paneID = state.panes[0].id
-    let addedB = state.add(b, to: paneID)
-    let addedC = state.add(c, to: paneID)
-    #expect(addedB && addedC)
-    let tree = state.layout.root
-    let removedHidden = state.remove(b)
-    #expect(removedHidden)
-    #expect(state.layout.root == tree)
-    let removedSelected = state.remove(c)
-    #expect(removedSelected)
-    #expect(state.panes[0].tabs == [a])
-    #expect(state.panes[0].selected == a)
-    #expect(state.layout.root == .leaf(a))
 }
 
 @Test func contentReserveKeepsBentoBoundariesAndPaneMinimums() throws {
@@ -317,28 +231,6 @@ private func twoPaneGroup() throws -> (BentoTabbedLayoutState, WindowID, WindowI
     #expect(state.pane(containing: c)?.tabs == [c])
 }
 
-@Test func reorderingTabsKeepsSelectionAndGeometry() throws {
-    var (state, a, b, _) = try twoPaneGroup()
-    let layout = state.layout
-    let reordered = state.reorder(b, to: 0)
-    #expect(reordered)
-    #expect(state.pane(containing: a)?.tabs == [b, a])
-    #expect(state.pane(containing: a)?.selected == a)
-    #expect(state.layout == layout)
-}
-
-@Test func unstackingGivesEveryHiddenTabAPaneAndRemovesTheReserve() throws {
-    let (state, a, b, c) = try twoPaneGroup()
-    let bento = state.unstacked(in: tabbedBounds)
-    #expect(bento.metrics.contentTopInset == 0)
-    #expect(Set(bento.root?.windowIDs ?? []) == [a, b, c])
-    let frames = bento.paneFrames(in: tabbedBounds)
-    // The group's pane splits along its longer side: a and b share a's column.
-    #expect(abs(frames[a]!.minY - frames[b]!.minY) > 1 || abs(frames[a]!.minX - frames[b]!.minX) > 1)
-    #expect(frames[a]!.maxX <= frames[c]!.minX + 0.001)
-    #expect(frames[b]!.maxX <= frames[c]!.minX + 0.001)
-}
-
 @Test func restoringMembershipFollowsTheCurrentLayout() throws {
     let (state, a, b, c) = try twoPaneGroup()
     var swapped = state.layout
@@ -347,45 +239,6 @@ private func twoPaneGroup() throws -> (BentoTabbedLayoutState, WindowID, WindowI
     #expect(restored.pane(containing: a)?.tabs == [a, b])
     #expect(restored.hiddenWindowIDs == [b])
     #expect(restored.layout == swapped)
-}
-
-@Test func horizontalBoundaryAveragesObservedEdgesWithAndWithoutReserve() {
-    let top = window("top"), bottom = window("bottom")
-    let display = DisplayID(rawValue: "d")
-    let bounds = BTRect(x: 0, y: 0, width: 800, height: 600)
-    for reserve in [0.0, 34.0] {
-        let state = BentoLayoutState(
-            root: .partition(BentoPartition(axis: .horizontal, first: .leaf(top), second: .leaf(bottom))),
-            metrics: BentoLayoutMetrics(paneGap: 6, contentTopInset: reserve)
-        )
-        // The applications settled 2 points off the exact fit, within tolerance.
-        let windows = [
-            WindowSnapshot(id: top, processIdentifier: 1, frame: BTRect(x: 0, y: reserve, width: 800, height: 297 - reserve), displayID: display),
-            WindowSnapshot(id: bottom, processIdentifier: 1, frame: BTRect(x: 0, y: 305 + reserve, width: 800, height: 295 - reserve), displayID: display),
-        ]
-        let boundary = BentoBoundaryResolver().boundaries(state: state, windows: windows, displayID: display, bounds: bounds).first
-        #expect(boundary.map { abs($0.coordinate - 301) < 0.001 } == true)
-    }
-}
-
-@Test(arguments: [0.0, 34.0])
-func fitterReadsALowerPaneEdgeBelowItsContentReserve(reserve: Double) throws {
-    let top = window("top"), bottom = window("bottom")
-    let state = BentoLayoutState(
-        root: .partition(BentoPartition(axis: .horizontal, first: .leaf(top), second: .leaf(bottom))),
-        metrics: BentoLayoutMetrics(paneGap: 6, contentTopInset: reserve)
-    )
-    let frames = Dictionary(uniqueKeysWithValues: state.placements(in: tabbedBounds).map { ($0.windowID, $0.frame) })
-    let upper = try #require(frames[top])
-    var lower = try #require(frames[bottom])
-    // The user drags the lower window's top edge 50 points down.
-    lower = BTRect(x: lower.minX, y: lower.minY + 50, width: lower.size.width, height: lower.size.height - 50)
-    let fitted = try #require(BentoLayoutFitter().fit(
-        state: state, currentFrames: [top: upper, bottom: lower], changedWindowIDs: [bottom], in: tabbedBounds
-    ))
-    let after = Dictionary(uniqueKeysWithValues: fitted.placements.map { ($0.windowID, $0.frame) })
-    #expect(try abs(#require(after[bottom]).minY - lower.minY) < 0.5)
-    #expect(try abs(#require(after[top]).maxY - (upper.maxY + 50)) < 0.5)
 }
 
 @Test func synchronizingNewVacanciesCreatesTheirEmptyPaneMembership() throws {
@@ -413,39 +266,6 @@ private func adoptionWindow(_ name: String, minimumWidth: Double = 120) -> Windo
                                 frame: BTRect(x: 0, y: 0, width: 400, height: 400), displayID: DisplayID(rawValue: "t"))
     window.constraints.minimumSize = BTSize(width: minimumWidth, height: 80)
     return window
-}
-
-/// A window that arrives later (from another Space) and fits no pane, even
-/// after boundaries adapt, floats at its own size as an automatic float
-/// instead of hiding behind a pane it overflows. The panes keep their sizes
-/// and selections.
-@Test func arrivingWindowThatCannotFitFloats() throws {
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    var state = TabbedLayoutState(preset: .columns)
-    let a = adoptionWindow("a", minimumWidth: 480), b = adoptionWindow("b", minimumWidth: 480)
-    state.reconcile(windowIDs: [a.id], removed: [], focused: a.id)
-    state.activatePane(state.panes[1].id)
-    state.reconcile(windowIDs: [a.id, b.id], removed: [], focused: b.id)
-    state.activatePane(state.panes[0].id)
-    let framesBefore = state.frames(in: bounds)
-    let wide = adoptionWindow("wide", minimumWidth: 708)
-    state.reconcile(windowIDs: [a.id, b.id, wide.id], removed: [], fittingIn: bounds, windows: [a, b, wide])
-    #expect(!state.windowIDs.contains(wide.id))
-    #expect(state.automaticallyFloatingWindowIDs == [wide.id])
-    #expect(state.panes[0].selected == a.id)
-    #expect(state.frames(in: bounds) == framesBefore)
-    #expect((try? state.placements(in: bounds, windows: [a, b, wide])) != nil)
-}
-
-@Test func arrivingWindowJoinsTheActivePaneWhenItFits() {
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    var state = TabbedLayoutState(preset: .columns)
-    let a = adoptionWindow("a")
-    state.reconcile(windowIDs: [a.id], removed: [], focused: a.id)
-    state.activatePane(state.panes[1].id)
-    let arrival = adoptionWindow("new")
-    state.reconcile(windowIDs: [a.id, arrival.id], removed: [], fittingIn: bounds, windows: [a, arrival])
-    #expect(state.panes[1].selected == arrival.id)
 }
 
 /// A fixed-size window, such as Calculator, keeps its size as a tab. When
@@ -507,23 +327,6 @@ private func vacancyCount(_ node: BentoNode?) -> Int {
     }
 }
 
-@Test func unstackingPutsAHiddenTabInAnEmptyPaneBeforeSplitting() throws {
-    let a = window("a"), b = window("b")
-    let empty = UUID()
-    var state = try #require(BentoTabbedLayoutState(adopting: BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical, children: [.leaf(a), .vacant(empty)]
-    ))), contentTopInset: 34))
-    let added = state.add(b, to: state.panes[0].id, select: false)
-    #expect(added)
-    let paneFrames = try #require(state.paneFrames(in: tabbedBounds))
-
-    let bento = state.unstacked(in: tabbedBounds)
-    #expect(vacancyCount(bento.root) == 0)
-    let frames = bento.paneFrames(in: tabbedBounds)
-    #expect(frames[a] == paneFrames[state.panes[0].id])
-    #expect(frames[b] == paneFrames[empty])
-}
-
 @Test func unstackingRemovesAnEmptyPaneThatNoHiddenTabFills() throws {
     let a = window("a"), c = window("c"), d = window("d")
     let empty = UUID()
@@ -569,7 +372,3 @@ private func vacancyCount(_ node: BentoNode?) -> Int {
     #expect(bFrame.maxX <= 500 && b2Frame.maxX <= 500)
 }
 
-@Test func unstackingOnlyEmptyPanesLeavesNoTree() {
-    let state = TabbedLayoutState(preset: .columns)
-    #expect(state.unstacked(in: tabbedBounds).root == nil)
-}

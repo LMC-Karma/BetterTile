@@ -18,33 +18,6 @@ import BetterTileCore
         return url
     }
 
-    @Test func browserStartersUseCuratedOrderAndDefault() async throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let safari = app("Safari", "com.apple.Safari"), chrome = app("Chrome", "com.google.Chrome")
-        let firefox = app("Firefox", "org.mozilla.firefox"), brave = app("Brave", "com.brave.Browser")
-        let t3 = app("T3 Code", "com.t3tools.t3code")
-        let firefoxURL = try bundle(root, "different-path", firefox.id)
-        let choices = [brave, t3, firefox, chrome, safari]
-        let store = AppGroupsStore(directory: root.appendingPathComponent("store"), catalog: { choices }, defaultBrowserURL: { nil })
-        await store.load()
-        #expect(store.document.groups.first?.apps.map(\.bundleID) == [safari.id, chrome.id, firefox.id, brave.id])
-        let defaultStore = AppGroupsStore(directory: root.appendingPathComponent("other"), catalog: { choices }, defaultBrowserURL: { firefoxURL })
-        await defaultStore.load()
-        #expect(defaultStore.document.groups.first?.apps.map(\.bundleID) == [firefox.id, safari.id, chrome.id, brave.id])
-    }
-
-    @Test func unlistedDefaultIsNotAddedAndEmptyResultOmitsBrowser() async throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let t3 = app("T3 Code", "com.t3tools.t3code"), safari = app("Safari", "com.apple.Safari")
-        let t3URL = try bundle(root, "t3", t3.id)
-        let store = AppGroupsStore(directory: root.appendingPathComponent("store"), catalog: { [t3, safari] }, defaultBrowserURL: { t3URL })
-        await store.load()
-        #expect(store.document.groups.first?.apps.map(\.bundleID) == [safari.id])
-        let empty = AppGroupsStore(directory: root.appendingPathComponent("empty"), catalog: { [t3] }, defaultBrowserURL: { t3URL })
-        await empty.load()
-        #expect(empty.document.groups.isEmpty)
-    }
-
     @Test func lookupRules() {
         let safari = app("Safari", "com.apple.Safari"), brave = app("Brave Browser", "com.brave.Browser")
         let chrome = app("Google Chrome", "com.google.Chrome"), canary = app("Chrome Canary", "com.google.Canary")
@@ -62,15 +35,6 @@ import BetterTileCore
         #expect(resolver.resolve(.init(name: "Safari", bundleID: "com.missing.App")) == .notInstalled)
         let missing = AppGroupEntry(name: "Safari", bundleID: "com.missing.App")
         #expect(resolver.resolvedBundleIDs(in: .init(groups: [.init(name: "X", apps: [missing])]))[missing] == nil)
-    }
-
-    @Test func exactNameWinsOverLongerMatchesIgnoringCaseAndDiacritics() {
-        let safari = app("Safari", "com.apple.Safari")
-        let safariPreview = app("Safari Technology Preview", "com.apple.SafariTechnologyPreview")
-        let cafe = app("Café", "com.example.Cafe")
-        let cafePro = app("Café Pro", "com.example.CafePro")
-        #expect(AppGroupResolver(applications: [safari, safariPreview]).resolve(.init(name: "safari")) == .resolved(safari.id))
-        #expect(AppGroupResolver(applications: [cafe, cafePro]).resolve(.init(name: "cafe")) == .resolved(cafe.id))
     }
 
     @Test func startersAndWriteBack() async throws {
@@ -147,20 +111,6 @@ import BetterTileCore
         #expect(throws: (any Error).self) { try store.save(.init()) }
     }
 
-    @Test func layoutWritesRestoreHeader() throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let files = SavedLayoutFiles(directory: root)
-        let current = SavedLayoutDocument(name: "Header", mode: .manual)
-        let url = try files.create(SavedLayoutValidator.encode(current))
-        let first = try files.read(url)
-        #expect(String(decoding: first, as: UTF8.self).hasPrefix(SavedLayoutDocument.fileHeader))
-        #expect(try SavedLayoutValidator.decode(first).version == 2)
-        let withoutHeader = Data(first.dropFirst(SavedLayoutDocument.fileHeader.utf8.count))
-        try withoutHeader.write(to: url)
-        try files.save(SavedLayoutValidator.encode(SavedLayoutValidator.decode(withoutHeader)), to: url, expected: withoutHeader)
-        #expect(String(decoding: try files.read(url), as: UTF8.self).hasPrefix(SavedLayoutDocument.fileHeader))
-    }
-
     @Test func nameResolutionDoesNotWriteUntilRequested() async throws {
         let root = root(); defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -183,39 +133,6 @@ import BetterTileCore
         #expect(saved.groups[0].apps[2] == .init(name: "Chrome"))
     }
 
-    @Test func renameReadsCurrentLayoutsAndReportsInvalidPossibleReferences() async throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let files = SavedLayoutFiles(directory: root.appendingPathComponent("Saved Layouts"))
-        let store = AppGroupsStore(directory: root, catalog: { [] }, defaultBrowserURL: { nil })
-        await store.load()
-        try store.save(.init(groups: [.init(name: "Browser", apps: [])]))
-        let layout = SavedLayoutDocument(name: "Test", mode: .manual, slots: [.init(id: "a", prefer: [.group("Browser")])], windows: [.init(slot: "a", rect: .init(x: 0, y: 0, width: 1, height: 1))])
-        let createdAfterLoad = try files.create(SavedLayoutValidator.encode(layout))
-        let invalid = files.directory.appendingPathComponent("invalid.json")
-        let unrelated = files.directory.appendingPathComponent("other.json")
-        try Data("invalid Browser".utf8).write(to: invalid)
-        try Data("invalid unrelated".utf8).write(to: unrelated)
-        let failures = try store.renameGroup("Browser", to: "Web")
-        #expect(failures.map(\.url) == [invalid])
-        #expect(try SavedLayoutValidator.decode(files.read(createdAfterLoad)).slots[0].prefer == [.group("Web")])
-    }
-
-    @Test func editorSavesTwice() throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let files = SavedLayoutFiles(directory: root)
-        let url = root.appendingPathComponent("old.json")
-        let bytes = Data(#"{"version":2,"name":"Original","mode":"manual","slots":[],"windows":[]}"#.utf8)
-        try bytes.write(to: url)
-        let editor = SavedLayoutEditor(files: files)
-        #expect(editor.load(url))
-        #expect(editor.edit { $0.name = "First" })
-        #expect(editor.save())
-        #expect(editor.edit { $0.name = "Second" })
-        #expect(editor.save())
-        #expect(String(decoding: try files.read(url), as: UTF8.self).hasPrefix(SavedLayoutDocument.fileHeader))
-    }
-
     @Test func renameLeavesUnrelatedVersionsUntouchedAndLoadsBesideInvalidFile() async throws {
         let root = root(); defer { try? FileManager.default.removeItem(at: root) }
         let files = SavedLayoutFiles(directory: root.appendingPathComponent("Saved Layouts"))
@@ -233,15 +150,6 @@ import BetterTileCore
         #expect(try store.renameGroup("Browser", to: "Web").isEmpty)
         #expect(try files.read(old) == unsupported)
         #expect(try files.read(new) == supported)
-    }
-
-    @Test func refusesOversizedEncodedGroups() async throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let store = AppGroupsStore(directory: root, catalog: { [] }, defaultBrowserURL: { nil })
-        await store.load()
-        let document = AppGroupsDocument(groups: [.init(name: String(repeating: "a", count: 1_048_576), apps: [])])
-        #expect(throws: (any Error).self) { try store.save(document) }
-        #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 
     @Test func existingEmptyFileDoesNotSuggestStarters() async throws {

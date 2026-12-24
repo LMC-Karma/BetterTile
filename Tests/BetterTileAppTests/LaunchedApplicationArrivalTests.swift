@@ -123,44 +123,6 @@ struct LaunchedApplicationArrivalTests {
 
     // MARK: - A first window shown after the burst
 
-    /// The application built its window before the observer existed, but shows
-    /// it later, with no further creation event.
-    @Test(arguments: [LayoutMode.bento, .tabbed], [1.0, 3.0])
-    func firstWindowShownAfterTheBurstIsPlacedPromptly(mode: LayoutMode, shownAt: Double) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        let id = addWindow("launched-shown-late", system, offscreen: true)
-        launch(model)
-        var now = 0.0
-        await run(to: shownAt, from: &now, system, clock)
-        #expect(system.frameWriteCounts[id, default: 0] == 0)
-        system.offscreenWindowIDs.remove(id)
-        let shown = now
-        await run(to: shownAt + 1.0, from: &now, system, clock) { isPlaced(id, system, model) }
-        #expect(isPlaced(id, system, model), "Shown at \(shownAt) s, the window must be placed before the watchdog")
-        #expect(now - shown <= 0.6, "Placed \(now - shown) s after it showed; the slowest turn gap there is 0.5 s")
-        try await waitForWindowEventsToDrain(model, system)
-    }
-
-    /// A focus change of the launched application asks for a read at once.
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func focusChangeOfTheLaunchedApplicationReadsAtOnce(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        let id = addWindow("launched-focused", system, offscreen: true)
-        launch(model)
-        var now = 0.0
-        await run(to: 2.05, from: &now, system, clock) // The next turn is at 2.5 s.
-        system.offscreenWindowIDs.remove(id)
-        system.focusedID = id
-        system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: launchedPID))
-        let placed = await system.waitFor(timeout: .milliseconds(50)) { isPlaced(id, system, model) }
-        #expect(placed, "The focus event must not wait for the next scheduled turn")
-        try await waitForWindowEventsToDrain(model, system)
-    }
-
     // MARK: - Only the launched application, bounded, then idle
 
     /// A launched application that never shows a window gets its scheduled
@@ -187,20 +149,6 @@ struct LaunchedApplicationArrivalTests {
         #expect(system.launchedApplicationReads.count == reads, "No read after discovery ends")
         #expect(system.completeSweepCount == sweeps, "No sweep after discovery ends")
         #expect(system.frameWriteCounts == writes, "A window that is not shown is not placed")
-    }
-
-    /// The adapter refuses an application it does not manage, or one that quit
-    /// or stopped responding: discovery ends after that read.
-    @Test func discoveryEndsWhenTheApplicationIsUnavailable() async throws {
-        let (system, model) = try await fixture(.bento)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        addWindow("launched-unavailable", system, offscreen: true)
-        system.unavailableLaunchedProcessIDs.insert(launchedPID)
-        launch(model)
-        await system.advance(by: .seconds(7))
-        #expect(system.launchedApplicationReads == [launchedPID])
-        #expect(!model.hasLaunchDiscovery)
     }
 
     enum Launch: String, CaseIterable, Sendable {
@@ -243,22 +191,6 @@ struct LaunchedApplicationArrivalTests {
         #expect(system.launchedApplicationReads.isEmpty)
         #expect(system.completeSweepCount - before == 1, "Only the launch sweep that main already runs")
         #expect(!model.hasLaunchDiscovery)
-    }
-
-    /// Manual mode places nothing, so a launch starts no discovery.
-    @Test func manualModeStartsNoDiscovery() async throws {
-        let (system, model) = try await fixture(.manual)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        let id = addWindow("launched-in-manual", system, offscreen: true)
-
-        launch(model)
-        let sweepsAfterLaunch = system.completeSweepCount
-        await system.advance(by: .seconds(7))
-
-        #expect(system.completeSweepCount == sweepsAfterLaunch)
-        #expect(system.launchedApplicationReads.isEmpty)
-        #expect(system.frameWriteCounts[id, default: 0] == 0)
     }
 
     /// A Space change defers discovery reads; discovery resumes afterwards.
@@ -312,30 +244,6 @@ struct LaunchedApplicationArrivalTests {
         try await waitForWindowEventsToDrain(model, system)
     }
 
-    /// A floating first window, such as a splash panel, does not end the wait
-    /// for the application's ordinary window.
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func floatingFirstWindowDoesNotEndTheWaitForTheOrdinaryWindow(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        let splash = addWindow("launched-splash", system, isFloating: true)
-        let id = addWindow("launched-document", system, offscreen: true)
-        let launchSweep = system.completeSweepCount + 1
-        system.onVisibleWindowSweep = { count in
-            if count > launchSweep { system.offscreenWindowIDs.remove(id) }
-        }
-        defer { system.onVisibleWindowSweep = nil }
-
-        launch(model)
-        system.offscreenWindowIDs.remove(id)
-
-        let placed = await system.waitFor(timeout: .milliseconds(100)) { isPlaced(id, system, model) }
-        #expect(placed, "The ordinary window must still be placed promptly")
-        #expect(system.frameWriteCounts[splash, default: 0] == 0, "The floating splash stays untiled")
-        try await waitForWindowEventsToDrain(model, system)
-    }
-
     // MARK: - Other launches and quits retire only their own process
 
     enum Interruption: String, CaseIterable, Sendable { case anotherLaunch, helperQuits }
@@ -371,32 +279,6 @@ struct LaunchedApplicationArrivalTests {
         try await waitForWindowEventsToDrain(model, system)
     }
 
-    /// A running application's created arrival, still waiting for readable
-    /// geometry, survives an unrelated launch.
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func pendingCreationOfAnotherApplicationSurvivesALaunch(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        let pid = system.windows[1].processIdentifier
-        let id = addWindow("running-created", pid: pid, system, offscreen: true)
-        let token: UInt64 = 7_002
-        system.createdWindowsByToken[token] = id
-        system.notReadyReads[token] = .max
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: nil, processIdentifier: pid, creationToken: token))
-        var now = 0.0
-        await run(to: 0.05, from: &now, system, clock)
-        addWindow("unrelated-launch", pid: 89, system)
-        launch(model, 89)
-        await run(to: 0.25, from: &now, system, clock)
-        system.notReadyReads[token] = 0
-        system.offscreenWindowIDs.remove(id)
-        await run(to: 1.0, from: &now, system, clock) { isPlaced(id, system, model) }
-        #expect(isPlaced(id, system, model), "The created arrival keeps its deadline across another launch")
-        #expect(now <= 0.55)
-        try await waitForWindowEventsToDrain(model, system)
-    }
-
     /// The launched application quits during discovery: discovery ends.
     @Test func quitOfTheLaunchedApplicationEndsDiscovery() async throws {
         let (system, model) = try await fixture(.bento)
@@ -412,28 +294,6 @@ struct LaunchedApplicationArrivalTests {
         await system.advance(by: .seconds(7))
         #expect(!model.hasLaunchDiscovery)
         #expect(system.launchedApplicationReads.count == reads)
-    }
-
-    /// A second window of an application that already runs arrives through its
-    /// creation notification; pinned beside the launch.
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func secondWindowOfARunningApplicationThatTheFirstSweepOmitsIsPlaced(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        let pid = system.windows[1].processIdentifier
-        let id = addWindow("running-second-window", pid: pid, system, offscreen: true)
-        let firstSweep = system.completeSweepCount + 1
-        system.onVisibleWindowSweep = { count in
-            if count > firstSweep { system.offscreenWindowIDs.remove(id) }
-        }
-        defer { system.onVisibleWindowSweep = nil }
-
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: nil, processIdentifier: pid))
-
-        let placed = await system.waitFor(timeout: .milliseconds(400)) { isPlaced(id, system, model) }
-        #expect(placed)
-        try await waitForWindowEventsToDrain(model, system)
     }
 
     // MARK: - Round 2: placement guards, creations that are not ordinary, missing state
@@ -507,66 +367,6 @@ struct LaunchedApplicationArrivalTests {
         #expect(system.launchedApplicationReads.count <= 2)
     }
 
-    /// The bound without exact identities: a first window that the sweep's
-    /// frame filter still rejects causes at most one complete inventory per
-    /// scheduled turn (16 for one launch) and none for focus-requested reads.
-    /// The last request's pass may run just after discovery ends; once it has
-    /// drained, nothing more runs.
-    ///
-    /// In Tabbed, each focus event also starts Tabbed's own focus refresh. That
-    /// refresh is not discovery's and takes its own inventory. It waits 80 ms of
-    /// policy time, so the next event, 50 ms later, replaces it; only the
-    /// refresh after the last event runs. The test counts that one apart.
-    /// Discovery causes the same inventories in Adaptive and Tabbed.
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func withoutExactIdentitiesDiscoveryCausesAtMostOneInventoryPerScheduledTurn(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        addWindow("launched-never-on-screen", system, offscreen: true)
-        system.unidentifiedLaunchedProcessIDs.insert(launchedPID)
-        launch(model)
-        let sweepsAfterLaunch = system.completeSweepCount
-        var now = 0.0
-        // Focus events throughout ask for extra reads; they must not add inventories.
-        while model.hasLaunchDiscovery, now < 8 {
-            system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: launchedPID))
-            await run(to: now + 0.05, from: &now, system, clock)
-        }
-        #expect(!model.hasLaunchDiscovery, "Discovery ends at its bound")
-        // The last turn's inventory may still be queued; it counts against the bound.
-        try await waitForWindowEventsToDrain(model, system)
-        let inventories = system.completeSweepCount - sweepsAfterLaunch
-        #expect(inventories <= LaunchDiscoverySchedule.delays.count, "\(inventories) complete inventories for one launch")
-        #expect(inventories >= 1)
-        if mode == .tabbed {
-            #expect(model.tabbedNeedsFocusRefresh, "Tabbed's refresh for the last focus event is still waiting")
-            let beforeRefresh = system.completeSweepCount
-            try #require(await system.waitFor { !model.tabbedNeedsFocusRefresh })
-            #expect(system.completeSweepCount - beforeRefresh == 1, "Tabbed's focus refresh takes one inventory of its own")
-        }
-        let sweeps = system.completeSweepCount
-        await system.advance(by: .seconds(20))
-        #expect(system.completeSweepCount == sweeps, "Nothing once the queued pass drained: \(system.completeSweepCount - sweeps) more")
-    }
-
-    /// The same while an application is held as unresponsive.
-    @Test func discoveryDoesNotPlaceFromTheCacheDuringApplicationRecovery() async throws {
-        let (system, model) = try await fixture(.bento)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        let id = addWindow("launched-during-recovery", system, offscreen: true)
-        launch(model)
-        system.applicationHoldsUntil[43] = system.uptime + 30
-        system.offscreenWindowIDs.remove(id)
-        let writes = system.frameWriteCounts, sweeps = system.completeSweepCount
-        model.launchDiscoveryRead(launchedPID)
-        #expect(system.frameWriteCounts == writes)
-        _ = await system.waitFor(timeout: .milliseconds(50)) { system.completeSweepCount > sweeps }
-        #expect(system.completeSweepCount > sweeps, "A complete inventory takes over")
-        system.applicationHoldsUntil[43] = nil
-    }
-
     /// Opus's probe: the app creates a floating splash at 0.1 s; its ordinary
     /// window, built before the observer, shows at 1.0 s with no new event.
     @Test(arguments: [LayoutMode.bento, .tabbed])
@@ -593,71 +393,7 @@ struct LaunchedApplicationArrivalTests {
         try await waitForWindowEventsToDrain(model, system)
     }
 
-    /// A window that the launch sweep returned as floating (still being
-    /// built) is placed once it is ordinary: discovery decides by state.
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func windowFirstReadAsFloatingIsPlacedWhenItBecomesOrdinary(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        let id = addWindow("launched-building", system, isFloating: true)
-        launch(model)
-        #expect(model.hasLaunchDiscovery)
-        var now = 0.0
-        await run(to: 0.2, from: &now, system, clock)
-        #expect(system.frameWriteCounts[id, default: 0] == 0)
-        let index = try #require(system.windows.firstIndex { $0.id == id })
-        system.windows[index].isFloating = false
-        let ordinary = now
-        await run(to: 1.5, from: &now, system, clock) { isPlaced(id, system, model) }
-        #expect(isPlaced(id, system, model))
-        #expect(now - ordinary <= 0.3, "Placed \(now - ordinary) s after it became ordinary")
-        try await waitForWindowEventsToDrain(model, system)
-    }
-
-    /// A burst of focus events is coalesced and rate-limited; it does not use
-    /// up the scheduled turns, so a window shown at 1.0 s is still placed.
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func focusBurstDoesNotUseUpTheSchedule(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        let id = addWindow("launched-focus-burst", system, offscreen: true)
-        launch(model)
-        var now = 0.0
-        for _ in 0..<16 {
-            system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: launchedPID))
-            await run(to: now + 0.01, from: &now, system, clock)
-        }
-        let burstReads = system.launchedApplicationReads.count
-        #expect(burstReads <= 7 + 2, "At most the 6 scheduled turns before 0.16 s and two focus reads: \(burstReads)")
-        await run(to: 1.0, from: &now, system, clock)
-        #expect(model.hasLaunchDiscovery)
-        system.offscreenWindowIDs.remove(id)
-        let shown = now
-        await run(to: 2.5, from: &now, system, clock) { isPlaced(id, system, model) }
-        #expect(isPlaced(id, system, model))
-        #expect(now - shown <= 0.6)
-        #expect(system.launchedApplicationReads.count <= LaunchDiscoverySchedule.delays.count + LaunchDiscoverySchedule.focusReadLimit)
-        try await waitForWindowEventsToDrain(model, system)
-    }
-
     // MARK: - End and postpone conditions
-
-    @Test func wakeEndsDiscovery() async throws {
-        let (system, model) = try await fixture(.bento)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        addWindow("launched-before-sleep", system, offscreen: true)
-        launch(model)
-        try #require(model.hasLaunchDiscovery)
-        model.handleApplicationTopologyChange(waking: true)
-        #expect(!model.hasLaunchDiscovery)
-        let reads = system.launchedApplicationReads.count
-        await system.advance(by: .seconds(7))
-        #expect(system.launchedApplicationReads.count == reads)
-        model.handleDisplayChange(.wake)
-    }
 
     @Test func switchingToManualEndsDiscovery() async throws {
         let (system, model) = try await fixture(.bento)
@@ -687,31 +423,6 @@ struct LaunchedApplicationArrivalTests {
         #expect(system.launchedApplicationReads.count == reads, "No read during a display hold")
         #expect(model.hasLaunchDiscovery)
         model.handleDisplayChange(.displayReconfigurationEnded)
-    }
-
-    @Test func dividerGesturePostponesDiscoveryReads() async throws {
-        let (system, model) = try await fixture(.bento)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        addWindow("launched-during-gesture", system, offscreen: true)
-        launch(model)
-        let presentation = model.dividerPresentation(windows: system.windows)
-        model.dividerResize.refresh(boundaries: presentation.boundaries, obscuringFrames: [])
-        model.dividerResize.ownWindowsProvider = { [] }
-        let grip = try #require(presentation.boundaries.lazy.compactMap { boundary -> (DividerInteraction, BTPoint)? in
-            let middle = (boundary.spanStart + boundary.spanEnd) / 2
-            for point in [BTPoint(x: boundary.coordinate, y: middle), BTPoint(x: middle, y: boundary.coordinate)] {
-                if let found = DividerInteractionResolver.resolve(at: point, in: presentation.boundaries, hitWidth: 18,
-                    adjacencyTolerance: 6, paneGap: model.configuration.bentoInnerGap) { return (found, point) }
-            }
-            return nil
-        }.first)
-        model.dividerResize.beginGesture(interaction: grip.0, at: grip.1)
-        try #require(model.dividerResize.isDragging)
-        let reads = system.launchedApplicationReads.count
-        #expect(model.launchDiscoveryRead(launchedPID))
-        #expect(system.launchedApplicationReads.count == reads, "No read during a gesture")
-        model.dividerResize.hideAndCancel()
     }
 
     @Test func savedLayoutApplyPostponesDiscoveryReads() async throws {

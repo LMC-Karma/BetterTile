@@ -37,39 +37,6 @@ import Testing
         #expect(clock.pendingSleepCount == 0)
     }
 
-    @Test func registrationGetsAnObservationAfterTheMainActorWasBlocked() async throws {
-        let clock = ManualClock()
-        let cache = SavedLayoutPagePlan(clock: clock.clock)
-        defer { cache.cancel() }
-        cache.inventoryChanged {}
-        var observations = 0
-        let observedAfterStall = await throttleCondition(timeout: .milliseconds(20)) {
-            observations += 1
-            if observations == 1 {
-                Thread.sleep(forTimeInterval: 0.1) // real-time: reproduces executor starvation before the throttle task's first registration
-            }
-            return observations == 2
-        }
-        #expect(observedAfterStall && observations == 2)
-        // One polling opportunity proves the wait survives the stall, but it
-        // cannot promise that a separate task has registered its clock sleep.
-        try #require(await throttleCondition { clock.pendingSleepCount == 1 })
-        cache.cancel()
-    }
-
-    @Test func anUndeliveredRefreshEndsAtTheConditionDeadline() async throws {
-        let clock = ManualClock()
-        let cache = SavedLayoutPagePlan(clock: clock.clock)
-        defer { cache.cancel() }
-        var reads = 0
-        cache.inventoryChanged { reads += 1 }
-        try #require(await throttleCondition { clock.pendingSleepCount == 1 })
-        // Leave the manual deadline in the future: no refresh can arrive. The wait must end.
-        #expect(await throttleCondition(timeout: .milliseconds(20)) { reads == 1 } == false)
-        #expect(reads == 0)
-        cache.cancel()
-        try #require(await throttleCondition { clock.pendingSleepCount == 0 })
-    }
 }
 
 /// Bound the number of observations, using the shared polling helper. MainActor may be

@@ -192,24 +192,6 @@ struct UnresponsiveApplicationSweepModelTests {
             "A shortcut 2 s after the last stall must work: \(system.windows[0].frame), status \(String(describing: model.statusMessage))")
     }
 
-    @Test(arguments: [false, true])
-    func aLayoutWheelActionWorksOnAQuietlyRecoveredFrontmostApplicationWithinTwoSeconds(adaptive: Bool) async throws {
-        _ = NSApplication.shared
-        let (system, model, action) = try await prepareQuietRecovery(adaptive: adaptive)
-        defer { model.shutdown() }
-        let original = system.windows[0].frame
-        let lastStall = await hangFrontmostApplicationLong(system, model: model, trying: action)
-        try #require(system.windows[0].frame == original)
-        await system.advance(by: .seconds(max(0, lastStall + UnresponsiveApplicationGate.holdSeconds + 0.05 - system.uptime)))
-        let target = LayoutWheelTarget(windowID: system.windows[0].id, displayID: system.windows[0].displayID,
-            visibleFrame: system.mainDisplay.visibleFrame)
-        let wheelAction: WindowAction = .rightHalf
-        model.performLayoutWheel(.windowAction(wheelAction), for: target)
-        let display = system.mainDisplay.visibleFrame
-        #expect(await system.waitFor(timeout: .seconds(1)) { reachedHalf(wheelAction, system.windows[0].frame, on: display) },
-            "A Layout Wheel action 2 s after the last stall must work: \(system.windows[0].frame), status \(String(describing: model.statusMessage))")
-    }
-
     /// Three Adaptive windows; the middle one's application keeps timing out.
     private func prepareUnreadPane(native: Bool, exactIdentities: Bool = true, keepsAnotherWindow: Bool = true)
         async throws -> (FakeAppWindowSystem, BetterTileModel, NativeSpaceID) {

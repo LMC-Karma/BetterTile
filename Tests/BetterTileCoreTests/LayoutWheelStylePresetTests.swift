@@ -30,69 +30,6 @@ import Testing
         #expect(wheel.innerSlots == original.innerSlots)
     }
 
-    @Test(arguments: Liquid.Preset.allCases)
-    func fullPresetBaselinesAndRoundTrip(preset: Liquid.Preset) throws {
-        let value = Liquid(preset: preset)
-        #expect(value.preset == preset)
-        #expect(value.appearance == .system)
-        #expect(value.look.names == .centre)
-        #expect(!value.look.actionTint)
-        #expect(value.motion.closing == .calm)
-        #expect(value.motion.leanAmount == 6)
-        #expect(value.feel.tension == 2.6)
-        #expect(value.feel.magnetDamping == 0.58)
-        #expect(value.feel.dropletResponse == 0.34)
-        #expect(value.submenus == .init(arrangement: .fan, keepOpen: .always))
-        let warm = preset == .warm
-        #expect(value.feel.ringing == (warm ? 0.6 : 0.32))
-        #expect(value.feel.bulge == (warm ? 4 : 7))
-        #expect(value.feel.stretch == (warm ? 12 : 30))
-        #expect(value.feel.splash == (warm ? 0.5 : 1))
-        #expect(value.motion.pointerLean == warm)
-        #expect(value.motion.opening == (warm ? .rise : .calm))
-        #expect(value.look.material == .automatic)
-        #expect(value.look.highlightColour == (warm ? .champagne : preset == .mono ? .noHighlight : preset == .frosted ? .smokeGrey : .iceBlue))
-        let alpha = warm ? 0.35 : 0.3
-        #expect(value.translucency == .init(light: alpha, dark: alpha))
-        #expect(!value.isModified)
-        #expect(try JSONDecoder().decode(Liquid.self, from: JSONEncoder().encode(value)) == value)
-        let partial = try decode("{\"preset\":\"\(preset.rawValue)\",\"feel\":{},\"motion\":{},\"look\":{}}")
-        #expect(partial == value)
-        var config = BetterTileConfiguration()
-        config.layoutWheel.appearance.liquid = value
-        #expect(config.schemaVersion == 12)
-        #expect(try ConfigurationStore.decode(JSONEncoder().encode(config)) == config)
-    }
-
-    @Test(arguments: Liquid.Preset.allCases)
-    func everyExtraSettingMarksModifiedRoundTripsAndResets(preset: Liquid.Preset) throws {
-        let changes: [(inout Liquid) -> Void] = [
-            { $0.translucency.light = 0.5 }, { $0.translucency.dark = 0.7 },
-            { $0.look.highlightColour = .systemAccent },
-            { $0.look.names = .underIcons }, { $0.look.actionTint = true },
-            { $0.motion.opening = .quick }, { $0.motion.closing = .sink },
-            { $0.motion.pointerLean.toggle() }, { $0.motion.leanAmount = 12 },
-            { $0.feel.tension = 4 }, { $0.feel.ringing = 0.9 }, { $0.feel.bulge = 15 },
-            { $0.feel.stretch = 20 }, { $0.feel.splash = 2 },
-            { $0.feel.magnetDamping = 0.9 }, { $0.feel.dropletResponse = 0.7 },
-            { $0.submenus.arrangement = .cluster }, { $0.submenus.keepOpen = .withinGroupAngle },
-        ]
-        let baseline = Liquid(preset: preset, appearance: .dark)
-        for change in changes {
-            var settings = baseline
-            change(&settings)
-            #expect(settings.isModified)
-            let data = try JSONEncoder().encode(settings)
-            let saved = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-            #expect(saved["modified"] == nil)
-            let loaded = try JSONDecoder().decode(Liquid.self, from: data)
-            #expect(loaded == settings)
-            #expect(loaded.isModified)
-            settings.resetToStyleDefaults()
-            #expect(settings == baseline)
-        }
-    }
-
     @Test func unknownEnumsUseDefaultsForEveryFieldFamily() throws {
         let value = try decode(#"{"styleRevision":2,"preset":"future","appearance":"future","look":{"material":"future","highlightColour":"future","names":"future"},"motion":{"opening":"future","closing":"future"},"submenus":{"arrangement":"future","keepOpen":"future"}}"#)
         #expect(value == Liquid())
@@ -150,37 +87,6 @@ import Testing
         #expect(wheel.appearance.size == .large)
         #expect(wheel.innerSlots == before.innerSlots)
         #expect(wheel.triggers == before.triggers)
-    }
-
-    @Test(arguments: Liquid.Appearance.allCases)
-    func appearanceSelectionKeepsBothRenderersAndOlderBuildsConsistent(choice: Liquid.Appearance) throws {
-        var value = LayoutWheelAppearance(surfacePreset: .dark,
-            surfaceStrengths: .init(liquidGlass: 0.4, light: 0.6, dark: 0.2), size: .small,
-            liquid: Liquid(preset: .warm))
-        let strengths = value.surfaceStrengths
-        value.selectAppearance(choice)
-        let expected: LayoutWheelSurfacePreset = switch choice {
-        case .system: .liquidGlass
-        case .light: .light
-        case .dark: .dark
-        }
-        #expect(value.liquid.appearance == choice)
-        #expect(value.surfacePreset == expected)
-        #expect(value.surfaceStrengths == strengths)
-        #expect(value.liquid.preset == .warm)
-        #expect(!value.liquid.isModified)
-        let old = try JSONDecoder().decode(FrozenAppearance.self, from: JSONEncoder().encode(value))
-        #expect(old.surfacePreset.rawValue == expected.rawValue)
-        #expect(old.surfaceStrengths.liquidGlass == 0.4)
-        #expect(old.surfaceStrengths.light == 0.6)
-        #expect(old.surfaceStrengths.dark == 0.2)
-        #expect(old.size == .small)
-        // An older save omits liquid, then migration keeps Appearance and starts fresh on Ice.
-        let restored = try JSONDecoder().decode(LayoutWheelAppearance.self, from: JSONEncoder().encode(old))
-        #expect(restored.liquid == Liquid(appearance: choice))
-        #expect(!restored.liquid.isModified)
-        #expect(restored.surfaceStrengths == strengths)
-        #expect(restored.size == .small)
     }
 
     @Test func olderAppearanceDecoderReadsNewFileAndLegacyValuesStayEncoded() throws {

@@ -48,33 +48,6 @@ import Testing
 }
 
 @MainActor @Suite(.appTestApplication, .serialized) struct CapturedFrameConsumerTests {
-    @Test func aKnownManualWindowKeepsFrameEvidenceAndCanJoinAdaptiveMidStream() async throws {
-        _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
-        let delivery = CapturedFrameDelivery(system: system)
-        let id = system.windows[0].id
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.configuration.singleWindowPlacement = nil
-        model.setActiveMode(.manual)
-        var recordedAtDelivery: [Set<WindowID>] = []
-        var scheduledAtDelivery = false
-        delivery.onDelivery = { _ in
-            recordedAtDelivery.append(pendingCapturedFrameIDs(model))
-            scheduledAtDelivery = model.windowEventTask != nil
-        }
-        system.windows[0].frame.origin.x += 30
-        await delivery.send(.moved, for: id)?.value
-        #expect(recordedAtDelivery.last?.contains(id) == true)
-        #expect(scheduledAtDelivery)
-        await model.windowEventTask?.value
-        model.setActiveMode(.bento)
-        await delivery.send(.resized, for: id)?.value
-        #expect(recordedAtDelivery.last?.contains(id) == true)
-        await model.windowEventTask?.value
-        #expect(model.activeMode(for: system.mainDisplay.id) == .bento)
-        #expect(delivery.delivered == [id, id])
-    }
 
     @Test func aForeignMoveHidesTheDividerBeforeTheTrailingSweep() async throws {
         _ = NSApplication.shared

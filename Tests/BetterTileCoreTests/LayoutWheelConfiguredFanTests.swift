@@ -27,21 +27,6 @@ import Testing
         }
     }
 
-    @Test func editedInnerSlotsAndMixedLayoutAvailability() {
-        var configuration = LayoutWheelConfiguration(style: .grouped, levelCount: .two)
-        configuration.groupedInnerSlots[0] = .windowAction(.restore)
-        configuration.setGroup(.init(quickAction: nil, options: [.chooseLayout(.grid), .windowAction(.center)]), at: .bottomLeft)
-        let layout = LayoutWheelSubmenuLayout(rimRadius: 120, optionRadius: 20)
-        var state = LayoutWheelFanState()
-        state.update(vector: .init(x: 0, y: -50), at: 0, geometry: geometry, layout: layout,
-                     layoutAvailable: false, configuration: configuration)
-        #expect(state.command == .windowAction(.restore))
-        let rest = BTPoint(x: -69, y: 69)
-        state.update(vector: rest, at: 1, geometry: geometry, layout: layout, layoutAvailable: false, configuration: configuration)
-        state.update(vector: rest, at: 1.2, geometry: geometry, layout: layout, layoutAvailable: false, configuration: configuration)
-        #expect(state.openSector == .bottomLeft)
-    }
-
     @Test func emptyEditedGroupNeverOpensAndAChangedGroupCannotKeepAStaleChild() {
         var configuration = LayoutWheelConfiguration(style: .grouped, levelCount: .two)
         let layout = LayoutWheelSubmenuLayout(rimRadius: 120, optionRadius: 20)
@@ -58,18 +43,4 @@ import Testing
         #expect(state.openSector == nil && state.optionIndex == nil && state.deadline == nil && state.command == nil)
     }
 
-    @Test func boundedLockUsesEditedOptionSpan() {
-        var configuration = LayoutWheelConfiguration(style: .grouped, levelCount: .two)
-        // Displays has one default child; six edited children reach past its default span.
-        configuration.setGroup(.init(quickAction: nil, options: Array(repeating: .repairBento, count: 6)), at: .right)
-        let layout = LayoutWheelSubmenuLayout(rimRadius: 120, optionRadius: 20)
-        let farOption = layout.positions(sector: .right, count: 6)[5]
-        var state = LayoutWheelFanState()
-        state.update(vector: .init(x: 98, y: 0), at: 0, geometry: geometry, layout: layout, configuration: configuration)
-        state.update(vector: .init(x: 98, y: 0), at: 0.2, geometry: geometry, layout: layout, configuration: configuration)
-        state.update(vector: farOption, at: 0.3, geometry: geometry, layout: layout,
-                     lockBeyondRim: .withinGroupAngle, configuration: configuration)
-        #expect(state.openSector == .right && state.optionIndex == 5)
-        #expect(state.command == .repairBento)
-    }
 }

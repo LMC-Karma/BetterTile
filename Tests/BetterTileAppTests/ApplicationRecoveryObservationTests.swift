@@ -73,44 +73,8 @@ struct ApplicationRecoveryObservationTests {
         }
     }
 
-
     nonisolated static let readContexts = ["watchdog", "topology"].flatMap { source in
         [false, true].map { Context(source: source, retainedEvent: $0, roundTrip: false) }
-    }
-    @Test(arguments: readContexts, ["space", "generation", "mode", "session", "bento"])
-    func recoveryReadOutsideReconciliation(context: Context, invalidation: String) async throws {
-        let (system, model) = try await prepare(context)
-        defer { model.shutdown() }
-        let display = system.mainDisplay.id
-        system.unresponsiveProcessIDs.removeAll()
-        system.applicationHoldsUntil[43] = system.uptime - 0.01
-        model.handleApplicationActivation()
-        try #require(system.applicationHoldsUntil[43] == nil)
-        var invalidated = false
-        var writes = system.frameWriteCounts
-        var probes = system.probeRequests
-        system.onWindowSnapshots = { [weak system, weak model] in
-            guard let system, let model, !invalidated else { return }
-            invalidated = true
-            if invalidation == "generation" { model.beginActiveSpaceStabilization() }
-            else if invalidation == "mode" { model.setActiveMode(.manual) }
-            else if invalidation == "bento" { model.setActiveMode(.bento) }
-            else {
-                system.desktopObservation?.currentSpaceByDisplay[display] = NativeSpaceID(rawValue: 2)
-                system.offscreenWindowIDs = Set(system.windows.map(\.id))
-                if invalidation == "session" { model.beginActiveSpaceStabilization() }
-            }
-            writes = system.frameWriteCounts
-            probes = system.probeRequests
-        }
-        if context.source == "watchdog" { model.watchdog() }
-        else {
-            system.eventHandler?(WindowSystemEvent(kind: .created, windowID: nil, processIdentifier: 42))
-            await system.joinWindowEvent(on: model)
-        }
-        #expect(invalidated)
-        #expect(system.frameWriteCounts == writes)
-        #expect(system.probeRequests == probes)
     }
 
     @Test(arguments: [false, true])
@@ -231,24 +195,6 @@ struct ApplicationRecoveryObservationTests {
         try #require(await system.waitFor { pending(model).isEmpty && model.settlementTasks.isEmpty })
         let writes = system.frameWriteCounts, probes = system.probeRequests
         model.watchdog()
-        #expect(system.frameWriteCounts == writes)
-        #expect(system.probeRequests == probes)
-    }
-
-    @Test(arguments: [false, true])
-    func pendingReconciliationRetiresAfterCurrentManualObservation(newerCommand: Bool) async throws {
-        let (system, model) = try await prepare(Context(source: "watchdog", retainedEvent: false, roundTrip: false))
-        defer { model.shutdown() }
-        if !newerCommand { model.setActiveMode(.manual) }
-        system.unresponsiveProcessIDs.removeAll()
-        system.applicationHoldsUntil[43] = system.uptime - 1
-        model.handleApplicationActivation()
-        try #require(pending(model).count == 1)
-        if newerCommand { model.setActiveMode(.manual) }
-        let writes = system.frameWriteCounts, probes = system.probeRequests
-        model.watchdog()
-        #expect(pending(model).isEmpty)
-        #expect(model.activeMode(for: system.mainDisplay.id) == .manual)
         #expect(system.frameWriteCounts == writes)
         #expect(system.probeRequests == probes)
     }

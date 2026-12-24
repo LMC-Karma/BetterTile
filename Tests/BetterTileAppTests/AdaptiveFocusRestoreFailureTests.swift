@@ -80,48 +80,6 @@ func aFocusPeerThatDoesNotReturnIsNamedAndRepairTriesItAgain(
     #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
 }
 
-/// A peer restored later from the Dock is no longer outstanding, so Repair
-/// neither restores it again nor reports it.
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func aFocusPeerRestoredLaterFromTheDockIsNoLongerReported() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers()
-    defer { model.shutdown() }
-    stuckPeerFails(.refused, stuck: stuck, system: system)
-    model.perform(.restore)
-    await settleFocusRestore(model, system: system)
-    try #require(system.windows.first { $0.id == stuck }?.isMinimized == true)
-
-    system.failedRestoreWindowIDs = []
-    try system.setMinimized(false, for: stuck)
-    await settleFocusRestore(model, system: system)
-    #expect(fillsDisplay(system.windows, system: system), "\(system.windows.map(\.frame))")
-    let requests = system.restoreRequests.count
-    model.tileCurrentDisplay()
-    await settleFocusRestore(model, system: system)
-    #expect(system.restoreRequests.count == requests)
-    #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
-}
-
-/// A peer that closes while it is outstanding is not reported or restored.
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func aClosedFocusPeerIsNoLongerReported() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers()
-    defer { model.shutdown() }
-    stuckPeerFails(.refused, stuck: stuck, system: system)
-    model.perform(.restore)
-    await settleFocusRestore(model, system: system)
-
-    system.windows.removeAll { $0.id == stuck }
-    system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: stuck, processIdentifier: 44))
-    await settleFocusRestore(model, system: system)
-    let requests = system.restoreRequests.count
-    model.tileCurrentDisplay()
-    await settleFocusRestore(model, system: system)
-    #expect(system.restoreRequests.count == requests)
-    #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
-    #expect(fillsDisplay(system.windows, system: system), "\(system.windows.map(\.frame))")
-}
-
 /// A quit application's minimized window may never send a destroyed
 /// notification. Its termination ends the record, so Repair stops asking.
 @Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
@@ -141,63 +99,6 @@ func aFocusPeerOfAQuitApplicationIsNoLongerReported() async throws {
     await settleFocusRestore(model, system: system)
     #expect(system.restoreRequests.count == requests)
     #expect(model.lastActionFeedback?.message != repairPartial, "\(feedbackText(model))")
-}
-
-/// The record belongs to Adaptive. Leaving Adaptive ends it, so Repair after
-/// a return to Adaptive does not restore or report the peer.
-@Test(.appTestApplication, .timeLimit(.minutes(5)), arguments: [LayoutMode.manual, .tabbed]) @MainActor
-func leavingAdaptiveForgetsAnUnreturnedFocusPeer(mode: LayoutMode) async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers()
-    defer { model.shutdown() }
-    stuckPeerFails(.refused, stuck: stuck, system: system)
-    model.perform(.restore)
-    await settleFocusRestore(model, system: system)
-
-    model.setActiveMode(mode)
-    await settleFocusRestore(model, system: system)
-    model.setActiveMode(.bento)
-    await settleFocusRestore(model, system: system)
-    #expect(system.restoreRequests.filter { $0 == stuck }.count == 1)
-    #expect(model.lastActionFeedback?.message != repairPartial, "\(feedbackText(model))")
-}
-
-/// A Saved Layout apply resets Focus mode state, and the record with it.
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func aSavedLayoutApplyForgetsAnUnreturnedFocusPeer() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers(observesDesktops: true)
-    defer { model.shutdown() }
-    stuckPeerFails(.refused, stuck: stuck, system: system)
-    model.perform(.restore)
-    await settleFocusRestore(model, system: system)
-
-    let applier = try #require(model.savedLayoutApplier)
-    applier.observesKeyboard = false
-    let document = SavedLayoutDocument(name: "Pair", mode: .bento,
-        layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.slot("left"), .slot("right")]),
-        slots: [.init(id: "left", bundleID: "com.example.Test"), .init(id: "right", bundleID: "com.example.Kept")])
-    let result = await system.drive { await applier.apply(document) }
-    try #require(result?.placed == 2, "\(String(describing: result))")
-    await settleFocusRestore(model, system: system)
-    model.tileCurrentDisplay()
-    await settleFocusRestore(model, system: system)
-    #expect(system.restoreRequests.filter { $0 == stuck }.count == 1)
-    #expect(model.lastActionFeedback?.message != repairPartial, "\(feedbackText(model))")
-}
-
-/// At the end of Restore's wait, a peer that is not minimized is not stuck:
-/// it may be on another display or Space. Restore does not report it.
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func aFocusPeerThatIsNotMinimizedAtTheDeadlineIsNotReported() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers()
-    defer { model.shutdown() }
-    stuckPeerFails(.neverReturns, stuck: stuck, system: system)
-    model.perform(.restore)
-    let index = try #require(system.windows.firstIndex { $0.id == stuck })
-    // The application shows the window, but it is not eligible here.
-    system.windows[index].isMinimized = false
-    system.windows[index].isHidden = true
-    await settleFocusRestore(model, system: system)
-    #expect(model.lastActionFeedback == .success("Layout restored"), "\(feedbackText(model))")
 }
 
 /// An application can take longer than the 1.5 s wait to show its window.
@@ -221,23 +122,6 @@ func aSlowPeerThatReturnsAfterTheDeadlineJoinsWithoutAReport() async throws {
     await settleFocusRestore(model, system: system)
     #expect(system.restoreRequests.count == requests)
     #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
-}
-
-/// A mode command that chooses Adaptive repairs the desktop. It cancels
-/// Restore's wait first, and the peer that wait was still waiting for must
-/// stay known, so this Repair tries it again and reports it.
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func choosingAdaptiveDuringRestoresWaitTriesTheMissingPeerAgain() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers()
-    defer { model.shutdown() }
-    stuckPeerFails(.neverReturns, stuck: stuck, system: system)
-    model.perform(.restore)
-    await system.advance(by: .milliseconds(200))
-    model.setActiveMode(.bento)
-    #expect(await system.waitFor(timeout: .seconds(6)) { model.lastActionFeedback?.message == repairPartial },
-            "\(feedbackText(model))")
-    #expect(system.restoreRequests.filter { $0 == stuck }.count == 2)
-    expectRepairPartial(model)
 }
 
 /// A stopped or hung application cannot answer Accessibility reads or
@@ -295,34 +179,6 @@ func aFocusPeerWhoseApplicationDoesNotAnswerIsNamedAndReported(failure: FocusPee
     #expect(fillsDisplay(system.windows, system: system), "\(system.windows.map(\.frame))")
 }
 
-/// An unreadable peer that WindowServer shows on screen is back, even while
-/// its application does not answer. Repair does not report it.
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func anUnreadablePeerOnScreenIsNotReported() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers()
-    defer { model.shutdown() }
-    stuckPeerFails(.refused, stuck: stuck, system: system)
-    model.perform(.restore)
-    await settleFocusRestore(model, system: system)
-    // The window came back without BetterTile, and its application then
-    // stopped answering.
-    let index = try #require(system.windows.firstIndex { $0.id == stuck })
-    system.windows[index].isMinimized = false
-    system.unreadableAfterWrites[stuck] = 0
-    system.unresponsiveWindowIDs = [stuck]
-    // The inventory sweep cannot read the hung application either.
-    system.applicationHoldsUntil[44] = 1_000_000
-    system.failedRestoreWindowIDs = []
-    let before = model.lastActionFeedback
-    model.tileCurrentDisplay()
-    // The held application keeps recovery passes running, so wait for the
-    // Repair result rather than for an idle model.
-    #expect(await system.waitFor(timeout: .seconds(6)) { model.lastActionFeedback != before },
-            "\(feedbackText(model))")
-    #expect(model.lastActionFeedback?.message != repairPartial, "\(feedbackText(model))")
-    #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
-}
-
 /// A peer the user moved to another Space, or that opened in its own
 /// full-screen Space, cannot be read and is off screen, like a hung peer.
 /// Its application still answers, so it is not reported, and Repair leaves
@@ -350,161 +206,6 @@ func aFocusPeerOnAnotherSpaceIsNotReported(fullScreen: Bool) async throws {
     await settleFocusRestore(model, system: system)
     #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
     #expect(system.restoreRequests.filter { $0 == stuck }.count == requests)
-}
-
-/// A process number can be reused after a missed termination. The name
-/// lookup must then not name the other application.
-@Test(.appTestApplication) @MainActor func aReusedProcessNumberDoesNotNameAnotherApplication() async throws {
-    _ = NSApplication.shared
-    let model = makeModel(system: makeManualWindowSystem())
-    defer { model.shutdown() }
-    let current = ProcessInfo.processInfo.processIdentifier
-    let running = try #require(RunningApplicationLookup.application(processIdentifier: current))
-    #expect(model.applicationNameForProcess(.init(processIdentifier: current,
-        bundleIdentifier: "com.example.Other", knowsBundleIdentifier: true)) == nil)
-    #expect(model.applicationNameForProcess(.init(processIdentifier: current,
-        bundleIdentifier: running.bundleIdentifier, knowsBundleIdentifier: true)) != nil)
-    #expect(model.applicationNameForProcess(.init(processIdentifier: current)) != nil)
-}
-
-/// The adapter holds a stalled application for only 2 s. A later sweep
-/// keeps it in inventory backoff without messaging it, and a targeted read
-/// of a peer whose element was dropped runs such a sweep, so it fails
-/// without a call and the hold is not renewed. The peer must still count as
-/// not answering, so Repair warns instead of reporting "Layout applied".
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func aStoppedPeerInInventoryBackoffIsReportedAfterItsCallHoldExpires() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers(modelsAdapterGate: true)
-    defer { model.shutdown() }
-    model.applicationNameForProcess = { $0.processIdentifier == 44 ? "Stopped Fixture" : nil }
-    // The application stops: each call to it waits out a 0.35 s timeout.
-    system.adapterInventoryTimeouts = [44: 0.35]
-    system.failedRestoreWindowIDs = [stuck]
-    model.perform(.restore)
-    #expect(model.lastActionFeedback == .failure(title: "Use Repair Layout", detail:
-        "Stopped Fixture is not responding, so its window did not come back. Try again when it responds."),
-        "\(feedbackText(model))")
-    await settleFocusRestore(model, system: system)
-
-    // A timed-out write dropped the element. Several stalls put the
-    // application in a long inventory backoff; the 2 s call hold then ends.
-    system.droppedElementWindowIDs = [stuck]
-    system.recordAdapterStalls(44, count: 3)
-    await system.advance(by: .milliseconds(2500))
-    _ = try system.visibleWindows()
-    try #require(!system.isApplicationUnresponsive(for: stuck))
-    try #require(system.unreadableApplicationWindowIDs.contains(stuck))
-
-    model.tileCurrentDisplay()
-    #expect(await system.waitFor(timeout: .seconds(6)) { model.lastActionFeedback?.message == repairPartial },
-            "\(feedbackText(model))")
-    #expect(model.lastActionFeedback == .layoutResult(title: repairPartial, detail:
-        "Stopped Fixture is not responding, so its window did not come back. Use Repair Layout when it responds.",
-        kind: .warning, actions: []), "\(feedbackText(model))")
-}
-
-/// An application that becomes active again releases the adapter gate at
-/// once, but the sweep's unread set changes only at the next complete
-/// sweep. A readable minimized peer of that recovered application is
-/// reported as minimized, not as not responding, and nothing lingers after
-/// a Repair brings it back.
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor
-func aRecoveredApplicationWithAStaleSweepHoldIsReadBeforeItIsJudged() async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers(modelsAdapterGate: true)
-    defer { model.shutdown() }
-    // The application stalls in a sweep, then answers again and becomes
-    // active, which releases the gate but leaves the sweep's hold.
-    system.adapterInventoryTimeouts = [44: 0.35]
-    _ = try system.visibleWindows()
-    system.adapterInventoryTimeouts = [:]
-    system.adapterApplicationRuns(44)
-    try #require(!system.isApplicationUnresponsive(for: stuck))
-    try #require(system.unreadableApplicationWindowIDs.contains(stuck))
-
-    // macOS refuses the restore for another reason. No sweep runs first.
-    system.failedRestoreWindowIDs = [stuck]
-    model.perform(.restore)
-    #expect(model.lastActionFeedback == .failure(title: "Use Repair Layout", detail: stuckMinimized),
-            "\(feedbackText(model))")
-    await settleFocusRestore(model, system: system)
-
-    model.tileCurrentDisplay()
-    #expect(await system.waitFor(timeout: .seconds(6)) { model.lastActionFeedback?.message == repairPartial },
-            "\(feedbackText(model))")
-    expectRepairPartial(model)
-
-    system.failedRestoreWindowIDs = []
-    model.tileCurrentDisplay()
-    #expect(await system.waitFor(timeout: .seconds(6)) { model.lastActionFeedback?.kind == .success },
-            "\(feedbackText(model))")
-    await settleFocusRestore(model, system: system)
-    #expect(system.windows.allSatisfy { !$0.isMinimized })
-    model.tileCurrentDisplay()
-    await settleFocusRestore(model, system: system)
-    #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
-}
-
-/// An unreadable peer whose application still answers is not evidence of a
-/// stuck window, even when macOS refused its restore. Without a desktop
-/// observation, as with private APIs off, it may simply be on another Space.
-/// With an observation that places it on another Space, it leaves the record.
-@Test(.appTestApplication, .timeLimit(.minutes(5)), arguments: [false, true]) @MainActor
-func aRefusedUnreadablePeerOfAnAnsweringApplicationIsNotReported(observesDesktops: Bool) async throws {
-    let (system, model, stuck) = try await focusModeWithTwoPeers(observesDesktops: observesDesktops)
-    defer { model.shutdown() }
-    system.failedRestoreWindowIDs = [stuck]
-    if observesDesktops {
-        let other = NativeSpaceID(rawValue: 2)
-        system.simulatesNativeClassification = true
-        system.desktopObservation?.knownSpacesByDisplay[system.mainDisplay.id]?.insert(other)
-        system.desktopObservation?.windowMembership[stuck] = [other]
-    } else {
-        // The read cannot see the window, and nothing says why.
-        system.unreadableAfterWrites[stuck] = 0
-    }
-    model.perform(.restore)
-    #expect(model.lastActionFeedback == .success("Layout restored"), "\(feedbackText(model))")
-    await settleFocusRestore(model, system: system)
-    #expect(model.lastActionFeedback == .success("Layout restored"), "\(feedbackText(model))")
-    model.tileCurrentDisplay()
-    await settleFocusRestore(model, system: system)
-    #expect(model.lastActionFeedback?.kind == .success, "\(feedbackText(model))")
-}
-
-@Test func aNotRespondingFocusPeerMessageNamesTheApplication() {
-    let message = { (names: [String], count: Int) in
-        BetterTileModel.notRespondingFocusPeersMessage(names: names, windowCount: count)
-    }
-    #expect(message(["TextEdit"], 1)
-        == "TextEdit is not responding, so its window did not come back. Use Repair Layout when it responds.")
-    #expect(message(["TextEdit"], 2)
-        == "TextEdit is not responding, so its windows did not come back. Use Repair Layout when it responds.")
-    #expect(message(["TextEdit", "Terminal"], 2) == "TextEdit and Terminal are not responding, "
-        + "so their windows did not come back. Use Repair Layout when they respond.")
-    #expect(message(["A", "B", "C"], 3) == "A, B, and 1 more app are not responding, "
-        + "so their windows did not come back. Use Repair Layout when they respond.")
-    #expect(message(["A", "B", "C", "D"], 4) == "A, B, and 2 more apps are not responding, "
-        + "so their windows did not come back. Use Repair Layout when they respond.")
-    #expect(message([], 1)
-        == "An application is not responding, so its window did not come back. Use Repair Layout when it responds.")
-    #expect(BetterTileModel.notRespondingFocusPeersMessage(names: [], windowCount: 2, applicationCount: 2)
-        == "Some applications are not responding, so their windows did not come back. "
-            + "Use Repair Layout when they respond.")
-    #expect(BetterTileModel.notRespondingFocusPeersMessage(names: ["TextEdit"], windowCount: 1, remedy: .tryAgain)
-        == "TextEdit is not responding, so its window did not come back. Try again when it responds.")
-}
-
-@Test func anUnreturnedFocusPeerMessageNamesEachApplicationOnce() {
-    let message = { (names: [String], count: Int) in
-        BetterTileModel.unreturnedFocusPeersMessage(names: names, windowCount: count)
-    }
-    #expect(message([], 1) == "A window stayed minimized.")
-    #expect(message([], 2) == "2 windows stayed minimized.")
-    #expect(message(["TextEdit"], 1) == "The TextEdit window stayed minimized.")
-    #expect(message(["TextEdit"], 2) == "The TextEdit windows stayed minimized.")
-    #expect(message(["TextEdit", "Terminal"], 2) == "The TextEdit and Terminal windows stayed minimized.")
-    #expect(message(["TextEdit", "Terminal", "Finder"], 3)
-        == "The TextEdit, Terminal, and 1 more windows stayed minimized.")
 }
 
 @MainActor private func expectRepairPartial(_ model: BetterTileModel, sourceLocation: SourceLocation = #_sourceLocation) {

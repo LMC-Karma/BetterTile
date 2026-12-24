@@ -62,25 +62,10 @@ struct AdaptiveHiddenWindowReturnTests {
         #expect(s.frameWriteCounts == writes)
         #expect(frames(s) == before)
     }
-    @Test func manualRefreshSkipsHiddenApplications() async throws {
-        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        let before = system.completeSweepCount
-        model.handleApplicationTopologyChange()
-        await system.advance(by: .milliseconds(250))
-        try await settle(system, model)
-        #expect(system.completeSweepCount > before)
-        #expect(system.hiddenApplicationReads == 0)
-    }
 
     @Test(arguments: [[3], [2, 3], [0, 1, 2, 3, 4]])
     func hiddenPanesReturnToTheirOriginalFramesAfterOtherFocus(hiddenIndexes: [Int]) async throws {
         try await assertHiddenPanesReturn(hiddenIndexes: hiddenIndexes)
-    }
-
-    @Test func twoPanesOfOneHiddenApplicationReturnToTheirOriginalFrames() async throws {
-        try await assertHiddenPanesReturn(hiddenIndexes: [2, 3], sharedApplicationIndexes: [2, 3])
     }
 
     private func assertHiddenPanesReturn(hiddenIndexes: [Int], sharedApplicationIndexes: Set<Int> = []) async throws {

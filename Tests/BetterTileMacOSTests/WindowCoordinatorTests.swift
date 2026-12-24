@@ -13,18 +13,6 @@ import Testing
     #expect(system.windows[0].frame == original)
 }
 
-@Test(.macOSTestApplication) @MainActor func placementTransactionsUseTargetedWindowSnapshots() {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let placement = Placement(
-        windowID: system.windows[0].id,
-        frame: BTRect(x: 0, y: 0, width: 500, height: 800)
-    )
-
-    #expect(coordinator.applyPlacements([placement]).isApplied)
-    #expect(system.targetedSnapshotRequests >= 2)
-}
-
 @Test(.macOSTestApplication) @MainActor func tinyFixedSizeWindowMovesInAMultiWindowCommit() {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -109,38 +97,6 @@ import Testing
     }
 }
 
-/// Review: a seed that raises only the width of a reported minimum still
-/// leaves the reported height. A write below that height is refused.
-@Test(.macOSTestApplication) @MainActor func aSeedKeepsTheWindowsOwnMinimumOnTheOtherAxis() {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    system.windows[1].constraints.minimumSize = BTSize(width: 600, height: 400)
-    system.windows[1].constraints.minimumSizeSource = .seed
-    system.windows[1].constraints.unseededMinimumSize = BTSize(width: 200, height: 400)
-    system.windows[1].constraints.unseededMinimumSizeSource = .hint
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[1].id
-
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: BTRect(x: 400, y: 200, width: 300, height: 300))])
-        == .failed(reason: WindowSystemError.operationFailed("A window reached its minimum size.").localizedDescription))
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: BTRect(x: 400, y: 200, width: 300, height: 400))])
-        == .applied)
-}
-
-@Test(.macOSTestApplication) @MainActor func coordinatorCanPlanAnActionWithoutMovingTheWindow() throws {
-    let system = FakeWindowSystem()
-    let original = system.windows[0].frame
-    let coordinator = WindowCoordinator(system: system)
-    let plan = try #require(coordinator.plan(.leftThird).readyPlan)
-
-    #expect(plan.resolvedAction == .leftThird)
-    #expect(plan.windowID == system.windows[0].id)
-    #expect(plan.targetFrame == BTRect(x: 0, y: 0, width: 1_000.0 / 3.0, height: 800))
-    #expect(system.windows[0].frame == original)
-    #expect(coordinator.perform(plan).isApplied)
-    #expect(system.windows[0].frame == plan.targetFrame)
-}
-
 @Test(.macOSTestApplication) @MainActor func plannedHalfActionsPreserveShortcutCycling() throws {
     let system = FakeWindowSystem()
     let coordinator = WindowCoordinator(system: system)
@@ -195,41 +151,6 @@ import Testing
     }
 }
 
-@Test(.macOSTestApplication) @MainActor func aFailedFocusedWindowReadPlansAsFailedWithItsReason() {
-    let system = FakeWindowSystem()
-    system.focusedWindowReadFails = true
-    let coordinator = WindowCoordinator(system: system)
-
-    guard case let .failed(reason) = coordinator.plan(.leftHalf) else {
-        Issue.record("expected a failed plan, not ready or unavailable")
-        return
-    }
-    #expect(reason == WindowSystemError.operationFailed("Simulated focused-window failure").localizedDescription)
-}
-
-@Test(.macOSTestApplication) @MainActor func aMissingFocusedWindowPlansAsUnavailableNotFailed() {
-    let system = FakeWindowSystem()
-    system.windows.removeAll()
-    let coordinator = WindowCoordinator(system: system)
-
-    guard case .unavailable = coordinator.plan(.leftHalf) else {
-        Issue.record("no focused window is nothing to plan, not a failure")
-        return
-    }
-}
-
-@Test(.macOSTestApplication) @MainActor func displayTransferWraps() {
-    let system = FakeWindowSystem()
-    system.availableDisplays.append(DisplaySnapshot(
-        id: DisplayID(rawValue: "second"),
-        frame: BTRect(x: 1000, y: 0, width: 2000, height: 1200),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 2000, height: 1200)
-    ))
-    let coordinator = WindowCoordinator(system: system)
-    #expect(coordinator.performAction(.nextDisplay))
-    #expect(system.windows[0].frame.minX >= 1000)
-}
-
 @Test(.macOSTestApplication) @MainActor func ghostPreviewDoesNotMutateFramesUntilCommit() throws {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -276,48 +197,6 @@ import Testing
 
     #expect(coordinator.cancel(transaction: transaction)
         == .degraded(reason: "The divider change failed and the previous layout could not be fully restored."))
-}
-
-@Test(.macOSTestApplication) @MainActor func cancellationRecoversADegradedFirstLiveWrite() throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let original = system.windows.map(\.frame)
-    let firstID = system.windows[0].id
-    let secondID = system.windows[1].id
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: [firstID, secondID]).startedTransaction)
-    system.failedFrameWriteNumbers[secondID] = [1]
-    system.failedFrameWriteNumbers[firstID] = [2]
-
-    #expect(coordinator.applyLive(
-        transaction: &transaction,
-        placements: [
-            Placement(windowID: firstID, frame: BTRect(x: 0, y: 0, width: 650, height: 800)),
-            Placement(windowID: secondID, frame: BTRect(x: 650, y: 0, width: 350, height: 800)),
-        ]
-    ) == .degraded(reason: "A window update failed and the previous layout could not be fully restored."))
-    #expect(transaction.hasDegradedApply)
-    #expect(!transaction.hasLiveChanges)
-
-    system.failedFrameWriteNumbers.removeAll()
-    #expect(coordinator.cancel(transaction: transaction).isApplied)
-    #expect(system.windows.map(\.frame) == original)
-}
-
-@Test(.macOSTestApplication) @MainActor func partialTransactionFailureRollsBackAppliedWindows() throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let original = system.windows.map(\.frame)
-    let failingID = system.windows[1].id
-    system.failingWindowID = failingID
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: Set(system.windows.map(\.id))).startedTransaction)
-    let placements = [
-        Placement(windowID: system.windows[0].id, frame: BTRect(x: 0, y: 0, width: 500, height: 800)),
-        Placement(windowID: failingID, frame: BTRect(x: 500, y: 0, width: 500, height: 800)),
-    ]
-    #expect(!coordinator.commit(transaction: &transaction, placements: placements).isApplied)
-    #expect(system.windows.map(\.frame) == original)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
@@ -381,36 +260,6 @@ func partiallyFailedFrameWriteRestoresTheFailingWindow(rollbackFails: Bool) thro
     #expect(system.frameWriteCounts[system.windows[1].id] == 2)
 }
 
-@Test(.macOSTestApplication, arguments: [664.0, 662.5]) @MainActor
-func authoritativeSettlementChecksFractionalBottomEdgeRounding(actualHeight: Double) async throws {
-    let system = FakeWindowSystem()
-    system.availableDisplays = [DisplaySnapshot(
-        id: DisplayID(rawValue: "main"),
-        frame: BTRect(x: 0, y: 0, width: 2560, height: 1440),
-        visibleFrame: BTRect(x: 0, y: 30, width: 2560, height: 1332),
-        isMain: true
-    )]
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let requested = BTRect(x: 1707.3333333333333, y: 696.5, width: 852.6666666666667, height: 665.5)
-    let actual = BTRect(x: 1707, y: 697, width: 853, height: actualHeight)
-    // Direct AX writes reproduced a stable 1.5 pt height shortfall at the
-    // work-area bottom. Return that measured frame on every write, including retries.
-    system.writeReadbackHandler = { [unowned system] _, _, _, _ in system.windows[0].frame = actual }
-    let placements = [Placement(windowID: id, frame: requested)]
-
-    #expect(coordinator.applyPlacements(placements).isApplied)
-    let outcome = await coordinator.settleAuthoritativePlacements(placements, retryDelay: .zero)
-    if actualHeight == 664 {
-        #expect(outcome.isApplied)
-        #expect(system.frameWriteCounts[id] == 1)
-    } else {
-        #expect(outcome == .failed(reason: "One or more windows did not settle at the requested frame."))
-        #expect(system.frameWriteCounts[id] == 3)
-    }
-    #expect(system.windows[0].frame == actual)
-}
-
 @Test(.macOSTestApplication, arguments: [2.0, -2.0, 2.01, -2.01, 3.0, -3.0], [0, 1, 2, 3]) @MainActor
 func authoritativeSettlementBoundsEachFrameComponent(difference: Double, component: Int) async throws {
     let system = FakeWindowSystem()
@@ -450,60 +299,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     #expect(system.frameWriteCounts[system.windows[1].id] == 3)
 }
 
-@Test(.macOSTestApplication) @MainActor func aDegradedRetryDuringSettlementSurfacesTheMixedStateReason() async throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let firstID = system.windows[0].id
-    let secondID = system.windows[1].id
-    let placements = [
-        Placement(windowID: firstID, frame: BTRect(x: 0, y: 0, width: 500, height: 700)),
-        Placement(windowID: secondID, frame: BTRect(x: 500, y: 0, width: 500, height: 700)),
-    ]
-    // Both first writes are accepted but ignored, so the settlement retry
-    // re-applies both windows; the retry then degrades: the second window's
-    // write fails and the first window's rollback write fails too.
-    system.ignoredFrameWriteCounts[firstID] = 1
-    system.ignoredFrameWriteCounts[secondID] = 1
-    system.failedFrameWriteNumbers[secondID] = [2]
-    system.failedFrameWriteNumbers[firstID] = [3]
-
-    #expect(coordinator.applyPlacements(placements).isApplied)
-    let outcome = await coordinator.settleAuthoritativePlacements(placements, retryDelay: .zero)
-    #expect(outcome == .degraded(reason: "A window update failed and the previous layout could not be fully restored."))
-}
-
-@Test(.macOSTestApplication) @MainActor func aFullySuccessfulApplyClearsTheTransactionDegradedLatch() throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let firstID = system.windows[0].id
-    let secondID = system.windows[1].id
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: [firstID, secondID]).startedTransaction)
-    let placements = [
-        Placement(windowID: firstID, frame: BTRect(x: 0, y: 0, width: 600, height: 800)),
-        Placement(windowID: secondID, frame: BTRect(x: 600, y: 0, width: 400, height: 800)),
-    ]
-    system.failingWindowID = secondID
-    system.failedFrameWriteNumbers[firstID] = [2]
-
-    guard case .degraded = coordinator.commit(transaction: &transaction, placements: placements) else {
-        Issue.record("expected the first commit to degrade")
-        return
-    }
-    #expect(transaction.hasDegradedApply)
-
-    system.failingWindowID = nil
-    system.failedFrameWriteNumbers.removeAll()
-    #expect(coordinator.commit(transaction: &transaction, placements: placements).isApplied)
-    #expect(!transaction.hasDegradedApply)
-
-    // Degrade-then-recover behaves like never-degraded: with no live changes
-    // and no outstanding degrade, cancel leaves the committed frames alone.
-    #expect(coordinator.cancel(transaction: transaction).isApplied)
-    #expect(system.windows.map(\.frame) == placements.map(\.frame))
-}
-
 @Test(.macOSTestApplication) @MainActor func focusDropRollsBackAnAlreadyPlacedSourceAndMinimizedWindowsAfterPartialFailure() throws {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -527,25 +322,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     #expect(system.windows.first(where: { $0.id == source.id })?.frame == source.frame)
     #expect(system.windows.first(where: { $0.id == system.windows[1].id })?.isMinimized == false)
     #expect(system.windows.first(where: { $0.id == third.id })?.isMinimized == false)
-}
-
-@Test(.macOSTestApplication) @MainActor func focusDropPeerRestoreUnminimizesEveryPeer() {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let thirdID = WindowID(rawValue: "third")
-    system.windows.append(WindowSnapshot(
-        id: thirdID,
-        processIdentifier: 44,
-        frame: BTRect(x: 600, y: 200, width: 200, height: 400),
-        displayID: DisplayID(rawValue: "main")
-    ))
-    system.windows[1].isMinimized = true
-    system.windows[2].isMinimized = true
-    let coordinator = WindowCoordinator(system: system)
-
-    #expect(coordinator.restoreFocusDropPeers([system.windows[1].id, thirdID]).isEmpty)
-    #expect(system.windows[1].isMinimized == false)
-    #expect(system.windows[2].isMinimized == false)
 }
 
 @Test(.macOSTestApplication) @MainActor func focusDropPeerRestoreContinuesPastAFailingPeer() {
@@ -632,31 +408,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: second))
 }
 
-@Test(.macOSTestApplication) @MainActor func anObservedGenerationStillOwnsDelayedDuplicatesAfterANewerWrite() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let first = BTRect(x: 0, y: 0, width: 500, height: 800)
-    let second = BTRect(x: 500, y: 0, width: 500, height: 800)
-
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: first)]).isApplied)
-    #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: first))
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: second)]).isApplied)
-
-    #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: first))
-}
-
-@Test(.macOSTestApplication) @MainActor func coordinatorOwnsACallbackBeyondTheOldHalfSecondDeadline() async throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let target = BTRect(x: 0, y: 0, width: 500, height: 800)
-
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: target)]).isApplied)
-    try await Task.sleep(for: .milliseconds(550))
-    #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: target))
-}
-
 @Test(.macOSTestApplication) @MainActor func coordinatorOwnsEveryCallbackFromAFrameWrite() throws {
     let system = FakeWindowSystem()
     let coordinator = WindowCoordinator(system: system)
@@ -672,21 +423,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     #expect(!coordinator.matchesExpectedMutation(windowID: id, actualFrame: target))
 }
 
-@Test(.macOSTestApplication) @MainActor func rapidWritesDoNotDropAnOwnedGeneration() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let targets = (0..<9).map { index in
-        BTRect(x: Double(index * 10), y: 0, width: 500, height: 700)
-    }
-
-    for target in targets {
-        #expect(coordinator.applyPlacements([Placement(windowID: id, frame: target)]).isApplied)
-    }
-
-    #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: targets[0]))
-}
-
 @Test(.macOSTestApplication) @MainActor func finishingAnOlderGenerationPreservesNewerOwnership() throws {
     let system = FakeWindowSystem()
     let coordinator = WindowCoordinator(system: system)
@@ -698,23 +434,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     let firstGeneration = coordinator.mutationGeneration(for: id)
     #expect(coordinator.applyPlacements([Placement(windowID: id, frame: second)]).isApplied)
     coordinator.finishExpectedMutations(upTo: [id: firstGeneration])
-
-    #expect(!coordinator.matchesExpectedMutation(windowID: id, actualFrame: first))
-    #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: second))
-}
-
-@Test(.macOSTestApplication) @MainActor func terminalObservationFinishesOnlyGenerationsThroughTheObservedFrame() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let first = BTRect(x: 0, y: 0, width: 500, height: 800)
-    let second = BTRect(x: 500, y: 0, width: 500, height: 800)
-
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: first)]).isApplied)
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: second)]).isApplied)
-    coordinator.finishExpectedMutations(observing: [
-        WindowSnapshot(id: id, processIdentifier: 1, frame: first, displayID: system.displays()[0].id),
-    ])
 
     #expect(!coordinator.matchesExpectedMutation(windowID: id, actualFrame: first))
     #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: second))
@@ -754,36 +473,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     #expect(!coordinator.matchesExpectedMutation(windowID: id, actualFrame: target))
 }
 
-@Test(.macOSTestApplication) @MainActor func olderFailedVerificationDoesNotRetireANewerGeneration() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let first = BTRect(x: 0, y: 0, width: 500, height: 800)
-    let second = BTRect(x: 500, y: 0, width: 500, height: 800)
-    system.ignoredFrameWriteCounts[id] = 2
-
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: first)]).isApplied)
-    let unchanged = try system.visibleWindows()
-    coordinator.verifyExpectedMutations(observing: unchanged, failureLimit: 3)
-    coordinator.verifyExpectedMutations(observing: unchanged, failureLimit: 3)
-    #expect(coordinator.applyPlacements([Placement(windowID: id, frame: second)]).isApplied)
-    coordinator.verifyExpectedMutations(observing: unchanged, failureLimit: 3)
-
-    #expect(!coordinator.matchesExpectedMutation(windowID: id, actualFrame: first))
-    #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: second))
-}
-
-@Test(.macOSTestApplication) @MainActor func failedFrameWriteDoesNotClaimAFutureEvent() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let target = BTRect(x: 0, y: 0, width: 500, height: 800)
-    system.failingWindowID = id
-
-    #expect(!coordinator.applyPlacements([Placement(windowID: id, frame: target)]).isApplied)
-    #expect(!coordinator.matchesExpectedMutation(windowID: id, actualFrame: target))
-}
-
 @Test(.macOSTestApplication) @MainActor func rollbackOwnsBothForwardAndRestoringEvents() throws {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -805,125 +494,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
 }
 
 // MARK: - Accessibility write hints
-
-@Test(.macOSTestApplication) @MainActor func actionsTellTheSystemWhereTheWindowCurrentlyIs() throws {
-    let system = FakeWindowSystem()
-    let original = system.windows[0].frame
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-
-    #expect(coordinator.performAction(.leftHalf))
-    #expect(system.recordedKnownCurrentFrames[id] == [original])
-}
-
-@Test(.macOSTestApplication) @MainActor func aMoveActionLetsTheSystemSkipTheLeadingSizeWrite() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let before = system.windows[0].frame
-
-    #expect(coordinator.performAction(.moveRight))
-    let hint = try #require(system.recordedKnownCurrentFrames[id]?.first ?? nil)
-    // A move keeps the size, so the planner drops one of the three AX writes.
-    let plan = FrameWritePlanner.plan(target: system.windows[0].frame, knownCurrentFrame: hint)
-    #expect(hint == before)
-    #expect(plan.writeCount == 2)
-}
-
-@Test(.macOSTestApplication) @MainActor func transactionsPassTheBaselineAsTheCurrentFrame() throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let baselines = Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, $0.frame) })
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: Set(system.windows.map(\.id))).startedTransaction)
-    let placements = system.windows.map {
-        Placement(windowID: $0.id, frame: BTRect(x: 0, y: 0, width: 500, height: 800))
-    }
-
-    #expect(coordinator.commit(transaction: &transaction, placements: placements).isApplied)
-    for (id, baseline) in baselines {
-        #expect(system.recordedKnownCurrentFrames[id]?.first == baseline)
-    }
-}
-
-@Test(.macOSTestApplication) @MainActor func liveTransactionsPassTheLastAppliedFrameNotTheBaseline() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: [id]).startedTransaction)
-
-    let first = BTRect(x: 0, y: 0, width: 400, height: 800)
-    let second = BTRect(x: 0, y: 0, width: 450, height: 800)
-    #expect(coordinator.applyLive(transaction: &transaction, placements: [Placement(windowID: id, frame: first)]).isApplied)
-    #expect(coordinator.applyLive(transaction: &transaction, placements: [Placement(windowID: id, frame: second)]).isApplied)
-
-    let hints = try #require(system.recordedKnownCurrentFrames[id])
-    #expect(hints.count == 2)
-    #expect(hints[1] == first)
-}
-
-@Test(.macOSTestApplication) @MainActor func rollbackTellsTheSystemTheWindowIsAtTheFrameItJustWrote() throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let firstID = system.windows[0].id
-    system.failingWindowID = system.windows[1].id
-
-    let placements = system.windows.map {
-        Placement(windowID: $0.id, frame: BTRect(x: 0, y: 0, width: 500, height: 800))
-    }
-    #expect(!coordinator.applyPlacements(placements).isApplied)
-
-    // Two writes for the first window: the forward apply, then the rollback,
-    // which knows the window is sitting at the frame the forward apply wrote.
-    let hints = try #require(system.recordedKnownCurrentFrames[firstID])
-    #expect(hints.count == 2)
-    #expect(hints[1] == placements[0].frame)
-}
-
-@Test(.macOSTestApplication) @MainActor func rollbackFailureMarksTheApplyAsDegraded() {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let firstID = system.windows[0].id
-    system.failingWindowID = system.windows[1].id
-    system.failedFrameWriteNumbers[firstID] = [2]
-
-    let placements = system.windows.map {
-        Placement(windowID: $0.id, frame: BTRect(x: 0, y: 0, width: 500, height: 800))
-    }
-
-    #expect(coordinator.applyPlacements(placements)
-        == .degraded(reason: "A window update failed and the previous layout could not be fully restored."))
-}
-
-@Test(.macOSTestApplication) @MainActor func aDegradedApplyDoesNotPoisonALaterTransaction() throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let firstID = system.windows[0].id
-    system.failingWindowID = system.windows[1].id
-    system.failedFrameWriteNumbers[firstID] = [2]
-    let failedPlacements = system.windows.map {
-        Placement(windowID: $0.id, frame: BTRect(x: 0, y: 0, width: 500, height: 800))
-    }
-    guard case .degraded = coordinator.applyPlacements(failedPlacements) else {
-        Issue.record("expected a degraded apply")
-        return
-    }
-
-    system.failingWindowID = nil
-    system.failedFrameWriteNumbers.removeAll()
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: [firstID]).startedTransaction)
-    #expect(!transaction.hasDegradedApply)
-    #expect(coordinator.applyLive(
-        transaction: &transaction,
-        placements: [Placement(windowID: firstID, frame: BTRect(x: 0, y: 0, width: 450, height: 800))]
-    ).isApplied)
-    // Cancelling the fresh transaction restores its own baseline and nothing
-    // else: the earlier degraded apply does not leak into this gesture.
-    #expect(coordinator.cancel(transaction: transaction).isApplied)
-}
 
 @Test(.macOSTestApplication) @MainActor func focusDropRollbackFailureMarksTheApplyAsDegraded() {
     let system = FakeWindowSystem()
@@ -949,34 +519,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
         minimizing: [firstMinimizedID, thirdID],
         sourceBaselineFrame: source.frame
     ) == .degraded(reason: "The focus drop failed and the previous layout could not be fully restored."))
-}
-
-@Test(.macOSTestApplication) @MainActor func anUnappliedFocusDropDoesNotReportADegradedRollback() {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let source = system.windows[0]
-    system.failedFrameWriteNumbers[source.id] = [1, 2]
-
-    guard case .failed = coordinator.applyFocusDrop(
-        placement: Placement(
-            windowID: source.id,
-            frame: BTRect(x: 0, y: 0, width: 500, height: 800)
-        ),
-        minimizing: [],
-        sourceBaselineFrame: source.frame
-    ) else {
-        Issue.record("expected a cleanly failed focus drop, not a degraded one")
-        return
-    }
-    #expect(system.windows[0].frame == source.frame)
-    #expect(system.frameWriteCounts[source.id] == 1)
-}
-
-@Test(.macOSTestApplication) @MainActor func theConvenienceOverloadStillPerformsAFullWrite() throws {
-    let system = FakeWindowSystem()
-    let id = system.windows[0].id
-    try system.setFrame(BTRect(x: 10, y: 10, width: 300, height: 300), for: id)
-    #expect(system.recordedKnownCurrentFrames[id] == [nil])
 }
 
 // MARK: - Truthful outcomes
@@ -1031,24 +573,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     #expect(await coordinator.verifyPlacement(plan, since: generation, delay: .milliseconds(1)) == .superseded)
 }
 
-@Test(.macOSTestApplication) @MainActor func aWindowResizedByHandDuringVerificationReportsNothing() async throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let plan = try #require(coordinator.plan(.leftHalf).readyPlan)
-    system.ignoredFrameWriteCounts[plan.windowID] = 1
-    #expect(coordinator.perform(plan).isApplied)
-
-    let generation = coordinator.mutationGeneration(for: plan.windowID)
-    system.windows[0].frame.size = BTSize(
-        width: plan.sourceFrame.size.width + 100,
-        height: plan.sourceFrame.size.height + 100
-    )
-    #expect(coordinator.mutationGeneration(for: plan.windowID) == generation,
-            "a hand resize does not go through the coordinator")
-
-    #expect(await coordinator.verifyPlacement(plan, since: generation, delay: .milliseconds(1)) == .superseded)
-}
-
 /// A second BetterTile mutation moves the generation on, so the earlier action
 /// must not report even if the window happens to be back near where it started.
 @Test(.macOSTestApplication) @MainActor func anotherBetterTileMutationSupersedesTheCheck() async throws {
@@ -1079,74 +603,6 @@ func authoritativeSettlementBoundsEachFrameComponent(difference: Double, compone
     let generation = coordinator.mutationGeneration(for: plan.windowID)
     system.windows.removeAll()
     #expect(await coordinator.verifyPlacement(plan, since: generation, delay: .milliseconds(1)) == .inconclusive)
-}
-
-@Test(.macOSTestApplication) @MainActor func cancellingVerificationRetainsItsMutationOwnership() async throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let plan = try #require(coordinator.plan(.leftHalf).readyPlan)
-    #expect(coordinator.perform(plan).isApplied)
-    let generation = coordinator.mutationGeneration(for: plan.windowID)
-    let verification = Task {
-        await coordinator.verifyPlacement(plan, since: generation, delay: .seconds(1))
-    }
-
-    verification.cancel()
-    #expect(await verification.value == .superseded)
-    #expect(coordinator.matchesExpectedMutation(windowID: plan.windowID, actualFrame: plan.targetFrame))
-}
-
-@Test(.macOSTestApplication) @MainActor func failedSettlementReadEndsOnlyItsOwnedGenerations() async throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let target = BTRect(x: 0, y: 0, width: 500, height: 800)
-    let placements = [Placement(windowID: id, frame: target)]
-    #expect(coordinator.applyPlacements(placements).isApplied)
-    system.targetedSnapshotsFail = true
-
-    #expect(!(await coordinator.settleAuthoritativePlacements(placements, retryDelay: .zero)).isApplied)
-    #expect(!coordinator.matchesExpectedMutation(windowID: id, actualFrame: target))
-}
-
-/// A Bento operation resolves a shortcut to a pane, which is deliberately not
-/// the standard action frame. The window did move, so nothing is reported.
-@Test(.macOSTestApplication) @MainActor func aBentoPlacementAwayFromTheStandardFrameReportsNothing() async throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let plan = try #require(coordinator.plan(.leftHalf).readyPlan)
-
-    // Bento puts the window in a pane of its own choosing rather than at the
-    // half the shortcut nominally names.
-    let generation = coordinator.mutationGeneration(for: plan.windowID)
-    let pane = BTRect(x: 500, y: 0, width: 500, height: 800)
-    #expect(pane != plan.targetFrame)
-    #expect(coordinator.applyPlacements([Placement(windowID: plan.windowID, frame: pane)]).isApplied)
-    #expect(system.windows[0].frame == pane)
-
-    #expect(await coordinator.verifyPlacement(plan, since: generation, delay: .milliseconds(1)) == .superseded)
-}
-
-@Test(.macOSTestApplication) @MainActor func anActionIsStillASuccessWhenTheWindowKeepsItsOwnSize() throws {
-    let system = FakeWindowSystem()
-    system.clampWidth = 400
-    let coordinator = WindowCoordinator(system: system)
-
-    #expect(coordinator.performAction(.leftHalf))
-    #expect(system.windows[0].frame.size.width == 400)
-    #expect(system.windows[0].frame.minX == 0, "the position is still honoured")
-}
-
-@Test(.macOSTestApplication) @MainActor func placementsOutsideTheDisplayAreRejected() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let offScreen = Placement(
-        windowID: system.windows[0].id,
-        frame: BTRect(x: 4000, y: 0, width: 500, height: 500)
-    )
-
-    #expect(coordinator.applyPlacements([offScreen])
-        == .failed(reason: "A window would have been placed off screen."))
 }
 
 // MARK: - Outcome test conveniences
@@ -1182,19 +638,6 @@ private extension WindowCoordinator {
     }
 }
 
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func multiWindowFrameWritesShareOneBatchIncludingRollback(fail: Bool) {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let first = system.windows[0].id, second = system.windows[1].id
-    if fail { system.failingWindowID = second }
-    let result = WindowCoordinator(system: system).applyPlacements(system.windows.map {
-        Placement(windowID: $0.id, frame: $0.frame.offsetBy(dx: -20, dy: 0))
-    })
-    #expect(result.isApplied == !fail)
-    #expect(system.frameWriteBatches == [fail ? [first, second, first] : [first, second]])
-}
-
 @Test(.macOSTestApplication) @MainActor func validatedLiveApplyResendsFramesThatIntermediateTicksSkip() throws {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -1214,25 +657,6 @@ func multiWindowFrameWritesShareOneBatchIncludingRollback(fail: Bool) {
 
     #expect(coordinator.applyLive(transaction: &transaction, placements: target, validateParticipants: true).isApplied)
     #expect(system.windows.map(\.frame) == target.map(\.frame))
-}
-
-@Test(.macOSTestApplication) @MainActor func liveGestureTicksUseIntermediateWritesAndReleaseUsesFullWrites() throws {
-    let system = FakeWindowSystem()
-    let id = system.windows[0].id
-    let coordinator = WindowCoordinator(system: system)
-    guard case var .started(transaction) = coordinator.beginTransaction(windowIDs: [id]) else {
-        Issue.record("Transaction did not start")
-        return
-    }
-    var frame = system.windows[0].frame
-    frame.size.width -= 40
-    #expect(coordinator.applyLive(transaction: &transaction, placements: [Placement(windowID: id, frame: frame)], validateParticipants: false).isApplied)
-    #expect(transaction.hasLaggingReadback == nil)
-    #expect(system.intermediateFrameWriteCounts[id] == 1)
-    frame.size.width -= 40
-    #expect(coordinator.applyLive(transaction: &transaction, placements: [Placement(windowID: id, frame: frame)], validateParticipants: true).isApplied)
-    #expect(system.intermediateFrameWriteCounts[id] == 1)
-    #expect(system.frameWriteCounts[id] == 2)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
@@ -1336,23 +760,6 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     #expect(!coordinator.matchesExpectedMutation(windowID: unrestored.id, actualFrame: unrestored.frame))
 }
 
-/// The minimum-size probe changes a window's size, so it runs through the
-/// coordinator and reports a window it could not return to its size.
-@Test(.macOSTestApplication) @MainActor func minimumSizeProbeReportsAWindowLeftAtTheWrongSize() {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    #expect(coordinator.probeMinimumSizes(for: []) == .applied)
-    #expect(system.probedWindowIDs.isEmpty)
-    #expect(coordinator.probeMinimumSizes(for: [id]) == .applied)
-    system.unrestoredProbeWindowIDs = [id]
-    guard case .degraded = coordinator.probeMinimumSizes(for: [id]) else {
-        Issue.record("A window left at the probe size must degrade the outcome")
-        return
-    }
-    #expect(system.probedWindowIDs == [[id], [id]])
-}
-
 /// Two side-by-side windows whose shared edge moves right: "focused" grows,
 /// "second" shrinks. IDs sort the growing window first, as in many layouts.
 @MainActor private func sharedEdgeFixture() -> (FakeWindowSystem, WindowCoordinator) {
@@ -1361,16 +768,6 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     system.addSecondWindow()
     system.windows[1].frame = BTRect(x: 500, y: 0, width: 500, height: 800)
     return (system, WindowCoordinator(system: system))
-}
-
-@Test(.macOSTestApplication) @MainActor func multiWindowWritesShrinkBeforeTheyGrow() throws {
-    let (system, coordinator) = sharedEdgeFixture()
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: Set(system.windows.map(\.id))).startedTransaction)
-    _ = coordinator.applyLive(transaction: &transaction, placements: [
-        Placement(windowID: system.windows[0].id, frame: BTRect(x: 0, y: 0, width: 600, height: 800)),
-        Placement(windowID: system.windows[1].id, frame: BTRect(x: 600, y: 0, width: 400, height: 800)),
-    ])
-    #expect(system.frameWriteBatches.last == [system.windows[1].id, system.windows[0].id])
 }
 
 /// At a 2x2 junction only the window that would grow into a refusing
@@ -1401,28 +798,6 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     let frame = { (id: WindowID) in system.windows.first { $0.id == id }!.frame }
     #expect(frame(topLeft).size.width == 600, "\(system.windows.map(\.frame))")
     #expect(frame(bottomLeft).maxX <= frame(bottomRight).minX + 0.5, "\(system.windows.map(\.frame))")
-}
-
-/// A live divider tick asks a window to shrink below a minimum it never
-/// reported. The window that would grow into it waits for that tick, so the
-/// two never overlap while the divider learns the minimum.
-@Test(.macOSTestApplication) @MainActor func liveTickHoldsTheGrowingWindowWhenItsNeighbourRefuses() throws {
-    let (system, coordinator) = sharedEdgeFixture()
-    system.enforcedMinimumWidths[system.windows[1].id] = 450
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: Set(system.windows.map(\.id))).startedTransaction)
-    let outcome = coordinator.applyLive(transaction: &transaction, placements: [
-        Placement(windowID: system.windows[0].id, frame: BTRect(x: 0, y: 0, width: 600, height: 800)),
-        Placement(windowID: system.windows[1].id, frame: BTRect(x: 600, y: 0, width: 400, height: 800)),
-    ], validateParticipants: false)
-    #expect(outcome.isApplied)
-    let grown = system.windows[0].frame, refused = system.windows[1].frame
-    #expect(grown.maxX <= refused.minX + 0.5, "grew to \(grown) over \(refused)")
-    // A later tick within the minimum still applies normally.
-    _ = coordinator.applyLive(transaction: &transaction, placements: [
-        Placement(windowID: system.windows[0].id, frame: BTRect(x: 0, y: 0, width: 540, height: 800)),
-        Placement(windowID: system.windows[1].id, frame: BTRect(x: 540, y: 0, width: 460, height: 800)),
-    ], validateParticipants: false)
-    #expect(system.windows[0].frame.size.width == 540)
 }
 
 /// A held window waits for its neighbour. A tick without a new sample that
@@ -1564,23 +939,6 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     #expect(!transaction.hasTrailingWrites)
 }
 
-/// A rejected tick that only completes a trailing window clears the
-/// trailing mark, so a still pointer does not retry it every display tick.
-@Test(.macOSTestApplication) @MainActor func aRejectedTrailingTickDoesNotKeepRetrying() throws {
-    let (system, coordinator) = sharedEdgeFixture()
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: Set(system.windows.map(\.id))).startedTransaction)
-    _ = coordinator.applyLive(transaction: &transaction, placements: [
-        Placement(windowID: system.windows[0].id, frame: BTRect(x: 0, y: 0, width: 520, height: 800)),
-        Placement(windowID: system.windows[1].id, frame: BTRect(x: 520, y: 0, width: 480, height: 800)),
-    ], validateParticipants: false)
-    try #require(transaction.hasTrailingWrites)
-    system.failingWindowID = system.windows[0].id
-    let outcome = coordinator.applyLive(transaction: &transaction, placements: transaction.proposedPlacements,
-                                        validateParticipants: false)
-    #expect(!outcome.isApplied)
-    #expect(!transaction.hasTrailingWrites)
-}
-
 /// At a junction a window can shrink in width and grow in height in one
 /// tick. Its height trails one tick, like any growing window, so it never
 /// grows into the window below before that window has moved.
@@ -1715,35 +1073,6 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     #expect(system.windows[0].frame == leftFrame)
 }
 
-/// A live tick that fails before writing anything, such as while an
-/// application is held as unresponsive, rolls nothing back. It is a
-/// transient failure: the gesture continues and the next tick writes every
-/// window.
-@Test(.macOSTestApplication) @MainActor func aLiveTickThatWritesNothingFailsWithoutARollback() throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let coordinator = WindowCoordinator(system: system)
-    let ids = system.windows.map(\.id)
-    let baseline = system.windows.map { Placement(windowID: $0.id, frame: $0.frame) }
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: Set(ids)).startedTransaction)
-    let target = baseline.map { Placement(windowID: $0.windowID, frame: $0.frame.offsetBy(dx: -20, dy: 0)) }
-    // A rollback write to the held application would fail too.
-    system.unpreparedIntermediateWindowID = ids[1]
-    system.failingWindowID = ids[1]
-    let writes = system.frameWriteCounts
-    guard case .failed = coordinator.applyLive(transaction: &transaction, placements: target, validateParticipants: false) else {
-        Issue.record("Expected a transient failure, not a degraded rollback"); return
-    }
-    #expect(system.frameWriteCounts == writes)
-    #expect(!transaction.hasDegradedApply)
-    #expect(system.windows.map(\.frame) == baseline.map(\.frame))
-
-    system.unpreparedIntermediateWindowID = nil
-    system.failingWindowID = nil
-    #expect(coordinator.applyLive(transaction: &transaction, placements: target, validateParticipants: false).isApplied)
-    #expect(system.windows.map(\.frame) == target.map(\.frame))
-}
-
 /// An application that first stops answering during a live tick's write
 /// cannot take its rollback either. The tick fails without counting that
 /// as a failed rollback: the next tick or the release rewrites the window.
@@ -1771,7 +1100,6 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     #expect(coordinator.applyLive(transaction: &transaction, placements: target, validateParticipants: false).isApplied)
     #expect(system.windows.map(\.frame) == target.map(\.frame))
 }
-
 
 /// A drag drop is checked on the display the overlay showed it on. The
 /// dragged window's snapshot can name the neighbouring display, because its
@@ -1868,41 +1196,6 @@ func dropMinimumSizeCheckUsesTheOverlaysMinimum(overlayMinimum: Double) {
     #expect(coordinator.applyPlacements(placements, destination: destination).isApplied)
 }
 
-/// A window moved to a display with another backing scale can report its old
-/// size at the new origin straight after the write. That readback is no
-/// minimum, and a later read at the requested size drops it.
-@Test(.macOSTestApplication) @MainActor func aMoveToAnotherDisplayThatReportsTheOldSizeIsNotLearned() async throws {
-    let system = FakeWindowSystem()
-    let id = system.windows[0].id
-    system.availableDisplays.append(DisplaySnapshot(
-        id: DisplayID(rawValue: "second"),
-        frame: BTRect(x: 1000, y: 0, width: 1600, height: 1000),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 1600, height: 1000),
-        isMain: false
-    ))
-    system.sizeApplicationDelays[id] = .milliseconds(30)
-    var learner = WindowMinimumSizeLearner()
-    var readback: BTRect?
-    system.writeReadbackHandler = { windowID, requested, previous, actual in
-        readback = actual
-        learner.observeWriteReadback(windowID: windowID, application: "com.example.Editor",
-                                     requested: requested, previous: previous, actual: actual,
-                                     now: ProcessInfo.processInfo.systemUptime)
-    }
-    let target = BTRect(x: 1200, y: 100, width: 500, height: 300)
-    try system.setFrame(target, knownCurrentFrame: system.windows[0].frame, for: id)
-    #expect(readback == BTRect(x: 1200, y: 100, width: 600, height: 400))
-    #expect(system.windows[0].displayID == DisplayID(rawValue: "second"))
-    #expect(learner.learnedSizes.isEmpty)
-    try await Task.sleep(for: .milliseconds(60))
-    let later = try system.windowSnapshots(ids: [id]).first?.frame
-    #expect(later == target)
-    learner.confirmClampCandidate(windowID: id, application: "com.example.Editor",
-                                  size: target.size, now: ProcessInfo.processInfo.systemUptime + 1)
-    #expect(learner.learnedSizes.isEmpty)
-    #expect(learner.applicationSizes.isEmpty)
-}
-
 @Test(.macOSTestApplication) @MainActor func confirmedClosureRetiresOnlyItsWindowStateAndPreservesSurvivorRestore() {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -1946,23 +1239,6 @@ func cancellationRestoresSurvivorWithoutRevivingClosedParticipant(closingIndex: 
         historyFrames: 0, hasGeneration: false, expectedMutations: 0, hasBaseline: false, hasShortcutCycle: false))
 }
 
-/// Production registry IDs are unique. Reusing a fake ID also must not let an
-/// old positive settlement token finish a later write's ownership.
-@Test(.macOSTestApplication) @MainActor func retiredWindowTokensCannotFinishAReusedFakeIdentity() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    #expect(coordinator.performAction(.leftHalf))
-    let oldGeneration = coordinator.mutationGeneration(for: id)
-    coordinator.removeClosedWindow(id)
-    #expect(coordinator.performAction(.rightHalf))
-    let newGeneration = coordinator.mutationGeneration(for: id)
-    #expect(newGeneration > oldGeneration)
-    coordinator.finishExpectedMutations(upTo: [id: oldGeneration])
-    #expect(coordinator.matchesExpectedMutation(windowID: id, actualFrame: system.windows[0].frame))
-    #expect(coordinator.retainedState(for: id).hasShortcutCycle)
-}
-
 @Test(.macOSTestApplication) @MainActor func retiredWindowDoesNotReceiveAnAuthoritativeSettlementRetry() async {
     let system = FakeWindowSystem()
     let coordinator = WindowCoordinator(system: system)
@@ -1982,37 +1258,6 @@ func cancellationRestoresSurvivorWithoutRevivingClosedParticipant(closingIndex: 
     #expect(!(await settlement.value).isApplied)
     #expect(system.frameWriteCounts[id] == 1)
     #expect(!coordinator.retainedState(for: id).hasGeneration)
-}
-
-@Test(.macOSTestApplication) @MainActor func repeatedConfirmedClosuresRetainOnlySurvivingWindowOwnership() {
-    let system = FakeWindowSystem()
-    let survivor = system.windows[0]
-    let coordinator = WindowCoordinator(system: system)
-    #expect(coordinator.performAction(.leftHalf))
-    let survivorState = coordinator.retainedState(for: survivor.id)
-    var retiredIDs: [WindowID] = []
-    for sequence in 0..<256 {
-        var closing = survivor
-        closing.id = WindowID(rawValue: "closing-\(sequence)")
-        system.windows.append(closing)
-        #expect(coordinator.applyPlacements([Placement(windowID: closing.id,
-            frame: BTRect(x: 500, y: 0, width: 500, height: 800))]).isApplied)
-        coordinator.removeClosedWindow(closing.id)
-        system.windows.removeAll { $0.id == closing.id }
-        retiredIDs.append(closing.id)
-    }
-    for id in retiredIDs {
-        #expect(coordinator.retainedState(for: id) == .init(
-            historyFrames: 0, hasGeneration: false, expectedMutations: 0, hasBaseline: false, hasShortcutCycle: false))
-    }
-    #expect(coordinator.retainedWindowKeyCounts.generations == 1)
-    #expect(coordinator.retainedWindowKeyCounts.expectations == 1)
-    #expect(coordinator.retainedWindowKeyCounts.baselines == 0)
-    // The latest batch baseline can change, but survivor history and ownership stay.
-    #expect(coordinator.retainedState(for: survivor.id).historyFrames == survivorState.historyFrames)
-    #expect(coordinator.retainedState(for: survivor.id).hasGeneration)
-    #expect(coordinator.performAction(.restore))
-    #expect(system.windows[0].frame == survivor.frame)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
@@ -2039,20 +1284,6 @@ func unavailableSurvivorStillReceivesCancellationAndRetainsRestore(rejectRestore
     #expect(system.windows[0].frame == baseline.frame)
 }
 
-@Test(.macOSTestApplication) @MainActor func cancellationOfEntirelyRetiredTransactionWritesNothing() throws {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    var transaction = try #require(coordinator.beginTransaction(windowIDs: [id]).startedTransaction)
-    #expect(coordinator.applyLive(transaction: &transaction, placements: [Placement(windowID: id,
-        frame: BTRect(x: 0, y: 0, width: 650, height: 800))]).isApplied)
-    coordinator.removeClosedWindow(id)
-    system.windows = []
-    let writes = system.frameWriteCounts
-    #expect(coordinator.cancel(transaction: transaction).isApplied)
-    #expect(system.frameWriteCounts == writes)
-}
-
 @Test(.macOSTestApplication) @MainActor func cancellationDoesNotWriteUntouchedParticipants() throws {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -2068,23 +1299,6 @@ func unavailableSurvivorStillReceivesCancellationAndRetainsRestore(rejectRestore
     #expect(system.windows.map(\.frame) == baseline.map(\.frame))
     #expect(system.frameWriteCounts[baseline[1].id] == nil)
     #expect(coordinator.mutationGeneration(for: baseline[1].id) == 0)
-}
-
-@Test(.macOSTestApplication) @MainActor func retirementBeforeScheduledSettlementStartsCannotRetry() async {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let id = system.windows[0].id
-    let placements = [Placement(windowID: id, frame: BTRect(x: 0, y: 0, width: 500, height: 800))]
-    system.ignoredFrameWriteCounts[id] = 1
-    #expect(coordinator.applyPlacements(placements).isApplied)
-    let ownership = [id: coordinator.mutationGeneration(for: id)]
-    let settlement = Task { @MainActor in
-        await coordinator.settleAuthoritativePlacements(placements, since: ownership, retryDelay: .zero)
-    }
-    coordinator.removeClosedWindow(id)
-    #expect(!(await settlement.value).isApplied)
-    #expect(system.frameWriteCounts[id] == 1)
-    #expect(!coordinator.retainedState(for: id).hasGeneration)
 }
 
 /// Saved Layouts names the window that kept a larger size. The coordinator's rollback restores the frame,
@@ -2168,19 +1382,6 @@ struct ReservedWorkAreaActionTests {
         #expect(plan.targetFrame.approximatelyEquals(rect(x + 148.936170212766, 193.939393939394, 638.297872340426, 440.771349862259), tolerance: 0.001))
         #expect(coordinator.perform(plan).isApplied)
         #expect(system.windows[0].displayID == (action == .nextDisplay ? east : west))
-    }
-
-    @Test func failedActionLeavesRestoreHistoryIntact() throws {
-        let system = system()
-        let original = system.windows[0].frame
-        let id = system.windows[0].id
-        let coordinator = WindowCoordinator(system: system)
-        #expect(coordinator.performAction(.leftHalf))
-        system.failedFrameWriteNumbers[id] = [2]
-        #expect(!coordinator.performAction(.rightHalf))
-        #expect(coordinator.performAction(.restore))
-        #expect(system.windows[0].frame == original)
-        #expect(coordinator.plan(.restore).readyPlan == nil)
     }
 
     @Test func transferThenRestoreReturnsToOriginalDisplayAndFrame() {

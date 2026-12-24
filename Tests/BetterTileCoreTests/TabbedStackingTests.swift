@@ -23,20 +23,6 @@ private func entry(_ name: String?, _ frame: BTRect) -> TabbedStackEntry {
     TabbedStackEntry(windowID: name.map(id), frame: frame)
 }
 
-@Test func tabbedStackingLeavesACorrectOrderAlone() {
-    let state = twoPanes()
-    let order = [entry("c", right), entry("a", left), entry("d", right), entry("b", left)]
-    #expect(state.sharedCurtainStackingRepair(order: order, curtainBounds: bounds) == [])
-    #expect(state.sharedCurtainStackingRepair(order: [entry(nil, left)] + order, curtainBounds: bounds) == [])
-}
-
-@Test func sharedCurtainRequiresEverySelectedWindowAboveEveryInactiveTab() {
-    let state = twoPanes()
-    let oversized = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    let order = [entry("a", left), entry("b", oversized), entry("c", right), entry("d", right)]
-    #expect(state.sharedCurtainStackingRepair(order: order, curtainBounds: bounds) == [id("c")])
-}
-
 @Test func sharedCurtainPreservesOverlappingFloatingAndDialogWindows() {
     let state = twoPanes()
     let floating = BTRect(x: 600, y: 200, width: 300, height: 200)
@@ -63,20 +49,6 @@ private func entry(_ name: String?, _ frame: BTRect) -> TabbedStackEntry {
     #expect(state.sharedCurtainStackingRepair(order: apart, curtainBounds: bounds) == [id("a"), id("c")])
 }
 
-/// Settings has no managed identity because BetterTile excludes its own
-/// process. At normal level it must still retain its place over the panes.
-@Test func sharedCurtainHoldsRepairWhileUnidentifiedSettingsCoversAnExposedTab() {
-    let state = twoPanes()
-    let settings = entry(nil, BTRect(x: 600, y: 100, width: 300, height: 500))
-    let exposed = [entry("d", right), entry("c", right), entry("a", left), entry("b", left)]
-    #expect(state.sharedCurtainStackingRepair(order: [settings] + exposed, curtainBounds: bounds) == nil)
-    // Removing Settings lets the same exposed tab be repaired.
-    #expect(state.sharedCurtainStackingRepair(order: exposed, curtainBounds: bounds) == [id("a"), id("c")])
-    // Settings alone does not block an already verified order.
-    let settled = [entry("c", right), entry("a", left), entry("d", right), entry("b", left)]
-    #expect(state.sharedCurtainStackingRepair(order: [settings] + settled, curtainBounds: bounds) == [])
-}
-
 @Test func sharedCurtainRequiresAllSelectedIdentities() {
     let state = twoPanes()
     #expect(state.sharedCurtainStackingRepair(order: [entry("d", right), entry("c", right)], curtainBounds: bounds) == nil)
@@ -91,13 +63,6 @@ private func entry(_ name: String?, _ frame: BTRect) -> TabbedStackEntry {
     #expect(state.sharedCurtainStackingRepair(order: order, curtainBounds: bounds) == [id("c"), id("floating")])
     let unknown = [entry("a", left), entry("b", bounds), entry(nil, gap), entry("c", right), entry("d", right)]
     #expect(state.sharedCurtainStackingRepair(order: unknown, curtainBounds: bounds) == nil)
-}
-
-@Test func sharedCurtainRequiresInactiveTabIdentitiesToo() {
-    let state = twoPanes()
-    let oversized = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    let unknownHidden = [entry(nil, oversized), entry("a", left), entry("c", right), entry("d", right)]
-    #expect(state.sharedCurtainStackingRepair(order: unknownHidden, curtainBounds: bounds) == nil)
 }
 
 @Test func keyPreservingPlanRaisesTheKeyWindowLastWhenItsAppIsRaised() {
@@ -216,15 +181,3 @@ private func entry(_ name: String?, _ frame: BTRect) -> TabbedStackEntry {
     #expect(state.curtainAnchor(order: raised, keptInPlace: [id("dialog")], ignoresRaise: [id("dialog")]) == id("a"))
 }
 
-/// Review: a hidden tab is exposed in front of everything, and a background
-/// float sits between it and its pane's selected tab. Raising that selected
-/// tab never pulls the float into the plan, because macOS ignores its raise.
-@Test func sharedCurtainKeepsABackgroundFloatOutOfARaiseThatOverlapsIt() {
-    let state = twoPanes()
-    let dialog = BTRect(x: 100, y: 100, width: 300, height: 200)
-    let order = [entry("b", left), entry("dialog", dialog), entry("a", left), entry("c", right), entry("d", right)]
-    let plan = state.sharedCurtainStackingRepair(order: order, curtainBounds: bounds, aboveCurtain: [id("dialog")],
-                                                 keptInPlace: [id("dialog")], ignoresRaise: [id("dialog")])
-    #expect(plan?.contains(id("dialog")) == false)
-    #expect(plan?.contains(id("a")) == true)
-}

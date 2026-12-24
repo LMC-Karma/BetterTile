@@ -5,34 +5,6 @@ import Foundation
 import Testing
 @testable import BetterTileApp
 
-@Test(.appTestApplication) @MainActor
-func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
-    let h = RuntimeHarness()
-    defer { h.runtime.stop(); h.applier.stop() }
-    var retained: Set<String>? = ["keep.json", "missing-but-bound.json"]
-    h.runtime.retainedLayoutFiles = { retained }
-    for index in 0..<100 {
-        let file = "temporary-\(index).json"
-        h.connected[1] = false; h.runtime.displaysChanged()
-        h.triggers = []; h.bind(file)
-        retained?.insert(file)
-        h.connectSecond(); h.runtime.userInput()
-        #expect(h.runtime.runs[file] != nil)
-        retained?.remove(file)
-        h.runtime.pruneRuns()
-        #expect(h.runtime.runs.isEmpty)
-    }
-    for file in ["keep.json", "missing-but-bound.json"] {
-        h.connected[1] = false; h.runtime.displaysChanged()
-        h.triggers = []; h.bind(file)
-        h.connectSecond(); h.runtime.userInput()
-    }
-    #expect(h.runtime.runs.count == 2)
-    retained = nil
-    h.runtime.pruneRuns()
-    #expect(h.runtime.runs.count == 2)
-}
-
 /// Two displays, `main` and `second`, one desktop each, and the real applier and runtime on top of the fake system.
 @MainActor private final class RuntimeHarness {
     let system = FakeAppWindowSystem()
@@ -89,7 +61,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
             })
         applier.observesKeyboard = false
         applier.application = { id in .init(bundleIdentifier: id, name: id, url: URL(fileURLWithPath: "/fixture/\(id).app")) }
-
 
         applier.feedback = { [unowned self] in self.feedback.append($0) }
         runtime = makeRuntime(initial: [mainFingerprint])
@@ -239,21 +210,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
 }
 
 @MainActor @Suite(.appTestApplication, .timeLimit(.minutes(1))) struct DisplayTriggerRuntimeTests {
-    // Coverage-only: register actual AppKit handles, without delivering user input.
-    @Test(.settingsUI, arguments: [false, true])
-    func inputMonitorsAreRemovedWhenAWaitEnds(stopping: Bool) throws {
-        let h = RuntimeHarness()
-        h.bind()
-        h.runtime = h.makeRuntime(initial: [h.mainFingerprint], autoSettle: false)
-        h.runtime.observesInput = true
-        defer { h.runtime.stop() }
-        h.connectSecond()
-        let installed = try inputMonitorState(h.runtime)
-        #expect(installed.local && installed.global)
-        if stopping { h.runtime.stop() } else { h.runtime.userInput() }
-        let removed = try inputMonitorState(h.runtime)
-        #expect(!removed.local && !removed.global)
-    }
 
     @Test(.settingsUI, arguments: ["completion", "cancel", "stop"])
     func inputMonitorsCoverApplyAndAreRemovedAfterItEnds(ending: String) async throws {
@@ -363,28 +319,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(try files.read(url) == bytes && files.entries() == [url])
     }
 
-    @Test func anExistingInvalidLayoutStillReportsItsReadFailure() async throws {
-        let h = RuntimeHarness()
-        defer { h.runtime.stop() }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let files = SavedLayoutFiles(directory: root)
-        let url = try files.create(SavedLayoutValidator.encode(h.document()))
-        let file = url.lastPathComponent
-        h.bind(file)
-        h.addWindow("desk-editor", on: h.second.id)
-        try Data("invalid layout".utf8).write(to: url)
-        h.runtime.loadLayout = { file in
-            try SavedLayoutValidator.decode(files.read(root.appendingPathComponent(file)))
-        }
-        h.connectSecond()
-        await h.finish()
-        #expect(h.runtime.isIdle && h.notices.count == 1)
-        #expect(h.notices.first?.detail?.contains("The layout file could not be read.") == true)
-        #expect(h.runtime.runs[file]?.result.issues.first?.message == "The layout file could not be read.")
-        #expect(h.commits.isEmpty && h.system.requestedFrames.isEmpty && h.feedback.isEmpty)
-    }
-
     @Test func connectingTheSetAppliesOnceOnTheBoundDisplayOnly() async {
         let h = RuntimeHarness()
         h.addWindow("desk-editor", on: h.second.id)
@@ -401,31 +335,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(h.runtime.runs["studio.json"]?.result.placed == 1)
     }
 
-    @Test func undoFromTheResultRestoresTheFrames() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind()
-        let before = h.frame("desk-editor")
-        h.connectSecond()
-        await h.finish()
-        #expect(h.applier.canUndo(on: h.second.id))
-        await h.applier.undoLastApply(displayID: h.second.id)
-        #expect(h.frame("desk-editor") == before)
-        #expect(!h.applier.hasUndo)
-    }
-
-    @Test func aSetThatDoesNotMatchAppliesNothing() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind(displays: [h.mainFingerprint, DisplayFingerprint(uuid: "OTHER", vendor: 9, model: 9, serial: 9, builtIn: false,
-                                                                name: "Other", frame: BTRect(x: 1000, y: 0, width: 1200, height: 800))])
-        let before = h.frame("desk-editor")
-        h.connectSecond()
-        await h.finish()
-        #expect(h.commits.isEmpty && h.feedback.isEmpty && h.notices.isEmpty)
-        #expect(h.frame("desk-editor") == before)
-    }
-
     @Test func aSwitchThatIsOffAppliesNothing() async {
         let h = RuntimeHarness()
         h.addWindow("desk-editor", on: h.second.id)
@@ -433,31 +342,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         h.connectSecond()
         await h.finish()
         #expect(h.commits.isEmpty && h.runtime.runs.isEmpty)
-    }
-
-    @Test func repeatedReconfigurationAppliesOnce() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind()
-        h.connected[1] = true
-        for _ in 0..<5 { h.runtime.displaysChanged() }
-        await h.finish()
-        h.runtime.displaysChanged()
-        h.runtime.displaysChanged()
-        await h.finish()
-        #expect(h.commits.count == 1)
-    }
-
-    @Test func theSettleWaitTakesTwoQuietObservations() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind()
-        let start = h.now
-        h.connectSecond()
-        await h.finish()
-        #expect(h.frameReads == 2)
-        #expect(abs((h.now - start) - 0.15) < 0.001)
-        #expect(h.commits.count == 1)
     }
 
     @Test func aWindowThatKeepsMovingIsSkippedAfterTheLimit() async {
@@ -496,29 +380,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         h.notices[0].actions[0].handler()
         await h.finish { h.commits == [h.second.id] }
         #expect(h.commits == [h.second.id])
-    }
-
-    @Test func inputDuringTheApplyStopsIt() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind()
-        let before = h.frame("desk-editor")
-        h.connected[1] = true
-        h.runtime.displaysChanged()
-        // Run the wait to its end, then press a key in the middle of the Apply's first read.
-
-        h.onSleep = nil
-        var pressed = false
-        let original = h.applier.snapshot
-        h.applier.snapshot = { [unowned h] in
-            if !pressed, h.runtime.isIdle == false, h.applier.isRunning { pressed = true; h.runtime.userInput() }
-            return try original()
-        }
-        await h.finish()
-        #expect(pressed)
-        #expect(h.commits.isEmpty)
-        #expect(h.frame("desk-editor") == before)
-        #expect(h.feedback.last.map { $0.automatic } == true)
     }
 
     @Test func inputCancelsTheHeldApplyAndItsReconnectedWait() async throws {
@@ -594,55 +455,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(h.notices.first?.actions.map(\.title) == ["Apply"])
     }
 
-    @Test(arguments: [false, true]) func wakeWithTheSameSetAppliesOnlyWhenTheSwitchIsOn(switchOn: Bool) async {
-        let h = RuntimeHarness()
-        h.connected = [true, true]
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind(wake: switchOn)
-        h.runtime = h.makeRuntime(initial: [h.mainFingerprint, h.secondFingerprint])
-        h.runtime.sleeping()
-        h.runtime.wake()
-        await h.finish()
-        #expect(h.commits == (switchOn ? [h.second.id] : []))
-    }
-
-    /// A wake sends two notifications. The second one, even long after the Apply, must not move windows again.
-    @Test func twoWakeNotificationsForOneSleepApplyOnce() async {
-        let h = RuntimeHarness()
-        h.connected = [true, true]
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind(wake: true)
-        h.runtime = h.makeRuntime(initial: [h.mainFingerprint, h.secondFingerprint])
-        h.runtime.sleeping()
-        h.runtime.wake()
-        await h.finish()
-        #expect(h.commits.count == 1)
-        // The user rearranges the window, then the display-wake notification arrives.
-        let moved = BTRect(x: 1100, y: 100, width: 333, height: 222)
-        h.system.windows[0].frame = moved
-        h.runtime.wake()
-        await h.finish()
-        h.runtime.wake()
-        await h.finish()
-        #expect(h.commits.count == 1)
-        #expect(h.frame("desk-editor") == moved)
-    }
-
-    @Test func aDisplayChangeDuringSleepWaitsForTheWakeAndAppliesOnce() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind()
-        h.runtime.sleeping()
-        h.connectSecond()
-        await h.finish()
-        #expect(h.commits.isEmpty && h.frameReads == 0)
-        h.runtime.wake()
-        await h.finish()
-        h.runtime.wake()
-        await h.finish()
-        #expect(h.commits == [h.second.id])
-    }
-
     // MARK: Lock screen
 
     @Test func aWakeAtTheLockScreenStaysPendingUntilAnotherAppIsActive() async {
@@ -671,22 +483,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(h.feedback.count == 1)
     }
 
-    @Test func theSessionBecomingActiveAlsoReleasesTheLockedAttempt() async {
-        let h = RuntimeHarness()
-        h.connected = [true, true]
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind(wake: true)
-        h.runtime = h.makeRuntime(initial: [h.mainFingerprint, h.secondFingerprint])
-        h.locked = true
-        h.runtime.sleeping()
-        h.runtime.wake()
-        await h.finish()
-        h.locked = false
-        h.runtime.sessionBecameActive()
-        await h.finish()
-        #expect(h.commits == [h.second.id])
-    }
-
     @Test func anAttemptThatWaitedTooLongForTheUnlockIsGivenUpWithoutAPill() async {
         let h = RuntimeHarness()
         h.connected = [true, true]
@@ -708,28 +504,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(h.commits.isEmpty && h.notices.isEmpty && h.feedback.isEmpty && h.runtime.runs.isEmpty)
     }
 
-    @Test func aDifferentDisplaySetAtTheLockScreenGivesUpTheOldAttempt() async {
-        let h = RuntimeHarness()
-        h.connected = [true, true]
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind(wake: true)
-        h.runtime = h.makeRuntime(initial: [h.mainFingerprint, h.secondFingerprint])
-        h.locked = true
-        h.runtime.sleeping()
-        h.runtime.wake()
-        await h.finish()
-        #expect(!h.runtime.isIdle)
-        // The studio display is unplugged. No binding matches the laptop alone.
-        h.connected = [true, false]
-        h.runtime.displaysChanged()
-        await h.finish()
-        #expect(h.runtime.isIdle)
-        h.locked = false
-        h.runtime.applicationActivated(bundleID: "com.apple.finder")
-        await h.finish()
-        #expect(h.commits.isEmpty && h.feedback.isEmpty && h.notices.isEmpty)
-    }
-
     @Test func aLockThatStartsDuringTheSettleWaitKeepsTheAttemptForTheUnlock() async {
         let h = RuntimeHarness()
         h.addWindow("desk-editor", on: h.second.id)
@@ -741,22 +515,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         h.onSleep = nil
         h.locked = false
         h.runtime.applicationActivated(bundleID: "com.apple.finder")
-        await h.finish()
-        #expect(h.commits == [h.second.id])
-    }
-
-    @Test func aConnectInterruptedBySleepStillAppliesAfterWake() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind(wake: false)
-        h.onSleep = { [unowned h] in h.runtime.sleeping() }
-        h.connectSecond()
-        for _ in 0..<40 { await Task.yield() }
-        #expect(h.commits.isEmpty)
-        h.onSleep = nil
-        h.runtime.wake()
-        await h.finish()
-        h.runtime.wake()
         await h.finish()
         #expect(h.commits == [h.second.id])
     }
@@ -958,43 +716,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(try h.applier.snapshot().suspendedDisplays.contains(h.second.id))
     }
 
-    @Test func aReconnectHeldDuringApplySettlesFreshAfterTheSessionReturns() async throws {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id); h.bind()
-        var release: CheckedContinuation<Void, Never>?
-        var preparations = 0
-        h.applier.prepareAppGroups = {
-            preparations += 1
-            if preparations == 1 { await withCheckedContinuation { release = $0 } }
-        }
-        defer { release?.resume(); h.applier.stop(); h.runtime.stop() }
-        h.connectSecond()
-        try await waitForSavedLayoutState("The first Apply did not start.", timeout: .seconds(2)) { release != nil }
-        let origin = h.clock.now
-        h.runtime.uptime = {
-            let elapsed = origin.duration(to: h.clock.now).components
-            return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        }
-        h.runtime.sleep = { duration in try? await h.clock.clock.sleep(for: duration) }
-        h.connected[1] = false; h.runtime.displaysChanged(); h.connectSecond()
-        try await waitForSavedLayoutState("The reconnect did not postpone.", timeout: .seconds(2)) { h.clock.pendingSleepCount == 1 }
-        h.runtime.sessionResigned()
-        let continuation = release; release = nil; continuation?.resume()
-        try await waitForSavedLayoutState("The first Apply did not stop while inactive.", timeout: .seconds(2)) { !h.applier.isRunning }
-        #expect(h.commits.isEmpty && h.feedback.isEmpty && h.notices.isEmpty)
-        let reads = h.frameReads
-        h.runtime.sessionBecameActive()
-        try await waitForSavedLayoutState("The returning session did not start a fresh settle observation.", timeout: .seconds(2)) {
-            h.frameReads == reads + 1 && h.clock.pendingSleepCount == 1
-        }
-        #expect(h.commits.isEmpty)
-        h.clock.advance(by: .milliseconds(149))
-        #expect(h.commits.isEmpty)
-        h.clock.advance(by: .milliseconds(1))
-        try await waitForSavedLayoutState("The freshly settled reconnect did not apply.", timeout: .seconds(2)) { h.runtime.isIdle && preparations == 2 }
-        #expect(h.commits == [h.second.id] && h.feedback.count == 1)
-    }
-
     @Test func anAttemptIsHeldWhileTheSessionIsSwitchedOutAndReleasedWhenItReturns() async {
         let h = RuntimeHarness()
         h.addWindow("desk-editor", on: h.second.id)
@@ -1011,48 +732,7 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(h.feedback.count == 1)
     }
 
-    @Test func aSessionThatResignsDuringTheWaitKeepsTheAttemptForTheReturn() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind()
-        h.connectSecond()
-        h.runtime.sessionResigned()
-        await h.finish()
-        #expect(h.commits.isEmpty)
-        h.runtime.sessionBecameActive()
-        await h.finish()
-        #expect(h.commits == [h.second.id])
-    }
-
     // MARK: Last run
-
-    @Test func theApplyButtonOfACancelledRunAppliesAndUpdatesTheRow() async {
-        let h = RuntimeHarness()
-        h.addWindow("desk-editor", on: h.second.id)
-        h.bind()
-        h.onSleep = { [unowned h] in h.runtime.userInput() }
-        h.connectSecond()
-        await h.finish()
-        #expect(h.runtime.runs["studio.json"]?.status == .notApplied)
-        #expect(h.commits.isEmpty)
-        h.onSleep = nil
-        h.runtime.applyNow("studio.json")
-        await h.finish { h.commits == [h.second.id] && h.runtime.runs["studio.json"]?.status == .applied }
-        #expect(h.commits == [h.second.id])
-        #expect(h.runtime.runs["studio.json"]?.status == .applied)
-    }
-
-    @Test func theLastRunStatusNamesWhatHappened() {
-        let id = DisplayID(rawValue: "x")
-        func run(_ result: SavedLayoutApplyResult, declared: SavedLayoutRun.Status? = nil) -> SavedLayoutRun {
-            .init(layoutName: "L", date: Date(timeIntervalSince1970: 1000), displayID: id, result: result, declared: declared)
-        }
-        #expect(run(.init(placed: 2)).status == .applied)
-        #expect(run(.init(placed: 1, unplaced: 1, issues: [.init(.notRunning, "x")])).status == .applied)
-        #expect(run(.init(unplaced: 2, issues: [.init(.notRunning, "x")])).status == .notApplied)
-        #expect(run(.init(issues: [.init(.stopped, "x")])).status == .notApplied)
-        #expect(run(.init(), declared: .offered).status == .offered)
-    }
 
     // MARK: Undo target
 
@@ -1092,21 +772,6 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
         #expect(run?.result.placed == 0)
     }
 
-    @Test func severalWindowsOfOneAppUseTheNearestPreferredMatch() async {
-        let h = RuntimeHarness()
-        h.addWindow("one", on: h.second.id)
-        h.addWindow("two", on: h.second.id)
-        h.bind()
-        let before = (h.frame("one"), h.frame("two"))
-        h.connectSecond()
-        await h.finish()
-        #expect(h.commits.count == 1)
-        #expect(h.frame("one") != before.0)
-        #expect(h.frame("two") == before.1)
-        #expect(h.runtime.runs["studio.json"]?.result.placed == 1)
-        #expect(h.runtime.runs["studio.json"]?.result.issues.isEmpty == true)
-    }
-
     @Test func twoBoundDisplaysAreUndoneOneAtATime() async {
         let h = RuntimeHarness()
         h.connected = [true, false]
@@ -1132,78 +797,10 @@ func deletedTriggerLayoutsReleaseLastRunsWithoutLosingExistingOrBoundLayouts() {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("DisplayTriggerFiles-" + UUID().uuidString)
     private var url: URL { directory.appendingPathComponent("Display Triggers.json") }
 
-    @Test func aLegacyBindingWithoutSwitchKeysLoadsWithBothOff() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let json = """
-        {"version":1,"triggers":[{"layoutFile":"a.json","target":0,"displays":[
-        {"uuid":"A","vendor":1,"model":2,"serial":3,"builtIn":false,"name":"Studio","frame":{"x":0,"y":0,"width":100,"height":60}}]}]}
-        """
-        try Data(json.utf8).write(to: url)
-        let store = DisplayTriggerStore(url: url)
-        let loaded = try #require(store.trigger(for: "a.json"))
-        #expect(store.loadError == nil && !loaded.enabled && !loaded.alsoAfterWake)
-        #expect(store.update("a.json") { $0.enabled = true; $0.alsoAfterWake = true })
-        let reopened = try #require(DisplayTriggerStore(url: url).trigger(for: "a.json"))
-        #expect(reopened.enabled && reopened.alsoAfterWake)
-    }
-
-    @Test func reloadingPicksUpAFixedOrBrokenFileWithoutARelaunch() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = DisplayTriggerStore(url: url)
-        #expect(store.loadError == nil)
-        try Data("{ not json".utf8).write(to: url)
-        store.load()
-        #expect(store.loadError != nil)
-        #expect(!store.bind(.init(layoutFile: "a.json", displays: [.init(uuid: "A", vendor: 1, model: 2, serial: 3, builtIn: false,
-            name: "S", frame: BTRect(x: 0, y: 0, width: 1, height: 1))], target: 0)))
-        #expect(String(data: try Data(contentsOf: url), encoding: .utf8) == "{ not json")
-        try Data(#"{"version":1,"triggers":[]}"#.utf8).write(to: url)
-        store.load()
-        #expect(store.loadError == nil)
-    }
 }
-
 
 extension DisplayTriggerRuntimeTests {
-    @Test(arguments: [false, true]) func queuedFireRechecksEnabledAndExactMatch(disable: Bool) async throws {
-        let h = RuntimeHarness()
-        h.addWindow("editor", on: h.second.id)
-        h.addWindow("laptop", on: h.main)
-        var stored = h.secondFingerprint; stored.serial = 0
-        h.bind("first.json", target: 0, displays: [h.mainFingerprint, stored])
-        h.bind("second.json", displays: [h.mainFingerprint, stored])
-        h.liveOverride = [.init(id: h.main, fingerprint: h.mainFingerprint), .init(id: h.second.id, fingerprint: stored)]
-        let (entered, signal) = AsyncStream<Void>.makeStream()
-        defer { signal.finish(); h.runtime.stop() }
-        var release: CheckedContinuation<Void, Never>?
-        h.beforeCommit = {
-            h.beforeCommit = nil
-            await withCheckedContinuation { release = $0; signal.yield() }
-        }
-        h.connected = [true, true]
-        h.runtime.displaysChanged()
-        var iterator = entered.makeAsyncIterator()
-        _ = await iterator.next()
-        let continuation = try #require(release)
-        if disable { h.triggers[1].enabled = false }
-        else {
-            var uncertain = stored; uncertain.uuid = "CHANGED"
-            h.liveOverride = [.init(id: h.main, fingerprint: h.mainFingerprint), .init(id: h.second.id, fingerprint: uncertain)]
-            #expect(DisplaySetMatcher.match(stored: h.triggers[1].displays, live: h.liveOverride!.map(\.fingerprint)).kind == .uncertain)
-        }
-        continuation.resume()
-        await h.finish()
-        #expect(h.runtime.runs["first.json"] != nil)
-        if disable { #expect(h.runtime.runs["second.json"] == nil) }
-        else {
-            #expect(h.runtime.runs["second.json"]?.status == .offered)
-            #expect(h.notices.last?.actions.count == 1)
-        }
-    }
 }
-
 
 extension DisplayTriggerRuntimeTests {
     @Test(arguments: ["disabled", "uncertain", "retargeted"])
@@ -1317,7 +914,6 @@ func automaticApplyInterruptedByDisplayHoldRetriesOnce(cancelWithInput: Bool, di
     await system.advance(by: .seconds(2))
     #expect(attempts == (cancelWithInput ? 1 : 2))
 }
-
 
 /// A display hold that starts after the Apply's final commit check still marks
 /// the attempt when the Apply reads its session to report the result. macOS

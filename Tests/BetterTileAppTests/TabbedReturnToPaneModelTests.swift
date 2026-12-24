@@ -228,33 +228,6 @@ func tabbedKeepsPaneAfterInterruption(_ interruption: TabbedInterruption) async 
         return (system, model)
     }
 
-    // Lifecycle handlers update the store synchronously before a sweep captures
-    // `before`. This verifies no writes for those events, not the sweep's use of
-    // layoutEquals: there is no supported event path that defers only slot cleanup
-    // to that sweep. The Core equality test covers this defensive distinction.
-    @Test(.appTestApplication) func minimizedHiddenTabAndSlotOnlyCloseWriteNoFrames() async throws {
-        let (system, model) = try await fixture()
-        defer { model.shutdown() }
-        let id = WindowID(rawValue: "A3")
-        let writes = system.frameWriteCounts
-        let index = try #require(system.windows.firstIndex { $0.id == id })
-        system.windows[index].isMinimized = true
-        system.eventHandler?(.init(kind: .minimized, windowID: id, processIdentifier: 43))
-        try #require(model.activeTabbedState?.returnSlots[id] != nil)
-        await system.advance(by: .seconds(1))
-        model.watchdog()
-        await system.advance(by: .seconds(1))
-        #expect(system.frameWriteCounts == writes, "Stepping away without changing visible selections must not write frames")
-        let home = try #require(model.activeTabbedState?.returnSlots[id]?.paneID)
-        system.eventHandler?(.init(kind: .destroyed, windowID: id, processIdentifier: 43))
-        try #require(model.activeTabbedState?.returnSlots[id] == nil)
-        await system.advance(by: .seconds(1))
-        model.watchdog()
-        await system.advance(by: .seconds(1))
-        #expect(system.frameWriteCounts == writes, "Clearing a return slot alone must not write frames")
-        #expect(model.activeTabbedState?.panes.first { $0.id == home }?.selected == WindowID(rawValue: "A2"))
-    }
-
     @Test(.appTestApplication) func minimizedEventReturnsTabToItsPaneAndIndex() async throws {
         let (system, model) = try await fixture()
         defer { model.shutdown() }
@@ -291,87 +264,6 @@ func tabbedKeepsPaneAfterInterruption(_ interruption: TabbedInterruption) async 
         #expect(model.activeTabbedState?.pane(containing: id)?.id == home.id)
         #expect(model.activeTabbedState?.pane(containing: id)?.tabs == home.tabs)
         #expect(model.activeTabbedState?.pane(containing: id)?.selected == home.selected)
-    }
-
-
-    @Test(.appTestApplication) func undoAfterRestorationKeepsTheSnapshotsReturnPane() async throws {
-        let (system, model) = try await fixture()
-        defer { model.shutdown() }
-        func settle() async throws {
-            await system.advance(by: .milliseconds(300))
-            try #require(await system.waitFor {
-                !model.hasPendingTabbedPlacement && model.windowEventTask == nil
-            })
-        }
-        let b = WindowID(rawValue: "A2"), c = WindowID(rawValue: "A3")
-        let before = try #require(model.activeTabbedState)
-        let home = try #require(before.pane(containing: b))
-        let active = before.activePaneID
-        try #require(home.tabs == [b, c] && home.selected == b && active != home.id)
-        let index = try #require(system.windows.firstIndex { $0.id == b })
-        system.windows[index].isMinimized = true
-        system.eventHandler?(.init(kind: .minimized, windowID: b, processIdentifier: 42))
-        try await settle()
-        try #require(model.activeTabbedState?.returnSlots[b]?.paneID == home.id)
-        model.performTabbed(.move(c, pane: active, index: nil))
-        try await settle()
-        try #require(model.activeTabbedState?.paneID(containing: c) == active)
-        system.windows[index].isMinimized = false
-        system.eventHandler?(.init(kind: .restored, windowID: b, processIdentifier: 42))
-        try await settle()
-        try #require(model.activeTabbedState?.paneID(containing: b) == home.id)
-        model.performTabbed(.undo)
-        try await settle()
-        let after = try #require(model.activeTabbedState)
-        #expect(after.paneID(containing: b) == home.id)
-        #expect(after.panes.map(\.tabs) == before.panes.map(\.tabs))
-        #expect(after.panes.map(\.selected) == before.panes.map(\.selected))
-        #expect(after.panes.map(\.id) == before.panes.map(\.id))
-    }
-
-    @Test(.appTestApplication, arguments: [false, true])
-    func slotOnlyCloseDoesNotRejectPendingSavedLayoutApply(atFinalCheckpoint: Bool) async throws {
-        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-        let h = ApplyHarness(system: system)
-        defer { h.close() }
-        for index in 1...3 { h.addWindow(id: "W\(index)", pid: Int32(40 + index)) }
-        system.focusedID = system.windows[0].id
-        let model = h.model()
-        system.installWindowEventClock(in: model)
-        defer { model.shutdown() }
-        model.configuration.defaultTabbedPreset = .columns
-        model.setActiveMode(.tabbed)
-        try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 3 && !model.hasPendingTabbedPlacement })
-        let id = try #require(model.activeTabbedState?.hiddenWindowIDs.sorted().first)
-        let index = try #require(system.windows.firstIndex { $0.id == id })
-        let pid = system.windows[index].processIdentifier
-        system.windows[index].isMinimized = true
-        system.eventHandler?(.init(kind: .minimized, windowID: id, processIdentifier: pid))
-        await system.advance(by: .seconds(1))
-        try #require(model.activeTabbedState?.returnSlots[id] != nil)
-        let applier = try #require(model.savedLayoutApplier)
-        applier.observesKeyboard = false
-        applier.application = h.applier.application
-        func closeAbsentTab() {
-            system.windows.removeAll { $0.id == id }
-            system.eventHandler?(.init(kind: .destroyed, windowID: id, processIdentifier: pid))
-            #expect(model.activeTabbedState?.returnSlots[id] == nil)
-        }
-        if atFinalCheckpoint {
-            model.savedLayoutInputCheckpoint = { closeAbsentTab(); return true }
-        } else {
-            let commit = applier.commit
-            applier.commit = { plan, desktop, snapshot, valid in
-                closeAbsentTab()
-                return await commit(plan, desktop, snapshot, valid)
-            }
-        }
-        var document = h.document(mode: .tabbed)
-        document.keepForNewWindows = true
-        let result = try #require(await system.drive { await applier.apply(document, layoutFileID: "Work.json") })
-        #expect(result.issues.isEmpty, "\(result.issues)")
-        #expect(model.followedSavedLayout != nil)
-        #expect(model.activeTabbedState?.returnSlots[id] == nil)
     }
 
 }

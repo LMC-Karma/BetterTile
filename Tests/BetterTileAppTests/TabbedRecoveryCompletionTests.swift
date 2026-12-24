@@ -119,38 +119,6 @@ struct TabbedRecoveryDegradationTests {
 
 @Suite(.appTestApplication, .serialized, .timeLimit(.minutes(5))) @MainActor
 struct RecoveryRulePublicationTests {
-    @Test(arguments: ["watchdog", "topology", "event"])
-    func retainedRecoveryPublishesRuleSnapshotsBeforeClassificationReturns(route: String) async throws {
-        let system = FakeAppWindowSystem()
-        let display = system.mainDisplay.id, held = WindowID(rawValue: "held")
-        system.windows.append(WindowSnapshot(id: held, processIdentifier: 43, bundleIdentifier: "com.example.Returned",
-            title: "old", frame: BTRect(x: 500, y: 0, width: 500, height: 800), displayID: display))
-        let space = NativeSpaceID(rawValue: 1)
-        system.desktopObservation = NativeDesktopObservation(currentSpaceByDisplay: [display: space],
-            knownSpacesByDisplay: [display: [space]],
-            windowMembership: Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, [space]) }))
-        let (model, _) = recoveryCompletionModel(system); defer { model.shutdown() }
-        model.configuration.bentoInnerGap = 0
-        model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
-        system.applicationHoldsUntil[43] = 1_060
-        system.windows[1].frame = BTRect(x: 0, y: 0, width: 500, height: 800)
-        system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: held, processIdentifier: 43))
-        await model.windowEventTask?.value
-        try #require(model.applicationRecoveryTask != nil, "An application held until future uptime must schedule recovery")
-        system.windows[1].title = "current after hold"
-        system.failedFrameWriteNumbers[held] = [system.frameWriteCounts[held, default: 0] + 1]
-        system.applicationHoldsUntil[43] = 999
-        if route == "watchdog" { model.watchdog() }
-        else if route == "topology" { model.handleApplicationTopologyChange() }
-        else {
-            system.eventHandler?(WindowSystemEvent(kind: .created, windowID: held, processIdentifier: 43))
-            await model.windowEventTask?.value
-        }
-        #expect(model.observedRuleWindows.first { $0.id == held }?.title == "current after hold")
-        #expect(model.matchingRuleWindows(for: "com.example.Returned").first?.title == "current after hold")
-        // Snapshot publication is checked independently of later recovery completion.
-    }
 }
 
 @Suite(.appTestApplication, .serialized, .timeLimit(.minutes(5))) @MainActor

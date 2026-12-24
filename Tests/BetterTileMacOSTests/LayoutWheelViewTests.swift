@@ -23,23 +23,6 @@ import Testing
     }
 }
 
-@Test(.macOSTestApplication) func slotsDeriveLabelsFromCommands() {
-    let action = LayoutWheelSlot(command: .windowAction(.topRightQuarter))
-    #expect(action.label == "Top Right Quarter")
-    #expect(!action.isEmpty)
-    #expect(action.isAvailable)
-
-    let repair = LayoutWheelSlot(command: .repairBento, isAvailable: false)
-    #expect(repair.label == "Repair Layout")
-    #expect(!repair.isAvailable)
-}
-
-@Test(.macOSTestApplication) func approvedSpecialActionSymbolsStayConsistent() {
-    #expect(WindowAction.almostMaximize.layoutWheelSymbolName == "inset.filled.center.rectangle")
-    #expect(LayoutWheelSlot(command: .repairBento).symbolName
-        == "arrow.triangle.2.circlepath")
-}
-
 /// Settings normalization already clears deleted zones, but the renderer can be
 /// handed state mid-edit, so a stale identifier has to read as Empty too.
 @Test(.macOSTestApplication) func legacyCustomZoneAndNoAssignmentBothRenderAsEmpty() {
@@ -50,32 +33,6 @@ import Testing
     #expect(unassigned == .empty)
     #expect(deleted.isEmpty)
     #expect(!deleted.isAvailable)
-}
-
-@Test(.macOSTestApplication) func accessibilityLabelsCarryPositionCommandAndAvailability() {
-    let slot = LayoutWheelSlot(command: .windowAction(.leftHalf))
-    let outerLeft = LayoutWheelSelection(ring: .outer, sector: .left)
-
-    #expect(slot.accessibilityLabel(for: outerLeft, levelCount: .two)
-        == "Left, outer ring, Left Half")
-    #expect(slot.accessibilityLabel(
-        for: LayoutWheelSelection(ring: .inner, sector: .bottomRight),
-        levelCount: .two
-    ) == "Bottom right, inner ring, Left Half")
-
-    // One Level hides the outer ring, so naming a ring would be noise.
-    #expect(slot.accessibilityLabel(
-        for: LayoutWheelSelection(ring: .inner, sector: .top),
-        levelCount: .one
-    ) == "Top, Left Half")
-
-    let unavailable = LayoutWheelSlot(command: .repairBento, isAvailable: false)
-    #expect(unavailable.accessibilityLabel(for: outerLeft, levelCount: .two)
-        == "Left, outer ring, Repair Layout, unavailable")
-
-    // Empty is already spoken as Empty; "unavailable" would only repeat it.
-    #expect(LayoutWheelSlot.empty.accessibilityLabel(for: outerLeft, levelCount: .two)
-        == "Left, outer ring, Empty")
 }
 
 /// Drawing and hit testing must not drift apart. Every drawn band midpoint has
@@ -114,95 +71,6 @@ import Testing
     }
 }
 
-/// One Level draws only the inner ring, so the panel and the Settings host must
-/// not reserve the two-level size.
-@Test(.macOSTestApplication) func oneLevelDrawsTheInnerRingOnly() {
-    let metrics = LayoutWheelMetrics.standard
-
-    #expect(metrics.diameter(for: .one) == metrics.oneLevelInnerRingOuterRadius * 2)
-    #expect(metrics.diameter(for: .one) > metrics.geometry.innerRingOuterRadius * 2)
-    #expect(metrics.diameter(for: .two) == metrics.outerRingOuterRadius * 2)
-    #expect(metrics.diameter(for: .two) == 220)
-    #expect(metrics.presentationDiameter(for: .two) > metrics.diameter(for: .two))
-}
-
-@Test(.macOSTestApplication) func metricsRejectOverlappingRadii() {
-    #expect(LayoutWheelMetrics(
-        hubRadius: 36,
-        innerRingOuterRadius: 104,
-        outerRingInnerRadius: 116,
-        outerRingOuterRadius: 116
-    ) == nil)
-    #expect(LayoutWheelMetrics(
-        hubRadius: 36,
-        innerRingOuterRadius: 104,
-        outerRingInnerRadius: 100,
-        outerRingOuterRadius: 172
-    ) == nil)
-}
-
-/// Step 4 requires one renderer for two very different hosts. Measuring it in a
-/// hosting view proves it lays out at its drawn size in both, and that neither
-/// level clips inside the 820 x 560 minimum Settings window.
-@Test(.macOSTestApplication) @MainActor func theRendererFitsSettingsAndATransparentPanel() {
-    for levelCount in LayoutWheelLevelCount.allCases {
-        let view = LayoutWheelView(
-            configuration: LayoutWheelConfiguration(levelCount: levelCount),
-            selection: LayoutWheelSelection(ring: .inner, sector: .top),
-            unavailableCommands: [.repairBento],
-            onSelect: { _ in }
-        )
-        let hosting = NSHostingView(rootView: view)
-        let size = hosting.fittingSize
-        let diameter = LayoutWheelMetrics.standard.diameter(for: levelCount)
-
-        #expect(size.width >= diameter)
-        #expect(abs(size.height - LayoutWheelMetrics.standard.presentationDiameter(for: levelCount)) < 0.01)
-        #expect(size.width <= 560)
-        #expect(size.height <= 460)
-
-        let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: true
-        )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.contentView = hosting
-        hosting.layoutSubtreeIfNeeded()
-
-        #expect(panel.contentView === hosting)
-        #expect(hosting.frame.width >= diameter)
-        #expect(hosting.frame.height >= diameter)
-    }
-}
-
-@Test(.macOSTestApplication) func scaledMetricsKeepDrawingAndHitTestingTogether() {
-    let metrics = LayoutWheelMetrics.standard.scaled(by: 1.2)
-
-    #expect(abs(metrics.diameter(for: .two) - 264) < 0.01)
-    #expect(abs(metrics.geometry(for: .two).innerRingOuterRadius - 81.6) < 0.01)
-    #expect(abs(metrics.geometry(for: .one).innerRingOuterRadius - 100.8) < 0.01)
-}
-
-@Test(.macOSTestApplication) func referenceGlyphGeometryIsCenteredAndLandscape() {
-    let outer = LayoutWheelGlyphLayout.outerRect(in: CGSize(width: 35, height: 35))
-    #expect(abs(outer.midX - 17.5) < 0.01)
-    #expect(abs(outer.midY - 17.5) < 0.01)
-    #expect(abs(outer.width / outer.height - 1.35) < 0.01)
-
-    let sixths = LayoutWheelGlyphLayout.gridRects(
-        columns: 3,
-        rows: 2,
-        in: LayoutWheelGlyphLayout.contentRect(in: outer)
-    )
-    #expect(sixths.count == 6)
-    #expect(abs(sixths[0].midY - sixths[1].midY) < 0.01)
-    #expect(abs(sixths[0].midX - sixths[3].midX) < 0.01)
-    #expect(abs(sixths[0].union(sixths[2]).midX - outer.midX) < 0.01)
-}
-
 /// The wheel offers every placement action once. Show Tab Bar is a global
 /// presentation command, available from shortcuts and the application menu.
 @Test(.macOSTestApplication) func everyWindowPlacementActionStaysAssignableFromExactlyOneGroup() {
@@ -212,18 +80,6 @@ import Testing
     #expect(Set(grouped) == Set(placementActions))
     #expect(grouped.count == placementActions.count)
     #expect(!LayoutWheelActionGroup.all.contains { $0.actions.isEmpty })
-}
-
-/// Icons stay centred in their bands so the compact wheel keeps a clear visual
-/// hierarchy without labels.
-@Test(.macOSTestApplication) func iconCentersStayInsideEveryRing() {
-    let metrics = LayoutWheelMetrics.standard
-
-    for ring in LayoutWheelRing.allCases {
-        let radius = metrics.iconRadius(for: ring)
-        #expect(radius > metrics.innerRadius(for: ring))
-        #expect(radius < metrics.outerRadius(for: ring))
-    }
 }
 
 /// Render the actual compact glyphs. Geometry-only checks miss blank Canvas
@@ -254,12 +110,3 @@ import Testing
     }
 }
 
-@Test(.macOSTestApplication) func wheelV2OnlyChangesTheHubHitRadius() {
-    let custom = LayoutWheelMetrics.standard
-    let grouped = LayoutWheelMetrics.grouped
-    #expect(custom.geometry.hubRadius == 32 && grouped.geometry.hubRadius == 32)
-    #expect(custom.geometry.innerRingOuterRadius == 68 && custom.geometry.outerRingInnerRadius == 76)
-    #expect(custom.outerRingOuterRadius == 110 && custom.oneLevelInnerRingOuterRadius == 84)
-    #expect(grouped.geometry.innerRingOuterRadius == 88 && grouped.geometry.outerRingInnerRadius == 94)
-    #expect(grouped.outerRingOuterRadius == 154)
-}

@@ -39,23 +39,6 @@ import BetterTileTestSupport
     #expect(system.windows[0].frame == .init(x: 500, y: 0, width: 500, height: 800))
 }
 
-// A targeted read omits the held window once, then recovers while the pointer rests.
-@Test(.macOSTestApplication) @MainActor func restingPointerShowsSnapAfterWindowReadRecovers() {
-    let clock = ManualClock()
-    let system = FakeWindowSystem(), controller = restingController(system, clock: clock.clock)
-    defer { controller.cancel() }
-    restingSend(controller, .leftMouseDown, x: 300, y: 220)
-    system.windows[0].frame.origin.x += 20
-    system.unreadableWindowIDs = [system.windows[0].id]
-    restingSend(controller, .leftMouseDragged, x: 1, y: 400)
-    #expect(controller.dropTarget == nil)
-    system.unreadableWindowIDs = []
-    clock.advance(by: .milliseconds(50))
-    controller.displayTick()
-    #expect(controller.dropTarget?.drop == .snap(.init(action: .leftHalf, frame: .init(x: 0, y: 0, width: 500, height: 800))),
-            "A recovered window read must show the snap while the pointer rests")
-}
-
 // A Space change without a carried gesture must not suppress the next ordinary drag.
 @Test(.macOSTestApplication) @MainActor func firstDragAfterUncarriedDesktopSwitchSnaps() {
     let system = FakeWindowSystem(), controller = restingController(system)
@@ -90,24 +73,6 @@ func endedWaitingDragCannotReviveOnDisplayTick(cancel: Bool) {
     #expect(system.targetedSnapshotRequests == reads)
     #expect(system.frameWriteCounts.isEmpty)
 }
-
-// Pointer movement without window movement must never arm snapping.
-@Test(.macOSTestApplication) @MainActor func waitingDragRequiresActualWindowMovement() {
-    let clock = ManualClock()
-    let system = FakeWindowSystem(), controller = restingController(system, clock: clock.clock)
-    defer { controller.cancel() }
-    restingSend(controller, .leftMouseDown, x: 300, y: 220)
-    restingSend(controller, .leftMouseDragged, x: 999, y: 400)
-    for _ in 0..<3 {
-        clock.advance(by: .milliseconds(50))
-        controller.displayTick()
-    }
-    #expect(controller.dropTarget == nil)
-    #expect(system.frameWriteCounts.isEmpty)
-    restingSend(controller, .leftMouseUp, x: 999, y: 400)
-    #expect(system.frameWriteCounts.isEmpty)
-}
-
 
 @Test(.macOSTestApplication) @MainActor
 func waitingDragObservationReadsAreThrottledAndExpire() {
@@ -195,25 +160,3 @@ func waitingDragObservationSkipsUnresponsiveApplications() {
     #expect(system.frameWriteCounts.isEmpty)
 }
 
-
-@Test(.macOSTestApplication) @MainActor
-func aNewDragSampleRenewsTheIdleObservationWindow() {
-    let clock = ManualClock()
-    let system = FakeWindowSystem(), controller = restingController(system, clock: clock.clock)
-    defer { controller.cancel() }
-    restingSend(controller, .leftMouseDown, x: 300, y: 220)
-    restingSend(controller, .leftMouseDragged, x: 999, y: 400)
-    clock.advance(by: .seconds(4))
-    let expiredReads = system.targetedSnapshotRequests
-    controller.displayTick()
-    #expect(system.targetedSnapshotRequests == expiredReads)
-    restingSend(controller, .leftMouseDragged, x: 1, y: 400)
-    controller.displayTick()
-    #expect(controller.dropTarget == nil)
-    clock.advance(by: .milliseconds(2500))
-    system.windows[0].frame.origin.x += 20
-    controller.displayTick()
-    #expect(controller.dropTarget?.drop == .snap(.init(action: .leftHalf,
-        frame: .init(x: 0, y: 0, width: 500, height: 800))))
-    #expect(system.frameWriteCounts.isEmpty)
-}

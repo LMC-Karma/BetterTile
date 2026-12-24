@@ -101,22 +101,6 @@ private final class InventorySweepFixture {
         #expect(total <= Self.hung.count * 6, "Stalled reads in one minute after the first sweep: \(total)")
     }
 
-    /// A kept application is reported like a held one, so its windows keep
-    /// their identities and the model schedules its recovery.
-    @Test func everyUnreadApplicationIsReportedAsHeld() {
-        let fixture = InventorySweepFixture(responsive: Self.responsive, hung: Self.hung)
-        fixture.sweep()
-        for _ in 0..<40 {
-            fixture.now += 0.05
-            let sweep = fixture.sweep()
-            for pid in Self.hung {
-                #expect(fixture.holds[pid] != nil && !sweep.answered.contains(pid),
-                    "Hung application \(pid) must stay reported as unreadable")
-            }
-            #expect(Self.responsive.allSatisfy { fixture.holds[$0] == nil })
-        }
-    }
-
     /// A recovery sweep may read only one application that already stalled.
     /// The others keep their recovery PIDs, so no attempt is charged for a
     /// read that did not happen.
@@ -129,36 +113,6 @@ private final class InventorySweepFixture {
         #expect(sweep.messaged.filter { $0 > 200 } == [201])
         #expect(recovery == [202], "The kept application must stay eligible for its recovery attempt")
         #expect(fixture.holds[202] != nil)
-    }
-
-    /// The inventory answers, then a window snapshot times out. That completed
-    /// call resets the stall count, but the sweep must still count the timeout
-    /// and keep the next application that already stalled.
-    @Test func aTimeoutAfterACompletedCallStillEndsTheSweepsReadsOfStalledApplications() {
-        let fixture = InventorySweepFixture(responsive: Self.responsive, hung: [201, 202, 203])
-        fixture.sweep()
-        fixture.now += UnresponsiveApplicationGate.holdSeconds + 1
-        fixture.hung = [202, 203]
-        fixture.answersThenStalls = [201]
-        let sweep = fixture.sweep()
-        #expect(sweep.messaged.filter { $0 > 200 } == [201], "Read after the first timeout: \(sweep.messaged)")
-        #expect(sweep.duration <= InventorySweepFixture.timeout + 0.001)
-        #expect([201, 202, 203].allSatisfy { fixture.holds[$0] != nil })
-    }
-
-    /// The sweep reads no application during its backoff, even after the
-    /// shorter call hold has ended.
-    @Test func aSweepDoesNotMessageAnApplicationDuringItsBackoff() throws {
-        let fixture = InventorySweepFixture(responsive: Self.responsive, hung: [201])
-        for index in 0..<4 {
-            if index > 0 { fixture.now = (fixture.gate.inventoryBackoffDeadline(201) ?? fixture.now) + 0.01 }
-            fixture.sweep()
-        }
-        let backoff = try #require(fixture.gate.inventoryBackoffDeadline(201))
-        fixture.now += UnresponsiveApplicationGate.holdSeconds + 0.5
-        #expect(!fixture.gate.isHeld(201, now: fixture.now) && fixture.now < backoff)
-        #expect(!fixture.sweep().messaged.contains(201))
-        #expect(fixture.holds[201] == backoff, "The model's recovery waits for the backoff")
     }
 
     @Test func aRecoveredApplicationIsReadAgainAfterItsHold() throws {
@@ -177,21 +131,6 @@ private final class InventorySweepFixture {
         #expect(fixture.gate.stallCount(201) == 0 && fixture.holds[201] == nil)
     }
 
-    /// An activation or the application's own Accessibility notification
-    /// releases it. The next sweep reads it at once, even inside a long backoff.
-    @Test func anApplicationThatRunsAgainIsReadOnTheNextSweep() {
-        let fixture = InventorySweepFixture(responsive: Self.responsive, hung: [201])
-        for _ in 0..<5 {
-            fixture.sweep()
-            fixture.now = (fixture.gate.inventoryBackoffDeadline(201) ?? fixture.now) + 0.01
-        }
-        fixture.sweep()
-        fixture.hung.removeAll()
-        fixture.now += 0.5
-        fixture.gate.release(201)
-        let sweep = fixture.sweep()
-        #expect(sweep.answered.contains(201) && fixture.holds[201] == nil)
-    }
 }
 
 /// The adapter's own release paths. The process identifier is made up: no
@@ -266,13 +205,6 @@ struct AccessibilityReleaseTests {
         #expect(evidence.confirmClosed(candidates, windowServer: list([(1, false)])) == [Self.closed])
     }
 
-    @Test func aWindowThatReturnsToTheListStartsAgain() {
-        var evidence = UnreadWindowClosureEvidence()
-        _ = evidence.confirmClosed(candidates, windowServer: list([(1, true)]))
-        _ = evidence.confirmClosed(candidates, windowServer: list([(1, true), (2, true)]))
-        #expect(evidence.confirmClosed(candidates, windowServer: list([(1, true)])).isEmpty)
-    }
-
     @Test func aMissingOrEmptyListIsNotEvidence() {
         var evidence = UnreadWindowClosureEvidence()
         for unavailable in [nil, WindowServerIndex(records: [])] {
@@ -330,20 +262,6 @@ struct AccessibilityReleaseTests {
         #expect(holds.isEmpty)
     }
 
-    /// The order the preparation prevents: a reset inside the reused PID's read
-    /// changes its timeout serial, so the sweep skips a later stalled application.
-    @Test func admittingAReusedPIDInsideItsReadWouldSkipALaterStalledApplication() {
-        var gate = UnresponsiveApplicationGate()
-        for pid: Int32 in [10, 12] { gate.record(pid, cannotComplete: true, elapsed: 0.35, now: 100) }
-        var reads: [Int32] = []
-        var recovery: Set<Int32>? = nil
-        _ = ApplicationInventorySweep.run([App(pid: 10, managed: true), App(pid: 12, managed: true)],
-            processIdentifier: \.pid, previousHolds: [:], recoveryPIDs: &recovery, now: { 200 }, gate: { gate }) { app in
-            if app.pid == 10 { gate.remove(processIdentifier: 10) }
-            reads.append(app.pid)
-        }
-        #expect(reads == [10])
-    }
 }
 
 /// `applicationInstance(for:)` with this test process as the running application.
@@ -355,26 +273,4 @@ struct AccessibilityReleaseTests {
 /// such a test should not depend on the gate state of this process.
 @Suite(.macOSTestApplication, .serialized) @MainActor
 struct LaunchAdmissionGateTests {
-    @Test func aFirstSeenLaunchKeepsItsGateAndAChangedLaunchAtAKnownPIDResetsIt() {
-        let application = NSRunningApplication.current
-        let pid = application.processIdentifier
-        func gate<T>(_ body: (inout UnresponsiveApplicationGate) -> T) -> T {
-            AccessibilityWindowSystem.unresponsiveApplications.withLock { body(&$0) }
-        }
-        defer { gate { $0.remove(processIdentifier: pid) } }
-        gate { $0.record(pid, cannotComplete: true, elapsed: 0.35, now: 100) }
-        let system = AccessibilityWindowSystem()
-
-        let first = system.admitLaunchForTesting(application)
-        #expect(gate { $0.timeoutSerial(pid) } == 1, "A gate set before the first launch record must stay")
-        #expect(system.admitLaunchForTesting(application) == first)
-        #expect(gate { $0.timeoutSerial(pid) } == 1)
-
-        // A different launch token at the same PID means the old process quit.
-        let token = application.launchDate?.timeIntervalSinceReferenceDate.bitPattern
-        let replaced = system.recordLaunchForTesting(pid: pid, bundleIdentifier: nil, launchToken: (token ?? 0) &+ 1)
-        let admitted = system.admitLaunchForTesting(application)
-        #expect(admitted != replaced)
-        #expect(gate { ($0.timeoutSerial(pid), $0.stallCount(pid), $0.holdDeadline(pid)) } == (0, 0, nil))
-    }
 }

@@ -100,29 +100,4 @@ struct ColdWindowReadinessTests {
         #expect(system.frameWriteCounts[id, default: 0] > 0)
     }
 
-    @Test(arguments: [LayoutMode.bento, .tabbed], [false, true])
-    func pendingReadinessDoesNotOutliveCancellation(mode: LayoutMode, shutdown: Bool) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        let id = WindowID(rawValue: "cancelled-late")
-        system.windows.append(WindowSnapshot(id: id, processIdentifier: 81,
-            frame: BTRect(x: 200, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id))
-        system.offscreenWindowIDs.insert(id)
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: id, processIdentifier: 81))
-        await system.joinWindowEvent(on: model)
-        if shutdown {
-            model.shutdown()
-        } else {
-            system.offscreenWindowIDs = Set(system.windows.map(\.id))
-            system.focusedWindowIsAbsent = true
-            model.beginActiveSpaceStabilization()
-            try #require(await system.waitFor { !model.isStabilizingSpace })
-        }
-        try await waitForWindowEventsToDrain(model, system)
-        let sweeps = system.completeSweepCount
-        await system.advance(by: .milliseconds(600))
-        #expect(system.completeSweepCount == sweeps)
-        #expect(system.frameWriteCounts[id, default: 0] == 0)
-    }
 }

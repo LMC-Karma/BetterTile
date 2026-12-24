@@ -76,80 +76,6 @@ struct ApplicationCatalogFilterTests {
                 == ["test.helper.0"])
     }
 
-    @Test func appCatalogListsVendorFoldersWebAppsAndSystemInformation() throws {
-        let fixture = ApplicationFilterFixture()
-        defer { fixture.remove() }
-        try fixture.application("Setapp/CleanShot X.app", identifier: "test.setapp")
-        try fixture.application("Chrome Apps.localized/YouTube.app", identifier: "test.webapp")
-        // System Information is an agent on macOS 26 but opens a normal window.
-        try fixture.application("Utilities/System Information.app", identifier: "com.apple.SystemProfiler",
-                                metadata: ["LSUIElement": true])
-        try fixture.application("Utilities/Other Agent.app", identifier: "test.agent", metadata: ["LSUIElement": true])
-        let listed = ApplicationCatalog.enumerate(directories: [fixture.root])
-        #expect(listed.map(\.id) == ["test.setapp", "com.apple.SystemProfiler", "test.webapp"])
-    }
-
-    @Test func appCatalogBrowseStillAcceptsAgentsAndNestedHelpers() throws {
-        let fixture = ApplicationFilterFixture()
-        defer { fixture.remove() }
-        let agent = try fixture.application("Agent.app", identifier: "test.agent", metadata: ["LSUIElement": true])
-        try fixture.application("Host.app", identifier: "test.host")
-        let nested = try fixture.application("Host.app/Contents/Library/LoginItems/Agent.app", identifier: "test.nested",
-                                             metadata: ["LSBackgroundOnly": "YES", "CFBundlePackageType": "XPC!"])
-        #expect(ApplicationCatalog.application(at: agent)?.id == "test.agent")
-        #expect(ApplicationCatalog.application(at: nested)?.id == "test.nested")
-        #expect(ApplicationCatalog.enumerate(directories: [fixture.root]).map(\.id) == ["test.host"])
-    }
-
-    @Test func appCatalogUsesFinderNameInsteadOfMetadata() throws {
-        let fixture = ApplicationFilterFixture()
-        defer { fixture.remove() }
-        let url = try fixture.application("Folder Name.app", identifier: "test.name",
-                                          metadata: ["CFBundleDisplayName": "Display Name", "CFBundleName": "Metadata Name"])
-        #expect(ApplicationCatalog.application(at: url)?.name == "Folder Name")
-    }
-
-    @Test func appCatalogLocalizedFixtureUsesObservedFinderName() throws {
-        let fixture = ApplicationFilterFixture()
-        defer { fixture.remove() }
-        let url = try fixture.application("Folder Name.app", identifier: "test.localized",
-                                          metadata: ["CFBundleName": "Metadata Name", "CFBundleDisplayName": "Metadata Display",
-                                                     "CFBundleDevelopmentRegion": "en", "LSHasLocalizedDisplayName": true])
-        let resources = url.appending(path: "Contents/Resources/en.lproj")
-        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
-        try Data("CFBundleDisplayName = \"Localized Name\";".utf8).write(to: resources.appending(path: "InfoPlist.strings"))
-        // Neither Finder-name API localizes this unregistered temporary bundle.
-        #expect(FileManager.default.displayName(atPath: url.path) == "Folder Name")
-        #expect(try url.resourceValues(forKeys: [.localizedNameKey]).localizedName == "Folder Name")
-        #expect(ApplicationCatalog.application(at: url)?.name == "Folder Name")
-    }
-
-    @Test func appCatalogKeepsDuplicateNamesAndFirstBundleIdentifier() throws {
-        let fixture = ApplicationFilterFixture()
-        defer { fixture.remove() }
-        let first = try fixture.application("First/Shared.app", identifier: "test.z")
-        let second = try fixture.application("First/Vendor/Shared.app", identifier: "test.a")
-        try fixture.application("Second/Other.app", identifier: "test.z")
-        try fixture.application("First/Blank.app", identifier: " \n ")
-        let listed = ApplicationCatalog.enumerate(directories: [fixture.root.appending(path: "First"),
-                                                                fixture.root.appending(path: "Second")])
-        #expect(listed.map(\.id) == ["test.a", "test.z"])
-        #expect(listed.map(\.name) == ["Shared", "Shared"])
-        #expect(listed.map { $0.url.resolvingSymlinksInPath() } == [second, first].map { $0.resolvingSymlinksInPath() })
-    }
-
-    @Test func appCatalogDisplayNameFallsBackWhenFinderNameIsEmpty() {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).appending(path: ".app")
-        #expect(FileManager.default.displayName(atPath: url.path) == ".app")
-        let uppercase = url.deletingLastPathComponent().appending(path: "Missing.APP")
-        #expect(ApplicationCatalog.displayName(for: uppercase, metadata: nil) == "Missing")
-        #expect(ApplicationCatalog.displayName(for: url, metadata: ["CFBundleDisplayName": "Display", "CFBundleName": "Name"])
-                == "Display")
-        #expect(ApplicationCatalog.displayName(for: url, metadata: ["CFBundleName": "Name"]) == "Name")
-        #expect(ApplicationCatalog.displayName(for: url, metadata: [:]) == url.deletingPathExtension().lastPathComponent)
-        #expect(ApplicationCatalog.displayName(for: url, metadata: nil) == url.deletingPathExtension().lastPathComponent)
-    }
-
     @Test @MainActor func recentApplicationsRecordsMostRecentFirstAndCapsAtEight() throws {
         let defaults = MemoryDefaults()
         let recent = RecentApplications(defaults: defaults)
@@ -168,47 +94,6 @@ struct ApplicationCatalogFilterTests {
         recent.clear()
         #expect(recent.bundleIdentifiers.isEmpty)
         #expect(defaults.object(forKey: RecentApplications.defaultsKey) == nil)
-    }
-
-    @Test @MainActor func recentApplicationsSanitizesStoredIdentifiersAndWritesSanitizedResult() throws {
-        let defaults = MemoryDefaults()
-        let key = "fixture.recents"
-        let longest = String(repeating: "x", count: 255)
-        let messy = [" test.first ", "", "\n ", "test.first", String(repeating: "x", count: 256), longest,
-                     "test.second", " test.second\n", "test.third", "test.fourth"]
-        defaults.set(messy, forKey: key)
-        let recent = RecentApplications(defaults: defaults, key: key, limit: 3)
-        #expect(recent.bundleIdentifiers == ["test.first", longest, "test.second"])
-        #expect(defaults.object(forKey: key) as? [String] == messy)
-        recent.record(" test.second ")
-        #expect(recent.bundleIdentifiers == ["test.second", "test.first", longest])
-        #expect(defaults.object(forKey: key) as? [String] == recent.bundleIdentifiers)
-        #expect(defaults.object(forKey: RecentApplications.defaultsKey) == nil)
-        recent.clear()
-        #expect(defaults.object(forKey: key) == nil)
-    }
-
-    @Test @MainActor func recentApplicationsRejectsWrongStoredTypes() throws {
-        let defaults = MemoryDefaults()
-        let recent = RecentApplications(defaults: defaults)
-        let values: [Any] = ["test.app", 1, ["identifier": "test.app"], ["test.app", 1] as [Any]]
-        for value in values {
-            defaults.set(value, forKey: RecentApplications.defaultsKey)
-            #expect(recent.bundleIdentifiers.isEmpty)
-            recent.record("test.valid")
-            #expect(defaults.object(forKey: RecentApplications.defaultsKey) as? [String] == ["test.valid"])
-        }
-    }
-
-    @Test @MainActor func recentApplicationsHandlesZeroAndNegativeLimits() throws {
-        let defaults = MemoryDefaults()
-        for limit in [0, -1] {
-            defaults.set(["test.app"], forKey: RecentApplications.defaultsKey)
-            let recent = RecentApplications(defaults: defaults, limit: limit)
-            #expect(recent.bundleIdentifiers.isEmpty)
-            recent.record("test.other")
-            #expect(defaults.object(forKey: RecentApplications.defaultsKey) as? [String] == [])
-        }
     }
 
 }

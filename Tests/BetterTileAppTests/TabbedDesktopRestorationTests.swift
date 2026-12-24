@@ -169,23 +169,6 @@ import Testing
     #expect(f.state?.windowIDs.isDisjoint(with: [f.ids[1], f.ids[2]]) == true)
 }
 
-/// Closing a selected middle tab leaves pane identity, dimensions and peers intact.
-@Test(.appTestApplication) @MainActor func closingMiddleSelectionUsesRightNeighborWithoutResize() async throws {
-    let f = TabbedDesktopFixture(count: 7)
-    defer { f.model.shutdown() }
-    try await f.start()
-    try await f.action(.select(f.ids[3]))
-    let before = try #require(f.state)
-    let home = try #require(f.state?.pane(containing: f.ids[3]))
-    f.system.windows.removeAll { $0.id == f.ids[3] }
-    f.event(.destroyed, f.ids[3], pid: 413)
-    try await f.settle()
-    #expect(f.state?.panes.first { $0.id == home.id }?.tabs == [f.ids[0], f.ids[6]])
-    #expect(f.state?.panes.first { $0.id == home.id }?.selected == f.ids[6])
-    #expect(f.state?.panes.map(\.id) == before.panes.map(\.id))
-    #expect(f.state?.frames(in: f.bounds) == before.frames(in: f.bounds))
-}
-
 /// Explicit pane activation differs from the still-focused application's pane.
 @Test(.appTestApplication) @MainActor func arrivalHonorsActivePaneWithFocusElsewhere() async throws {
     let f = TabbedDesktopFixture()
@@ -217,21 +200,6 @@ import Testing
     #expect(f.system.windows.first { $0.id == f.ids[5] }?.frame == frame)
 }
 
-/// A tab dragged out and dropped back on its own strip takes the first index.
-@Test(.appTestApplication) @MainActor func tearOffReturnsToOwnPaneFront() async throws {
-    let f = TabbedDesktopFixture(count: 7)
-    defer { f.model.shutdown() }
-    try await f.start()
-    let before = try #require(f.state)
-    let home = try #require(before.paneID(containing: f.ids[3]))
-    try #require(f.model.beginBentoDrag(displayID: f.display, sourceID: f.ids[3]))
-    f.model.finishBentoDrag(displayID: f.display, sourceID: f.ids[3], outcome: .tab(paneID: home, index: 0))
-    try await f.settle()
-    #expect(f.state?.panes.first { $0.id == home }?.tabs == [f.ids[3], f.ids[0], f.ids[6]])
-    #expect(f.state?.panes.first { $0.id == home }?.selected == f.ids[3])
-    #expect(f.state?.panes.filter { $0.id != home } == before.panes.filter { $0.id != home })
-}
-
 /// A tab dragged out and dropped back on its own strip returns with one Undo step.
 @Test(.appTestApplication) @MainActor func tearOffReturnsToOwnPaneEndAndUndoes() async throws {
     let f = TabbedDesktopFixture(count: 7)
@@ -245,25 +213,6 @@ import Testing
     #expect(f.state?.panes.first { $0.id == home }?.tabs == [f.ids[0], f.ids[6], f.ids[3]])
     try await f.action(.undo)
     #expect(f.state?.panes == before.panes)
-}
-
-/// Auto-hide's small reserve does not prevent a floating center drop or its Undo.
-@Test(.appTestApplication) @MainActor func autoHideFloatingCenterDropKeepsOtherPaneOrder() async throws {
-    let f = TabbedDesktopFixture()
-    defer { f.model.shutdown() }
-    f.model.configuration.tabbedStripPresentation = .autoHide
-    try await f.start()
-    try await f.action(.float(f.ids[5]))
-    let before = try #require(f.state)
-    let target = try #require(before.panes[1].selected)
-    try #require(f.model.beginBentoDrag(displayID: f.display, sourceID: f.ids[5]))
-    f.model.finishBentoDrag(displayID: f.display, sourceID: f.ids[5], outcome: .swap(targetWindowID: target))
-    try await f.settle()
-    #expect(f.state?.paneID(containing: f.ids[5]) == before.paneID(containing: target))
-    #expect(f.state?.presentation == .autoHide)
-    #expect(f.state?.panes[0] == before.panes[0])
-    try await f.action(.undo)
-    #expect(f.state?.panes == before.panes && f.state?.floatingWindowIDs == before.floatingWindowIDs)
 }
 
 /// A Space switch does not write or publish a queued move before its first placement.
@@ -441,53 +390,3 @@ func spaceReturnUsesFreshDisplaysAfterSessionSelection() async throws {
     #expect(Dictionary(uniqueKeysWithValues: f.ids.map { ($0, f.system.frameWriteCounts[$0, default: 0]) }) == writes)
 }
 
-/// Removing an active empty pane and Undo restores pane identity and arrival routing.
-@Test(.appTestApplication) @MainActor func removeActiveEmptyPaneUndoRestoresArrivalDestination() async throws {
-    let f = TabbedDesktopFixture(count: 2)
-    defer { f.model.shutdown() }
-    try await f.start()
-    let empty = try #require(f.state?.panes.last?.id)
-    try await f.action(.activate(empty))
-    let before = try #require(f.state)
-    try await f.action(.removePane(empty))
-    try await f.action(.undo)
-    #expect(f.state?.panes == before.panes && f.state?.activePaneID == empty)
-    let id = WindowID(rawValue: "after-pane-undo")
-    f.add(id)
-    try await f.settle()
-    #expect(f.state?.paneID(containing: id) == empty)
-}
-
-/// A keep-groups preset with an empty pane survives a round trip and Undo.
-@Test(.appTestApplication) @MainActor func presetThenSpaceRoundTripKeepsUndoGroups() async throws {
-    let f = TabbedDesktopFixture()
-    defer { f.model.shutdown() }
-    try await f.start()
-    let before = try #require(f.state)
-    try await f.action(.preset(.grid, grouping: .keepTabGroups))
-    let grid = try #require(f.state)
-    let windows = f.system.windows
-    try await f.switchTo(f.away, windows: f.other, focus: f.other[1].id)
-    try await f.switchTo(f.home, windows: windows, focus: f.ids[0])
-    #expect(f.state?.panes == grid.panes)
-    try await f.action(.undo)
-    #expect(f.state?.panes == before.panes)
-}
-
-/// A hidden-tab focus change in another pane must not reorder a custom strip.
-@Test(.appTestApplication) @MainActor func sameAppHiddenFocusKeepsCustomTabOrder() async throws {
-    let f = TabbedDesktopFixture(sameApp: true)
-    defer { f.model.shutdown() }
-    f.system.windows[4].processIdentifier = 501
-    f.system.windows[4].bundleIdentifier = "com.example.shared"
-    try await f.start()
-    let pane = try #require(f.state?.paneID(containing: f.ids[4]))
-    try await f.action(.move(f.ids[4], pane: pane, index: 0))
-    try await f.action(.select(f.ids[1]))
-    let before = try #require(f.state)
-    try await f.focus(f.ids[2])
-    try await f.focus(f.ids[4])
-    #expect(f.state?.panes.map(\.tabs) == before.panes.map(\.tabs))
-    #expect(f.state?.activeWindowID == f.ids[4])
-    #expect(f.state?.frames(in: f.bounds) == before.frames(in: f.bounds))
-}

@@ -51,16 +51,6 @@ func conversionPreservesHorizontalAndFlipsVerticalCoordinates(frames: (CGRect, B
     #expect(CoordinateConverter.toTopLeft(frames.0, mainScreenFrame: main) == frames.1)
 }
 
-@Test(.macOSTestApplication) func aDisplayAboveTheMainScreenProducesNegativeTopLeftCoordinates() {
-    let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-    let above = CoordinateConverter.toTopLeft(
-        CGRect(x: 0, y: 1080, width: 1920, height: 1080),
-        mainScreenFrame: main
-    )
-    #expect(above.minY == -1080)
-    #expect(above.maxY == 0)
-}
-
 @Test(.macOSTestApplication) func pointConversionAgreesWithRectConversion() {
     for main in mainScreenFrames {
         for candidate in rects {

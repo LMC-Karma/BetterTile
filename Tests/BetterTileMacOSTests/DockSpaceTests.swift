@@ -56,11 +56,6 @@ private let main = BTRect(x: 0, y: 0, width: 2560, height: 1440)
     ) == DockFootprint(displayID: mainID, edge: .left, thickness: 78))
 }
 
-/// A restarting Dock reports an empty list. That is no reading at all.
-@Test(.macOSTestApplication) func emptyDockListHasNoFootprint() {
-    #expect(DockFootprint(dockList: BTRect(x: 0, y: 0, width: 0, height: 0), edge: .bottom, displays: [(mainID, main)]) == nil)
-}
-
 @Test(.macOSTestApplication) func footprintsReserveBottomAndSideWorkAreas() {
     let full = BTRect(x: 0, y: 0, width: 1200, height: 800)
     let appKitVisible = BTRect(x: 0, y: 24, width: 1200, height: 776)

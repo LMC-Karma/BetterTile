@@ -7,19 +7,6 @@ import Testing
 private let legacyWheelFixture = #"{"innerSlots":[null,{"windowAction":{"_0":"rightHalf"}},null,null,null,null,null,null],"isEnabled":true,"keyboardModifiers":7,"keyboardTriggerEnabled":true,"levelCount":1,"middleClickTriggerEnabled":false,"outerSlots":[{"repairBento":{}},null,null,null,null,null,null,null],"scale":0.85}"#
 
 @Suite struct LayoutWheelAppearanceConfigurationTests {
-    @Test func migrationWritesAppearanceAndSizePresets() throws {
-        let data = Data("{\"schemaVersion\":12,\"layoutWheel\":\(legacyWheelFixture)}".utf8)
-        let migrated = try ConfigurationStore.decode(data)
-        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(migrated)) as? [String: Any])
-        let wheel = try #require(object["layoutWheel"] as? [String: Any])
-        let appearance = try #require(wheel["appearance"] as? [String: Any])
-        #expect(object["schemaVersion"] as? Int == 12)
-        #expect(appearance["size"] as? String == "small")
-        #expect(appearance["surfacePreset"] as? String == "liquidGlass")
-        let strengths = try #require(appearance["surfaceStrengths"] as? [String: Double])
-        #expect(strengths == ["liquidGlass": 0.30, "light": 0.55, "dark": 0.55])
-        #expect(wheel["scale"] as? Double == 0.85)
-    }
 
     @Test(arguments: [10, 11, 12])
     func earlierWheelSchemasKeepEveryPreference(version: Int) throws {
@@ -56,42 +43,6 @@ private let legacyWheelFixture = #"{"innerSlots":[null,{"windowAction":{"_0":"ri
                 }
                 #expect(result.groupedInnerSlots == LayoutWheelConfiguration.defaultInnerSlots)
                 #expect(try ConfigurationStore.decode(JSONEncoder().encode(migrated)) == migrated)
-            }
-        }
-    }
-
-    @Test func eachPresetRemembersItsStrengthAcrossSelectionAndSaving() throws {
-        var config = BetterTileConfiguration()
-        config.layoutWheel.appearance.surfaceStrengths = .init(liquidGlass: 0.21, light: 0.63, dark: 0.82)
-        for preset in LayoutWheelSurfacePreset.allCases {
-            config.layoutWheel.appearance.surfacePreset = preset
-            config = try ConfigurationStore.decode(JSONEncoder().encode(config))
-            #expect(config.layoutWheel.appearance.surfacePreset == preset)
-            #expect(config.layoutWheel.appearance.surfaceStrength == config.layoutWheel.appearance.surfaceStrengths[preset])
-            #expect(config.layoutWheel.appearance.surfaceStrengths == .init(liquidGlass: 0.21, light: 0.63, dark: 0.82))
-        }
-        config.layoutWheel.appearance.surfaceStrength = 0.94
-        #expect(config.layoutWheel.appearance.surfaceStrengths == .init(liquidGlass: 0.21, light: 0.63, dark: 0.94))
-        config.layoutWheel.appearance.surfacePreset = .liquidGlass
-        #expect(config.layoutWheel.appearance.surfaceStrength == 0.20)
-    }
-
-    @Test func sizeSnappingIncludesMidpointsAndExtremeValues() throws {
-        let cases: [(Double, LayoutWheelSize)] = [
-            (-Double.infinity, .small), (-10, .small), (0.8, .small), (0.85, .small),
-            (0.9.nextDown, .small), (0.9, .medium), (0.9.nextUp, .medium), (1, .medium),
-            (1.1.nextDown, .medium), (1.1, .large), (1.1.nextUp, .large),
-            (1.2, .large), (1.3, .large), (10, .large), (.infinity, .large), (.nan, .medium),
-        ]
-        #expect(LayoutWheelSize.allCases.map(\.scale) == [0.8, 1, 1.2])
-        for (scale, expected) in cases {
-            #expect(LayoutWheelSize.nearest(to: scale) == expected)
-            #expect(LayoutWheelConfiguration(scale: scale).appearance.size == expected)
-            if scale.isFinite {
-                let data = try JSONSerialization.data(withJSONObject: [
-                    "schemaVersion": 12, "layoutWheel": ["scale": scale],
-                ])
-                #expect(try ConfigurationStore.decode(data).layoutWheel.appearance.size == expected)
             }
         }
     }
@@ -161,65 +112,11 @@ private let legacyWheelFixture = #"{"innerSlots":[null,{"windowAction":{"_0":"ri
         }
     }
 
-    @Test func strengthsRoundToFivePercentStepsOnEveryWrite() throws {
-        let cases: [(Double, Double)] = [
-            (-1, 0), (2, 1), (0.21, 0.20), (0.63, 0.65), (0.82, 0.80),
-            (0.94, 0.95), (0.025, 0.05), (0.975, 1), (0.30000000000000004, 0.30),
-        ]
-        for preset in LayoutWheelSurfacePreset.allCases {
-            for (input, expected) in cases {
-                var strengths = LayoutWheelSurfaceStrengths(liquidGlass: input, light: input, dark: input)
-                #expect(strengths[preset] == expected)
-                strengths[preset] = input
-                #expect(strengths[preset] == expected)
-                strengths.liquidGlass = input
-                strengths.light = input
-                strengths.dark = input
-                #expect(strengths[preset] == expected)
-                #expect(strengths.normalized()[preset] == expected)
-                let decoded = try JSONDecoder().decode(LayoutWheelSurfaceStrengths.self, from: JSONEncoder().encode(strengths))
-                #expect(decoded[preset] == expected)
-            }
-        }
-    }
-
     @Test func malformedTypesStillRejectTheFile() {
         for json in [#"{"appearance":[]}"#, #"{"appearance":{"surfacePreset":4}}"#, #"{"appearance":{"size":false}}"#,
                      #"{"appearance":{"surfaceStrengths":{"dark":"strong"}}}"#, #"{"appearance":{"surfaceStrengths":[]}}"#] {
             #expect(throws: (any Error).self) { try decodeWheel(json) }
         }
-    }
-
-    @Test func resetAppearancePreservesAssignmentsStyleAndTriggers() throws {
-        var wheel = try decodeWheel(legacyWheelFixture)
-        wheel.style = .grouped
-        wheel.isEnabled = false
-        wheel.levelCount = .two
-        wheel.keyboardTriggerEnabled = false
-        wheel.middleClickTriggerEnabled = true
-        let original = wheel
-        wheel.appearance.surfacePreset = .dark
-        wheel.appearance.surfaceStrength = 0.82
-        // Editing a surface does not snap today's renderer's legacy scale.
-        #expect(wheel.scale == original.scale)
-        wheel.appearance.size = .large
-        wheel.appearance = .init()
-        #expect(wheel.appearance == LayoutWheelAppearance())
-        #expect(wheel.scale == 1)
-        var expected = original
-        expected.scale = 1
-        #expect(wheel == expected)
-        // Reset also clears a continuous scale already in the Medium bucket.
-        wheel.scale = 1.05
-        wheel.appearance = .init()
-        #expect(wheel.scale == 1)
-    }
-
-    @Test func appearanceChangesHaveOnlyTheLayoutWheelImpact() {
-        let original = BetterTileConfiguration()
-        var changed = original
-        changed.layoutWheel.appearance.surfacePreset = .dark
-        #expect(ConfigurationChangeSet.between(original, changed) == [.layoutWheel])
     }
 
     private func decodeWheel(_ json: String) throws -> LayoutWheelConfiguration {

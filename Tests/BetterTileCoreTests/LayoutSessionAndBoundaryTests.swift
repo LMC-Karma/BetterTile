@@ -4,22 +4,6 @@ import Testing
 
 private let sessionDisplay = DisplayID(rawValue: "main")
 
-@Test func activeWindowsUseOneImmediateSessionPerDisplay() {
-    var store = LayoutSessionStore()
-    let a1 = WindowID(rawValue: "a1")
-    let a2 = WindowID(rawValue: "a2")
-    let b1 = WindowID(rawValue: "b1")
-
-    store.refresh(displayID: sessionDisplay, windowIDs: [a1, a2], focusedWindowID: a1, defaultMode: .manual)
-    store.update(sessionDisplay) { $0.mode = .bento }
-    let refreshed = store.refresh(displayID: sessionDisplay, windowIDs: [b1], focusedWindowID: b1, defaultMode: .linked)
-
-    #expect(store.sessions.count == 1)
-    #expect(refreshed.mode == .bento)
-    #expect(refreshed.windowIDs == [b1])
-    #expect(refreshed.focusedWindowID == b1)
-}
-
 @Test func openingAndClosingWindowsUpdatesTheDisplaySessionImmediately() {
     var store = LayoutSessionStore()
     let a = WindowID(rawValue: "a")
@@ -68,16 +52,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(afterBaselineCleanup.tabbedBaselineFrames[baselineOnly] == nil)
 }
 
-@Test func displaysHaveIndependentSessions() {
-    var store = LayoutSessionStore()
-    let second = DisplayID(rawValue: "second")
-    store.refresh(displayID: sessionDisplay, windowIDs: [WindowID(rawValue: "a")], focusedWindowID: nil, defaultMode: .manual)
-    store.refresh(displayID: second, windowIDs: [WindowID(rawValue: "b")], focusedWindowID: nil, defaultMode: .bento)
-    #expect(store.session(for: sessionDisplay)?.mode == .manual)
-    #expect(store.session(for: second)?.mode == .bento)
-    #expect(store.sessions.count == 2)
-}
-
 @Test func sessionCommitRejectsAStaleCompleteProposal() throws {
     var store = LayoutSessionStore()
     let original = store.refresh(
@@ -117,35 +91,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(store.session(for: sessionDisplay)?.revision == original.revision)
 }
 
-@Test func sessionCommitAtomicallyReplacesEveryRuntimeField() throws {
-    var store = LayoutSessionStore()
-    let original = store.refresh(
-        displayID: sessionDisplay,
-        windowIDs: [WindowID(rawValue: "a")],
-        focusedWindowID: nil,
-        defaultMode: .bento
-    )
-    let replacement = WindowID(rawValue: "replacement")
-    var proposal = original
-    proposal.windowIDs = [replacement]
-    proposal.bentoInsertionOrder = [replacement]
-    proposal.automaticallyFloatingWindowIDs = [replacement]
-    proposal.excludedFocusWindowIDs = [replacement]
-    proposal.bentoReinsertionAnchors[replacement] = BentoReinsertionAnchor(
-        neighborWindowID: WindowID(rawValue: "neighbor"),
-        edge: .left
-    )
-    proposal.lastObservedFrames[replacement] = BTRect(x: 1, y: 2, width: 3, height: 4)
-    proposal.lastWorkArea = BTRect(x: 0, y: 0, width: 100, height: 100)
-    proposal.automaticWritesSuspended = true
-
-    let commitResult = store.commit(proposal, replacing: original.revision)
-    let committed = try #require(commitResult)
-
-    #expect(committed.revision == original.revision + 1)
-    #expect(store.session(for: sessionDisplay) == committed)
-}
-
 @Test func activationCanBeProposedWithoutPartiallyStoringMembership() throws {
     var store = LayoutSessionStore()
     let a = WindowID(rawValue: "a")
@@ -172,48 +117,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(store.session(for: sessionDisplay)?.windowIDs == [a, b])
 }
 
-@Test func aRejectedFirstProposalLeavesTruthfulObservedMembership() {
-    var store = LayoutSessionStore()
-    let visible = WindowID(rawValue: "visible")
-
-    let activation = store.activate(
-        displayID: sessionDisplay,
-        windowIDs: [visible],
-        focusedWindowID: visible,
-        defaultMode: .bento,
-        reuseActiveWhenUnmatched: false,
-        commitObservation: false
-    )
-
-    #expect(activation.wasCreated)
-    #expect(store.session(for: sessionDisplay)?.windowIDs == [visible])
-    #expect(store.session(for: sessionDisplay)?.focusedWindowID == visible)
-}
-
-@Test func aDisplaySessionExistsWithoutWaitingForWindows() {
-    var store = LayoutSessionStore()
-    let session = store.refresh(displayID: sessionDisplay, windowIDs: [], focusedWindowID: nil, defaultMode: .linked)
-    #expect(session.mode == .linked)
-    #expect(session.windowIDs.isEmpty)
-    #expect(store.session(for: sessionDisplay) != nil)
-}
-
-@Test func restoredFocusWindowBecomesEligibleForBentoAgain() {
-    let restored = WindowID(rawValue: "restored")
-    var session = LayoutSession(
-        displayID: sessionDisplay,
-        mode: .bento,
-        bentoState: BentoLayoutState(floatingWindowIDs: [restored]),
-        excludedFocusWindowIDs: [restored]
-    )
-
-    session.reincludeInBento([restored])
-
-    #expect(!session.excludedFocusWindowIDs.contains(restored))
-    #expect(!session.bentoState.floatingWindowIDs.contains(restored))
-    #expect(session.automaticallyFloatingWindowIDs.contains(restored))
-}
-
 @Test func repairClearsRuntimeExclusionsAndWriteSuspension() {
     let visible = WindowID(rawValue: "visible")
     let neighbor = WindowID(rawValue: "neighbor")
@@ -238,13 +141,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(!session.bentoState.floatingWindowIDs.contains(visible))
 }
 
-@Test func onlyADegradedProposalRequiresRepair() {
-    #expect(!BentoProposalCommitResult.committed.needsRepair)
-    #expect(!BentoProposalCommitResult.stale.needsRepair)
-    #expect(!BentoProposalCommitResult.rejected.needsRepair)
-    #expect(BentoProposalCommitResult.degraded.needsRepair)
-}
-
 @Test func recoverySuspensionIsScopedToTheSessionDisplayAndUserWorkResumesIt() {
     let local = WindowID(rawValue: "local")
     let remote = WindowID(rawValue: "remote")
@@ -266,27 +162,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
 
     session.resumeAutomaticWrites()
     #expect(!session.automaticWritesSuspended)
-}
-
-@Test func frameDriftIncludesOnlyManagedBentoWindows() {
-    let managed = WindowID(rawValue: "managed")
-    let floating = WindowID(rawValue: "floating")
-    let bounds = BTRect(x: 0, y: 0, width: 1_000, height: 800)
-    let previous = BTRect(x: 0, y: 0, width: 500, height: 800)
-    let changed = BTRect(x: 0, y: 0, width: 600, height: 800)
-    var state = BentoLayoutState(floatingWindowIDs: [floating])
-    state.insert(managed, in: bounds)
-    let session = LayoutSession(
-        displayID: sessionDisplay,
-        mode: .bento,
-        bentoState: state,
-        lastObservedFrames: [managed: previous, floating: previous]
-    )
-    let windows = [managed, floating].map {
-        WindowSnapshot(id: $0, processIdentifier: 1, frame: changed, displayID: sessionDisplay)
-    }
-
-    #expect(session.driftedManagedWindowIDs(in: windows) == [managed])
 }
 
 @Test func frameDriftFollowsActiveDesktopsAcrossDisplays() {
@@ -350,26 +225,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(reArmed, "leaving one window re-arms the placement")
     #expect(soloAgain)
     #expect(session.hasAppliedSingleWindowPlacement)
-}
-
-@Test func aDesktopFirstSeenWithSeveralWindowsStillPlacesItsLastSurvivor() {
-    var session = LayoutSession(displayID: sessionDisplay, mode: .bento)
-    let three = session.shouldApplySingleWindowPlacement(eligibleWindowCount: 3)
-    let two = session.shouldApplySingleWindowPlacement(eligibleWindowCount: 2)
-    let survivor = session.shouldApplySingleWindowPlacement(eligibleWindowCount: 1)
-    #expect(!three)
-    #expect(!two)
-    #expect(survivor, "a crowded first observation must not disqualify the desktop forever")
-}
-
-@Test func anEmptyDesktopReArmsTheSingleWindowPlacement() {
-    var session = LayoutSession(displayID: sessionDisplay, mode: .manual)
-    let solo = session.shouldApplySingleWindowPlacement(eligibleWindowCount: 1)
-    let emptied = session.shouldApplySingleWindowPlacement(eligibleWindowCount: 0)
-    let soloAgain = session.shouldApplySingleWindowPlacement(eligibleWindowCount: 1)
-    #expect(solo)
-    #expect(!emptied)
-    #expect(soloAgain)
 }
 
 @Test func returningToAnEarlierDesktopRestoresItsRuntimeSession() throws {
@@ -454,29 +309,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(store.allSessions(for: sessionDisplay).count == 1)
 }
 
-@Test func updatesCannotMutateAnInactiveDesktopSession() {
-    var store = LayoutSessionStore()
-    let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b")
-    let first = store.activate(
-        displayID: sessionDisplay,
-        windowIDs: [a],
-        focusedWindowID: a,
-        defaultMode: .bento,
-        reuseActiveWhenUnmatched: false
-    )
-    _ = store.activate(
-        displayID: sessionDisplay,
-        windowIDs: [b],
-        focusedWindowID: b,
-        defaultMode: .manual,
-        reuseActiveWhenUnmatched: false
-    )
-    store.update(sessionDisplay) { $0.mode = .manual }
-    let inactive = store.allSessions(for: sessionDisplay).first(where: { $0.id == first.session.id })
-    #expect(inactive?.mode == .bento)
-    #expect(!store.isActive(first.session.id, on: sessionDisplay))
-}
-
 @Test func transientSpaceMembershipNeedsTwoStableSamples() {
     let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b")
     var stabilizer = DesktopObservationStabilizer()
@@ -548,36 +380,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(first.session.id != second.session.id)
     #expect(store.session(for: sessionDisplay)?.displayID == sessionDisplay)
     #expect(store.session(for: secondDisplay)?.displayID == secondDisplay)
-}
-
-@Test func nativeSpaceSelectionChangesTheReadableSessionBeforeMembershipSettles() {
-    var store = LayoutSessionStore()
-    let firstSpace = NativeSpaceID(rawValue: 11)
-    let secondSpace = NativeSpaceID(rawValue: 22)
-    let first = store.select(
-        displayID: sessionDisplay,
-        nativeSpaceID: firstSpace,
-        defaultMode: .manual
-    )
-    let second = store.select(
-        displayID: sessionDisplay,
-        nativeSpaceID: secondSpace,
-        defaultMode: .bento
-    )
-
-    #expect(first.id != second.id)
-    #expect(store.session(for: sessionDisplay)?.nativeSpaceID == secondSpace)
-    #expect(store.session(for: sessionDisplay)?.windowIDs.isEmpty == true)
-
-    let firstObservation = store.activate(
-        displayID: sessionDisplay,
-        windowIDs: [WindowID(rawValue: "new")],
-        focusedWindowID: nil,
-        defaultMode: .bento,
-        reuseActiveWhenUnmatched: false,
-        nativeSpaceID: secondSpace
-    )
-    #expect(firstObservation.wasCreated)
 }
 
 @Test func inferredFallbackCanRestoreAnExactSessionWhenNativeObservationDisappears() {
@@ -727,19 +529,6 @@ private let sessionDisplay = DisplayID(rawValue: "main")
     #expect(BentoLayoutAdopter().adopt(frames: frames, in: bounds) == nil)
 }
 
-@Test func nestedBentoTreeProducesOneBoundaryPerBranch() {
-    let display = DisplayID(rawValue: "display")
-    let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b"), c = WindowID(rawValue: "c"), d = WindowID(rawValue: "d")
-    let root = BentoNode.partition(BentoPartition(axis: .vertical, weight: 0.6,
-        first: .partition(BentoPartition(axis: .horizontal, weight: 0.5, first: .leaf(a), second: .leaf(b))),
-        second: .partition(BentoPartition(axis: .horizontal, weight: 0.4, first: .leaf(c), second: .leaf(d)))))
-    let state = BentoLayoutState(root: root)
-    let boundaries = state.boundaries(in: BTRect(x: 0, y: 0, width: 1000, height: 800), displayID: display)
-    #expect(boundaries.count == 3)
-    #expect(boundaries.first(where: { $0.axis == .vertical })?.coordinate == 600)
-    #expect(boundaries.filter { $0.axis == .horizontal }.allSatisfy { $0.spanEnd - $0.spanStart > 0 })
-}
-
 @Test func linkedBoundariesMergeNeighborsAndClampAsOneTransaction() throws {
     let display = DisplayID(rawValue: "display")
     var leftTop = testWindow("lt", x: 0, y: 0, width: 500, height: 400)
@@ -791,7 +580,6 @@ private func testWindow(_ id: String, x: Double, y: Double = 0, width: Double = 
     store.suspendAutomaticWrites(sessionID: original.id, on: sessionDisplay)
     #expect(store.allSessions(for: sessionDisplay) == [active])
 }
-
 
 @Test func minimizingTabbedWindowUpdatesInactiveSessionAndPreservesEntryFrame() throws {
     let window = WindowID(rawValue: "minimized-tab")

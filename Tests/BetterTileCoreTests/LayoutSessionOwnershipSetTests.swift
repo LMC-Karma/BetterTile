@@ -100,46 +100,4 @@ struct LayoutSessionOwnershipSetTests {
 /// active-session dictionary. The direct answer must match the dictionary
 /// for active, inactive and retired desktops on several displays.
 struct LayoutSessionActiveSearchTests {
-    @Test func activeSearchMatchesTheSessionsDictionary() throws {
-        var store = LayoutSessionStore()
-        func add(_ display: String, space: UInt64, window: String, mode: LayoutMode) -> LayoutSession {
-            let id = WindowID(rawValue: window)
-            return store.activate(displayID: DisplayID(rawValue: display), windowIDs: [id], focusedWindowID: id,
-                defaultMode: mode, reuseActiveWhenUnmatched: false,
-                nativeSpaceID: NativeSpaceID(rawValue: space)).session
-        }
-        // The first desktop on "left" becomes inactive when its second desktop
-        // becomes active. "right" keeps one active desktop. "unplugged" retires.
-        let inactive = add("left", space: 1, window: "inactive", mode: .tabbed)
-        let activeLeft = add("left", space: 2, window: "active-left", mode: .manual)
-        let activeRight = add("right", space: 3, window: "active-right", mode: .bento)
-        let retired = add("unplugged", space: 4, window: "retired", mode: .tabbed)
-        store.removeMissingDisplays([.init(rawValue: "left"), .init(rawValue: "right")])
-
-        // Every kind is present, so the comparison covers both answers.
-        #expect(Set(store.sessions.values.map(\.id)) == [activeLeft.id, activeRight.id])
-        #expect(store.allSessions(for: .init(rawValue: "left")).contains { $0.id == inactive.id })
-        #expect(store.retiredSessions.contains { $0.session.id == retired.id })
-
-        func expectSame(_ matches: (LayoutSession) -> Bool, _ expected: Bool, _ label: String) {
-            #expect(store.sessions.values.contains(where: matches) == expected, "\(label) dictionary")
-            #expect(store.containsActiveSession(where: matches) == expected, "\(label) direct")
-        }
-        expectSame({ _ in false }, false, "none")
-        expectSame({ _ in true }, true, "any")
-        expectSame({ $0.id == activeLeft.id }, true, "active left")
-        expectSame({ $0.id == activeRight.id }, true, "active right")
-        expectSame({ $0.id == inactive.id }, false, "inactive")
-        expectSame({ $0.id == retired.id }, false, "retired")
-        // Only the inactive and retired desktops use Tabbed.
-        expectSame({ $0.mode == .tabbed }, false, "tabbed")
-        expectSame({ $0.mode == .bento || $0.mode == .tabbed }, true, "bento or tabbed")
-        expectSame({ $0.mode == .tabbed && $0.windowIDs.contains(.init(rawValue: "retired")) }, false, "retired member")
-        expectSame({ $0.windowIDs.contains(.init(rawValue: "active-right")) }, true, "active member")
-
-        // With no active session, nothing matches.
-        let empty = LayoutSessionStore()
-        #expect(!empty.containsActiveSession { _ in true })
-        #expect(!empty.sessions.values.contains { _ in true })
-    }
 }

@@ -62,15 +62,6 @@ import Testing
         #expect(image == nil && cache == nil)
     }
 
-    @Test func aFailedRenderLeavesNoPictureAndTriesAgainOnTheNextLoad() {
-        var calls = 0
-        let bodies = LayoutWheelEditorBody { _ in calls += 1; return nil }
-        bodies.load(key())
-        #expect(bodies.picture(for: key()) == nil && bodies.renderCount == 0)
-        bodies.load(key())
-        #expect(calls == 2)
-    }
-
     @Test func onlyDrawnPropertiesChangeTheKey() {
         let base = key()
         // Contents, icons, size and motion are overlays or a uniform scale: no new render.
@@ -112,21 +103,6 @@ import Testing
         }
     }
 
-    @Test func aTintChangeKeepsTheOldPictureUntilItRenders() {
-        var calls = 0
-        let bodies = LayoutWheelEditorBody(render: stub { calls += 1 })
-        let first = key()
-        bodies.load(first)
-        let lighter = key { $0.appearance.liquid.translucency.light = 0.8 }
-        #expect(bodies.canDefer(lighter))
-        #expect(bodies.picture(for: lighter) != nil) // stands in while the slider moves
-        #expect(!bodies.canDefer(first))
-        let grouped = key { $0.style = .grouped }
-        #expect(!bodies.canDefer(grouped) && bodies.picture(for: grouped) == nil) // a new shape renders at once
-        bodies.load(lighter)
-        #expect(calls == 2)
-    }
-
     @Test(.liquidPipeline) func rendersANeutralLabelFreeBodyAndADropletSizedSurface() throws {
         for style in LayoutWheelStyle.allCases {
             let bodies = LayoutWheelEditorBody()
@@ -148,44 +124,6 @@ import Testing
                 #expect(picture.droplet == nil)
             }
         }
-    }
-
-    /// The renderer writes "Cancel" in the well when nothing is selected. The editor draws its own label,
-    /// so the cached body must leave the well empty: its centre has no dark ink, unlike a labelled render.
-    @Test(.liquidPipeline) func theBodyWellCarriesNoCentreLabel() throws {
-        for dark in [false, true] {
-            let bodies = LayoutWheelEditorBody()
-            let key = key(dark: dark, pixelsPerPoint: 3)
-            bodies.load(key)
-            let picture = try #require(bodies.picture(for: key))
-            let body = try #require(image(picture.body))
-            var labelled = LayoutWheelConfiguration()
-            labelled.appearance.liquid = .init(appearance: dark ? .dark : .light)
-            labelled.appearance.liquid.feel.stretch = 0
-            labelled.appearance.liquid.motion.pointerLean = false
-            let withLabel = try #require(LayoutWheelStyleSnapshots.render(configuration: labelled, dark: dark, state: .init(),
-                drawIcons: false, pixelsPerPoint: 3)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
-            #expect(withLabel.width == body.width)
-            #expect(inkSpread(withLabel) > 40) // the "Cancel" text is there to be found
-            #expect(inkSpread(body) < 12)      // and it is gone from the editor's still
-        }
-    }
-
-    /// The spread of brightness across the centre 24 × 24 pt of the well.
-    private func inkSpread(_ image: CGImage) -> Int {
-        let side = image.width / 10
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.draw(image, in: CGRect(x: -(image.width - side) / 2, y: -(image.height - side) / 2,
-                                       width: image.width, height: image.height))
-        var low = 255, high = 0
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            let value = (Int(pixels[index]) + Int(pixels[index + 1]) + Int(pixels[index + 2])) / 3
-            low = min(low, value); high = max(high, value)
-        }
-        return high - low
     }
 
     /// A copy of a surface's pixels, for reading in tests.

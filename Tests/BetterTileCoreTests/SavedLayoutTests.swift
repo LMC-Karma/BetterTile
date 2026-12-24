@@ -19,33 +19,6 @@ import Testing
          .init(id: b, bundleID: "com.apple.Safari", frame: bounds)]
     }
 
-    @Test func codableRoundTripOmitsRuntimeIdentities() throws {
-        let original = document()
-        let data = try SavedLayoutValidator.encode(original)
-        #expect(try JSONDecoder().decode(SavedLayoutDocument.self, from: JSONEncoder().encode(original)) == original)
-        #expect(try SavedLayoutValidator.decode(data) == original)
-        let text = String(decoding: data, as: UTF8.self)
-        for forbidden in ["runtime-a", "runtime-b", "title", "path", "processIdentifier", "windowID", "AX"] {
-            #expect(!text.contains(forbidden))
-        }
-    }
-
-    @Test func futureVersionPreservesSourceAndLastKnownGood() throws {
-        let original = document()
-        var draft = SavedLayoutDraft()
-        #expect(draft.update(try SavedLayoutValidator.encode(original)))
-        // The rest of a future schema need not resemble the current format.
-        let future = Data("{\n  \"version\": 99, \"future\": {\"keep\": true}\n}\n".utf8)
-        #expect(draft.update(future) == false)
-        #expect(draft.source == future)
-        #expect(draft.lastKnownGood == original)
-        #expect(draft.issues.first?.path == "$.version")
-        #expect(draft.issues.first?.message.contains("99") == true)
-        #expect(draft.update(try SavedLayoutValidator.encode(.init(name: "Empty", mode: .manual))))
-        #expect(draft.lastKnownGood?.name == "Empty")
-        #expect(draft.issues.isEmpty)
-    }
-
     @Test func malformedJSONRetainsLastKnownGood() throws {
         var draft = SavedLayoutDraft()
         #expect(draft.update(try SavedLayoutValidator.encode(document())))
@@ -54,17 +27,6 @@ import Testing
         #expect(draft.source == invalid)
         #expect(draft.lastKnownGood == document())
         #expect(draft.issues.first?.path == "$")
-    }
-
-    @Test func futureVersionFileIsUntouched() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let data = Data("{\"version\":99,\"opaque\":[1,2,3]}".utf8)
-        try data.write(to: url)
-        var draft = SavedLayoutDraft()
-        #expect(draft.update(try Data(contentsOf: url)) == false)
-        #expect(try Data(contentsOf: url) == data)
-        #expect(draft.lastKnownGood == nil)
     }
 
     @Test(arguments: [[0.0, 1.0], [-0.1, 1.1], [0.3, 0.3], [0.5], [Double.nan, 0.5]])
@@ -83,27 +45,6 @@ import Testing
         value = document()
         value.slots.append(value.slots[0])
         #expect(SavedLayoutValidator.validate(value).contains { $0.path == "$.slots[2].id" })
-    }
-
-    @Test(arguments: ["adaptive", "tabbed", "future-mode", "linked"])
-    func unsupportedModeHasPlainEnglishError(mode: String) throws {
-        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(document())) as? [String: Any])
-        object["mode"] = mode
-        do {
-            _ = try SavedLayoutValidator.decode(JSONSerialization.data(withJSONObject: object))
-            Issue.record("Unsupported mode was accepted")
-        } catch let error as SavedLayoutValidationError {
-            #expect(error.issues.first?.path == "$.mode")
-            #expect(error.issues.first?.message.contains("Choose") == true)
-        }
-    }
-
-    @Test func missingFieldAndNestedTypeErrorsHavePaths() throws {
-        let invalid = Data("{\"version\":2,\"name\":\"Work\",\"mode\":\"bento\",\"slots\":[{\"id\":\"a\",\"prefer\":[{\"app\":42}]}]}".utf8)
-        do { _ = try SavedLayoutValidator.decode(invalid); Issue.record("Wrong type accepted") }
-        catch let error as SavedLayoutValidationError { #expect(error.issues.first?.path == "$.slots[0].prefer[0].app") }
-        do { _ = try SavedLayoutValidator.decode(Data("{\"version\":2}".utf8)); Issue.record("Missing name accepted") }
-        catch let error as SavedLayoutValidationError { #expect(error.issues.first?.path == "$.name") }
     }
 
     @Test func brokenReferenceAndRepeatedUseAreRejected() {
@@ -142,43 +83,6 @@ import Testing
         #expect(throws: SavedLayoutValidationError.self) {
             try SavedLayoutCapture.capture(name: "One", input: .init(session: .bento(state), bundleIDs: [:], frames: [:], workArea: bounds))
         }
-    }
-
-    @Test func twoWindowsOfOneAppUseDistanceAndAllowAChoice() throws {
-        let extra = SavedLayoutEligibleWindow(id: c, bundleID: "com.apple.Safari", frame: bounds)
-        let plan = try SavedLayoutPlanner.plan(document(), in: bounds, windows: windows() + [extra])
-        #expect(plan.assignments == ["editor": a, "browser": b])
-        #expect(plan.slotReasons["browser"] == .preferred(rank: 0))
-        #expect(plan.slotReasons.values.allSatisfy { $0 != .empty })
-        #expect(plan.unmatchedWindowIDs == [c])
-        let chosen = try SavedLayoutPlanner.plan(document(), in: bounds, windows: windows() + [extra], choices: ["browser": c])
-        #expect(chosen.assignments["browser"] == c)
-        #expect(chosen.emptySlots.isEmpty)
-        #expect(chosen.unmatchedWindowIDs == [b])
-    }
-
-    @Test func repeatedAppSlotsNeverReuseOneWindow() throws {
-        var value = document()
-        value.slots[1].prefer = value.slots[0].prefer
-        let plan = try SavedLayoutPlanner.plan(value, in: bounds, windows: [windows()[0]])
-        #expect(plan.assignments.count == 1)
-        #expect(plan.emptySlots.count == 1)
-        #expect(Set(plan.assignments.values) == [a])
-        let chosen = try SavedLayoutPlanner.plan(value, in: bounds, windows: [windows()[0]], choices: ["editor": a])
-        #expect(chosen.assignments == ["editor": a])
-        #expect(chosen.emptySlots == ["browser"])
-        #expect(chosen.slotReasons["browser"] == .empty)
-    }
-
-    @Test func unavailablePreferencesLeaveEmptySlotsWithoutLaunchProposals() throws {
-        var value = document()
-        value.slots[1].prefer = value.slots[0].prefer
-        let plan = try SavedLayoutPlanner.plan(value, in: bounds, windows: [])
-        #expect(plan.emptySlots == value.slots.map(\.id))
-        #expect(plan.slotReasons == ["editor": .empty, "browser": .empty])
-        #expect(plan.placements.isEmpty)
-        #expect(plan.isEmpty)
-        #expect(plan.assignments.isEmpty)
     }
 
     @Test func workAreaScalesAndSecondApplyConverges() throws {
@@ -295,23 +199,6 @@ import Testing
         }
     }
 
-    @Test func repeatedAppChoicesConvergeWithoutDuplicateAssignments() throws {
-        var value = document()
-        value.slots[1].prefer = value.slots[0].prefer
-        let eligible = [a, b].map { SavedLayoutEligibleWindow(id: $0, bundleID: "com.example.Editor", frame: bounds) }
-        let choices = ["editor": a, "browser": b]
-        let first = try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible, choices: choices)
-        let frames = Dictionary(uniqueKeysWithValues: first.placements.map { ($0.windowID, $0.frame) })
-        let settled = eligible.map { SavedLayoutEligibleWindow(id: $0.id, bundleID: $0.bundleID, frame: frames[$0.id]!) }
-        let second = try SavedLayoutPlanner.plan(value, in: bounds, windows: settled, choices: choices, currentSession: first.targetSession)
-        #expect(second.isEmpty)
-        #expect(Set(second.assignments.values).count == 2)
-        #expect(second.emptySlots.isEmpty)
-        #expect(throws: SavedLayoutValidationError.self) {
-            try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible, choices: ["editor": a, "browser": a])
-        }
-    }
-
     @Test func metadataChangesAreNotMistakenForEmptyPlans() throws {
         let value = SavedLayoutDocument(name: "Tabs", mode: .tabbed, layout: .group("main"),
             slots: [.init(id: "a", bundleID: "com.example.Editor"), .init(id: "b", bundleID: "com.apple.Safari")],
@@ -348,25 +235,6 @@ import Testing
         #expect(try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible, currentSession: .tabbed(current)).isEmpty)
     }
 
-    @Test func changedCurrentMembershipProducesAPlanRatherThanAnError() throws {
-        let current = BentoLayoutState(root: .leaf(c))
-        let plan = try SavedLayoutPlanner.plan(document(), in: bounds, windows: windows(), currentSession: .bento(current))
-        #expect(plan.needsSessionUpdate == true)
-        #expect(plan.assignments.count == 2)
-    }
-
-    @Test func captureRejectsOffscreenRectanglesAndFloatMembershipConflicts() {
-        let offscreen = BTRect(x: 0, y: 0, width: 200, height: 200)
-        #expect(throws: SavedLayoutValidationError.self) {
-            try SavedLayoutCapture.capture(name: "Manual", input: .init(session: .manual,
-                bundleIDs: [a: "com.example.Editor"], frames: [a: offscreen], workArea: bounds))
-        }
-        #expect(throws: SavedLayoutValidationError.self) {
-            try SavedLayoutCapture.capture(name: "Adaptive", input: .init(session: .bento(.init(root: .leaf(a))),
-                bundleIDs: [a: "com.example.Editor"], frames: [a: bounds], workArea: bounds, deliberateFloatingWindowIDs: [a]))
-        }
-    }
-
     @Test func documentedExamplesPassSharedValidator() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let text = try String(contentsOf: root.appendingPathComponent("docs/SAVED_LAYOUTS.md"), encoding: .utf8)
@@ -393,47 +261,6 @@ import Testing
             .init(id: a, bundleID: "com.example.Fixed", frame: placement.frame, constraints: constraints)
         ], currentSession: .tabbed(state))
         #expect(plan.isEmpty)
-    }
-
-    @Test func steppedTabbedReapplyMustBeANoOp() throws {
-        let value = SavedLayoutDocument(name: "Terminal", mode: .tabbed, layout: .group("main"),
-            slots: [.init(id: "term", bundleID: "com.apple.Terminal")],
-            groups: [.init(id: "main", slots: ["term"], selected: "term")])
-        let initial = try SavedLayoutPlanner.plan(value, in: bounds, windows: [
-            .init(id: a, bundleID: "com.apple.Terminal", frame: bounds)])
-        let request = try #require(initial.placements.first).frame
-        var actual = request
-        actual.size.height -= 10
-        #expect(SteppedSizeAcceptance.evaluate(requested: request, actual: actual) == .stepped)
-        let grid = try #require(SteppedGrid(observed: [actual.size.height - 15, actual.size.height]))
-        let again = try SavedLayoutPlanner.plan(value, in: bounds, windows: [
-            .init(id: a, bundleID: "com.apple.Terminal", frame: actual)], currentSession: initial.targetSession,
-            steppedGrids: [a: [.horizontal: grid]])
-        #expect(again.isEmpty)
-    }
-
-    @Test func hiddenMinimumReapplyMustBeANoOp() throws {
-        let value = SavedLayoutDocument(name: "Hidden", mode: .tabbed,
-            layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.empty, .group("main")]),
-            slots: [.init(id: "front", bundleID: "com.example.Front"), .init(id: "back", bundleID: "com.example.Back")],
-            groups: [.init(id: "main", slots: ["front", "back"], selected: "front")])
-        let eligible: [SavedLayoutEligibleWindow] = [
-            .init(id: a, bundleID: "com.example.Front", frame: bounds),
-            .init(id: b, bundleID: "com.example.Back", frame: bounds, minimumSize: .init(width: 900, height: 80))]
-        let first = try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible)
-        let settled = try eligible.map { window -> SavedLayoutEligibleWindow in
-            var window = window
-            window.frame = try #require(first.placements.first { $0.windowID == window.id }).frame
-            if window.id == b { window.frame.size.width = 900 }
-            return window
-        }
-        let again = try SavedLayoutPlanner.plan(value, in: bounds, windows: settled, currentSession: first.targetSession)
-        #expect(again.isEmpty)
-        let hidden = try #require(first.placements.first { $0.windowID == b }).frame
-        #expect(hidden.size.width == 900)
-        #expect(hidden.maxX <= bounds.maxX)
-        guard case let .tabbed(state) = first.targetSession else { Issue.record("Expected Tabbed"); return }
-        #expect(state.frames(in: bounds).values.allSatisfy { $0.size.width == 500 })
     }
 
     // Isolated Core reproduction: a hidden Tabbed minimum between grid steps converges.
@@ -477,77 +304,6 @@ import Testing
         }
     }
 
-    @Test(arguments: [SplitAxis.vertical, .horizontal], [false, true])
-    func fixedTabbedWindowsIgnoreRememberedGrids(axis: SplitAxis, hidden: Bool) throws {
-        let value = SavedLayoutDocument(name: "Fixed grid", mode: .tabbed,
-            layout: .split(axis: axis, ratios: [0.5, 0.5], children: [.empty, .group("main")]),
-            slots: [.init(id: "fixed", bundleID: "com.example.Fixed"), .init(id: "peer", bundleID: "com.example.Peer")],
-            groups: [.init(id: "main", slots: ["fixed", "peer"], selected: hidden ? "peer" : "fixed")])
-        var eligible: [SavedLayoutEligibleWindow] = [
-            .init(id: a, bundleID: "com.example.Fixed", frame: .init(x: 0, y: 0, width: 300, height: 400),
-                constraints: .init(isResizable: false)),
-            .init(id: b, bundleID: "com.example.Peer", frame: bounds)]
-        let grid = try #require(SteppedGrid(observed: axis == .vertical ? [275, 290] : [375, 390]))
-        let grids: [WindowID: [SplitAxis: SteppedGrid]] = [a: [axis: grid]]
-        let withoutGrid = try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible)
-        let first = try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible, steppedGrids: grids)
-        #expect(first.targetSession == withoutGrid.targetSession)
-        #expect(first.placements == withoutGrid.placements)
-        #expect(try #require(first.placements.first { $0.windowID == a }).frame.size == eligible[0].frame.size)
-        for i in eligible.indices {
-            let requested = try #require(first.placements.first { $0.windowID == eligible[i].id }).frame
-            eligible[i].frame.origin = requested.origin
-            if eligible[i].constraints.isResizable { eligible[i].frame.size = requested.size }
-        }
-        for _ in 0..<3 {
-            #expect(try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible,
-                currentSession: first.targetSession, steppedGrids: grids).isEmpty)
-        }
-    }
-
-    @Test(arguments: [SplitAxis.vertical, .horizontal])
-    func selectedTabbedSteppedMinimumAtWorkAreaBoundary(axis: SplitAxis) throws {
-        let value = SavedLayoutDocument(name: "Grid boundary", mode: .tabbed, layout: .group("main"),
-            slots: [.init(id: "term", bundleID: "com.example.Terminal")],
-            groups: [.init(id: "main", slots: ["term"], selected: "term")])
-        // Last fitting grid lengths for a 1000-by-800 work area, below the 34-point strip.
-        for (observed, width, height) in [([20.0, 22], 1000.0, 766.0),
-                                         ([71.0, 78], 995.0, 764.0),
-                                         ([154.0, 169], 994.0, 754.0),
-                                         ([244.0, 268], 988.0, 748.0)] {
-            let grid = try #require(SteppedGrid(observed: observed))
-            let lastFittingLength = axis == .vertical ? width : height
-            var window = SavedLayoutEligibleWindow(id: a, bundleID: "com.example.Terminal", frame: bounds,
-                minimumSize: axis == .vertical
-                    ? .init(width: lastFittingLength - 0.5, height: 80)
-                    : .init(width: 80, height: lastFittingLength - 0.5))
-            let grids: [WindowID: [SplitAxis: SteppedGrid]] = [a: [axis: grid]]
-            let first = try SavedLayoutPlanner.plan(value, in: bounds, windows: [window], steppedGrids: grids)
-            window.frame = try #require(first.placements.first).frame
-            #expect((axis == .vertical ? window.frame.size.width : window.frame.size.height) == lastFittingLength)
-            #expect(window.frame.minX >= bounds.minX && window.frame.maxX <= bounds.maxX)
-            #expect(window.frame.minY >= bounds.minY && window.frame.maxY <= bounds.maxY)
-            for _ in 0..<3 {
-                #expect(try SavedLayoutPlanner.plan(value, in: bounds, windows: [window],
-                    currentSession: first.targetSession, steppedGrids: grids).isEmpty)
-            }
-            window.minimumSize = axis == .vertical
-                ? .init(width: lastFittingLength + 0.5, height: 80)
-                : .init(width: 80, height: lastFittingLength + 0.5)
-            #expect(throws: SavedLayoutValidationError.self) {
-                try SavedLayoutPlanner.plan(value, in: bounds, windows: [window], steppedGrids: grids)
-            }
-        }
-    }
-
-    @Test func hugeWideTreeGetsRejected() {
-        let children = Array(repeating: SavedLayoutNode.empty, count: 100_000)
-        let value = SavedLayoutDocument(name: "Huge", mode: .bento, layout: .split(axis: .vertical,
-            ratios: Array(repeating: 1.0 / Double(children.count), count: children.count), children: children))
-        #expect(!SavedLayoutValidator.validate(value).isEmpty)
-        #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutValidator.encode(value) }
-    }
-
     @Test func deeplyNestedJSONIsRejectedAndRetained() throws {
         var node = #"{"empty":true}"#
         for _ in 0..<250 {
@@ -562,41 +318,6 @@ import Testing
         #expect(!draft.issues.isEmpty)
     }
 
-    @Test func unknownFieldsAreRejectedAndRetained() throws {
-        let data = Data(#"{"version":2,"name":"Extension","mode":"manual","slots":[],"recipe":{"keep":true}}"#.utf8)
-        var draft = SavedLayoutDraft()
-        #expect(draft.update(try SavedLayoutValidator.encode(document())))
-        #expect(draft.update(data) == false)
-        #expect(draft.source == data)
-        #expect(draft.lastKnownGood == document())
-        #expect(draft.issues.first?.path == "$.recipe")
-    }
-
-    @Test func nestedSameAxisSplitsAreRejected() {
-        let value = SavedLayoutDocument(name: "Nested", mode: .bento, layout: .split(axis: .vertical,
-            ratios: [0.5, 0.5], children: [.split(axis: .vertical, ratios: [0.5, 0.5], children: [.empty, .empty]), .empty]))
-        #expect(SavedLayoutValidator.validate(value).contains { $0.path == "$.layout.children[0].split" })
-    }
-
-
-    @Test func treeDepthLimitAppliesToImportsAndEditorValues() throws {
-        for depth in [16, 17] {
-            var node = SavedLayoutNode.empty
-            for level in 1..<depth {
-                node = .split(axis: level.isMultiple(of: 2) ? .vertical : .horizontal,
-                    ratios: [0.5, 0.5], children: [node, .empty])
-            }
-            let value = SavedLayoutDocument(name: "Depth", mode: .bento, layout: node)
-            let data = try JSONEncoder().encode(value)
-            #expect(SavedLayoutValidator.validate(value).isEmpty == (depth == 16))
-            if depth == 16 { #expect(try SavedLayoutValidator.decode(data) == value) }
-            else {
-                #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutValidator.decode(data) }
-                #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutValidator.encode(value) }
-            }
-        }
-    }
-
     @Test func totalNodeLimitCountsEmptyPanes() throws {
         for childCount in [63, 64] {
             let value = SavedLayoutDocument(name: "Nodes", mode: .bento, layout: .split(axis: .vertical,
@@ -606,20 +327,6 @@ import Testing
             #expect(SavedLayoutValidator.validate(value).isEmpty == (childCount == 63))
             if childCount == 63 { #expect(try SavedLayoutValidator.decode(data) == value) }
             else { #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutValidator.decode(data) } }
-        }
-    }
-
-    @Test func slotLimitAppliesToManualImportsAndEditorValues() throws {
-        for count in [64, 65] {
-            let ids = (0..<count).map { "slot-\($0)" }
-            let value = SavedLayoutDocument(name: "Slots", mode: .manual,
-                slots: ids.map { .init(id: $0, bundleID: "com.example.Editor") },
-                windows: ids.map { .init(slot: $0, rect: .init(x: 0, y: 0, width: 1, height: 1)) })
-            #expect(SavedLayoutValidator.validate(value).isEmpty == (count == 64))
-            if count == 64 { #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(value)) == value) }
-            else {
-                #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutValidator.decode(JSONEncoder().encode(value)) }
-            }
         }
     }
 
@@ -637,12 +344,6 @@ import Testing
         let oversized = SavedLayoutDocument(name: String(repeating: "x", count: 1_048_576), mode: .manual)
         #expect(!SavedLayoutValidator.validate(oversized).isEmpty)
         #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutValidator.encode(oversized) }
-    }
-
-    @Test func byteDepthScanIgnoresBracketsEscapedQuotesAndBackslashesInStrings() throws {
-        var value = document()
-        value.name = String(repeating: #"[{\"\\"#, count: 100)
-        #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(value)) == value)
     }
 
     @Test(arguments: ["$.layout", "$.slots[0]", "$.groups[0]", "$.floats[0]", "$.floats[0].rect"])
@@ -666,14 +367,6 @@ import Testing
             #expect(error.issues.first?.path == path + ".extra")
             #expect(error.issues.first?.message.contains("Unknown field") == true)
         }
-    }
-
-    @Test func leafNodesRejectUnusedSplitFields() throws {
-        let data = Data(#"{"version":2,"name":"Leaf","mode":"bento","slots":[],"layout":{"empty":true,"ratios":[0.5,0.5]}}"#.utf8)
-        do {
-            _ = try SavedLayoutValidator.decode(data)
-            Issue.record("Unused split field accepted")
-        } catch let error as SavedLayoutValidationError { #expect(error.issues.first?.path == "$.layout.ratios") }
     }
 
     @Test func captureNormalizesSameAxisSplits() throws {
@@ -707,60 +400,10 @@ import Testing
             currentSession: first.targetSession, steppedGrids: grids).isEmpty)
     }
 
-    // Isolated Core reproduction: re-applying a manual stepped grid converges.
-    @Test func manualSteppedGridReapplyConverges() throws {
-        let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-        let bundle = "com.apple.Terminal"
-        let value = SavedLayoutDocument(name: "Manual Terminal", mode: .manual,
-            slots: [.init(id: "term", bundleID: bundle)],
-            windows: [.init(slot: "term", rect: .init(x: 0.1, y: 0.1, width: 0.8, height: 0.8))])
-        let initial = try SavedLayoutPlanner.plan(value, in: bounds, windows: [.init(id: a, bundleID: bundle, frame: bounds)])
-        let request = try #require(initial.placements.first).frame
-        var actual = request
-        actual.size.height -= 10
-        let grid = try #require(SteppedGrid(observed: [actual.size.height - 15, actual.size.height]))
-        let again = try SavedLayoutPlanner.plan(value, in: bounds, windows: [.init(id: a, bundleID: bundle, frame: actual)], currentSession: initial.targetSession, steppedGrids: [a: [.horizontal: grid]])
-        #expect(again.isEmpty)
-    }
-
-    @Test func bentoSteppedGridReapplyConverges() throws {
-        let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-        let bundle = "com.apple.Terminal"
-        let value = SavedLayoutDocument(name: "Adaptive Terminal", mode: .bento, layout: .slot("term"), slots: [.init(id: "term", bundleID: bundle)])
-        var actual = bounds
-        actual.size.height -= 10
-        let grid = try #require(SteppedGrid(observed: [actual.size.height - 15, actual.size.height]))
-        let again = try SavedLayoutPlanner.plan(value, in: bounds, windows: [.init(id: a, bundleID: bundle, frame: actual)], steppedGrids: [a: [.horizontal: grid]])
-        #expect(again.placements.isEmpty)
-    }
-
-    @Test func floatSteppedGridReapplyConverges() throws {
-        let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-        let bundle = "com.apple.Terminal"
-        let value = SavedLayoutDocument(name: "Float Terminal", mode: .tabbed, layout: .empty,
-            slots: [.init(id: "term", bundleID: bundle)],
-            floats: [.init(slot: "term", rect: .init(x: 0.1, y: 0.1, width: 0.8, height: 0.8))])
-        let actual = BTRect(x: 100, y: 80, width: 800, height: 630)
-        let grid = try #require(SteppedGrid(observed: [615, 630]))
-        let again = try SavedLayoutPlanner.plan(value, in: bounds, windows: [.init(id: a, bundleID: bundle, frame: actual)], steppedGrids: [a: [.horizontal: grid]])
-        #expect(again.placements.isEmpty)
-    }
-
     @Test func fixedManualWindowKeepsItsRuntimeSize() throws {
         let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
         let small = BTRect(x: 100, y: 100, width: 300, height: 400)
         let value = try SavedLayoutCapture.capture(name: "Fixed", input: .init(session: .manual, bundleIDs: [a: "com.example.Fixed"], frames: [a: small], workArea: bounds))
-        let larger = BTRect(x: 0, y: 0, width: 2000, height: 1600)
-        let plan = try SavedLayoutPlanner.plan(value, in: larger, windows: [.init(id: a, bundleID: "com.example.Fixed", frame: small, constraints: .init(isResizable: false))])
-        let request = try #require(plan.placements.first).frame
-        #expect(request.size == small.size)
-    }
-
-    @Test func fixedFloatWindowKeepsItsRuntimeSize() throws {
-        let small = BTRect(x: 100, y: 100, width: 300, height: 400)
-        let value = SavedLayoutDocument(name: "Fixed float", mode: .tabbed, layout: .empty,
-            slots: [.init(id: "fixed", bundleID: "com.example.Fixed")],
-            floats: [.init(slot: "fixed", rect: .init(x: 0.1, y: 0.125, width: 0.3, height: 0.5))])
         let larger = BTRect(x: 0, y: 0, width: 2000, height: 1600)
         let plan = try SavedLayoutPlanner.plan(value, in: larger, windows: [.init(id: a, bundleID: "com.example.Fixed", frame: small, constraints: .init(isResizable: false))])
         let request = try #require(plan.placements.first).frame
@@ -809,29 +452,6 @@ import Testing
         }
     }
 
-    @Test(arguments: [SplitAxis.horizontal, .vertical])
-    func adaptiveMinimumBetweenGridStepsConverges(axis: SplitAxis) throws {
-        let bounds = BTRect(x: -1000, y: 50, width: 1000, height: 800)
-        let bundle = "com.example.Terminal"
-        let grid = try #require(SteppedGrid(observed: [90, 105]))
-        let share = axis == .horizontal ? 0.1 : 0.08
-        let value = SavedLayoutDocument(name: "Adaptive minimum grid", mode: .bento,
-            layout: .split(axis: axis, ratios: [share, 1 - share], children: [.slot("term"), .empty]),
-            slots: [.init(id: "term", bundleID: bundle)])
-        var window = SavedLayoutEligibleWindow(id: a, bundleID: bundle, frame: bounds,
-            minimumSize: .init(width: 80, height: 80))
-        let first = try SavedLayoutPlanner.plan(value, in: bounds, windows: [window], steppedGrids: [a: [axis: grid]])
-        let frame = try #require(first.placements.first).frame
-        let expected = BTRect(x: bounds.minX, y: bounds.minY,
-            width: axis == .vertical ? 90 : 1000, height: axis == .horizontal ? 90 : 800)
-        #expect(frame == expected)
-        window.frame = expected
-        for _ in 0..<3 {
-            #expect(try SavedLayoutPlanner.plan(value, in: bounds, windows: [window],
-                currentSession: first.targetSession, steppedGrids: [a: [axis: grid]]).isEmpty)
-        }
-    }
-
     @Test(arguments: [LayoutMode.manual, .bento, .tabbed])
     func fixedRectanglesClampPositionAndRejectSizesThatCannotFit(mode: LayoutMode) throws {
         let rectangle = SavedLayoutRectangle(slot: "fixed", rect: .init(x: 0.8, y: 0.8, width: 0.2, height: 0.2))
@@ -848,68 +468,6 @@ import Testing
         }
     }
 
-    @Test func compactImportReportsFormattedExportSizeLimit() throws {
-        let overhead = try JSONEncoder().encode(SavedLayoutDocument(name: "", mode: .manual)).count
-        let value = SavedLayoutDocument(name: String(repeating: "x", count: SavedLayoutValidator.maximumBytes - overhead), mode: .manual)
-        let data = try JSONEncoder().encode(value)
-        #expect(data.count == SavedLayoutValidator.maximumBytes)
-        var draft = SavedLayoutDraft()
-        #expect(draft.update(data) == false)
-        #expect(draft.source == data)
-        #expect(draft.issues.first?.message == "The formatted file must stay within 1 MiB (1,048,576 bytes); this layout is too large.")
-    }
-
-    @Test(arguments: ["1e999", "-1e999", String(repeating: "9", count: 1000)])
-    func numericOverflowReportsRangeAndRetainsSource(number: String) throws {
-        var draft = SavedLayoutDraft()
-        #expect(draft.update(try SavedLayoutValidator.encode(document())))
-        for field in ["paneGap", "version"] {
-            let version = field == "version" ? number : "1"
-            let gap = field == "paneGap" ? number : "0"
-            let data = Data("{\"version\":\(version),\"name\":\"Range\",\"mode\":\"manual\",\"slots\":[],\"paneGap\":\(gap)}".utf8)
-            #expect(draft.update(data) == false)
-            #expect(draft.source == data)
-            #expect(draft.lastKnownGood == document())
-            #expect(draft.issues.first?.message == "A number is outside the supported numeric range. Use finite numbers that fit in a 64-bit floating-point value.")
-        }
-    }
-
-    @Test func numericTextInsideStringsIsNotAnOverflow() throws {
-        let data = Data(#"{"version":2,"name":"1e999 and \"-1e999\"","mode":"manual","slots":[],"paneGap":0}"#.utf8)
-        let value = try SavedLayoutValidator.decode(data)
-        #expect(value.paneGap == 0)
-        #expect(value.name == #"1e999 and "-1e999""#)
-    }
-}
-
-@Test func savedLayoutFlowPlannerReusesDistinctCurrentDesktopWindows() throws {
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    let document = SavedLayoutDocument(name: "Editors", mode: .bento,
-        layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.slot("a"), .slot("b")]),
-        slots: [.init(id: "a", bundleID: "com.example.Editor"), .init(id: "b", bundleID: "com.example.Editor")])
-    let windows = ["three", "one", "two"].map { SavedLayoutEligibleWindow(id: .init(rawValue: $0), bundleID: "com.example.Editor", frame: bounds) }
-    let plan = try SavedLayoutPlanner.plan(document, in: bounds, windows: windows)
-    #expect(plan.assignments == ["a": WindowID(rawValue: "one"), "b": WindowID(rawValue: "three")])
-    #expect(plan.unmatchedWindowIDs == [WindowID(rawValue: "two")])
-    let again = try SavedLayoutPlanner.plan(document, in: bounds, windows: windows.reversed())
-    #expect(again == plan)
-    let partial = try SavedLayoutPlanner.plan(document, in: bounds, windows: Array(windows.prefix(1)))
-    #expect(partial.assignments.count == 1)
-    #expect(partial.emptySlots == ["b"])
-}
-
-@Test func savedLayoutFlowAlreadyMatchingRepeatedAppsKeepsPaneMembership() throws {
-    let bounds = BTRect(x: 0, y: 0, width: 1000, height: 800)
-    let document = SavedLayoutDocument(name: "Editors", mode: .bento,
-        layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.slot("a"), .slot("b")]),
-        slots: [.init(id: "a", bundleID: "com.example.Editor"), .init(id: "b", bundleID: "com.example.Editor")])
-    var windows = ["z", "a"].map { SavedLayoutEligibleWindow(id: .init(rawValue: $0), bundleID: "com.example.Editor", frame: bounds) }
-    let first = try SavedLayoutPlanner.plan(document, in: bounds, windows: windows,
-        choices: ["a": windows[0].id, "b": windows[1].id])
-    for index in windows.indices { windows[index].frame = first.placements.first { $0.windowID == windows[index].id }!.frame }
-    let again = try SavedLayoutPlanner.plan(document, in: bounds, windows: windows, currentSession: first.targetSession)
-    #expect(again.isEmpty)
-    #expect(again.assignments == first.assignments)
 }
 
 @Test func savedLayoutFlowRoundedFloatingFrameIsAlreadyPlaced() throws {

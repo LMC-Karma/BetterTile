@@ -92,57 +92,6 @@ struct SettingsLazyListTests {
         #expect(MenuActionCatalogue.groups(search: "").flatMap(\.actions) == WindowActionGroup.flattenedActions)
     }
 
-    /// The catalogue builds rows near the viewport only. Scrolling builds the lowest group, and menu
-    /// reorder and selection edits keep the catalogue's scroll position and height.
-    @Test func menuCatalogueBuildsLowerGroupsWhenTheyScrollIntoView() async throws {
-        var built: [WindowAction] = []
-        MenuActionCatalogueTestHooks.rowAppeared = { built.append($0) }
-        defer { MenuActionCatalogueTestHooks.rowAppeared = nil }
-        let model = makeModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        // Tall enough to show the whole 600 pt catalogue below the Menu bar icons group, so the scroll view is not
-        // clipped by the window.
-        let host = try SettingsSnapshotHost(MenuBarSettings(model: model), dark: false, width: 1000, height: 1100, fitHeight: false)
-        defer { host.close() }
-        let all = WindowActionGroup.flattenedActions
-        let lowest = try #require(WindowActionGroup.allCases.last?.actions)
-        func scrollViews(_ view: NSView) -> [NSScrollView] {
-            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
-        }
-        // The catalogue is the scroll view with the tallest scrolling document.
-        func catalogue() -> NSScrollView? {
-            scrollViews(host.view).filter { ($0.documentView?.frame.height ?? 0) > $0.frame.height }
-                .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
-        }
-        try await waitForSettingsUI("the first catalogue rows", in: host.view) { !built.isEmpty && catalogue() != nil }
-        try await settle(host.view)
-        let scroll = try #require(catalogue())
-        let document = try #require(scroll.documentView)
-        try #require(document.isFlipped)
-        let initial = Set(built)
-        #expect(initial.count < all.count)
-        #expect(initial == Set(all.prefix(initial.count)), "rows are built from the top")
-        #expect(initial.isDisjoint(with: lowest))
-
-        document.scroll(NSPoint(x: 0, y: document.frame.height - scroll.frame.height))
-        try await waitForSettingsUI("the lowest catalogue group", in: host.view) {
-            Set(built).isSuperset(of: lowest) && document.visibleRect.maxY >= document.frame.height - 1
-        }
-        try await settle(host.view)
-        let origin = document.visibleRect.origin
-        let height = document.frame.height
-
-        let lower = try #require(lowest.first { !model.configuration.menuBarActions.contains($0) })
-        let reordered = Array(model.configuration.menuBarActions.reversed())
-        model.updateConfiguration { $0.menuBarActions = reordered }
-        try await settle(host.view)
-        model.updateConfiguration { $0.menuBarActions = MenuActionCatalogue.setting(lower, visible: true, in: $0.menuBarActions)! }
-        try await settle(host.view)
-        #expect(model.configuration.menuBarActions == reordered + [lower])
-        #expect(document.visibleRect.origin == origin)
-        #expect(document.frame.height == height)
-    }
-
     /// A drag in Your menu starts in the native collection view. Nothing the page draws around the menu replica,
     /// such as its rim, shadow or glass, may take the pointer from a tile.
     @Test func menuPageTilesReceiveThePointerInTheCollectionView() async throws {

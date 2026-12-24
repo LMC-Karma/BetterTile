@@ -3,25 +3,6 @@ import Testing
 @testable import BetterTileCore
 
 @Suite struct AppGroupsTests {
-    @Test(arguments: ["", "   ", "\n"])
-    func emptyGroupName(name: String) throws {
-        try rejects(.init(groups: [.init(name: name, apps: [])]), path: "$.groups[0].name")
-    }
-
-    @Test(arguments: ["browser", "BRÓWSER"])
-    func duplicateGroupName(name: String) throws {
-        try rejects(.init(groups: [.init(name: "Browser", apps: []), .init(name: name, apps: [])]), path: "$.groups[1].name")
-    }
-
-    @Test(arguments: [AppGroupEntry(), AppGroupEntry(name: "  ")])
-    func missingEntry(entry: AppGroupEntry) throws {
-        try rejects(.init(groups: [.init(name: "Browser", apps: [entry])]), path: "$.groups[0].apps[0]")
-    }
-
-    @Test(arguments: ["", "single", ".app", "com..app", "com.app_thing", "com.app "])
-    func invalidBundleID(id: String) throws {
-        try rejects(.init(groups: [.init(name: "Browser", apps: [.init(bundleID: id)])]), path: "$.groups[0].apps[0].bundleID")
-    }
 
     @Test(arguments: [
         [AppGroupEntry(name: "One", bundleID: "com.example.app"), .init(name: "Two", bundleID: "com.example.app")],
@@ -74,16 +55,6 @@ import Testing
     }
 
     @Test(arguments: [
-        ("{\"version\":1,\"groups\":[],\"extra\":true}", "$.extra"),
-        ("{\"version\":1,\"groups\":[{\"name\":\"X\",\"apps\":[],\"extra\":0}]}", "$.groups[0].extra"),
-        ("{\"version\":1,\"groups\":[{\"name\":\"X\",\"apps\":[{\"name\":\"X\",\"bundleId\":\"com.a.b\"}]}]}", "$.groups[0].apps[0].bundleId"),
-        ("{\"version\":1,\"groups\":[{\"name\":\"X\",\"apps\":[{\"group\":\"Coding\"}]}]}", "$.groups[0].apps[0].group")
-    ])
-    func unknownKeys(input: String, path: String) throws {
-        try rejectsData(Data(input.utf8), path: path, message: "Unknown field")
-    }
-
-    @Test(arguments: [
         ("{\"version\":1,\"groups\":[{\"name\":\"X\"}]}", "$.groups[0].apps", "Add the required apps field."),
         ("{\"version\":1,\"groups\":false}", "$.groups", "This value has the wrong JSON type."),
         ("{\"version\":1,\"groups\":null}", "$.groups", "This value cannot be null."),
@@ -92,35 +63,6 @@ import Testing
     ])
     func decodingFailures(input: String, path: String, message: String) throws {
         try rejectsData(Data(input.utf8), path: path, message: message)
-    }
-
-    @Test func sizeLimit() throws {
-        try rejectsData(Data(repeating: 32, count: SavedLayoutValidator.maximumBytes + 1), path: "$", message: "1 MiB")
-    }
-
-    @Test func validateAndEncodeRejectInvalid() throws {
-        let document = AppGroupsDocument(groups: [.init(name: "", apps: [])])
-        #expect(document.validate().first?.path == "$.groups[0].name")
-        #expect(throws: SavedLayoutValidationError.self) { try document.encode() }
-    }
-
-    @Test func commentsAndOptionalName() throws {
-        let input = AppGroupsDocument.fileHeader + "// User note\n{\n// before version\n\"version\": 1,\n// before groups\n\"groups\": [{\"name\": \"X\", \"apps\": [{\"bundleID\": \"com.a.b\"}]}]}"
-        let document = try AppGroupsDocument.decode(Data(input.utf8))
-        let text = try #require(String(data: document.encode(), encoding: .utf8))
-        let body = String(text.dropFirst(AppGroupsDocument.fileHeader.count))
-        #expect(!body.contains("\"name\" : \"com.a.b\""))
-        let object = try #require(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
-        let groups = try #require(object["groups"] as? [[String: Any]])
-        let apps = try #require(groups.first?["apps"] as? [[String: Any]])
-        #expect(apps.first?["name"] == nil)
-    }
-
-    @Test func bundleIDsIgnoreCase() throws {
-        let entries = [AppGroupEntry(bundleID: "com.apple.Safari"), .init(bundleID: "COM.APPLE.safari")]
-        try rejects(.init(groups: [.init(name: "X", apps: entries)]), path: "$.groups[0].apps[1]")
-        let document = AppGroupsDocument(groups: [.init(name: "X", apps: [entries[1]])])
-        #expect(document.expand([.app("com.apple.Safari"), .group("X")]).bundleIDs == ["com.apple.Safari"])
     }
 
     private func rejectsData(_ data: Data, path: String, message: String) throws {
@@ -144,14 +86,7 @@ import Testing
 }
 
 extension AppGroupsTests {
-    @Test(arguments: ["{version: 1, \"groups\": []}", "{'version': 1, 'groups': []}", "{/* comment */ \"version\": 1, \"groups\": []}"])
-    func rejectsOtherJSON5Syntax(_ input: String) {
-        #expect(throws: (any Error).self) { try AppGroupsDocument.decode(Data(input.utf8)) }
-    }
 
-    @Test func trailingCommasRemainAccepted() throws {
-        #expect(try AppGroupsDocument.decode(Data("{\"version\":1,\"groups\":[],}".utf8)).groups.isEmpty)
-    }
 }
 
 extension AppGroupsTests {

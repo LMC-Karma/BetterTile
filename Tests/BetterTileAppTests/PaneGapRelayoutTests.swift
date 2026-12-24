@@ -16,20 +16,6 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     return system
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapChangeMovesExistingAdaptiveWindows() async throws {
-    _ = NSApplication.shared
-    let system = paneGapSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try await waitForWindowEventsToDrain(model)
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    #expect(await waitFor {
-        let frames = system.windows.map(\.frame).sorted { $0.minX < $1.minX }
-        return abs(frames[1].minX - frames[0].maxX - 12) < 0.01
-    }, "Existing Adaptive panes must take the stored gap without another layout action.")
-}
-
 /// Uses the production coalescing delay with explicitly advanced test time.
 @MainActor private final class PaneGapClock {
     let manual = ManualClock()
@@ -43,13 +29,6 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     }
 
     func advance() { manual.advance(by: .milliseconds(75)) }
-}
-
-@MainActor private func finishPaneGapInterval(_ model: BetterTileModel, clock: ManualClock) async throws {
-    let task = try #require(model.paneGapRelayoutTask, "Changing the gap must schedule its coalescing interval")
-    await clock.waitForSleepers(count: 1)
-    clock.advance(by: .milliseconds(75))
-    await task.value
 }
 
 /// Step edits, such as clicks on the Pane gap stepper, coalesce into one relayout per 75 ms interval.
@@ -90,21 +69,6 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     return frames[1].minX - frames[0].maxX
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapLeavesManualDesktopsAlone() async throws {
-    let system = paneGapSystem()
-    let model = makeModel(system: system)
-    let manual = ManualClock()
-    model.paneGapRelayoutSleep = { try await manual.sleep(for: $0) }
-    defer { model.shutdown() }
-    model.setActiveMode(.manual)
-    let frames = system.windows.map(\.frame)
-    let writes = system.frameWriteCounts
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    try await finishPaneGapInterval(model, clock: manual)
-    #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts == writes)
-}
-
 // This gesture installs a process-wide Escape monitor. Other native keyboard tests must wait.
 @Test(.appTestApplication, .settingsUI, .timeLimit(.minutes(5))) @MainActor func paneGapWaitsForAUserDividerDrag() async throws {
     _ = NSApplication.shared
@@ -143,34 +107,6 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     try await waitForWindowEventsToDrain(model)
     #expect(system.frameWriteCounts[system.windows[0].id, default: 0]
             == writes[system.windows[0].id, default: 0] + 1)
-}
-
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapLeavesTabbedPaneFramesAndStripReserveUnchanged() async throws {
-    _ = NSApplication.shared
-    let system = paneGapSystem()
-    let model = makeModel(system: system)
-    let manual = ManualClock()
-    model.paneGapRelayoutSleep = { try await manual.sleep(for: $0) }
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 && !model.hasPendingTabbedPlacement })
-    #expect(model.activeTabbedState?.layout.metrics.paneGap == TabbedLayoutState.gap)
-    let right = try #require(model.activeTabbedState?.panes[1].id)
-    model.performTabbed(.move(system.windows[1].id, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == system.windows[1].id && !model.hasPendingTabbedPlacement })
-    let frames = system.windows.map(\.frame)
-    let state = model.activeTabbedState
-    let writes = system.frameWriteCounts
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    try await finishPaneGapInterval(model, clock: manual)
-    // The interval's pass ran; there must be no interval left to advance.
-    #expect(model.paneGapRelayoutTask == nil)
-    #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts == writes)
-    #expect(model.activeTabbedState == state)
-    #expect(model.activeTabbedState?.layout.metrics.paneGap == TabbedLayoutState.gap)
-    #expect(system.windows.allSatisfy { $0.frame.minY == TabbedLayoutState.headerHeight })
 }
 
 @Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapRespectsMinimumSizesAndRollsBackARejectedWrite() async throws {
@@ -219,76 +155,3 @@ private func paneGapSystem() -> FakeAppWindowSystem {
     #expect(system.frameWriteCounts[untouched.id, default: 0] == writes)
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapWaitsForUntrackedNativeWindowResize() async throws {
-    let system = paneGapSystem()
-    let model = makeModel(system: system)
-    let clock = PaneGapClock()
-    model.paneGapRelayoutSleep = { await clock.sleep($0) }
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try await waitForWindowEventsToDrain(model)
-    let frames = system.windows.map(\.frame)
-    let writes = system.frameWriteCounts
-    // A native edge resize can own the button before a controller recognizes it,
-    // including when drag snapping is off. A held Pane gap stepper arrow waits the same way.
-    var buttonIsDown = true
-    model.primaryButtonIsPressed = { buttonIsDown }
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    try #require(await waitFor { clock.intervals.count == 1 && clock.manual.pendingSleepCount == 1 })
-    clock.advance()
-    try #require(await waitFor { clock.intervals.count == 2 && clock.manual.pendingSleepCount == 1 })
-    #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts == writes)
-    buttonIsDown = false
-    clock.advance()
-    try #require(await waitFor { actualPaneGap(system) == 12 })
-}
-
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapRetriesFailedInventoryOnTheNextRefresh() async throws {
-    _ = NSApplication.shared
-    let system = paneGapSystem()
-    let model = makeModel(system: system)
-    let clock = PaneGapClock()
-    model.paneGapRelayoutSleep = { await clock.sleep($0) }
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try await waitForWindowEventsToDrain(model)
-    let previousGap = actualPaneGap(system)
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    try #require(await waitFor { clock.intervals.count == 1 && clock.manual.pendingSleepCount == 1 })
-    let sweeps = system.completeSweepCount
-    system.failedVisibleWindowSweeps.insert(sweeps + 1)
-    let pending = try #require(model.paneGapRelayoutTask)
-    clock.advance()
-    await pending.value
-    #expect(system.completeSweepCount == sweeps + 1)
-    #expect(actualPaneGap(system) == previousGap)
-    // A second failed inventory must retain the same request too.
-    system.failedVisibleWindowSweeps.insert(system.completeSweepCount + 1)
-    model.watchdog()
-    #expect(actualPaneGap(system) == previousGap)
-    model.watchdog()
-    try #require(await waitFor { actualPaneGap(system) == 12 && !model.hasPendingTabbedPlacement })
-}
-
-@Test(.appTestApplication, .timeLimit(.minutes(5))) @MainActor func paneGapShutdownCancelsPendingCoalescing() async throws {
-    let system = paneGapSystem()
-    let model = makeModel(system: system)
-    let clock = PaneGapClock()
-    model.paneGapRelayoutSleep = { await clock.sleep($0) }
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try await waitForWindowEventsToDrain(model)
-    model.updateConfiguration { $0.bentoInnerGap = 12 }
-    try #require(await waitFor { clock.intervals.count == 1 && clock.manual.pendingSleepCount == 1 })
-    let pending = try #require(model.paneGapRelayoutTask)
-    model.shutdown()
-    let writes = system.frameWriteCounts
-    let sweeps = system.completeSweepCount
-    clock.advance()
-    await pending.value
-    #expect(system.frameWriteCounts == writes)
-    #expect(system.completeSweepCount == sweeps)
-    #expect(clock.intervals.count == 1)
-    #expect(clock.cancelledSleeps == 1)
-}

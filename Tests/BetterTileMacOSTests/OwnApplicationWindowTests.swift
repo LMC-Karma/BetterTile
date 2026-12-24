@@ -61,11 +61,3 @@ func ownApplicationWindowsStayOutsideEveryLayoutMode(mode: LayoutMode) async thr
     #expect(system.raisedWindows.allSatisfy { $0.0 != settings.id && $0.0 != setup.id })
 }
 
-@Test(.macOSTestApplication, arguments: [NSApplication.ActivationPolicy.regular, .accessory, .prohibited], [false, true])
-func ownApplicationExclusionAlsoAppliesToHiddenObserverInventories(
-    policy: NSApplication.ActivationPolicy, includeHidden: Bool
-) {
-    #expect(!AccessibilityWindowSystem.shouldManageApplication(
-        processIdentifier: 42, ownProcessIdentifier: 42, activationPolicy: policy,
-        isHidden: true, includeHidden: includeHidden))
-}

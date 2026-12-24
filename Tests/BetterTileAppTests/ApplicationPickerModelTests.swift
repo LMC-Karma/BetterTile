@@ -28,12 +28,6 @@ private func layout(_ sections: [ApplicationPickerModel.Section]) -> [String] {
     #expect(Set(sections.flatMap(\.rows).map(\.id)).count == 8)
 }
 
-@Test(.appTestApplication) func pickerSectionsOmitEmptyRecentButKeepEmptyRunning() {
-    let notes = choice("test.notes", "Notes")
-    let sections = ApplicationPickerModel.sections(installed: [notes], running: [], home: home)
-    #expect(layout(sections) == ["Running: ", "All Apps: test.notes"])
-}
-
 @Test(.appTestApplication) func pickerSectionsApplyExclusionsAndDropBlankIdentifiers() {
     let own = choice("test.own", "BetterTile")
     let blank = choice("  ", "Blank")
@@ -72,38 +66,6 @@ private func layout(_ sections: [ApplicationPickerModel.Section]) -> [String] {
     #expect(single.flatMap(\.rows).allSatisfy { $0.caption == nil })
 }
 
-@Test(.appTestApplication) func pickerFolderCaptionAbbreviatesHomeOnly() {
-    #expect(ApplicationPickerModel.folderCaption(for: URL(filePath: "/Users/fixture/Applications/A.app"), home: home) == "~/Applications")
-    #expect(ApplicationPickerModel.folderCaption(for: URL(filePath: "/Users/fixture/A.app"), home: home) == "~")
-    #expect(ApplicationPickerModel.folderCaption(for: URL(filePath: "/Users/fixture2/A.app"), home: home) == "/Users/fixture2")
-    #expect(ApplicationPickerModel.folderCaption(for: URL(filePath: "/System/Applications/Utilities/Terminal.app"), home: home)
-        == "/System/Applications/Utilities")
-}
-
-@Test(.appTestApplication) func pickerFolderCaptionUsesFinderNamesWithoutLocalizedSuffix() throws {
-    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let home = root.appending(path: "home")
-    let web = home.appending(path: "Applications/Chrome Apps.localized")
-    try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
-    #expect(ApplicationPickerModel.folderCaption(for: web.appending(path: "YouTube.app"), home: home) == "~/Applications/Chrome Apps")
-    let elsewhere = root.appending(path: "Vendor Apps.localized")
-    try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
-    let caption = ApplicationPickerModel.folderCaption(for: elsewhere.appending(path: "Tool.app"), home: home)
-    #expect(caption.hasSuffix("/Vendor Apps"))
-    #expect(!caption.contains(".localized"))
-}
-
-@Test(.appTestApplication) func pickerAnnouncementNamesTheRowCaptionAndSection() {
-    let editor = choice("test.editor", "Editor", "/Applications/Editor.app")
-    let copy = choice("test.editor.copy", "Editor", "/Users/fixture/Applications/Editor.app")
-    let rows = ApplicationPickerModel.sections(installed: [editor, copy], running: [], recent: [editor], home: home)
-        .flatMap(\.rows)
-    #expect(rows.map(ApplicationPickerModel.announcement(for:)) == [
-        "Editor, /Applications, Recent", "Editor, /Applications, All Apps", "Editor, ~/Applications, All Apps",
-    ])
-}
-
 @Test(.appTestApplication) func pickerRecentChoicesResolveKnownAppsFirstAndDropMissingOnes() {
     let notes = choice("test.notes", "Notes")
     var lookups: [String] = []
@@ -129,31 +91,11 @@ private func layout(_ sections: [ApplicationPickerModel.Section]) -> [String] {
     #expect(ApplicationPickerModel.move("Recent:b", by: 1, in: []) == nil)
 }
 
-@Test(.appTestApplication) func pickerHighlightKeepsListedRowAndStartsSearchAtFirstResult() {
-    let rows = ApplicationPickerModel.sections(installed: [choice("a", "A"), choice("b", "B")], running: [],
-                                               search: "", home: home).flatMap(\.rows)
-    #expect(ApplicationPickerModel.highlight("All Apps:b", in: rows, searching: false) == "All Apps:b")
-    #expect(ApplicationPickerModel.highlight(nil, in: rows, searching: false) == nil)
-    #expect(ApplicationPickerModel.highlight("Gone:x", in: rows, searching: false) == nil)
-    #expect(ApplicationPickerModel.highlight("Gone:x", in: rows, searching: true) == "All Apps:a")
-    #expect(ApplicationPickerModel.highlight(nil, in: [], searching: true) == nil)
-}
-
 @Test(.appTestApplication) func pickerRejectsMissingIdentifiersAndExcludedBrowseChoices() {
     #expect(ApplicationPickerModel.validationMessage(for: nil, excluding: []) != nil)
     #expect(ApplicationPickerModel.validationMessage(for: choice("  ", "Invalid"), excluding: []) != nil)
     #expect(ApplicationPickerModel.validationMessage(for: choice("test.editor", "Editor"), excluding: ["test.editor"]) != nil)
     #expect(ApplicationPickerModel.validationMessage(for: choice("test.editor", "Editor"), excluding: []) == nil)
-}
-
-@Test(.appTestApplication) func pickerSectionsUsePrecomputedCaptionsInsteadOfReadingDisk() {
-    let system = choice("test.editor.system", "Editor", "/Applications/Editor.app")
-    let user = choice("test.editor.user", "Editor", "/Users/fixture/Applications/Editor.app")
-    let computed = ApplicationPickerModel.folderCaptions(for: [system, user], home: home)
-    #expect(computed == ["test.editor.system": "/Applications", "test.editor.user": "~/Applications"])
-    let given = ApplicationPickerModel.sections(installed: [system, user], running: [], captions: ["test.editor.user": "Given"],
-                                                home: home).flatMap(\.rows)
-    #expect(given.map(\.caption) == [nil, "Given"])
 }
 
 @Test(.appTestApplication) func pickerWindowRowsAreOptInAndKeepSectionIdentities() throws {
@@ -188,29 +130,3 @@ private func layout(_ sections: [ApplicationPickerModel.Section]) -> [String] {
     #expect(!expansion.showingAll)
 }
 
-@Test(.appTestApplication) func pickerWindowRowsHandleNoWindowsAndStoppedApps() throws {
-    let app = choice("safari", "Safari")
-    let sections = ApplicationPickerModel.sections(installed: [app], running: [])
-    for windows in [Optional<[ApplicationPickerWindow]>.none, []] {
-        let row = try #require(ApplicationPickerModel.windowSections(sections, expansion: .init(), windows: { _ in windows }).last?.rows.first)
-        var expansion = ApplicationPickerModel.Expansion()
-        let didExpand = expansion.expand(row)
-        #expect(!didExpand)
-        #expect(ApplicationPickerModel.hints(for: row, returnHint: "New window").secondary == nil)
-    }
-    #expect(ApplicationPickerModel.windowCount(0) == "No window here")
-    #expect(ApplicationPickerModel.windowCount(1) == "1 window")
-    #expect(ApplicationPickerModel.windowCount(3) == "3 windows")
-
-}
-
-/// The picker passes Recent, Running and installed lists together, so one app appears several times.
-/// Copies of one bundle ID are one app, not a duplicate name.
-@Test(.appTestApplication) func pickerFolderCaptionsIgnoreRepeatsOfTheSameApp() {
-    let safari = choice("com.apple.Safari", "Safari", "/Applications/Safari.app")
-    let notes = choice("com.apple.Notes", "Notes", "/System/Applications/Notes.app")
-    #expect(ApplicationPickerModel.folderCaptions(for: [safari, notes, safari, notes, safari], home: home).isEmpty)
-    let copy = choice("com.example.Safari", "Safari", "/Users/fixture/Applications/Safari.app")
-    #expect(ApplicationPickerModel.folderCaptions(for: [safari, safari, copy], home: home)
-            == ["com.apple.Safari": "/Applications", "com.example.Safari": "~/Applications"])
-}

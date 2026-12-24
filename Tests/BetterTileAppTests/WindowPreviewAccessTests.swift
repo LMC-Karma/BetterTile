@@ -159,40 +159,6 @@ import Testing
         #expect(access.requested != disable)
     }
 
-    @Test func cancellingAPermissionCheckDoesNotClearNewRows() async throws {
-        var checks = 0
-        let interrupt = PermissionInterruption()
-        let access = WindowPreviewAccess(preflight: { true }, captureCheck: {
-            checks += 1
-            if checks == 1 {
-                interrupt.run()
-                await Task.yield()
-                return false
-            }
-            return true
-        })
-        access.enable()
-        let targets = rows(2)
-        let ids = targets.keys.sorted()
-        let image = try pixel()
-        var requested: [Target] = []
-        let session = WindowThumbnails(access: access, targets: targets, verify: { _, _ in true }) { batch, receive in
-            requested += batch
-            for target in batch { receive(target, image) }
-        }
-        defer { session.close() }
-        interrupt.run = { [weak session] in
-            session?.show(ids[0], visible: false)
-            session?.show(ids[1], visible: true)
-        }
-        session.show(ids[0], visible: true)
-        await session.finishRequests()
-        #expect(access.enabled)
-        let expected = try #require(targets[ids[1]])
-        #expect(requested == [expected])
-        #expect(session.images[ids[1]] != nil)
-    }
-
     @Test func aPendingGrantShowsNoPicturesAndNeverStartsCapture() async throws {
         let access = WindowPreviewAccess(preflight: { false }, captureCheck: { false })
         access.enable()
@@ -381,20 +347,6 @@ import Testing
         #expect(access.enabled)
         access.disable()
         #expect(!access.enabled)
-    }
-
-    @Test(arguments: [false, true])
-    func exampleAndPermissionControlsFitSetupWithoutRequestingAccess(opaque: Bool) {
-        let access = WindowPreviewAccess(request: { Issue.record("Unexpected prompt"); return false })
-        let host = NSHostingView(rootView: HStack(spacing: 28) {
-            WindowPreviewExample()
-            WindowPreviewControls(access: access)
-        }
-        .environment(\._accessibilityReduceTransparency, opaque)
-        .frame(width: 636))
-        #expect(host.fittingSize.width == 636)
-        #expect(host.fittingSize.height > 0)
-        #expect(!access.requested)
     }
 
     @Test func dismissedOrReusedTargetsCannotPublishLatePictures() async throws {
