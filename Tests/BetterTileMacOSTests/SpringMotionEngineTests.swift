@@ -450,7 +450,9 @@ private final class FakeWindows {
                 Issue.record("Losing proof mid-correction must leave the partial layout for Repair Layout.")
                 return
             }
-            #expect(system.frameWriteCounts.values.reduce(0, +) == counts.values.reduce(0, +) + 1)
+            let writes: Int = system.frameWriteCounts.values.reduce(0, +)
+            let writesBefore: Int = counts.values.reduce(0, +)
+            #expect(writes == writesBefore + 1)
             #expect(!engine.isAnimating)
         } else {
             #expect(system.frameWriteCounts == counts)
