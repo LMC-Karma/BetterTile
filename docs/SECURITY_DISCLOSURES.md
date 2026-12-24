@@ -217,9 +217,13 @@ They do not start a capture or change permission.
   declined or leaves the original desktop active. Before a delayed visit,
   BetterTile checks for new input, the foreground app, the original window
   and the desktop order again. It inspects the Spaces bar only in the
-  system Dock and WindowManager. It checks the display frame, control roles,
-  button count and ordered desktop IDs from the existing read-only
-  observation. No new private symbol or permission is required. No window
+  system Dock and WindowManager. It finds the controls by the Accessibility
+  identifiers `mc`, `mc.display`, `mc.spaces`, `mc.spaces.list` and
+  `mc.spaces.add`. Apple does not document them, so a macOS update can change
+  them. It also checks the display frame, control roles, button count and
+  ordered desktop IDs from the existing read-only observation. A changed or
+  missing control cancels the operation.
+  No new private symbol or permission is required. No window
   titles are needed to identify the buttons. It never posts navigation
   keystrokes or removes desktops.
   Full-screen Spaces count toward button positions but cannot be selected
