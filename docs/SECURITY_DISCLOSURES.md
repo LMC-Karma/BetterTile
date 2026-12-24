@@ -286,8 +286,45 @@ and never prevents launch.
 | --- | --- | --- |
 | `_AXUIElementGetWindow` | Join an Accessibility window to its exact WindowServer ID. | Accept a nonzero ID only. Validate it against the same PID, layer zero, and on-screen WindowServer record. Fall back to PID and frame correlation. |
 | `AXMinSize`, `AXMinimumSize` | Read an application's stated minimum window size. | Accept only finite, positive values no larger than the containing display. Merge accepted values with BetterTile's default and learned minimums by greatest dimension. Ignore malformed or unavailable values. |
-| `SLSMainConnectionID`, `SLSCopyManagedDisplaySpaces`, `SLSCopySpacesForWindows` | Observe display Spaces and window membership for runtime Bento sessions. | Require complete current-Space coverage and valid typed IDs and containers. Empty membership stays unknown, multi-Space windows float, and fullscreen Spaces suppress automatic writes and dividers. Fall back to inferred session matching when any symbol or topology is unavailable. |
+| `SLSMainConnectionID`, `SLSCopyManagedDisplaySpaces`, `SLSCopySpacesForWindows` | Observe display Spaces and window membership for runtime Bento sessions and the features under [Where the Space observation is used](#where-the-space-observation-is-used). | Require complete current-Space coverage and valid typed IDs and containers. Empty membership stays unknown, multi-Space windows float, and fullscreen Spaces suppress automatic writes and dividers. Fall back to inferred session matching when any symbol or topology is unavailable. |
 | `AXWindowIDs` | Resolve a Stage Manager thumbnail to one real member window. | Follow only the bounded WindowManager group/list/button hierarchy. Validate IDs with targeted WindowServer records, reject WindowManager-owned, nonzero-layer, stale, and unknown-owner records, then select the frontmost valid member. Fall back to ordinary hit-testing when the hierarchy or value is unavailable. |
+
+### Where the Space observation is used
+
+macOS has no public way to ask which desktops a display has, which one is
+current or which desktop holds a window. BetterTile asks WindowServer with
+three private functions. All calls are in one file,
+[NativeDesktopObservationProvider.swift](../Sources/BetterTileMacOS/NativeDesktopObservationProvider.swift).
+
+| Function | What it returns |
+| --- | --- |
+| `SLSMainConnectionID` | The number of BetterTile's own WindowServer connection. The two reads below need it. |
+| `SLSCopyManagedDisplaySpaces` | The desktops of each display, their order and the current one. |
+| `SLSCopySpacesForWindows` | The desktops that hold one window number. |
+
+| Feature | When it reads | Why |
+| --- | --- | --- |
+| Adaptive and Tabbed layouts | Windows, displays or the current desktop change, or a command needs the layout | Keep a separate layout for each desktop |
+| Window Switcher and Dock previews | A list opens, or an action checks its window again | List windows on other desktops and find the right one |
+| Window previews | A picture is requested, only after the user turned previews on | Confirm that the window is still on the expected desktop |
+| Desktop Bar | The bar is on and its content needs an update | Show the desktop numbers and mark the current one |
+| Desktop Workspaces | A workspace is named, remembered, restored or visited | Link a name to a desktop and verify the arrival |
+
+These functions only read. BetterTile does not use them to move a window,
+switch, add or remove a desktop, or change a macOS setting. They return
+no window titles, window contents or keystrokes. The results stay in memory.
+BetterTile does not log or send them. Desktop Workspaces can store the display
+and the desktop number, never the private ID.
+
+The [`disablePrivateAPIs` setting](#private-window-observations) turns these reads off.
+Layouts then use public data. The switcher lists no windows on other
+desktops, the bar shows no numbers, and workspace actions that need a verified
+desktop do not start.
+
+**Approval.** The maintainer approved these read-only functions for Bento
+sessions in issue #32. On 2026-12-24 the maintainer approved the same
+reads for Window Switcher, window previews, Desktop Bar and Desktop
+Workspaces. Another function, or any use that writes, needs a new approval.
 
 Exact identity and native Space identity stay process-local. BetterTile includes the owning PID and an
 application launch generation in each identity record. It retains AX hashes
