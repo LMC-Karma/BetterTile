@@ -34,7 +34,7 @@ fi
 
 # The Swift Testing parallel width of each test product. CI, release and local
 # runs all take it from here. An empty width keeps Swift Testing's default.
-# Without a cap, about 1,500 App tests run at once. One main-queue turn can
+# Without a cap, all App tests run at once. One main-queue turn can
 # then take more than 20 s, and tests with a one-minute time limit fail.
 products="BetterTileCoreTests BetterTileMacOSTests BetterTileAppTests"
 product_width() {

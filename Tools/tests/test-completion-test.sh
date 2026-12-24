@@ -46,11 +46,9 @@ for argument in "$@"; do
     if [[ $previous == --filter ]]; then filter="$argument"; fi
     previous="$argument"
 done
-{
-    printf '%s' "${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH-unset}"
-    printf ' [%s]' "$@"
-    printf '\n'
-} >> "$TEST_COMPLETION_CALLS"
+# One write for each call: the CI runner starts several calls at once.
+call="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH-unset}$(printf ' [%s]' "$@")"
+printf '%s\n' "$call" >> "$TEST_COMPLETION_CALLS"
 # The runner compiles the shader before the tests and names its folder.
 printf '%s\n' "${BETTERTILE_TEST_SHADER_DIRECTORY:-}" > "$TEST_COMPLETION_SHADER"
 [[ -f "$BETTERTILE_TEST_SHADER_DIRECTORY/BetterTile_BetterTileMacOS.bundle/Contents/Resources/default.metallib" ]] ||
@@ -162,4 +160,29 @@ rm "$work/fixtures/BetterTileCoreTests"
 export TEST_COMPLETION_EXIT=7 TEST_COMPLETION_FAILING=BetterTileAppTests
 fails --expected-runs 1 --filter BetterTileAppTests
 [[ $failure == 7 ]] || { echo 'Runner changed a filtered failing exit status.' >&2; exit 1; }
+
+# The CI runner tests every product at once. The App halves select and skip the
+# same pattern, so together they run each App test once.
+unset TEST_COMPLETION_EXIT TEST_COMPLETION_FAILING
+ci_run() { : > "$work/calls"; "$tools/ci/run-tests.sh" "$work/ci" > "$work/ci-output" 2>&1; }
+half='BetterTileAppTests\.[A-R]'
+ci_run
+sort "$work/calls" > "$work/sorted-calls"
+printf '%s\n' "unset [test] [--skip-build] [--ignore-lock] [--filter] [BetterTileCoreTests]" \
+    "8 [test] [--skip-build] [--ignore-lock] [--filter] [BetterTileMacOSTests]" \
+    "32 [test] [--skip-build] [--ignore-lock] [--filter] [$half]" \
+    "32 [test] [--skip-build] [--ignore-lock] [--filter] [BetterTileAppTests] [--skip] [$half]" |
+    sort > "$work/expected-calls"
+cmp "$work/expected-calls" "$work/sorted-calls" || { echo 'Unexpected CI test calls:' >&2; cat "$work/calls" >&2; exit 1; }
+[[ $(grep -c '^::group::.*: exit 0$' "$work/ci-output") == 4 ]] || { echo 'CI runner lost a part.' >&2; exit 1; }
+# One failing or unfinished part fails the run, and the others still report.
+for part in BetterTileCoreTests BetterTileMacOSTests "$half" BetterTileAppTests; do
+    if TEST_COMPLETION_EXIT=7 TEST_COMPLETION_FAILING="$part" ci_run; then
+        echo "CI runner hid the failure of $part." >&2; exit 1
+    fi
+    [[ $(grep -c '^::group::.*: exit 0$' "$work/ci-output") == 3 ]] || { echo 'CI runner lost a passing part.' >&2; exit 1; }
+    sed '$d' "$work/single" > "$work/fixtures/$part"
+    if ci_run; then echo "CI runner accepted an unfinished $part." >&2; exit 1; fi
+    rm "$work/fixtures/$part"
+done
 echo 'test completion checks passed'

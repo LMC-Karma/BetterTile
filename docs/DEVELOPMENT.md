@@ -367,10 +367,11 @@ build. For build-affecting pull requests, these jobs run in parallel:
   source selection, appcast handling,
   signing policy and bundled licenses. Appcast tests use `xmllint` from Ubuntu's
   `libxml2-utils` package; all build and signing commands in these tests are stubs.
-- `unit-tests` (macOS): the Core, MacOS and App test targets, each with its own
-  `Tools/test.sh --filter` call and that product's parallel width (see
-  [Verify complete test runs](#verify-complete-test-runs)). SwiftPM builds all
-  targets while running these suites.
+- `unit-tests` (macOS): builds all test targets once. Then `Tools/ci/run-tests.sh`
+  runs the Core, MacOS and App tests at the same time, each in its own process.
+  The App tests run in two halves. Every process is one `Tools/test.sh --filter`
+  call with that product's parallel width (see
+  [Verify complete test runs](#verify-complete-test-runs)).
 - `app` (macOS, 60-minute limit): the Debug Xcode build, the Release Xcode build,
   the release workspace cleanup and dry-run key tests, then `swift build -c release`.
   The workspace test checks the macOS release tool's fixed temporary directory;
@@ -465,9 +466,15 @@ the run, because later products would fail the same way. A filter that starts
 with a product name, such as `BetterTileAppTests` or
 `'BetterTileMacOSTests.*NativeFocus'`, gets that product's width. Any other
 filter runs in one `swift test` call with Swift Testing's default width. Without
-the App cap, about 1,500 App tests run at once. One main-queue turn can then take
+the App cap, all App tests run at once. One main-queue turn can then take
 more than 20 s, and tests with a one-minute time limit fail. Plain `swift test`
 runs every product without a cap.
+
+After `swift build --build-tests`, `Tools/ci/run-tests.sh LOG_DIRECTORY` runs
+the products at the same time, as CI does. The second App half skips the same
+pattern that the first half selects, so no test is left out. Every part must
+report a complete passing summary. The script prints each part's output and
+exits with an error when any part fails.
 
 The runner refuses an inherited `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`,
 because one value would apply to every product and could put a release run on a
@@ -567,17 +574,17 @@ native focus lane.
 
 ### Native focus tests
 
-The opt-in native focus lane contains 18 macOS test functions that inspect key
+The opt-in native focus lane contains 15 macOS test functions that inspect key
 state or exercised an observed activation path. App tests stay in the default
 run unless they require a real key window while the process is inactive, or have
 test-specific activation evidence. A negative key-state assertion alone does not
 justify excluding an App test from the default run.
 
-The 13 App exceptions require real key status: the ordering regression, the
+The 12 App exceptions require real key status: the ordering regression, the
 already-ordered host check, the strip ordering/key-status check, two chooser Escape
-tests, seven Settings picker tests, and the Add Rule badge test. Six Settings tests
-and the badge test call `LivePanelHarness.open`, which requires a real key panel
-before native keyboard dispatch. The remaining exceptions assert positive real
+tests, and seven Settings picker tests. Six Settings tests call
+`LivePanelHarness.open`, which requires a real key panel before native keyboard
+dispatch. The remaining exceptions assert positive real
 key status directly. No App exception is based on a measured activation episode.
 
 Gated suites use `.enabled(if: NativeFocusTestLane.isEnabled)` and the recursive
@@ -619,7 +626,7 @@ product run: a lane activation can remain active when following default tests ru
 Their strict activity guard will fail, and the process can keep the user's keyboard
 focus. The filtered commands keep these two kinds of checks in separate processes.
 
-`NativeLaneMembershipTests` pins the exact 18 macOS and 14 App function names by
+`NativeLaneMembershipTests` pins the exact 15 macOS and 13 App function names by
 reading the gated suite declarations, including tests inside nested suites. Review
 any membership change and update the documented lane list together with the pin.
 
