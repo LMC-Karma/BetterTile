@@ -1085,9 +1085,10 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     var transaction = try #require(coordinator.beginTransaction(windowIDs: Set(ids)).startedTransaction)
     let target = baseline.map { Placement(windowID: $0.windowID, frame: $0.frame.offsetBy(dx: -20, dy: 0)) }
     // The second window's write and its rollback both fail, and the
-    // application is held by then.
+    // application is held by then. (An application already held when the
+    // tick starts sits it out instead; see LiveTickSkipTests.)
     system.failingWindowID = ids[1]
-    system.heldWindowIDs = [ids[1]]
+    system.holdsApplicationAfterFailedIntermediateWrite = true
     guard case .failed = coordinator.applyLive(transaction: &transaction, placements: target, validateParticipants: false) else {
         Issue.record("Expected a transient failure, not a degraded rollback"); return
     }
@@ -1095,7 +1096,9 @@ func singleWindowPartialFailureRestoresBaselineAndPreservesHistory(actionPlan: B
     // The window that took the sample was put back.
     #expect(system.windows[0].frame == baseline[0].frame)
 
+    #expect(system.heldWindowIDs == [ids[1]])
     system.failingWindowID = nil
+    system.holdsApplicationAfterFailedIntermediateWrite = false
     system.heldWindowIDs = []
     #expect(coordinator.applyLive(transaction: &transaction, placements: target, validateParticipants: false).isApplied)
     #expect(system.windows.map(\.frame) == target.map(\.frame))

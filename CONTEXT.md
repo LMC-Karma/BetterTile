@@ -161,11 +161,18 @@ own.
 
 ## Focus mode
 
-A temporary Adaptive arrangement that expands one tiled window to the work area
-and minimizes its covered peers. Maximize enters Focus mode. Restore, Maximize
-again, or restoring a peer from the Dock ends it and returns the previous Adaptive
-layout after the peers return. Repair Layout also brings the peers back. A
-partition shortcut ends Focus mode before applying the requested partition.
+A temporary Adaptive arrangement that shows one window and minimizes its peers.
+Maximize, Almost Maximize, Center, and Center & Resize enter Focus mode. The rule
+is the same from the keyboard, the Layout Wheel, the menu, a title-bar double
+click, or a drag. Restore, the same action again, or restoring a peer from the
+Dock ends it and returns the previous Adaptive layout after the peers return.
+Another of the four actions resizes the window and keeps its peers away. Repair
+Layout also brings the peers back. A partition shortcut ends Focus mode before
+applying the requested partition.
+
+Outside Focus mode, Restore returns a tiled Adaptive window to its pane. In its
+pane already, it stays there and the Result pill says so. A tiled window never
+floats over its peers after Restore.
 
 ## Tabbed preset
 
@@ -202,6 +209,21 @@ _Avoid_: Native (as a mode name)
 
 A resize feedback mode for shared dividers. Windows follow the divider during
 the drag. Escape returns them to their frames from before the drag.
+
+## Window motion
+
+The animation setting for a snap or another discrete layout change.
+**Instant** is the default. It places the window without a picture.
+**Glide** moves a picture while the real window goes to its final frame.
+It needs approval to include the visible background in the snap area.
+
+## Focus halo
+
+A brief outline around the window that received focus. The default shows
+it after a BetterTile action: a shortcut, the Layout Wheel, a menu command,
+the Repair Layout icon, a title-bar double click, or Saved Layout Apply. A
+drag shows no halo, because the pointer already marks the window. The halo
+can also follow every focus change or stay off.
 
 ## Result pill
 

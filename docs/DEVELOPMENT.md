@@ -315,6 +315,32 @@ with auto-hide and magnification. Check shortcut conflicts, unlocking,
 permission loss and quitting with the panel visible. Confirm the normal
 macOS switcher returns when the replacement is off.
 
+### Window motion and linked resizing
+
+Run one focused check per test product.
+
+```sh
+Tools/test.sh /tmp/bettertile-motion-core.log --expected-runs 1 --filter 'BetterTileCoreTests.*(Motion|FocusHalo|LinkedResize)'
+Tools/test.sh /tmp/bettertile-motion-macos.log --expected-runs 1 --filter 'BetterTileMacOSTests.*(Motion|WindowPictures|FocusHalo|LinkedResize|ResizePreview)'
+Tools/test.sh /tmp/bettertile-motion-app.log --expected-runs 1 --filter 'BetterTileAppTests.*(Motion|FocusHalo|LinkedResize)'
+```
+
+For a manual check, use disposable windows. Start
+with **Window motion → Instant** and repeat with **Glide**. Check a
+vertical move, a swap, a move back before landing and an interrupted
+placement. Text must keep its size during every resize. Repeat with an
+app that lays out slowly. The new layout fades in during travel, and the
+landing shows no jump. Verify that windows that trade places do not leave
+a copy behind and that the overlay vanishes after landing or cancellation.
+Check Reduce Motion and a missing grant without requesting permission in
+an unattended test.
+
+Compare live resize using the same display, fixture frames, gap and drag
+distance on both builds. Include an immediate drag and a delayed app.
+Record press delivery, first neighbour write, actual display-link samples
+and final gap independently. A 120 Hz request alone says nothing about
+the rate of displayed frames.
+
 ### Preview Desktop Workspaces in Debug
 
 Pass `--preview-workspaces` to the Debug app instead of `--preview-setup`.
@@ -465,10 +491,16 @@ product that fails before its test run starts, such as a build failure, stops
 the run, because later products would fail the same way. A filter that starts
 with a product name, such as `BetterTileAppTests` or
 `'BetterTileMacOSTests.*NativeFocus'`, gets that product's width. Any other
-filter runs in one `swift test` call with Swift Testing's default width. Without
-the App cap, all App tests run at once. One main-queue turn can then take
-more than 20 s, and tests with a one-minute time limit fail. Plain `swift test`
-runs every product without a cap.
+filter runs in one `swift test` call with Swift Testing's default width.
+
+Plain `swift test` can start thousands of App cases together. Their
+main-actor work can exhaust a case timer before the test makes progress.
+When Swift Testing has no configured width, `.appTestApplication` queues
+test functions on 32 independent lanes. Each lane runs one case at a
+time. A function waits for its lane before the individual case timers
+start. Settings UI tests keep their own exclusive lease. A configured
+width bypasses the lanes. Core and macOS tests keep their existing
+scheduling.
 
 After `swift build --build-tests`, `Tools/ci/run-tests.sh LOG_DIRECTORY` runs
 the products at the same time, as CI does. The second App half skips the same
@@ -492,9 +524,12 @@ The application starts with prohibited activation policy and no windows. Before
 each `NSApplication.run` entry, support requires accessory policy. App tests start
 their long-lived host at the outer run-loop boundary before fixtures can create
 or order a window. macOS tests first enter an empty owned loop, then retain a
-short owned event pump for each native interaction. An accessory application
-with an already ordered window can become active during a native application loop entry;
-starting the empty host first avoids that activation path.
+short owned event pump for each native interaction. A common-mode
+callback can run before AppKit has finished launching.
+Ordering an offscreen fixture then can bring the test process to the
+foreground. Both hosts wait for `NSApplication.didFinishLaunchingNotification`
+and schedule the first fixture on a subsequent run-loop turn. They check
+that the host is still empty and inactive before admitting tests.
 
 Test hosts must stay inactive and must never take focus from the user. Tests do
 not need a Dock icon or regular activation policy. After each test and UI lease,

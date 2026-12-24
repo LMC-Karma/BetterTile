@@ -212,8 +212,9 @@ a title bar maximizes the window.
 
 - An Apple silicon Mac with macOS 26 or later. Intel Macs are not supported by current releases.
 - Accessibility permission to manage windows.
-- Optional Screen Recording access for **Window Previews**. Window Switcher
-  and Desktop Bar also work with icons and titles. Check both permissions
+- Optional Screen Recording access for **Window Previews** and **Glide**
+  window motion. Window Switcher and Desktop Bar also work with icons and
+  titles. Without access, windows move without animation. Check both permissions
   in **Settings → General**. Desktop Bar uses macOS desktop numbers
   without any setup. To name a desktop or give it a default Saved Layout,
   open **Settings → Workspaces**.
@@ -424,10 +425,13 @@ submits nothing by itself. Read [Private by default](#private-by-default), the
 
 ### Can I turn off the private APIs?
 
-Yes. BetterTile uses a small set of reviewed, read-only private observations,
-each with a public fallback. They are described in
-[Private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
-To turn all of them off, quit BetterTile and run:
+You can turn off the [private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
+Some public calls still use undocumented system names, including Enhanced
+accessibility. The
+[API reference](docs/API_REFERENCE.md#switch-for-private-capabilities)
+lists what changes and which controls are separate.
+
+Quit BetterTile and run this command.
 
 ```sh
 defaults write com.lmckarma.BetterTile disablePrivateAPIs -bool true
@@ -471,7 +475,7 @@ tccutil reset Accessibility com.lmckarma.BetterTile
 To reset the permission without uninstalling, run the same command, then open
 BetterTile and grant permission again.
 
-If you enabled window previews, you can also turn off BetterTile in
+If you allowed screen capture, you can also turn off BetterTile in
 **System Settings → Privacy & Security → Screen & System Audio Recording**.
 
 ### Where do I get help or report a bug?
@@ -503,6 +507,7 @@ public issue.
 - [Release notes](https://github.com/LMC-Karma/BetterTile/releases/latest) — what changed in the latest beta. [All release notes](docs/releases/).
 - [Beta releases](docs/RELEASING.md) — version, validate, sign, and publish an update.
 - [Security and privacy](SECURITY.md) — permissions, networking, and reporting policy.
+- [API reference](docs/API_REFERENCE.md) — public and private interfaces, uses and fallbacks.
 - [Security disclosures](docs/SECURITY_DISCLOSURES.md) — per-feature privacy and security records.
 - [Third-party notices](THIRD_PARTY_NOTICES.md) — upstream code, attribution, and terms.
 - [Agent instructions](AGENTS.md) — build, test, and convention rules for coding agents.

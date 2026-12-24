@@ -47,3 +47,15 @@ public struct WorkspacePreparation: Sendable {
         self.missing = missing
     }
 }
+
+public struct WorkspaceSetupMap: Equatable, Sendable {
+    /// AppKit's main screen follows the key window during a desktop switch.
+    /// Keep the same physical displays, order, scale and work areas.
+    public static func sameDisplays(_ expected: [DisplaySnapshot], _ current: [DisplaySnapshot]) -> Bool {
+        !expected.isEmpty && expected.elementsEqual(current) { before, after in
+            var comparable = before
+            comparable.isMain = after.isMain
+            return comparable == after
+        }
+    }
+}

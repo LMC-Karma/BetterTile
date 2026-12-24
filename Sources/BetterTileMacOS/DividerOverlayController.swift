@@ -1,5 +1,6 @@
 import AppKit
 import BetterTileCore
+import os
 
 public enum DividerHandleOcclusion {
     public static func isCovered(_ handleFrame: BTRect, by windowFrames: [BTRect]) -> Bool {
@@ -221,29 +222,100 @@ enum DividerInteractionResolver {
     }
 }
 
-/// One gesture gets a fresh budget. A slow gesture stays at the previous
-/// 60 Hz limit to avoid repeatedly probing a busy application.
+/// One gesture gets a fresh budget. Two slow ticks drop it to 60 Hz.
+///
+/// Live Resize stays at 60 Hz for the rest of the gesture, to avoid
+/// repeatedly probing a busy application. Linked resizing can climb back:
+/// at 60 Hz it keeps measuring each tick against the higher rate's budget,
+/// and returns to that rate after a run of ticks with clear headroom. The
+/// return threshold sits well below the drop threshold, and every further
+/// drop in the gesture doubles the run it needs, so a borderline
+/// application does not switch rates back and forth.
 struct LiveResizeCadence {
+    /// A two-tick average above this share of the frame budget drops the rate.
+    static let dropLoad = 0.70
+    /// The rate returns only while the rolling load stays at or below this
+    /// share of the higher rate's budget.
+    static let recoveryLoad = 0.45
+    /// Calm ticks needed after the first drop: half a second at 60 Hz.
+    static let recoveryTicks = 30
+    static let maximumRecoveryTicks = 240
+
     private(set) var preferred: Int
+    /// The rate the gesture started at and may return to.
+    let ceiling: Int
+    let recovers: Bool
     private var previousLoad: Double?
     private var previousLag = false
+    private(set) var drops = 0
+    private var calmTicks = 0
+    /// Exponential average of the load against the ceiling's budget.
+    private var rollingLoad = 0.0
 
-    init(displayMaximum: Int) {
+    init(displayMaximum: Int, recovers: Bool = false) {
         preferred = displayMaximum > 0 ? min(displayMaximum, 120) : 60
+        ceiling = preferred
+        self.recovers = recovers
+    }
+
+    /// True while a tick at the lower rate can still count toward a return.
+    var watchesForRecovery: Bool { recovers && preferred < ceiling }
+
+    /// The calm ticks the next return needs.
+    var ticksNeededToRecover: Int {
+        min(Self.maximumRecoveryTicks, Self.recoveryTicks << min(max(0, drops - 1), 8))
     }
 
     mutating func observe(seconds: TimeInterval, interval: TimeInterval = 0, readbackLag: Bool? = nil) {
-        guard preferred > 60 else { return }
+        if preferred <= 60 {
+            observeRecovery(seconds: seconds, readbackLag: readbackLag)
+            return
+        }
         // The system can deliver a lower rate than requested.
         let budget = max(1 / Double(preferred), interval)
         // Leave time for input and drawing even if every other tick is cheap.
         let load = seconds / budget
-        let busy = previousLoad.map { ($0 + load) / 2 >= 0.70 } ?? false
-        if busy || (previousLag && readbackLag == true) || seconds >= 1.0 / 60 { preferred = 60 }
+        let busy = previousLoad.map { ($0 + load) / 2 >= Self.dropLoad } ?? false
+        if busy || (previousLag && readbackLag == true) || seconds >= 1.0 / 60 {
+            preferred = 60
+            drops += 1
+            calmTicks = 0
+            rollingLoad = 0
+            previousLoad = nil
+            previousLag = false
+            return
+        }
         previousLoad = load
         // No write means no new evidence about the application's lag.
         if let readbackLag { previousLag = readbackLag }
     }
+
+    private mutating func observeRecovery(seconds: TimeInterval, readbackLag: Bool?) {
+        guard watchesForRecovery else { return }
+        let load = seconds * Double(ceiling)
+        // One tick that would not fit, or a window that trails its
+        // request, starts the run again.
+        guard load < Self.dropLoad, readbackLag != true else {
+            calmTicks = 0
+            rollingLoad = 0
+            return
+        }
+        let needed = ticksNeededToRecover
+        // A window of about `needed` ticks; the first tick seeds it.
+        rollingLoad = calmTicks == 0 ? load : rollingLoad + (load - rollingLoad) * 2 / Double(needed + 1)
+        calmTicks += 1
+        guard calmTicks >= needed, rollingLoad <= Self.recoveryLoad else { return }
+        preferred = ceiling
+        calmTicks = 0
+        rollingLoad = 0
+    }
+}
+
+/// Measures resize gestures. One interval spans the work of one consumed
+/// sample, so the time between two intervals is the frame gap. An interval
+/// that no tool records costs one enabled check.
+enum ResizeSignpost {
+    static let signposter = OSSignposter(subsystem: "com.lmckarma.BetterTile", category: "Motion")
 }
 
 @MainActor
@@ -256,7 +328,17 @@ final class ResizeDisplayLink: NSObject {
     private var displayMaximum = 60
     private let now: () -> TimeInterval
     private let maximumRate: (NSScreen?) -> Int
-    enum Resize { case divider, linked }
+    enum Resize {
+        case divider, linked
+
+        var tickSignpost: StaticString {
+            switch self {
+            case .divider: "LiveResizeTick"
+            case .linked: "LinkedResizeTick"
+            }
+        }
+    }
+    private var resize: Resize?
 
     init(automatic: Bool = true, maximumRate: @escaping (NSScreen?) -> Int = { $0?.maximumFramesPerSecond ?? 60 },
          now: @escaping () -> TimeInterval = CACurrentMediaTime) {
@@ -274,6 +356,7 @@ final class ResizeDisplayLink: NSObject {
     ) -> Bool {
         stop()
         tickHandler = tick
+        self.resize = resize
         if let resize {
             displayMaximum = maximumRate(view?.window?.screen ?? screen)
             // A linked gesture starts on any mouse drag. Only an actual
@@ -293,7 +376,7 @@ final class ResizeDisplayLink: NSObject {
 
     func confirmLinkedResize() {
         guard cadence != nil else { return }
-        cadence = LiveResizeCadence(displayMaximum: displayMaximum)
+        cadence = LiveResizeCadence(displayMaximum: displayMaximum, recovers: true)
         updateRate()
     }
 
@@ -305,7 +388,15 @@ final class ResizeDisplayLink: NSObject {
 
     /// Measure only consumed samples. Idle callbacks and release do not affect pacing.
     func consumeSample(lagging: @autoclosure () -> Bool?, _ work: () -> Void) {
-        guard let rate = cadence?.preferred, rate > 60 else { return work() }
+        // The work can end the gesture, so the interval keeps its own name.
+        let signpost = resize.map { ($0.tickSignpost, ResizeSignpost.signposter.beginInterval($0.tickSignpost)) }
+        let requested = cadence?.preferred ?? 0
+        defer {
+            if let (name, state) = signpost {
+                ResizeSignpost.signposter.endInterval(name, state, "\(requested) Hz")
+            }
+        }
+        guard let rate = cadence?.preferred, rate > 60 || cadence?.watchesForRecovery == true else { return work() }
         let current = link
         let interval = current.map { $0.targetTimestamp - $0.timestamp } ?? 0
         let start = now()
@@ -343,6 +434,7 @@ final class ResizeDisplayLink: NSObject {
     func stop() {
         link?.invalidate()
         cadence = nil
+        resize = nil
         link = nil
         sampledScreen = nil
         tickHandler = nil
@@ -1106,7 +1198,10 @@ public final class DividerOverlayController {
 
     private func applyDrag(to appKitPoint: CGPoint, validateParticipants: Bool, minimumCorrections: Int = 0) {
         guard let interaction = baselineInteraction, let startPoint, let displayBounds, var transaction else { return }
-        guard configuration.resizeFeedbackMode == .live || activeParticipantsArePresent() else {
+        // Resize Preview writes no window before release, and a window-list
+        // refresh already cancels a gesture whose window closed. So only the
+        // release reads every participant, not each display frame.
+        guard configuration.resizeFeedbackMode == .live || !validateParticipants || activeParticipantsArePresent() else {
             cancelActiveGesture()
             return
         }
@@ -1322,7 +1417,8 @@ public final class DividerOverlayController {
             }
         case .live:
             var appliedFinalPlacement = true
-            if Dictionary(uniqueKeysWithValues: latestPlacements.map { ($0.windowID, $0.frame) }) != transaction.lastAppliedFrames {
+            if transaction.needsLiveRestore
+                || Dictionary(uniqueKeysWithValues: latestPlacements.map { ($0.windowID, $0.frame) }) != transaction.lastAppliedFrames {
                 appliedFinalPlacement = coordinator.applyLive(transaction: &transaction, placements: latestPlacements).isApplied
             }
             if appliedFinalPlacement {
@@ -1386,16 +1482,17 @@ public final class DividerOverlayController {
         // later read can still show a frame the application has not finished
         // moving, which a slow drag would mistake for a held minimum.
         var actualSizes: [WindowID: BTSize] = [:]
-        for id in shrinkingIDs {
+        let sampled = shrinkingIDs.intersection(written)
+        for id in sampled {
             if let size = coordinator.system.measuredFrameAfterWrite(for: id)?.size { actualSizes[id] = size }
         }
-        let unread = shrinkingIDs.subtracting(actualSizes.keys)
+        let unread = sampled.subtracting(actualSizes.keys)
         if !unread.isEmpty {
             guard let targeted = coordinator.system as? any TargetedWindowSystem,
                   let actual = try? targeted.windowSnapshots(ids: unread)
             else {
                 heldAxes = [:]
-                for id in unread.intersection(written) { precedingSizes[id] = nil }
+                for id in unread { precedingSizes[id] = nil }
                 return (false, false)
             }
             for snapshot in actual where actualSizes[snapshot.id] == nil { actualSizes[snapshot.id] = snapshot.frame.size }
@@ -1924,7 +2021,7 @@ enum DividerHandleMode: Equatable {
 }
 
 @MainActor
-final class DividerHandlePanel: NSPanel {
+final class DividerHandlePanel: OverlayPanel {
     /// Seam coverage ignores windows above this level; they draw over the handle.
     static let windowLevel = NSWindow.Level.floating
     var onBegin: (() -> Void)? { didSet { handleView.onBegin = onBegin } }
@@ -1944,9 +2041,10 @@ final class DividerHandlePanel: NSPanel {
     init(frame: CGRect, mode: DividerHandleMode, thickness: Double) {
         handleView = DividerHandleView(frame: CGRect(origin: .zero, size: frame.size), mode: mode, thickness: thickness)
         decorationMargins = mode.decorationMargins
-        decorationWindow = NSPanel(contentRect: frame.insetBy(dx: -decorationMargins.x, dy: -decorationMargins.y),
-                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // The glass reaches past the handle, so it can enter the menu bar.
+        decorationWindow = OverlayPanel(frame: frame.insetBy(dx: -decorationMargins.x, dy: -decorationMargins.y),
+                                        defer: false)
+        super.init(frame: frame, defer: false)
         level = Self.windowLevel
         isOpaque = false
         backgroundColor = .clear
@@ -2353,74 +2451,5 @@ final class DividerHandleView: NSView {
         super.viewDidChangeEffectiveAppearance()
         updateAppearance()
         needsDisplay = true
-    }
-}
-
-@MainActor
-final class GhostPreviewView: OverlayGlassView {
-    private let iconView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let sizeLabel = NSTextField(labelWithString: "")
-    private var displayedTitle = ""
-    private var displayedSize: BTSize?
-
-    init(frame: CGRect, snapshot: WindowSnapshot?) {
-        super.init(frame: frame)
-        cornerRadius = 12
-        tint = .controlAccentColor
-        layer?.borderWidth = 2
-        layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.78).cgColor
-        addSubview(iconView)
-        addSubview(titleLabel)
-        addSubview(sizeLabel)
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        sizeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        sizeLabel.textColor = .secondaryLabelColor
-        update(snapshot: snapshot, size: BTSize(width: frame.width, height: frame.height))
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        let cardWidth = min(300, max(120, bounds.width - 28))
-        let x = (bounds.width - cardWidth) / 2
-        let y = (bounds.height - 44) / 2
-        iconView.frame = CGRect(x: x, y: y + 8, width: 28, height: 28)
-        titleLabel.frame = CGRect(x: x + 38, y: y + 22, width: cardWidth - 38, height: 18)
-        sizeLabel.frame = CGRect(x: x + 38, y: y + 4, width: cardWidth - 38, height: 16)
-    }
-
-    private(set) var isLimited = false
-
-    func update(
-        snapshot: WindowSnapshot?, size: BTSize, limited: Bool = false,
-        iconForPID: (pid_t) -> NSImage? = { NSRunningApplication(processIdentifier: $0)?.icon }
-    ) {
-        let title = snapshot.flatMap { $0.title.isEmpty ? $0.bundleIdentifier : $0.title } ?? "Window"
-        if !displayedTitle.utf8.elementsEqual(title.utf8) {
-            displayedTitle = title
-            titleLabel.stringValue = title
-        }
-        let rounded = BTSize(width: size.width.rounded(), height: size.height.rounded())
-        if displayedSize != rounded {
-            displayedSize = rounded
-            sizeLabel.stringValue = "\(Int(rounded.width)) × \(Int(rounded.height))"
-        }
-        if isLimited != limited {
-            isLimited = limited
-            let color: NSColor = limited ? .systemOrange : .controlAccentColor
-            tint = color
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer?.borderColor = color.withAlphaComponent(limited ? 0.95 : 0.78).cgColor
-            }
-            sizeLabel.textColor = limited ? .systemOrange : .secondaryLabelColor
-        }
-        if let pid = snapshot?.processIdentifier {
-            // An app can change its icon without changing its PID.
-            let icon = iconForPID(pid)
-            if iconView.image !== icon { iconView.image = icon }
-        }
     }
 }

@@ -336,8 +336,9 @@ struct LayoutWheelSettings: View {
         if expanded.contains(sector) { expanded.remove(sector) }
         else { if !allFans { expanded.removeAll() }; expanded.insert(sector) }
     }
-    private var activationProblems: [String] {
+    var activationProblems: [String] {
         var problems: [String] = []
+        if let refusal = model.layoutWheelRefusal { problems.append(refusal) }
         if let failure = model.layoutWheelMonitoringFailure { problems.append(failure) }
         if wheel.triggers.keyboard == .rightControl, !Self.rightControlIsValidated {
             problems.append("Right Control has not been validated on this keyboard and remote connection. Choose a modifier chord until it is validated.")

@@ -876,6 +876,10 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         return menu
     }
 
+    func applicationDidHide(_ notification: Notification) {
+        if modelStarted { model.settingsForeground.clear() }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         if modelStarted { workspaces.finishBeforeQuit() }
         if modelStarted { model.shutdown() }
@@ -1257,6 +1261,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     private func presentSetupAssistant(page: SetupPage) {
+        model.settingsForeground.clear()
         closePopover(reason: .command)
         let created = setupWindow == nil
         if setupWindow == nil {
@@ -1279,14 +1284,36 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 
     func windowDidMove(_ notification: Notification) { model.ownWindowGeometryChanged() }
     func windowDidResize(_ notification: Notification) { model.ownWindowGeometryChanged() }
-    func windowDidMiniaturize(_ notification: Notification) { model.ownWindowGeometryChanged() }
+    func windowDidMiniaturize(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === settingsWindow { model.settingsForeground.clear() }
+        model.ownWindowGeometryChanged()
+    }
+
     func windowDidDeminiaturize(_ notification: Notification) { model.ownWindowGeometryChanged() }
-    func windowDidBecomeKey(_ notification: Notification) { model.ownWindowGeometryChanged() }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let window = notification.object as? NSWindow {
+            if window === settingsWindow {
+                model.settingsForeground.track(window) { [weak self] in self?.model.settingsSpace(on: $0) }
+            } else if window === setupWindow {
+                model.settingsForeground.clear()
+            }
+        }
+        model.ownWindowGeometryChanged()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === settingsWindow, window.isKeyWindow {
+            model.settingsForeground.selected()
+        }
+        model.ownWindowGeometryChanged()
+    }
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               window === settingsWindow || window === setupWindow
         else { return }
+        if window === settingsWindow { model.settingsForeground.clear() }
         let interval = Self.signposter.beginInterval("closeWindow")
         defer { Self.signposter.endInterval("closeWindow", interval) }
         model.flushConfiguration()
@@ -1565,7 +1592,7 @@ private struct BetterTileMenuPanel: View {
                         isEnabled: model.hasAccessibilityPermission
                     ) {
                         close()
-                        model.perform(action)
+                        model.perform(action, halo: .command)
                     }
                 }
             }
@@ -1766,7 +1793,7 @@ enum MenuPanelCommand: CaseIterable {
     @MainActor func perform(model: BetterTileModel, close: (MenuPanelCloseReason) -> Void) {
         close(.command)
         switch self {
-        case .showTabBar: model.perform(.showTabBar)
+        case .showTabBar: model.perform(.showTabBar, halo: .command)
         case .repairLayout: model.repairCurrentLayout()
         }
     }

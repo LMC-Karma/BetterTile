@@ -31,6 +31,8 @@ import Testing
         #expect(access.status == "Checking…")
         await access.checkStatus()
         #expect(access.status == "Granted" && !access.enabled && !access.requested)
+        #expect(access.detail(motion: .spring).contains("Glide"))
+        #expect(!access.detail(motion: .instant).contains("Glide"))
         grant = false
         await access.checkStatus()
         #expect(access.status == "Not granted" && !access.enabled)

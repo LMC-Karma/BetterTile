@@ -123,6 +123,9 @@ public final class DragSnapController {
     public var bentoDragEndedHandler: ((DisplayID, WindowID, LayoutDragEnd) -> Void)?
     public var activeModeProvider: ((DisplayID) -> LayoutMode?)?
     public var bentoStateProvider: ((DisplayID) -> BentoLayoutState?)?
+    /// A title-bar press alone is not a drag. Stop old window visuals
+    /// once the tracked window has actually moved.
+    public var gestureBeganHandler: (() -> Void)?
     public var gestureEndedHandler: (() -> Void)?
     /// A snap area placed the window this drag carried from another desktop.
     public var carriedWindowSnappedHandler: ((DisplayID, WindowID) -> Void)?
@@ -231,7 +234,7 @@ public final class DragSnapController {
     init(coordinator: WindowCoordinator, configuration: BetterTileConfiguration, displayTicks: ResizeDisplayLink,
          clock: BetterTileClock = .live,
          previewPanelFactory: @escaping () -> NSPanel = {
-             NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+             OverlayPanel()
          }) {
         self.coordinator = coordinator
         self.configuration = configuration
@@ -693,6 +696,7 @@ public final class DragSnapController {
             }
             draggedWindowID = windowID
             snapSourceWindow = snapshot
+            gestureBeganHandler?()
         }
         if bentoDragDisplayID == nil, let draggedWindowID, isTabbedMember?(draggedWindowID) == true {
             clearTargets()
@@ -1053,11 +1057,11 @@ public final class DragSnapController {
         case let .snap(target):
             // The overlay planned the frame with this minimum size.
             let minimumSizes = snapSourceWindow.map { [windowID: $0.constraints.minimumSize] } ?? [:]
-            let outcome = coordinator.applyPlacements(
+            let outcome = coordinator.withWindowMotion(.dragSnap) { coordinator.applyPlacements(
                 [Placement(windowID: windowID, frame: target.frame)],
                 destination: DropDestination(displayID: drop.displayID, sourceWindowID: windowID,
                                              minimumSizes: minimumSizes)
-            )
+            ) }
             if outcome.isApplied, windowID == carriedWindowID {
                 carriedWindowSnappedHandler?(drop.displayID, windowID)
             }
@@ -1249,7 +1253,7 @@ final class SnapPreviewPanel {
 
     init(capturePolicy: OverlayCapturePolicy,
          panelFactory: () -> NSPanel = {
-             NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+             OverlayPanel()
          }) {
         panel = panelFactory()
         panel.level = .floating
@@ -1351,7 +1355,7 @@ final class BentoDropPreviewController {
 
     init(capturePolicy: OverlayCapturePolicy,
          panelFactory: @escaping () -> NSPanel = {
-             NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+             OverlayPanel()
          }) {
         self.capturePolicy = capturePolicy
         self.panelFactory = panelFactory
@@ -2046,7 +2050,7 @@ final class PlacementWireframeController {
     init(capturePolicy: OverlayCapturePolicy,
          reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
          panelFactory: @escaping () -> NSPanel = {
-             NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+             OverlayPanel()
          }) {
         self.reduceMotion = reduceMotion
         self.capturePolicy = capturePolicy

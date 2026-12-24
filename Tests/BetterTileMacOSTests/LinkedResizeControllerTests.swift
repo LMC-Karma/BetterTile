@@ -149,6 +149,14 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
 }
 
 @Test(.macOSTestApplication) @MainActor func deferredStartDoesNotReplaceAnActiveLinkedResizeBaseline() async {
+    await checkDeferredLinkedResize(buttonHeld: true)
+}
+
+@Test(.macOSTestApplication) @MainActor func anIdleTickAppliesAMissedLinkedResizeReleaseOnlyOnce() async {
+    await checkDeferredLinkedResize(buttonHeld: false)
+}
+
+@MainActor private func checkDeferredLinkedResize(buttonHeld: Bool) async {
     let system = FakeWindowSystem()
     system.windows = [
         WindowSnapshot(
@@ -167,12 +175,19 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
     system.focusedWindowID = WindowID(rawValue: "focused")
     var configuration = BetterTileConfiguration()
     configuration.linkedResizeEnabled = true
+    // The fake drag must supply its own button state between display ticks.
+    let ticks = ResizeDisplayLink(automatic: false, maximumRate: { _ in 60 }, now: { 1 })
     let controller = LinkedResizeController(
         coordinator: WindowCoordinator(system: system),
-        configuration: configuration
+        configuration: configuration,
+        displayTicks: ticks
     )
     controller.isEnabledForDisplay = { _ in true }
     controller.setUsesSharedGestureEvents(true)
+    var pressed = true
+    controller.primaryButtonIsPressed = { pressed }
+    var endedGestures = 0
+    controller.resizeEndedHandler = { endedGestures += 1 }
 
     func event(_ kind: GlobalGestureEventKind, timestamp: UInt64) -> GlobalGestureEvent {
         GlobalGestureEvent(
@@ -188,14 +203,39 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
     system.windows[0].frame.size.width = 503
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 2))
     system.windows[0].frame.size.width = 510
+    ticks.fire()
+    #expect(controller.isResizing)
+    #expect(system.windows[1].frame.minX == 510)
+
+    // Give the deferred press handler a chance to run during the drag.
     await Task.yield()
     await Task.yield()
+    // No new drag event has arrived. Only a released button should end this gesture.
+    pressed = buttonHeld
+    system.windows[0].frame.size.width = 515
+    ticks.fire()
+    #expect(controller.isResizing == buttonHeld)
+    // A tick-driven release applies the source's current frame, as the
+    // mouse-up would.
+    #expect(system.windows[1].frame.minX == (buttonHeld ? 510 : 515))
+    #expect(endedGestures == (buttonHeld ? 0 : 1))
+
+    let writes = system.frameWriteCounts
     system.windows[0].frame.size.width = 520
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 3))
+    pressed = false
     controller.handleSharedGestureEvent(event(.leftMouseUp, timestamp: 4))
 
-    #expect(system.windows[1].frame.minX == 520)
-    #expect(system.windows[0].frame.maxX == system.windows[1].frame.minX)
+    #expect(!controller.isResizing)
+    #expect(endedGestures == 1)
+    if buttonHeld {
+        #expect(system.windows[1].frame.minX == 520)
+        #expect(system.windows[0].frame.maxX == system.windows[1].frame.minX)
+    } else {
+        // The ended gesture writes nothing for a late drag or release.
+        #expect(system.frameWriteCounts == writes)
+        #expect(system.windows[1].frame.minX == 515)
+    }
 }
 
 @Test(.macOSTestApplication) @MainActor func eventTapHandoffWaitsForTheActiveNSEventLinkedResize() async {
@@ -271,46 +311,45 @@ func linkedResizeAppliesTheLatestObservedFrameOnDisplayTickAndFlushesRelease(dup
     #expect(system.windows[1].frame == BTRect(x: 550, y: 0, width: 450, height: 800))
 }
 
-/// A display tick usually consumes the last drag sample before release. The
-/// release must still validate and apply the source window's final frame.
-@Test(.macOSTestApplication) @MainActor func linkedResizeReleaseAppliesTheFinalFrameAfterATickConsumedTheLastSample() {
+/// BetterTile resized the neighbor, so Restore must return its size, as it
+/// does after a divider drag. The source window was resized by the user.
+@Test(.macOSTestApplication) @MainActor func linkedResizeRecordsARestoreStepForTheNeighbor() throws {
     let system = FakeWindowSystem()
     let focused = WindowID(rawValue: "focused")
     let second = WindowID(rawValue: "second")
+    let original = BTRect(x: 500, y: 0, width: 500, height: 800)
     system.windows = [
         WindowSnapshot(id: focused, processIdentifier: 42, frame: BTRect(x: 0, y: 0, width: 500, height: 800), displayID: DisplayID(rawValue: "main")),
-        WindowSnapshot(id: second, processIdentifier: 43, frame: BTRect(x: 500, y: 0, width: 500, height: 800), displayID: DisplayID(rawValue: "main")),
+        WindowSnapshot(id: second, processIdentifier: 43, frame: original, displayID: DisplayID(rawValue: "main")),
     ]
     system.focusedWindowID = focused
     var configuration = BetterTileConfiguration()
     configuration.linkedResizeEnabled = true
     let displayTicks = ResizeDisplayLink(automatic: false)
-    let controller = LinkedResizeController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: configuration,
-        displayTicks: displayTicks
-    )
+    let coordinator = WindowCoordinator(system: system)
+    let controller = LinkedResizeController(coordinator: coordinator, configuration: configuration, displayTicks: displayTicks)
     controller.isEnabledForDisplay = { _ in true }
     controller.setUsesSharedGestureEvents(true)
     func event(_ kind: GlobalGestureEventKind, timestamp: UInt64) -> GlobalGestureEvent {
         GlobalGestureEvent(kind: kind, position: BTPoint(x: 500, y: 400), button: 0, modifiers: [], timestamp: timestamp)
     }
-
     controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 2))
     displayTicks.fire()
     system.windows[0].frame.size.width = 600
     controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 3))
     displayTicks.fire()
-    #expect(system.windows[1].frame == BTRect(x: 600, y: 0, width: 400, height: 800))
-    let snapshots = system.targetedSnapshotRequests
-
-    // The application settles the source window after the last sample.
     system.windows[0].frame.size.width = 640
     controller.handleSharedGestureEvent(event(.leftMouseUp, timestamp: 4))
+    try #require(system.windows[1].frame == BTRect(x: 640, y: 0, width: 360, height: 800))
 
-    #expect(system.windows[1].frame == BTRect(x: 640, y: 0, width: 360, height: 800))
-    #expect(system.targetedSnapshotRequests > snapshots)
+    guard case let .ready(plan) = coordinator.plan(.restore, for: second) else {
+        Issue.record("The neighbor has no Restore step"); return
+    }
+    #expect(plan.targetFrame == original)
+    if case .ready = coordinator.plan(.restore, for: focused) {
+        Issue.record("The window the user resized must not gain a Restore step")
+    }
 }
 
 /// An application can accept a frame write and ignore it. Release at the same

@@ -114,7 +114,7 @@ struct GeneralSettings: View {
             }) {
                 let access = model.windowPreviews
                 StatusCard("Screen Recording", systemImage: "record.circle",
-                           value: access.status, caption: access.detail,
+                           value: access.status, caption: access.detail(motion: model.effectiveWindowMotion),
                            tint: access.systemGrant == true ? SettingsColor.green : SettingsColor.pink)
             }
         }
@@ -225,7 +225,7 @@ struct GeneralSettings: View {
             .settingsFrameProbe(Self.appIconCaptionProbePrefix + appIconRowCaption)
             SettingsRow(
                 "Show overlays in screen recordings",
-                caption: "Lets screenshots and screen recordings show the Layout Wheel, snap and layout previews, and drop cues. "
+                caption: "Includes the Layout Wheel, previews, drop cues and Focus halo in recordings. "
                     + "Tab bars, dividers and result pills you allow always show."
             ) {
                 Toggle("Show overlays in screen recordings", isOn: configurationBinding(\.showsOverlaysInScreenRecordings))
@@ -350,7 +350,8 @@ struct GeneralSettings: View {
                         + "ordering for snapping and linked resizing. Layout Wheel observes its "
                         + "configured modifiers and limited gesture input. Its optional Middle "
                         + "Click trigger reserves the chosen plain or Option–middle click system-wide while "
-                        + "enabled. Only optional window previews use Screen Recording. BetterTile does not request "
+                        + "enabled. Window Previews and Glide share Screen Recording access. You can turn "
+                        + "off previews and choose Instant motion independently. BetterTile does not request "
                         + "Input Monitoring."
                 )
                 .font(SettingsFont.caption)

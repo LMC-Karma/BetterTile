@@ -141,7 +141,14 @@ behind those integrations are extracted into
 
 ## Security and disclosure
 
-Use public Apple APIs by default. Before implementing a private API, write a
+Use public Apple APIs by default. Consult the maintainer before adding a
+dependency, adding or extending a private or undocumented interface, adding
+a permission or privileged component, or changing how the app handles user
+data. Get written approval for the proposed scope as described in
+[SECURITY.md](SECURITY.md). Keep the [API reference](docs/API_REFERENCE.md)
+current with the purpose, access limits and fallback for each integration.
+
+Before implementing a private API, write a
 design discussion that explains why public alternatives do not work and how
 the proposal fits BetterTile. Cover scope, fallback behavior, compatibility
 testing, security, privacy, distribution, and maintenance. Get maintainer

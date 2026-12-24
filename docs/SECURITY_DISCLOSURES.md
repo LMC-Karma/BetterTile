@@ -4,14 +4,17 @@ This document records how BetterTile handles permissions, private data,
 network requests, dependencies, and distribution, feature by feature. The
 project rules and the reporting process are in [SECURITY.md](../SECURITY.md).
 A change that affects one of these areas updates the matching section here
-before release.
+before release. The [API reference](API_REFERENCE.md) maps these features
+to the public and private interfaces they use.
 
 ## Contents
 
 - [Configuration load failure](#configuration-load-failure)
 - [Desktop Workspaces](#desktop-workspaces)
+- [Window motion and focus](#window-motion-and-focus)
 - [Debug arrival diagnostics](#debug-arrival-diagnostics)
 - [Private window observations](#private-window-observations)
+- [Undocumented inputs to public calls](#undocumented-inputs-to-public-calls)
 - [Network disclosure](#network-disclosure)
 - [Permissions and dependencies](#permissions-and-dependencies)
 - [Build-time Metal Toolchain](#build-time-metal-toolchain)
@@ -31,6 +34,20 @@ confirmed missing file permits defaults with normal saving. BetterTile creates
 no recovery copy and does not automatically retry a failed load.
 
 ## Desktop Workspaces
+
+Settings remembers the selected window, display, Space and bounds in
+memory to avoid covering that window during automatic work. A temporary
+AppKit global mouse-down monitor cancels the choice on a click in another
+app on the same desktop. It reads no event fields. A one-time order check
+compares the front window number at the covered point before ordering
+Settings. It reads no titles or pixels. Closing, minimizing, hiding or
+deselecting Settings removes the monitor. Shutdown also removes it.
+An in-memory flag records whether another regular app activated during
+a desktop change. Settlement consumes the flag. It stores no app identity.
+No additional permission, saved history or network access is required.
+
+Debug timing events for window motion use fixed names and elapsed times.
+They contain no typed text, app names, window IDs or images.
 
 Window Switcher and Desktop Bar use Accessibility to identify eligible
 windows. Both lists include verified windows on other desktops by default.
@@ -242,6 +259,116 @@ They do not start a capture or change permission.
   time since clicks, scrolls or key presses to stop on user input. This
   check reads no key values and needs no Input Monitoring permission.
 
+## Window motion and focus
+
+**Glide.** Screen Recording lets BetterTile show a moving picture of
+each window while Accessibility sets its real frame once. New configurations
+and older files with no Window motion field use Instant. It needs no
+picture or Screen Recording check. An explicit choice still round-trips.
+Window Previews and Glide have independent controls. The previous
+Glide setting alone does not grant access to the motion area. In Window
+Layout select Glide, review the picture scope, then click Use Glide.
+BetterTile keeps the approval on this Mac, separately from configuration
+files. An approval of the earlier, smaller scope does not count: Glide
+asks again before it takes the later pictures. Selecting Instant revokes it and ends any running flight. The
+existing macOS grant is still required. Settings explains each use
+before offering a permission request. Choose
+Instant to turn off motion pictures. BetterTile checks permission without
+prompting before preparation, after enumeration in each capture task
+and before returning the picture. BetterTile uses Instant if Reduce Motion is on, private APIs
+are off, access is missing or a picture is unavailable.
+
+To start a snap sooner, Glide looks up the displays with ScreenCaptureKit
+ahead of time. This uses the existing grant and reads no pixels. The
+answer from macOS also describes windows and applications, on every
+desktop. BetterTile keeps only the number and size of each display and the
+entry for BetterTile itself. It drops the rest at once. A changed display
+requires a fresh lookup.
+
+Glide uses visible SDR stills from ScreenCaptureKit. Every still stays
+inside the motion area. That area encloses the moving windows' start and
+end frames, the space between them and up to 48 points of shadow margin
+on each side. A wide snap can include the entire display. It can contain
+wallpaper and visible content from other apps, including messages. The
+requests set no output file and omit the pointer and audio. There is no
+stream. One motion can take these stills:
+
+- **Before the windows move, one still of the visible area.** It supplies
+  the moving pictures and hides the real destinations.
+- **After a window changes size, a still of the windows at their new
+  frames.** Glide fades it in, so the new layout shows while the window
+  travels. It covers only the smallest rectangle around those frames.
+  BetterTile's own motion panel lies above the windows and is left out. If
+  an app has not drawn yet, Glide drops the still and tries again, at most
+  five times for each target and never after landing.
+- **When windows trade places, one still of the area without the moving
+  windows and the motion panel.** It shows what the windows leave behind,
+  at half resolution, only where one moving window's old place meets a
+  destination. This can include wallpaper or another app's window that the
+  moving windows covered. The same place becomes visible on screen
+  when a window leaves it.
+
+Each later still repeats the grant check and the sharing check below. A
+revoked grant ends the motion. A new target or landing cancels stills that
+have not arrived.
+
+The coordinator checks current Accessibility elements, process launches,
+window numbers, frames and desktop membership. The worker checks display
+bounds, sharing and stacking. It checks every visible non-desktop window
+in the crop for sharing. Only BetterTile's own overlays are exempt, such as
+the motion panel, a result pill or the focus halo. The capture filter
+leaves out BetterTile as an application, so no overlay appears in a
+picture, even one that opens during the capture. An ordinary BetterTile
+window, such as Settings, is not exempt. If one is in the crop, the filter
+instead leaves out each overlay by window number, and an overlay that opens
+during the capture discards that picture. The
+pointer is also exempt: macOS lists it as a window while something records
+the screen, and the stills never include it. An obscured source, a missing
+or denied sharing state, or an unreadable visible window frame rejects a
+still. Without the first still there is no animation. Without a later one
+the old content stays until landing, so no other window's pixels travel
+along. A transparent
+surface as large as the display is exempt from the obstruction check
+only for the system Dock at its own window level. It stays above the
+animation. The screen can change between a check and the capture.
+
+The pictures use temporary BGRA surfaces in memory. Glide never scales a
+picture. It clips the picture or repeats one row and column near the far
+edges. To choose them, and to see whether an app has drawn its new layout,
+it compares pixels inside the window crops. It keeps no result of that
+comparison. Where a window starts and another or the same window ends, a
+stationary crop covers the overlap until landing or cancellation. If a
+corrected destination leaves the motion area, Glide ends and placement
+finishes without another picture. Parts of the background can look frozen
+until the action ends.
+
+After landing, the pictures fade to the real windows in a tenth of a
+second. BetterTile then releases every surface and crop. Failure or
+cancellation releases them at once. A late result is discarded. No picture
+goes into a saved file, log or network request. Tests check approval,
+revocation before each still, sharing, the exempt panels, source crops,
+memory limits, bounded retries, retargeting and cleanup.
+The motion panel always requests nonsharing, even when Show overlays
+in screen recordings is on. A recording tool can still capture visible
+screen content. Use Instant before sharing sensitive windows.
+
+If an app enforces a minimum size, BetterTile can correct the placement
+within the same action. The coordinator keeps the original window and
+desktop identities in memory for that action, even if capture times out.
+It rechecks them before each correction and rollback. For an attempted
+display transfer, rollback accepts the same window on the original display
+or its approved destination. Both require the desktop recorded for that
+display before placement. Missing or changed evidence stops further
+writes. A correction never waits for a capture.
+
+**Focus halo and Resize Preview.** These draw shapes from geometry.
+They require no Screen Recording access. BetterTile does not read the real
+corner radius of a window. It draws every window outline with a radius of
+16 points, so an outline can differ from a window with other corners.
+While a halo plays, public Core Graphics metadata for that one window keeps
+the halo on it. BetterTile reads only the number, bounds and on-screen
+state, and saves nothing. These reads never authorize a window mutation.
+
 ## Debug arrival diagnostics
 
 Debug builds can record local window-arrival timing when the maintainer enables
@@ -371,7 +498,9 @@ The `defaults` commands below use the public app's domain. For BetterTile Debug,
 replace `com.lmckarma.BetterTile` with
 `com.lmckarma.BetterTile.debug`; its preferences are intentionally separate.
 
-All private capabilities can be disabled before launch with:
+The following switch disables the private observations.
+The Debug defaults domain is `com.lmckarma.BetterTile.debug`.
+For the standard app, run this command before launch.
 
 ```sh
 defaults write com.lmckarma.BetterTile disablePrivateAPIs -bool true
@@ -383,6 +512,34 @@ of validated private capabilities with:
 ```sh
 defaults delete com.lmckarma.BetterTile disablePrivateAPIs
 ```
+
+## Undocumented inputs to public calls
+
+Some existing integrations pass undocumented names to public APIs. The
+private observation switch does not disable them. The
+[API reference](API_REFERENCE.md#undocumented-names-behind-public-calls)
+lists the names, effects and failure paths.
+
+- **Enhanced accessibility.** Some apps place windows imprecisely while
+  `AXEnhancedUserInterface` is enabled. With Accessibility access, BetterTile
+  reads this application attribute before a frame write. If it is on,
+  BetterTile tries to turn it off once per application in that batch.
+  Failure leaves the app alone and the frame write proceeds.
+  **Restore After Moving** is the default. After a successful switch-off,
+  BetterTile tries to restore the attribute when the batch ends. If the
+  application cannot respond, it can retry restoration at the next batch
+  or observer refresh and at quit. **Leave Disabled** can impair other
+  assistive software until the affected application relaunches. This
+  setting is in General under Enhanced accessibility.
+- **Full screen.** BetterTile reads `AXFullScreen` to avoid managing a
+  full-screen window. A missing attribute supplies no positive indication.
+  A verified full-screen Space is a separate signal. This path never
+  writes the attribute.
+- **System conventions.** BetterTile reads Dock preferences, title bar
+  preferences, appearance defaults and theme notifications. It uses system
+  pane identifiers to open System Settings. Mission Control navigation
+  relies on the system app path and Accessibility identifiers for its
+  confirmed desktop actions. These calls add no dependency or new grant.
 
 ## Network disclosure
 
@@ -705,7 +862,8 @@ may ask the user to allow it in System Settings › General › Login Items; the
 switch then offers that pane. BetterTile's configuration does not store it.
 
 Accessibility is required to manage windows. Screen Recording is optional
-and used only for [window previews](#desktop-workspaces). A new
+for [Window Previews](#optional-window-previews) and
+[Glide motion](#window-motion-and-focus). A new
 permission or privileged component requires an explicit design review,
 least-privilege justification, repository documentation, and an in-product
 explanation before the system prompt appears.

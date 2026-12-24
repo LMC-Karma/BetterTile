@@ -86,7 +86,7 @@ func ghostOverlayKeepsOneWindowAndStationaryInputForEveryTick(junction: Bool) th
     #expect(overlay.orderedBelowWindowNumber == input.windowNumber)
     #expect(overlay.previewViews.count == (junction ? 4 : 2))
     #expect(overlay.previewViews.values.allSatisfy { $0.window === panel })
-    #expect(!NSApp.windows.contains { $0.isVisible && $0.contentView is GhostPreviewView })
+    #expect(!NSApp.windows.contains { $0.isVisible && $0.contentView is ResizePreviewView })
     #expect(input.isVisible && !input.ignoresMouseEvents && input.alphaValue == 1)
     #expect(!handle.drawsLens && !handle.showsGlass && !handle.showsSolid)
     #expect(!input.decorationWindow.isVisible)
@@ -102,7 +102,7 @@ func ghostOverlayKeepsOneWindowAndStationaryInputForEveryTick(junction: Bool) th
         let state = try #require(accepted)
         for placement in state.placements(in: fixture.bounds) {
             let expected = CoordinateConverter.toAppKit(placement.frame, mainScreenFrame: fixture.mainFrame)
-                .offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).insetBy(dx: 3, dy: 3)
+                .offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
             #expect(overlay.previewViews[placement.windowID]?.frame == expected)
         }
         let vertical = try #require(state.boundaries(in: fixture.bounds, displayID: fixture.display).first { $0.axis == .vertical })

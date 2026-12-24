@@ -910,20 +910,40 @@ hover handles until release, including during application activation.
 A pending topology pass can refresh the handles on the next main-actor
 turn without a separate inventory. If launch discovery ends during the
 resize, that pass checks for the new window. A lost mouse-up event is
-detected on an idle tick, which runs the same final validation. A new press before that tick ends the
-old gesture without writing to the new target. An expired application
+detected on an idle tick, which runs the same final validation. A new
+press before that tick ends the old gesture. The controller leaves a
+request already sent to the app alone. It neither resends it nor restores
+the old frame over the new press. An expired application
 recovery waits for release instead of waking repeatedly during a resize.
 Two consecutive samples that average at least 70% of the frame interval
-reduce the request to at most 60 Hz for that gesture. Two consecutive
+reduce the request to at most 60 Hz. Two consecutive
 measured batches more than two points from the frames sent do the same.
 A sample with no measured frames preserves the previous result. This can
 also happen when an application clamps or rounds the requested size.
 One sample taking at least 1/60 second also lowers the request. macOS
-chooses the actual rate. Each gesture starts fresh. Idle ticks and the
+chooses the actual rate. Live Resize keeps this limit until release.
+Linked resizing can return to the display rate after 30 consecutive calm
+samples with a rolling load at or below 45% of the faster frame budget.
+Each further drop doubles the required sample count, up to 240.
+Each gesture starts fresh. Idle ticks and the
 exact release bypass this budget. Ghost feedback follows the display's
 native rate. Intermediate ticks reuse one frame transaction, skip unchanged
 targets, and avoid repeated participant sweeps. They also skip the trailing
 clamp-correcting size write; the next tick or the release corrects a clamp.
+An intermediate write skips the position when the known origin is within
+half a point of the target. A live write uses a 100 ms messaging timeout
+per call. A timeout skips remaining writes to that process for this sample.
+The first pause lasts 500 ms. Repeated timeouts double it up to two seconds.
+An application that always takes longer can hold neighbours until release.
+If a size change disturbs the origin, later samples also write the position.
+Other applications continue. The transaction reserves the space covered by
+the last known frame and unconfirmed requests until the window answers.
+It retries even if the divider returns to its starting point. Release uses
+the full write sequence and the normal timeout. If release cannot
+validate a pending linked resize, BetterTile tries to restore the
+neighbours to their original frames. The app controls the source
+window. A successful restore can still leave a gap or overlap, so the
+controller reports the restore separately from a failed rollback.
 Live ticks read each written window back but never send a position nudge;
 only a final write does, for a kept size the learned minimum does not already
 explain at a frame that does not prove the write was processed. A single-window
@@ -984,8 +1004,8 @@ Frame batches share enhanced-accessibility setup per application. The
 coordinator keeps placement and rollback in one synchronous batch. The macOS
 adapter restores each application's original setting before the batch returns,
 including error exits. This avoids toggling the same application's setting for
-each of its windows. Outside a live divider drag, no suspension is held across
-an event-loop turn. A live divider drag holds each application's suspension
+each of its windows. Only Live Resize and native linked resizing hold a suspension across
+an event-loop turn. Both hold each application's suspension
 from its first write until the gesture ends, cancels, or the overlay hides, so
 an application such as a Chromium browser does not toggle the setting on every
 tick.
@@ -1017,6 +1037,19 @@ application's main window. A focus change therefore selects a tab or corrects
 focus only when `TabbedWindowSystem.applicationFocus(of:)` confirms that the
 application reports that window as focused. A missing focused window or a
 failed read confirms nothing.
+
+Settings records its own window number, display and current Space in memory
+when it becomes key. Automatic placements that intersect it queue one
+ordering check for the current turn. It checks each distinct overlap
+until it finds one that needs a repair. A desktop change suspends the choice.
+After returning to the verified desktop, the same window can resume its
+place above the managed windows. A regular app activated during that
+return takes precedence. Activation that settles on a different desktop
+leaves the original choice suspended. The check ignores a sheet, a key popover,
+another key window, a closed or minimized window and a changed display.
+It never activates the app, changes the level or requests keyboard focus.
+A click away, a deliberate window selection, hiding the app or shutdown
+retires the choice and cancels queued work. This applies in every mode.
 
 Automatic Tabbed placement, including Automatic Apply, still updates frames
 when BetterTile Settings or an app excluded from tiling is in front. Before
@@ -1530,10 +1563,14 @@ keep their neighbor and edge. A Focus mode drop, such as Maximize or macOS
 Fill, keeps the stored trees, because Focus mode restores the tree from before
 it began.
 
-Maximize enters Focus mode on a tiled Bento window and retains the previous
-tree for that desktop session. Restore, Maximize again, and a peer restored
-from the Dock share one bounded wait for the covered peers to return before
-restoring that tree. A missing Accessibility snapshot does not mean that a peer
+`BentoDropPlanner.focusActions` names the actions that enter Focus mode on a
+tiled Bento window: Maximize, Almost Maximize, Center, and Center & Resize. The
+keyboard, the Layout Wheel, the menu and a title-bar double click use the same
+focus plan as a drag to such a zone. The model retains the previous tree and the
+action for that desktop session. A different focus action places the window
+again and minimizes no more peers than the plan names. Restore, the same action
+again, and a peer restored from the Dock share one bounded wait for the covered
+peers to return before restoring that tree. A missing Accessibility snapshot does not mean that a peer
 closed. The wait retains confirmed closures against its saved panes and covered
 peers, even after background sweeps consume their events. Only a visible
 eligible peer or a confirmed closure satisfies the wait before its deadline. A
@@ -1548,6 +1585,11 @@ eligible for the guarded minimum-size probe. A newer layout action cancels the
 wait. After a committed or stale restore, an ordinary topology pass measures
 arrivals before their first placement without waiting for another notification.
 Rejected or degraded restores leave them unprobed and unmoved until Repair.
+
+Restore outside Focus mode does not apply a tiled Bento window's history, which
+can hold a frame from before the layout. It applies the session's tree again,
+or refuses when the window is already in its pane. A history frame on another
+display still applies, because it follows a move between displays.
 
 A peer that does not come back stays known to the model, per desktop session:
 macOS refused its restore request, the peer was still away when the wait ended,
@@ -2679,11 +2721,199 @@ ignored applications, floating windows, and desktop clicks. Admission resolves
 focus after the press, so clicking an unfocused window selects the correct
 source. It reuses the captured geometry when that source is still on the same
 display; otherwise it reads a fresh baseline. Admission releases the press
-snapshot, and ending or cancelling the gesture clears it. Capture still runs
-after dispatch to the main actor and DragSnap's press sweep. It shortens the
-race with native resizing but does not remove it: the app can move an edge
-before capture. Release applies the latest observed source frame even if no
+snapshot, and ending or cancelling the gesture clears it. The shared event
+tap delivers the press to linked resizing before drag snapping reads focus
+and visible windows. The inventory uses the earlier hit-test frame for the
+same window on the same display. An app can still move its edge before the
+main actor receives the press. Release applies the latest observed source frame even if no
 display tick ran during the gesture.
+
+## Window motion and focus
+
+A display link requests up to 120 Hz for live resize. A slow write can
+lower the rate. Linked resizing can raise it again after a run of fast
+updates. These rates are requests. A blocked application can still delay
+a neighbouring window. Release always checks the last source frame.
+
+`WindowCoordinator.withWindowMotion` scopes one discrete action.
+Keyboard and drag snaps, the Layout Wheel, Adaptive changes, Saved
+Layout Apply and Repair Layout can use Glide. Live resize, recovery and
+Tabbed placement stay instant.
+A floating window on a Tabbed desktop is not a Tabbed placement.
+Entering Focus mode moves only its own window with motion. The minimize
+requests and any rollback run inside that motion's one commit, and macOS
+animates the peers. Ending Focus mode moves the returning layout as an
+Adaptive change. A macOS Fill command has already moved its window, so it
+gets no motion.
+A motion never writes a real frame. The coordinator keeps the mutation,
+history, rollback and error handling in the synchronous transaction.
+
+Instant is the default. A saved Glide choice also needs a local
+approval for the visible picture area. The router checks the effective
+choice, current grant and private API switch before the
+coordinator does any picture work. The coordinator verifies the process
+launch and reads each window number from its current Accessibility
+element. A cached number alone cannot authorize capture. The coordinator
+sends the engine only windows whose frames change. `WindowPictures`
+takes one visible still before the write. It covers the union of the
+starting and destination frames, including the gaps between them and a
+48-point shadow margin, clipped to one display. The budget uses the
+whole crop. All participants must stay on that display. A window that
+another moving window covers has no complete picture, and a second
+blocking capture would pass the limit below. That placement uses Instant.
+
+The stills of moving windows need only descriptions of the display and
+of BetterTile itself. The engine looks them up after a focus change, an
+approval or a launch, and keeps nothing else of the answer. The
+coordinator verifies the windows, and the capture confirms them in the
+window list. The worker reads that list for the first still, because the
+main thread waits for it. The main thread reads it for every later still.
+A read on another thread would hold a window-server lock while it waits
+for a window update of the main thread, which needs that lock. macOS ends
+this only after 500 ms. The grant and the window stack are checked in
+parallel. Both checks must pass before a capture.
+
+The production wait for preparation is bounded at 150 ms. The first
+capture after a few seconds of rest takes up to 120 ms, and the next ones
+take about 60 ms. That limit
+excludes the initial permission check, Accessibility work and panel
+ordering. A timeout or a picture that arrives over budget skips the
+animation. Placements use Instant for the next 500 ms. The worker
+drops late results and accepts no new blocking
+capture until the previous one finishes. A busy worker emits a signpost
+without window identities. Stack checks run on both sides of the
+screenshot request. They check sharing for all visible non-desktop windows
+in the crop, including windows below normal level. BetterTile's own
+overlays are exempt, because the filter leaves out BetterTile as an
+application. `OverlayPanel` lists the open overlays, because a halo has
+the normal level, like Settings. An ordinary BetterTile window in the crop
+stays in the picture. That capture leaves out overlays by number and needs
+a window lookup, as does the still of the area behind the windows. The
+pointer is exempt too: macOS lists it as a window while something records
+the screen. An exemption from the obstruction check never
+exempts a window from the sharing check.
+After preparation, including a timeout, the coordinator checks all
+participants again. A change to the process, window binding, display,
+desktop, constraints, frame or caller authorization interrupts placement
+before the first write.
+
+macOS shows a new panel a few refreshes after it is ordered in. The flight
+starts four refreshes later, or after 50 ms on a faster display, and the
+pictures hold their places until then. A panel that is already on screen
+turns at once.
+
+A second placement in another area needs a new panel. It opens above the
+old one, plays the rest of the old motion and turns when it can be seen.
+Core Animation hides the old panel at that time, even while the main
+thread is busy. So the window does not step back, and
+the real window does not show in between.
+
+One normal-level panel sits above the highest moving window. A flipped
+AppKit view keeps its layers in top-left coordinates. Stationary layers
+show the still over the real destinations. The live desktop appears where
+the windows leave. Where a destination meets a departing window, a
+stationary crop covers the overlap, so any target inside the area is
+covered. Windows that trade places would show the old windows there. The
+engine then requests one still of the area without the moving windows,
+while the pictures already fly, and fades it into those crops. It does not
+wait, because the windows would start later. A later still that fails is
+taken again. One that shows another window over a moving window's new
+place is refused, or that window's pixels would travel along.
+
+A picture is never scaled. It is pinned at its natural size to the
+top-left corner of a shell that carries the window's frame, shadow and
+focus edge. A clip inside the shell cuts it to the corner radius. When
+the shell is larger, `contentsCenter` repeats one row and one column near
+the far edges. The worker picks the middle of the calmest band there: the
+column in the right margin, the row within 80 points of the bottom.
+
+After a size change the engine requests a still of the windows at their
+targets. A window that kept a slightly different size still counts, and
+the picture records its real frame. If the shared part of a window looks
+like the previous picture, the application has not drawn yet. The engine
+tries again after 16 ms, at most five times. New content fades in over
+0.12 seconds above the old picture, which stays opaque. This work is
+asynchronous and never delays a placement or a landing.
+
+A new action turns the pictures from their place and velocity when it has
+the same evidence and its targets stay inside the area. Otherwise it takes
+a new first still, without the panel of the motion that is still flying,
+and continues from the same place and velocity in a new panel. A
+correction outside the area ends the motion and runs through the original
+write guards without capture. The panel always requests nonsharing because
+it can show another app's window. A confirmed title-bar drag, a window
+closing or minimizing, or an application hiding or quitting ends the
+motion. Cancellation or a failed commit releases the visual resources at
+once. After a landing the panel first fades for 0.1 seconds, so a late
+layout or a shadow never jumps.
+
+The spring is critically damped and never passes a target. It starts at
+four times the travel per second and reaches 95% in about 153 ms and 99%
+in about 217 ms. `SpringMotionSession` samples it at 120 Hz and
+`SpringMotionOverlay` rounds each edge to device pixels. Core Animation
+plays those keyframes in the render server, so a slow Accessibility write
+does not hold them up. Position and size share the samples, so a docked
+edge does not move. The keyframes request the display maximum. Low Power
+Mode caps the request at 60 Hz. The OS controls the actual rate.
+
+The pictures appear before the real write. They also start to fly before
+it, unless a window leaves a place that no moving window goes to. The
+real window would still show there, so that flight starts after the
+write. The engine's own clock only waits for the end of the flight and
+then reads the real frames, at most 60 times a second.
+
+A measured minimum-size correction and a same-action Repair Layout replan
+share the first placement's window and desktop checks. The coordinator
+keeps them until the synchronous action ends, including when a capture
+times out or access changes. It verifies every original participant
+before each corrective write and rollback. If the first batch fails,
+the coordinator also rechecks its original evidence before each rollback
+write, even for a placement with no measured correction. If an attempted
+write could cross displays, the coordinator reads all participants again
+before each rollback. A window can be on its original display or its own
+approved destination. Each window must be on the single desktop recorded
+for that display before the action. Losing that evidence stops the writes
+and prevents an overlap replan from retrying.
+If picture evidence was unavailable from the start, both the first write
+and the correction use the normal Instant placement checks. An unchanged
+request leaves a previous flight alone.
+For a drop across a display edge, only the dragged window can change
+display. A correction checks the drop destination and, if the first write
+had desktop evidence, its current desktop at release. It checks all the
+original bindings. It retires the source picture before the correction.
+The engine retargets the existing picture from its current position and
+velocity. A newly moving participant without a picture ends the motion and
+uses Instant. Neither path waits for another picture.
+Before preparing pictures, the model hides the previous Focus halo so it
+cannot mask a neighbouring source. Other app windows still block capture.
+
+The Focus halo requires the foreground app to confirm keyboard focus on
+the exact window. A main-window fallback cannot start or continue it.
+A verified moving picture carries a narrow highlight from its first frame.
+The model checks the owner, window number and focus again on landing.
+A click-through panel
+above the real window continues the same fade with a transparent center.
+A new action, interruption or failed landing discards the pending effect.
+Closing or minimizing any window ends the group picture, except a peer that
+Focus mode minimized. That peer is in no picture.
+When a Glide starts, the halo opens its own panel with hidden layers. A new
+panel draws one refresh late, so this lets the still halo replace the
+moving picture in one Core Animation transaction at landing.
+The rim, its light and the glow follow a continuous corner, the curve that
+macOS uses. BetterTile does not read a window's real corner radius. The halo,
+Resize Preview and the Glide shells use 16 points for every window. Titled
+windows measured 16 on macOS 27.0.1. macOS 26 rounds a window with a toolbar
+more, so the outline can differ there. The glow's strength depends on the
+distance to that outline.
+While a halo plays, it compares its frame with the bounds WindowServer
+shows for that one window. It moves without restarting its fade, so an app
+that resizes late, in steps or twice keeps its halo. The halo ends when the
+window closes, is hidden or minimized, or leaves the desktop. With
+Instant, a layout batch does not end the halo. Glide clears any visible
+halo before preparing a picture.
+Hidden tab writes and Tabbed checkpoint recovery end an earlier flight
+before changing frames. Focus mode does so when that flight includes a
+peer. The Result pill has a separate lifetime.
 
 ## Configuration
 
@@ -3172,8 +3402,8 @@ fetch icons without this cache and are unchanged.
 
 ## Security
 
-Accessibility is required to manage windows. Only Window Previews uses the
-optional Screen Recording permission. BetterTile does not inject code or
+Accessibility is required to manage windows. Window Previews and Glide share
+the optional Screen Recording grant. BetterTile does not inject code or
 disable SIP. Prefer public Apple APIs. A private API integration requires the
 design review, approval, fallback, testing and disclosure defined in
 [SECURITY.md](../SECURITY.md).

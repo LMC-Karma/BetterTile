@@ -70,6 +70,23 @@ public enum ResizeFeedbackMode: String, Codable, CaseIterable, Sendable {
     case live
 }
 
+/// How windows travel to a new frame after a snap, an Adaptive change, the
+/// Layout Wheel, Saved Layout Apply or Repair Layout.
+public enum WindowMotionMode: String, Codable, CaseIterable, Sendable {
+    /// Default. Windows move once without preparing a picture.
+    case instant
+    /// Glide needs separate approval and Screen Recording access.
+    /// Without either, or with Reduce Motion, windows move instantly.
+    case spring
+
+    public var title: String {
+        switch self {
+        case .spring: "Glide"
+        case .instant: "Instant"
+        }
+    }
+}
+
 public enum DividerVisibility: String, Codable, CaseIterable, Sendable {
     case hoverAndDrag
     case always
@@ -143,6 +160,9 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
     public var defaultLayoutMode: LayoutMode
     public var singleWindowPlacement: WindowAction?
     public var resizeFeedbackMode: ResizeFeedbackMode
+    /// When the Focus halo plays around the focused window.
+    public var focusHalo: FocusHaloMode = .afterActions
+    public var windowMotion: WindowMotionMode
     public var dividerVisibility: DividerVisibility
     public var dividerThickness: Double
     public var overlayAppearance: OverlayAppearance
@@ -186,6 +206,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         defaultLayoutMode: LayoutMode = .manual,
         singleWindowPlacement: WindowAction? = .maximize,
         resizeFeedbackMode: ResizeFeedbackMode = .ghost,
+        focusHalo: FocusHaloMode = .afterActions,
+        windowMotion: WindowMotionMode = .instant,
         dividerVisibility: DividerVisibility = .hoverAndDrag,
         dividerThickness: Double = 8,
         overlayAppearance: OverlayAppearance = .init(),
@@ -221,6 +243,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         self.defaultLayoutMode = defaultLayoutMode
         self.singleWindowPlacement = Self.normalizedSingleWindowPlacement(singleWindowPlacement)
         self.resizeFeedbackMode = resizeFeedbackMode
+        self.focusHalo = focusHalo
+        self.windowMotion = windowMotion
         self.dividerVisibility = dividerVisibility
         self.dividerThickness = dividerThickness
         self.overlayAppearance = overlayAppearance
@@ -252,9 +276,11 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         case macOSTilingRecommendationAcknowledged, stageManagerRecommendationAcknowledged, accessibilityPromptRequested
         case showDockIcon, showMenuBarIcon, showRepairMenuBarItem, showsOverlaysInScreenRecordings, snappingEnabled, linkedResizeEnabled
         case resultPills
+        case focusHalo
         case defaultTabbedPreset
         case keepsDesktopLayoutsAcrossDisplays
         case tabbedEntryPlacement
+        case windowMotion
         case defaultLayoutMode, resizeFeedbackMode, dividerVisibility, dividerThickness, bentoInnerGap, bentoSwapHoverDelay
         case bentoNewWindowSide, bentoBalancesNewWindows
         case overlayAppearance
@@ -336,6 +362,11 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
             )
         }
         resizeFeedbackMode = try container.decodeIfPresent(ResizeFeedbackMode.self, forKey: .resizeFeedbackMode) ?? .ghost
+        // Configurations saved before this setting existed get the default halo.
+        focusHalo = try container.decodeIfPresent(FocusHaloMode.self, forKey: .focusHalo) ?? .afterActions
+        // Files without a motion preference use Instant. A saved Glide
+        // value still needs the app's separate approval on this Mac.
+        windowMotion = try container.decodeIfPresent(WindowMotionMode.self, forKey: .windowMotion) ?? .instant
         // Legacy values remain decodable, but handles are now deliberately
         // hover-only so invisible panels never cover window content.
         _ = try container.decodeIfPresent(DividerVisibility.self, forKey: .dividerVisibility)
@@ -435,6 +466,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         try container.encode(leavesSpaceForDock, forKey: .leavesSpaceForDock)
         try container.encodeIfPresent(singleWindowPlacement, forKey: .singleWindowPlacement)
         try container.encode(resizeFeedbackMode, forKey: .resizeFeedbackMode)
+        try container.encode(focusHalo, forKey: .focusHalo)
+        try container.encode(windowMotion, forKey: .windowMotion)
         try container.encode(dividerVisibility, forKey: .dividerVisibility)
         try container.encode(dividerThickness, forKey: .dividerThickness)
         try container.encode(overlayAppearance, forKey: .overlayAppearance)
@@ -557,11 +590,12 @@ public struct ConfigurationChangeSet: OptionSet, Hashable, Sendable {
     public static let menuBarIcon = Self(rawValue: 1 << 12)
     public static let overlayCapture = Self(rawValue: 1 << 13)
     public static let resultPills = Self(rawValue: 1 << 14)
+    public static let focusHalo = Self(rawValue: 1 << 15)
     public static let all: Self = [
         .shortcuts, .snapping, .linkedResize, .divider,
         .bentoGeometry, .activationPolicy, .titleBar, .accessibilityWrites,
         .applicationRules, .layoutWheel, .overlayAppearance, .workArea, .menuBarIcon, .overlayCapture,
-        .resultPills,
+        .resultPills, .focusHalo,
     ]
 
     public static func between(
@@ -574,6 +608,9 @@ public struct ConfigurationChangeSet: OptionSet, Hashable, Sendable {
         }
         if old.resultPills != new.resultPills {
             changes.insert(.resultPills)
+        }
+        if old.focusHalo != new.focusHalo {
+            changes.insert(.focusHalo)
         }
         if old.overlayAppearance != new.overlayAppearance {
             changes.insert(.overlayAppearance)

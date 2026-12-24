@@ -64,7 +64,7 @@ public struct DiagnosticsResultLog: Equatable, Sendable {
         // Successes.
         "Layout applied", "Layout restored", "Nothing to repair", "Pane added", "Pane removed", "Pane restored",
         "Existing panes adopted", "Adaptive arranged", "Adaptive panes repaired", "Adaptive panes retiled",
-        "Shortcut layout repaired", "Stored Adaptive layout repaired",
+        "Shortcut layout repaired", "Stored Adaptive layout repaired", "Manual mode on",
         // Failures with fixed titles.
         "Couldn’t enter Tabbed", "Stopped waiting for a click",
         // Focus mode warnings when a peer window does not come back.
@@ -197,6 +197,8 @@ public struct DiagnosticsReport: Equatable, Sendable {
             Setting("Snapping", onOff(c.snappingEnabled)),
             Setting("Linked resize", onOff(c.linkedResizeEnabled)),
             Setting("Resize feedback", c.resizeFeedbackMode == .ghost ? "Resize Preview" : "Live Resize"),
+            Setting("Focus halo", c.focusHalo.title),
+            Setting("Window motion", c.windowMotion.title),
             Setting("Adaptive gap", "\(number(c.bentoInnerGap)) pt"),
             Setting("Adaptive new window side", c.bentoNewWindowSide.rawValue.capitalized),
             Setting("Balance on new window", onOff(c.bentoBalancesNewWindows)),

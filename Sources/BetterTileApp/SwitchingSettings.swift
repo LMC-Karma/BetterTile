@@ -125,7 +125,7 @@ struct SwitchingSettings: View {
 
     private var previewLink: some View {
         let access = runtime.model.windowPreviews
-        return SettingsRow("Screen Recording · \(access.status)", caption: access.detail) {
+        return SettingsRow("Screen Recording · \(access.status)", caption: access.detail(motion: runtime.model.effectiveWindowMotion)) {
             Button("Window Previews") { show(.windowPreviews) }
         }
         .previewPermissionStatus(access)

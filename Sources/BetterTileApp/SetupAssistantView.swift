@@ -259,7 +259,7 @@ struct SetupAssistantView: View {
                     .fontWeight(.medium)
                 DisclosureGroup("Already use macOS tiling?", isExpanded: $showCompatibility) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Window → Move & Resize still works. If you prefer macOS for edge drags, turn off Drag Snapping in BetterTile Settings → General.")
+                        Text("Window → Move & Resize still works. If you prefer macOS for edge drags, turn off Drag snapping in BetterTile Settings → Snap Zones.")
                         Text("With Stage Manager on, dragging a group moves only one window. Turn Stage Manager off to use Tabbed.")
                         if model != nil {
                             Button("Open Desktop & Dock Settings") { openDesktopAndDockSettings() }

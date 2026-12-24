@@ -217,10 +217,9 @@ private final class ReportedApplication: NSRunningApplication, @unchecked Sendab
     ]
     for (path, route) in appRoutes { #expect(try source(path).contains(route), "\(path)") }
     // Only the lookup asks LaunchServices per PID. Two name lookups have their own
-    // fallback, and a missing divider icon changes no action.
+    // fallback.
     let allowed = [
         "Sources/BetterTileMacOS/RunningApplicationLookup.swift": 1,
-        "Sources/BetterTileMacOS/DividerOverlayController.swift": 1,
         "Sources/BetterTileApp/SavedLayoutApplier.swift": 1,
         "Sources/BetterTileApp/BetterTileModel.swift": 1,
     ]

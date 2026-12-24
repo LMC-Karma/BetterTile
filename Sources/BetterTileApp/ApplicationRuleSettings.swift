@@ -444,7 +444,7 @@ struct ApplicationRuleSettings: View {
             } else {
                 ForEach(windows, id: \.id) { window in
                     SettingsRow(window.title.isEmpty ? "Untitled Window" : window.title,
-                                caption: "Display \(window.displayID.rawValue) · \(effect)") {
+                                caption: "\(model.displayName(of: window)) · \(effect)") {
                         EmptyView()
                     }
                     .help(window.title)

@@ -27,14 +27,6 @@ import Testing
 
 private let target = BTRect(x: 100, y: 100, width: 600, height: 400)
 
-@Test func aResizeKeepsTheFullWriteSequence() {
-    let plan = FrameWritePlanner.plan(
-        target: target,
-        knownCurrentFrame: BTRect(x: 100, y: 100, width: 500, height: 400)
-    )
-    #expect(plan.writeCount == 3)
-}
-
 @Test func aPureMoveSkipsTheLeadingSizeWrite() {
     let plan = FrameWritePlanner.plan(
         target: target,
@@ -58,16 +50,25 @@ private let target = BTRect(x: 100, y: 100, width: 600, height: 400)
 
 // MARK: - Configuration
 
-@Test func intermediateGestureSamplesSkipTheClampCorrectingSizeWrite() {
+/// A window whose far edge follows a drag keeps its origin. An intermediate
+/// sample writes only its size. Final writes keep the full sequence, and an
+/// unknown or moved origin is still written.
+@Test func intermediateSamplesSkipThePositionWriteWhenTheOriginStays() {
     let target = BTRect(x: 10, y: 20, width: 300, height: 200)
-    let changing = FrameWritePlanner.plan(
-        target: target,
-        knownCurrentFrame: BTRect(x: 0, y: 20, width: 310, height: 200),
-        correctsClamping: false
+    let farEdge = FrameWritePlanner.plan(
+        target: target, knownCurrentFrame: BTRect(x: 10.3, y: 20, width: 280, height: 200), correctsClamping: false
     )
-    #expect(changing == FrameWritePlan(writesInitialSize: true, writesPosition: true, writesFinalSize: false))
+    #expect(farEdge == FrameWritePlan(writesInitialSize: true, writesPosition: false, writesFinalSize: false))
+    let moved = FrameWritePlanner.plan(
+        target: target, knownCurrentFrame: BTRect(x: 11, y: 20, width: 280, height: 200), correctsClamping: false
+    )
+    #expect(moved.writesInitialSize && moved.writesPosition)
+    let final = FrameWritePlanner.plan(target: target, knownCurrentFrame: BTRect(x: 10, y: 20, width: 280, height: 200))
+    #expect(final == FrameWritePlan(writesInitialSize: true, writesPosition: true, writesFinalSize: true))
     let unknown = FrameWritePlanner.plan(target: target, knownCurrentFrame: nil, correctsClamping: false)
-    #expect(unknown.writeCount == 2)
+    #expect(unknown.writesPosition)
+    let landed = FrameWritePlanner.plan(target: target, knownCurrentFrame: target, correctsClamping: false)
+    #expect(landed.writeCount == 0)
 }
 
 @Test func clampConfirmationRunsOnlyForANewClamp() {

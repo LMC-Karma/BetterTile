@@ -108,7 +108,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .general:
             "permission accessibility screen recording dock icon classic ice blue appearance light dark system drag snapping application update automatic check macos tiling move resize edge advanced enhanced user interface chromium electron voiceover request access open accessibility settings check again open setup assistant bettertile drag snapping automatically check for updates version view update check for updates update available show dock icon app icon license third-party notices legal restore after moving leave disabled enhanced accessibility start & personalize enable window controls keep bettertile ready about bettertile bettertile at a glance default mode adaptive compatibility development details macos window tiling launch at login startup login items privacy what bettertile can see bettertile appearance bettertile updates keyboard show overlays in screen recordings screenshots snap previews drop cues capture screen capture layout previews result pills result pill notification message toast overlay layout applied only problems icon & widget style clear tinted"
         case .windowLayout:
-            "default mode manual native bento adaptive tabbed tabs pane preset linked divider ghost resize preview appearance liquid glass transparency opaque transparent new window side automatic dock space hide auto-hide compact always visible tab bar presentation pane gap balance thin standard wide balanced starting layout single pane columns rows main grid show settings for window mode when a desktop has one window balance on new window apply starting layout restore pane size when switching tabs leave space for dock resize adjacent windows together window feedback divider width use liquid glass swap delay instant short long keep desktop modes when displays change dock undock screen place windows all in one pane one per pane keep adaptive panes " + Self.tabbedPresetTerms
+            "default mode manual native bento adaptive tabbed tabs pane preset linked divider ghost resize preview appearance liquid glass transparency opaque transparent new window side automatic dock space hide auto-hide compact always visible tab bar presentation pane gap balance thin standard wide balanced starting layout single pane columns rows main grid show settings for window mode when a desktop has one window balance on new window apply starting layout restore pane size when switching tabs leave space for dock resize adjacent windows together window feedback window motion glide spring animation screen recording divider width use liquid glass swap delay instant short long keep desktop modes when displays change dock undock screen place windows all in one pane one per pane keep adaptive panes " + Self.tabbedPresetTerms
         case .shortcuts:
             "shortcut shortcuts keyboard hotkey hotkeys keybinding keybindings keys binding record recording duplicate conflict modified reset reset all shortcuts search actions command control option shift halves thirds quarters sixths position size move resize displays restore tabs left half right half top half bottom half left third center third right third left two thirds right two thirds top left quarter top right quarter bottom left quarter bottom right quarter top left sixth top center sixth top right sixth bottom left sixth bottom center sixth bottom right sixth maximize almost maximize center center resize move left move right move up move down grow width shrink width grow height shrink height previous display next display restore show tab bar next tab previous tab move tab left move tab right move tab to next pane move tab to previous pane halves thirds quarters sixths position & size move resize displays & restore tabs enable disable master toggle bettertile keyboard shortcuts"
         case .snapZones:
@@ -645,6 +645,183 @@ enum SettingsWindowChrome {
         if created { place(window) }
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
+    }
+}
+
+/// The Settings instance the user last chose on one desktop. A desktop
+/// change suspends this choice. Only an explicit choice replaces it.
+@MainActor final class SettingsForeground {
+    struct Snapshot {
+        var number: Int
+        var display: DisplayID
+        var space: NativeSpaceID?
+        var frame: BTRect
+        var isOnActiveSpace = true
+        var canOrder = true
+        var isKey = true
+    }
+
+    var read: () -> Snapshot? = { nil }
+    var isCovered: (BTRect) -> Bool = { _ in true }
+    var repair: (BTRect) -> Void = { _ in }
+    private var overlaps: [BTRect] = []
+    private var choice: Snapshot?
+    private var settling = false
+    private var activatedDuringChange = false
+    private var away = false
+    private var monitor: Any?
+    private var pending: Task<Void, Never>?
+
+    /// Owned Settings UI only. The key window, app activation, level and
+    /// desktop stay unchanged. A child sheet or key popover owns its order.
+    func track(_ window: NSWindow, space: @escaping (DisplayID) -> NativeSpaceID?) {
+        read = { [weak window, weak self] in
+            guard let window, !NSApp.isHidden, !window.isMiniaturized else { return nil }
+            // AppKit can stop reporting a screen for a window on another
+            // desktop. Only remember the departure until there is live evidence.
+            if !window.isOnActiveSpace, var suspended = self?.choice, suspended.number == window.windowNumber {
+                suspended.isOnActiveSpace = false
+                suspended.canOrder = false
+                suspended.isKey = false
+                return suspended
+            }
+            guard window.isVisible, let main = NSScreen.screens.first,
+                  let number = window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            else { return nil }
+            let display = DisplayID(rawValue: number.stringValue)
+            return Snapshot(number: window.windowNumber, display: display, space: space(display),
+                            frame: CoordinateConverter.toTopLeft(window.frame, mainScreenFrame: main.frame),
+                            isOnActiveSpace: window.isOnActiveSpace,
+                            canOrder: window.isVisible && window.attachedSheet == nil && NSApp.modalWindow == nil
+                                && (NSApp.keyWindow == nil || NSApp.keyWindow === window) && !window.inLiveResize,
+                            isKey: window.isKeyWindow)
+        }
+        isCovered = { [weak window] overlap in
+            guard let window, let main = NSScreen.screens.first else { return false }
+            let rect = CoordinateConverter.toAppKit(overlap, mainScreenFrame: main.frame)
+            let top = NSWindow.windowNumber(at: NSPoint(x: rect.midX, y: rect.midY), belowWindowWithWindowNumber: 0)
+            return top > 0 && top != window.windowNumber
+        }
+        repair = { [weak window] _ in window?.orderFrontRegardless() }
+        selected()
+        guard choice != nil, monitor == nil else { return }
+        // The global monitor excludes our own windows and their children.
+        // It consumes no events and observes no keys or pointer motion.
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.clickedOutside() }
+        }
+    }
+
+    func selected() {
+        guard let current = read(), current.isOnActiveSpace, current.isKey, current.number > 0 else { return }
+        cancelRepair()
+        choice = current
+        settling = false
+        activatedDuringChange = false
+        away = false
+    }
+
+    func clear() {
+        cancelRepair()
+        choice = nil
+        settling = false
+        activatedDuringChange = false
+        away = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    func clickedOutside() {
+        guard choice != nil, read()?.isOnActiveSpace == true else { return }
+        clear()
+    }
+
+    func otherAppActivated() {
+        guard choice != nil else { return }
+        // The regular app can activate before AppKit marks Settings as
+        // present on the destination. Resolve that choice at settlement.
+        if settling { activatedDuringChange = true }
+        else { clickedOutside() }
+    }
+
+    func changingSpace() {
+        guard choice != nil else { return }
+        cancelRepair()
+        settling = true
+    }
+
+    func settled() {
+        guard settling, let choice else { return }
+        settling = false
+        let anotherAppWon = activatedDuringChange
+        activatedDuringChange = false
+        guard let current = read(), current.number == choice.number else { clear(); return }
+        guard current.isOnActiveSpace, current.display == choice.display, current.space == choice.space else {
+            away = true
+            return
+        }
+        // An activation confined to a different desktop cannot clear
+        // the user's choice here. An activation on the way back wins.
+        if anotherAppWon { clear(); return }
+        let returning = away
+        away = false
+        guard returning else { return }
+        // Never infer a cross-desktop choice from an unknown Space.
+        guard current.space != nil || current.isKey else { clear(); return }
+        // A sidebar can be covered while the centre stays visible. The
+        // Space change cancelled pending work, so this starts a new batch.
+        scheduleRepair(overlap: current.frame, returning: true)
+    }
+
+    private var active: Snapshot? {
+        guard !settling, !away, let choice, let current = read(),
+              current.isOnActiveSpace, current.number == choice.number, current.display == choice.display,
+              current.space == choice.space else { return nil }
+        return current
+    }
+
+    var protectsSettings: Bool { active != nil }
+
+    func willPlace(_ placements: [Placement]) {
+        guard let current = active, current.canOrder else { return }
+        for placement in placements {
+            if let overlap = current.frame.intersection(placement.frame) { scheduleRepair(overlap: overlap) }
+        }
+    }
+
+    private func scheduleRepair(overlap: BTRect, returning: Bool = false) {
+        // An early placement may stay behind Settings while a later one
+        // covers it. Keep each distinct intersection until the batch ends.
+        if !overlaps.contains(overlap) { overlaps.append(overlap) }
+        guard pending == nil else { return }
+        pending = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            pending = nil
+            let areas = overlaps
+            overlaps.removeAll()
+            guard let current = active, current.canOrder else { return }
+            if returning {
+                repair(current.frame)
+                return
+            }
+            for area in areas {
+                guard let covered = current.frame.intersection(area), isCovered(covered) else { continue }
+                repair(covered)
+                break
+            }
+        }
+    }
+
+    private func cancelRepair() {
+        pending?.cancel()
+        pending = nil
+        overlaps.removeAll()
+    }
+
+    isolated deinit {
+        pending?.cancel()
+        if let monitor { NSEvent.removeMonitor(monitor) }
     }
 }
 

@@ -146,6 +146,10 @@ final class BetterTileModel {
     private(set) var savedLayoutActionTargetName: String?
     private var userActionDisplayID: DisplayID?
     private(set) var savedLayoutShortcutFailures: Set<String> = []
+    /// Window actions whose shortcut macOS refused to register.
+    private(set) var shortcutFailures: Set<WindowAction> = []
+    /// Why the last Layout Wheel change was refused. Its Settings page shows it.
+    private(set) var layoutWheelRefusal: String?
     private(set) var savedLayoutActionFile: String?
     var showSavedLayoutChooser: ([SavedLayoutActionEntry]) -> Void = { _ in }
 
@@ -180,10 +184,65 @@ final class BetterTileModel {
     #endif
 
     private let coordinator: WindowCoordinator
+    /// Chooses Spring or Instant for each placement. Set once in `init`.
+    @ObservationIgnored private var windowMotionRouter: WindowMotionRouter?
+    private var springMotion: SpringMotionEngine? { windowMotionRouter?.spring as? SpringMotionEngine }
+    // An old "spring" setting or an imported file cannot approve the new
+    // picture scope. This separate approval belongs to this app on this Mac.
+    // Version 1 covered only the picture before a move. Version 2 also covers
+    // the new content and what lies behind windows that trade places.
+    private static let glideApprovalKey = "BetterTileGlideVisibleSceneV2"
+    private let motionDefaults: UserDefaults?
+    private var approvedGlide = false
+
+    var effectiveWindowMotion: WindowMotionMode {
+        approvedGlide ? configuration.windowMotion : .instant
+    }
+
+    /// Called by Use Glide after disclosure, or by choosing Instant.
+    @discardableResult
+    func setWindowMotion(_ mode: WindowMotionMode) -> Bool {
+        if mode == .instant && approvedGlide { revokeGlide() }
+        updateConfiguration { $0.windowMotion = mode }
+        guard configuration.windowMotion == mode else { return false }
+        if mode == .spring && !approvedGlide {
+            if let motionDefaults {
+                motionDefaults.set(true, forKey: Self.glideApprovalKey)
+                guard Self.hasGlideApproval(in: motionDefaults) else { return false }
+            }
+            approvedGlide = true
+            springMotion?.prepare()
+        }
+        return effectiveWindowMotion == mode
+    }
+
+    private static func hasGlideApproval(in defaults: UserDefaults?) -> Bool {
+        guard let value = defaults?.object(forKey: glideApprovalKey) as? NSNumber else { return false }
+        return CFGetTypeID(value) == CFBooleanGetTypeID() && value.boolValue
+    }
+
+    private func revokeGlide() {
+        approvedGlide = false
+        motionDefaults?.removeObject(forKey: Self.glideApprovalKey)
+        springMotion?.finish()
+    }
+
+    /// How the next placement moves its windows. It reads the Screen Recording
+    /// grant and Reduce Motion now, so a view reads it again on its own events.
+    var windowMotionState: WindowMotionState {
+        windowMotionRouter?.state ?? .instant(.springUnavailable)
+    }
+#if BETTERTILE_TEST_HOOKS
+    var windowMotionForTesting: any WindowMotion {
+        get { coordinator.motion }
+        set { coordinator.motion = newValue }
+    }
+#endif
     private let store: ConfigurationStore
     private let shortcuts: GlobalShortcutMonitor
 #if BETTERTILE_TEST_HOOKS
     var dragSnapForTesting: DragSnapController { dragSnap }
+    var titleBarDoubleClickForTesting: TitleBarDoubleClickController { titleBarDoubleClick }
 #endif
     private let dragSnap: DragSnapController
     private let titleBarDoubleClick: TitleBarDoubleClickController
@@ -194,6 +253,9 @@ final class BetterTileModel {
     let dividerResize: DividerOverlayController
     private var resultPill: ResultPillController?
     var resultPillFactory: () -> ResultPillController = { ResultPillController() }
+    var focusHaloPresenterFactory: () -> any FocusHaloPresenting = { FocusHaloController() }
+    /// Plays the Focus halo. It is made on first use.
+    @ObservationIgnored private(set) lazy var focusHalo: FocusHaloHookup = makeFocusHaloHookup()
     /// Automatic Apply shows one pill on each display, so two displays do not replace each other's.
     private var automaticResultPills: [DisplayID: ResultPillController] = [:]
     private var sessionStore = LayoutSessionStore() {
@@ -213,6 +275,11 @@ final class BetterTileModel {
     var applicationRequestFrontmost: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     /// Settings and Setup are absent from the managed window inventory.
     var ownWindowFrames: () -> [BTRect]? = { nil }
+    @ObservationIgnored let settingsForeground = SettingsForeground()
+
+    func settingsSpace(on display: DisplayID) -> NativeSpaceID? {
+        system.nativeDesktopObservation()?.currentSpace(on: display)
+    }
     var menuPanelIsShown: () -> Bool = { false }
     private struct MenuPanelDeferredFocus {
         let windowID: WindowID
@@ -488,6 +555,9 @@ final class BetterTileModel {
         var processes: [WindowID: FocusPeerProcess] = [:]
     }
     private var bentoStateBeforeFocus: [DesktopSessionID: BentoFocusSnapshot] = [:]
+    /// The action that sized the Focus mode window, per desktop session. The
+    /// same action again ends Focus mode; another one resizes the window.
+    private var bentoFocusActions: [DesktopSessionID: WindowAction] = [:]
     /// Focus mode peers that BetterTile minimized and could not bring back,
     /// per desktop session. macOS refused the restore, or the window was
     /// still away when the peer wait ended. Repair tries them again and
@@ -738,6 +808,7 @@ final class BetterTileModel {
         displayTriggerStore: DisplayTriggerStore? = nil,
         savedLayoutFiles: SavedLayoutFiles? = nil,
         appGroupsStore: AppGroupsStore? = nil,
+        motionDefaults: UserDefaults? = nil,
         shortcutMonitor: GlobalShortcutMonitor? = nil,
         gestureEvents: SharedGestureEventMonitor? = nil,
         clock: BetterTileClock = .live,
@@ -778,6 +849,9 @@ final class BetterTileModel {
         }
         let windowSystem: any BetterTileWindowSystem = suppliedSystem ?? AccessibilityWindowSystem()
         configuration = loaded
+        let consent = motionDefaults ?? (startRuntime && suppliedSystem == nil ? .standard : nil)
+        self.motionDefaults = consent
+        approvedGlide = loaded.windowMotion == .spring && Self.hasGlideApproval(in: consent)
         windowSystem.enhancedUserInterfacePolicy = loaded.enhancedUserInterfacePolicy
         windowSystem.leavesSpaceForDock = loaded.leavesSpaceForDock
         system = windowSystem
@@ -802,7 +876,25 @@ final class BetterTileModel {
             self?.layoutWheel.cancel(reason: .shortcut)
             self?.perform(action)
         }
+        if loaded.windowMotion == .instant && configurationLoadError == nil {
+            consent?.removeObject(forKey: Self.glideApprovalKey)
+        }
+        let windowMotionRouter = WindowMotionRouter(mode: { [weak self] in self?.effectiveWindowMotion ?? .instant })
+        if let accessibility = windowSystem as? AccessibilityWindowSystem {
+            let spring = SpringMotionEngine()
+            spring.connect(to: accessibility, allowsScene: { [weak self] in self?.effectiveWindowMotion == .spring })
+            windowMotionRouter.spring = spring
+        }
+        self.windowMotionRouter = windowMotionRouter
+        coordinator.motion = windowMotionRouter
+        coordinator.willPrepareWindowMotion = { [weak self] in self?.focusHalo.cancel() }
+        coordinator.willPlaceWindows = { [weak self] placements in
+            self?.settingsForeground.willPlace(placements)
+        }
         titleBarDoubleClick.isTabbedMember = { [weak self] id in self?.isTabbedMember(id) == true }
+        titleBarDoubleClick.performAction = { [weak self] action, window in
+            self?.perform(action, halo: .command, window: window)
+        }
         dragSnap.isTabbedMember = { [weak self] id in self?.isTabbedMember(id) == true }
         dragSnap.tabbedDropZoneProvider = { [weak self] displayID, point, windowID in
             self?.tabbedOverlays[displayID]?.tabDropZone(at: point, dragging: windowID)
@@ -821,6 +913,7 @@ final class BetterTileModel {
         dragSnap.bentoDragEndedHandler = { [weak self] displayID, sourceID, end in
             self?.finishBentoDrag(displayID: displayID, sourceID: sourceID, end: end)
         }
+        dragSnap.gestureBeganHandler = { [weak self] in self?.stopWindowVisuals() }
         dragSnap.gestureEndedHandler = { [weak self] in
             guard let self else { return }
             // A layout drag start clears pending events; the held window
@@ -831,6 +924,7 @@ final class BetterTileModel {
             }
             self.workspaceRuntime?.schedulePendingCapture()
             self.schedulePendingWindowEvents()
+            self.focusHalo.gestureEnded()
         }
         dragSnap.carriedWindowSnappedHandler = { [weak self] displayID, _ in
             // The user placed a window carried from another desktop with a
@@ -914,6 +1008,12 @@ final class BetterTileModel {
             }
         }
         linkedResize.rollbackFailureHandler = dividerResize.rollbackFailureHandler
+        linkedResize.restoredPeersHandler = { [weak self] displayID in
+            guard let self, !self.isShutDown else { return }
+            let message = "Linked Resize returned neighboring windows to their original positions. Check for gaps or overlaps."
+            self.statusMessage = message
+            self.presentActionResult(succeeded: false, error: message, displayID: displayID)
+        }
         dividerResize.gestureWillBeginHandler = { [weak self] in self?.prepareWindowGesture() }
         linkedResize.gestureWillBeginHandler = { [weak self] in
             self?.prepareWindowGesture()
@@ -979,14 +1079,18 @@ final class BetterTileModel {
             self.receiveTabbedChooserMouseEvent(event)
             self.receivePaneApplicationMouseEvent(event, feed: "event-tap")
             guard self.appKitWindowGestureFilter.allows(event) else { return }
+            // Capture the pressed edge before drag snapping reads focus and
+            // inventories the desktop. Keep drag and release ordering intact.
+            if event.kind == .leftMouseDown { self.linkedResize.handleSharedGestureEvent(event) }
             self.dragSnap.handleSharedGestureEvent(event)
-            self.linkedResize.handleSharedGestureEvent(event)
+            if event.kind != .leftMouseDown { self.linkedResize.handleSharedGestureEvent(event) }
         }
         sharedGestureEvents.fallbackHandler = { [weak self] in
             self?.setUsesSharedGestureEvents(false)
         }
         system.setWindowEventHandler { [weak self] event in self?.receiveWindowSystemEvent(event) }
         settledDisplayArrangement = system.displayArrangement()
+        shortcuts.actionRegistrationChanged = { [weak self] in self?.shortcutFailures = $0 }
         shortcuts.update(bindings: loaded.shortcuts)
         configureSavedLayoutApply()
         savedLayoutActions.didChange = { [weak self] in self?.refreshSavedLayoutActions() }
@@ -994,7 +1098,7 @@ final class BetterTileModel {
         shortcuts.namedRegistrationChanged = { [weak self] in self?.savedLayoutShortcutFailures = $0 }
         showSavedLayoutChooser = { [weak self] entries in
             SavedLayoutActionMenu.show(entries.map { entry in
-                (entry.name, { [weak self] in _ = self?.applySavedLayoutAction(entry.file) })
+                (entry.name, { [weak self] in self?.applySavedLayoutReportingRefusal(entry.file) })
             })
         }
         layoutWheel.savedLayoutNavigationHandler = { [weak self] command, target in
@@ -1046,8 +1150,11 @@ final class BetterTileModel {
         let displays = system.displays()
         var sessions: [DisplayID: LayoutSession] = [:]
         for display in displays { sessions[display.id] = sessionStore.session(for: display.id) }
+        // Match the Settings row if an older Glide choice awaits approval.
+        var reported = configuration
+        reported.windowMotion = effectiveWindowMotion
         return DiagnosticsReport(environment: environment, displays: displays, sessions: sessions,
-                                 configuration: configuration, recentResults: diagnosticsResults)
+                                 configuration: reported, recentResults: diagnosticsResults)
     }
 
     func presentDiagnosticsCopyResult(copied: Bool) {
@@ -1067,7 +1174,17 @@ final class BetterTileModel {
             return
         }
         let focused = try? system.focusedWindow()
+        focusHalo.actionBegan(.command, windowID: focused?.id)
         setMode(mode, on: displayID, focusedWindowID: focused?.displayID == displayID ? focused?.id : nil)
+    }
+
+    /// Opens a menu, status item or Saved Layout action for the Focus halo.
+    /// The menu panel can still hold keyboard focus, so the halo waits until
+    /// focus returns to the window named here. Under Off it reads nothing.
+    private func beginHaloForCommand() {
+        guard configuration.focusHalo != .off else { return }
+        let focused = try? system.focusedWindow()
+        focusHalo.actionBegan(.command, windowID: focused?.id)
     }
 
     /// Applies the Setup Assistant's starting mode. The mode becomes the
@@ -1086,13 +1203,15 @@ final class BetterTileModel {
         guard configuration.defaultLayoutMode == mode else { return }
         let focused = try? system.focusedWindow()
         for displayID in displayIDs {
+            // Setup changes several desktops at once, so it reports none.
             setMode(mode, on: displayID,
-                    focusedWindowID: focused?.displayID == displayID ? focused?.id : nil)
+                    focusedWindowID: focused?.displayID == displayID ? focused?.id : nil, reportsResult: false)
         }
     }
 
     /// Shared by the menu bar and the captured Layout Wheel desktop.
-    private func setMode(_ mode: LayoutMode, on displayID: DisplayID, focusedWindowID: WindowID?) {
+    private func setMode(_ mode: LayoutMode, on displayID: DisplayID, focusedWindowID: WindowID?,
+                         reportsResult: Bool = true) {
         releaseDisplayChangeHoldForUserAction(on: displayID)
         rememberUserActionDisplay(displayID)
         cancelPaneApplicationRequest()
@@ -1108,7 +1227,7 @@ final class BetterTileModel {
             forgetUnreturnedFocusPeers(sessionID: sessionID)
         }
         if activeMode(for: displayID) == .tabbed, mode != .tabbed {
-            leaveTabbed(displayID: displayID, destination: mode, focusedWindowID: focusedWindowID)
+            leaveTabbed(displayID: displayID, destination: mode, focusedWindowID: focusedWindowID, reportsResult: reportsResult)
             return
         }
         if mode == .tabbed, let session = sessionStore.session(for: displayID), session.mode != .tabbed {
@@ -1138,15 +1257,34 @@ final class BetterTileModel {
             repairBento(displayID: displayID, focusedWindowID: focusedWindowID)
         } else if mode == .tabbed {
             refreshActiveWindows(force: true)
+            // Tabbed arranges later and reports only a problem. Close the
+            // action here, or its halo plays for the next unrelated result.
+            focusHalo.actionFinished(succeeded: false)
         } else {
             refreshDividerBoundaries()
+            if reportsResult { presentManualModeResult(on: displayID) }
         }
     }
 
-    func perform(_ action: WindowAction) {
+    /// No window moves, so the pill is the only sign of the change.
+    private func presentManualModeResult(on displayID: DisplayID) {
+        statusMessage = nil
+        presentActionResult(succeeded: true, successMessage: "\(LayoutMode.manual.title) mode on", displayID: displayID)
+    }
+
+    /// Runs a window action, whatever started it.
+    /// - Parameters:
+    ///   - halo: `.command` for the menu and a title-bar double click.
+    ///   - window: The window that was clicked. Nil means the focused window.
+    func perform(_ action: WindowAction, halo: FocusHaloReason = .keyboardShortcut, window: WindowSnapshot? = nil) {
+        coordinator.withWindowMotion(.keyboardSnap) { performWindowAction(action, halo: halo, window: window) }
+    }
+
+    private func performWindowAction(_ action: WindowAction, halo: FocusHaloReason, window: WindowSnapshot?) {
         invalidateMenuPanelFocusReplay()
+        focusHalo.actionBegan(halo)
         if action == .showTabBar { showTabBar(); return }
-        let originalDisplayID = actionDisplayID()
+        let originalDisplayID = window?.displayID ?? actionDisplayID()
         if let originalDisplayID { releaseDisplayChangeHoldForUserAction(on: originalDisplayID) }
         let restoringSession = originalDisplayID.flatMap { focusRestores[$0]?.session }
         cancelPendingFocusRestore(on: originalDisplayID)
@@ -1160,8 +1298,13 @@ final class BetterTileModel {
             )
             return
         }
-        let focusRead = Result { try system.focusedWindow() }
+        let focusRead = Result { try window ?? system.focusedWindow() }
         let focused = (try? focusRead.get()) ?? nil
+        // The menu panel can still hold keyboard focus. Its halo waits until
+        // focus returns to this window. A tab command picks its own window.
+        if halo == .command, let focused, !action.isTabCommand {
+            focusHalo.actionBegan(halo, windowID: focused.id)
+        }
         let focusedRule = focused.map(rule(for:)) ?? .manageNormally
         if let focused, focused.isEligible, focusedRule.allowsDirectPlacement { rememberUserActionDisplay(focused.displayID) }
         if !focusedRule.allowsDirectPlacement {
@@ -1197,6 +1340,10 @@ final class BetterTileModel {
             presentActionResult(succeeded: succeeded, error: statusMessage,
                                 successMessage: lastBentoFocusMessage,
                                 feedback: succeeded ? nil : lastBentoFocusFeedback, displayID: focused.displayID)
+            return
+        }
+        if action.isRestore, let focused, let outcome = planBentoPaneRestore(focused) {
+            commitBentoPaneRestore(outcome)
             return
         }
         let actionPlan: WindowActionPlan
@@ -1306,7 +1453,7 @@ final class BetterTileModel {
         for target: LayoutWheelTarget
     ) {
         switch command {
-        case let .savedLayout(file, _): _ = applySavedLayoutAction(file); return
+        case let .savedLayout(file, _): applySavedLayoutReportingRefusal(file); return
         case .savedLayouts, .moreSavedLayouts, .moreLayoutChoices: navigateSavedLayoutWheel(command, target: target); return
         default: rememberUserActionDisplay(target.displayID)
         }
@@ -1318,8 +1465,19 @@ final class BetterTileModel {
         for target: LayoutWheelTarget,
         cyclesShortcut: Bool
     ) {
+        coordinator.withWindowMotion(.layoutWheel) {
+            performLayoutWheelCommand(command, for: target, cyclesShortcut: cyclesShortcut)
+        }
+    }
+
+    private func performLayoutWheelCommand(
+        _ command: LayoutWheelCommand,
+        for target: LayoutWheelTarget,
+        cyclesShortcut: Bool
+    ) {
         releaseDisplayChangeHoldForUserAction(on: target.displayID)
         invalidateMenuPanelFocusReplay()
+        focusHalo.actionBegan(cyclesShortcut ? .keyboardShortcut : .layoutWheel, windowID: target.windowID)
         if command == .repairBento,
            repairsAfterFocusRestore(on: target.displayID, { [weak self] in
                self?.performLayoutWheel(command, for: target)
@@ -1384,6 +1542,7 @@ final class BetterTileModel {
             presentActionResult(
                 succeeded: succeeded,
                 error: statusMessage,
+                successMessage: command == .windowAction(.restore) ? "Layout restored" : nil,
                 displayID: proposal.display.id
             )
         }
@@ -1506,6 +1665,7 @@ final class BetterTileModel {
                 else { return .unavailable(reason: Self.tabbedSnapFailure, displayID: target.displayID) }
                 return .ready(.tabbed(plan, action, target.displayID))
             }
+            if action.isRestore, let outcome = planBentoPaneRestore(window) { return outcome }
             let actionPlan: WindowActionPlan
             let planned = cyclesShortcut
                 ? coordinator.plan(action, for: windowID)
@@ -1614,9 +1774,10 @@ final class BetterTileModel {
         let requestedFrames = Dictionary(
             uniqueKeysWithValues: proposal.plan.placements.map { ($0.windowID, $0.frame) }
         )
+        // Focus mode and Restore keep the previous tree, so its remembered
+        // layouts stay.
+        if !proposal.plan.isFocusDrop, session.bentoState != proposal.plan.state { session.forgetRememberedBentoLayouts() }
         session.bentoState = proposal.plan.state
-        // Focus mode keeps the previous tree, so its remembered layouts stay.
-        if !proposal.plan.isFocusDrop { session.forgetRememberedBentoLayouts() }
         session.isBentoInitialized = true
         session.windowIDs = Set(proposal.displayWindows.map(\.id))
         session.recordProposedFrames(requestedFrames)
@@ -2031,6 +2192,7 @@ final class BetterTileModel {
     }
 
     func repairCurrentLayout() {
+        beginHaloForCommand()
         if activeLayoutMode == .tabbed { performTabbed(.repair) }
         else { tileCurrentDisplay() }
     }
@@ -2168,12 +2330,15 @@ final class BetterTileModel {
             session.lastWorkArea = display.visibleFrame
             session.lastObservedFrames = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
             activeDisplayID = display.id
+            let sequence = WindowCoordinator.PlacementSequence()
             let commitResult = commitBentoProposal(
                 placements,
                 session: &session,
                 display: display,
                 recordHistory: true,
-                surfaceFailure: false
+                surfaceFailure: false,
+                motion: .repairLayout,
+                sequence: sequence
             )
             var applied = commitResult.result == .committed
             var failureReason = commitResult.failureReason
@@ -2204,8 +2369,10 @@ final class BetterTileModel {
                     session.bentoState = replanned.state.layout
                     session.lastObservedFrames = Dictionary(uniqueKeysWithValues: replanned.placements.map { ($0.windowID, $0.frame) })
                     placements = replanned.placements
+                    // Correct the same Repair Layout action from the measured
+                    // frames without waiting for another picture.
                     let replan = commitBentoProposal(placements, session: &session, display: display,
-                                                     recordHistory: false, surfaceFailure: false)
+                                                     recordHistory: false, surfaceFailure: false, sequence: sequence)
                     applied = replan.result == .committed
                     if !applied { failureReason = replan.failureReason; break }
                 }
@@ -2294,7 +2461,8 @@ final class BetterTileModel {
             session: &session,
             display: display,
             recordHistory: true,
-            surfaceFailure: false
+            surfaceFailure: false,
+            motion: .repairLayout
         )
         let applied = commitResult.result == .committed
         if commitResult.result == .degraded {
@@ -2667,7 +2835,9 @@ final class BetterTileModel {
                    let before = active.tabbedRollbackFrames[sourceID] {
                     let placement = WindowPlacementPlan(windowID: sourceID, displayID: displayID,
                         sourceFrame: before, targetFrame: frame)
-                    let outcome = coordinator.perform(placement)
+                    let outcome = coordinator.withWindowMotion(.dragSnap) {
+                        coordinator.perform(placement, isDrop: true)
+                    }
                     switch outcome {
                     case .applied:
                         presentActionResult(succeeded: true, displayID: displayID)
@@ -2737,6 +2907,7 @@ final class BetterTileModel {
         // checked against the minimum size the overlay planned it with.
         let destination = DropDestination(displayID: displayID, sourceWindowID: sourceID,
                                           minimumSizes: active.session.constraints.mapValues(\.minimumSize))
+        var interruptedBeforeWrite = false
         if isDrop {
             guard let plan = plannedDrop else {
                 statusMessage = Self.bentoDropMinimumFailure
@@ -2752,22 +2923,24 @@ final class BetterTileModel {
                 refreshDividerBoundaries()
                 return
             }
+            let sequence = WindowCoordinator.PlacementSequence()
             let dropOutcome: WindowMutationOutcome
             if plan.isFocusDrop, let placement = plan.placements.first,
                let baseline = active.session.baselineFrames[sourceID] {
-                dropOutcome = coordinator.applyFocusDrop(
+                dropOutcome = coordinator.withWindowMotion(.dragSnap) { coordinator.applyFocusDrop(
                     placement: placement,
                     minimizing: plan.minimizedWindowIDs,
                     sourceBaselineFrame: baseline,
-                    destination: destination
-                )
+                    destination: destination,
+                    interruptedBeforeWrite: { interruptedBeforeWrite = true }
+                ) }
             } else {
-                dropOutcome = coordinator.commit(
+                dropOutcome = coordinator.withWindowMotion(.dragSnap, sequence: sequence) { coordinator.commit(
                     transaction: &active.transaction,
                     placements: plan.placements,
                     recordHistory: true,
                     destination: destination
-                )
+                ) }
             }
             committed = dropOutcome.isApplied
             frameTransactionCommitted = committed
@@ -2796,7 +2969,7 @@ final class BetterTileModel {
                     // The drop recorded Undo history; a window only the
                     // correction moves gets its frame from before the drag.
                     let correction = resolvedAfterMeasuredClamps(
-                        placements, session: &proposed, display: display, recordHistory: true
+                        placements, session: &proposed, display: display, recordHistory: true, sequence: sequence
                     )
                     placements = correction.placements
                     if let reason = correction.degradedReason {
@@ -2814,6 +2987,9 @@ final class BetterTileModel {
                 proposed.windowIDs.insert(sourceID)
                 if !proposed.bentoInsertionOrder.contains(sourceID) {
                     proposed.bentoInsertionOrder.append(sourceID)
+                }
+                if plan.isFocusDrop, case let .commit(prepared) = end, case let .snap(action, _) = prepared.outcome {
+                    bentoFocusActions[proposed.id] = action
                 }
                 proposed.excludedFocusWindowIDs.formUnion(plan.excludedWindowIDs)
                 proposed.excludedFocusWindowIDs.remove(sourceID)
@@ -2858,7 +3034,12 @@ final class BetterTileModel {
         }
 
         if !committed, !frameTransactionCommitted {
-            recoveryFailurePresented = restoreBentoDragIfNeeded(active.session)
+            if interruptedBeforeWrite || active.transaction.interruptedBeforeWrite {
+                pendingWindowEvents.recordTopologyChange()
+                schedulePendingWindowEvents()
+            } else {
+                recoveryFailurePresented = restoreBentoDragIfNeeded(active.session)
+            }
         }
         if !committed, active.tabbedOrigin != nil {
             _ = finishTabbedDrop(active, sourceID: sourceID, end: .restore)
@@ -3123,7 +3304,11 @@ final class BetterTileModel {
         let trusted = system.requestAccessibilityPermission(prompt: false)
         let changed = trusted != hasAccessibilityPermission
         hasAccessibilityPermission = trusted
-        if !trusted { workspaceInterrupted?(true) }
+        if !trusted {
+            settingsForeground.clear()
+            workspaceInterrupted?(true)
+            stopWindowVisuals()
+        }
         syncSharedGestureMonitoring()
         syncLayoutWheelMonitoring()
 
@@ -3145,6 +3330,7 @@ final class BetterTileModel {
             statusMessage = "Accessibility access granted."
             workspaceResumed?()
             if recoverWindows { refreshActiveWindows(force: true) }
+            if effectiveWindowMotion == .spring { springMotion?.prepare() }
         } else {
             system.stopWindowObservation()
             dividerResize.hideAndCancel()
@@ -3180,6 +3366,7 @@ final class BetterTileModel {
     func updateConfiguration(_ update: (inout BetterTileConfiguration) -> Void) {
         var candidate = configuration
         update(&candidate)
+        if layoutWheelRefusal != nil { layoutWheelRefusal = nil }
         do {
             let validated = try candidate.validated()
             guard validated != configuration else { return }
@@ -3188,6 +3375,7 @@ final class BetterTileModel {
                    let problem = SavedLayoutShortcutPolicy.conflict(key, configuration: validated, layouts: [:]),
                    SavedLayoutShortcutPolicy.conflict(key, configuration: configuration, layouts: [:]) == nil {
                     let reason = "\(problem) Saved Layout: \(savedLayoutActions.names[file] ?? "Saved Layout")."
+                    if validated.layoutWheel != configuration.layoutWheel { layoutWheelRefusal = reason }
                     statusMessage = reason; savedLayoutActions.message = reason; return
                 }
             }
@@ -3196,7 +3384,12 @@ final class BetterTileModel {
             let gapChanged = validated.bentoInnerGap != previous.bentoInnerGap
             let presentationChanged = validated.tabbedStripPresentation != previous.tabbedStripPresentation
             configuration = validated
+            if validated.windowMotion == .instant && approvedGlide { revokeGlide() }
             applyRuntimeConfiguration(changes)
+            if effectiveWindowMotion == .spring,
+               previous.windowMotion != validated.windowMotion || changes.contains(.applicationRules) {
+                springMotion?.prepare()
+            }
             scheduleConfigurationSave()
             statusMessage = nil
             refreshSavedLayoutActions()
@@ -3289,6 +3482,8 @@ final class BetterTileModel {
     }
 
     func shutdown() {
+        settingsForeground.clear()
+        stopWindowVisuals()
         savedLayoutActions.stop()
         displayTriggerRuntime?.stop()
         displayChangeHoldTask?.cancel()
@@ -3422,6 +3617,15 @@ final class BetterTileModel {
         if changes.contains(.resultPills) {
             hideSuppressedResultPills()
         }
+        if effectiveWindowMotion == .instant || changes.contains(.overlayCapture) {
+            springMotion?.finish()
+        }
+        if changes.contains(.focusHalo) {
+            focusHalo.mode = configuration.focusHalo
+        }
+        if changes.contains(.overlayCapture) {
+            focusHalo.presenter.showsInScreenRecordings = configuration.showsOverlaysInScreenRecordings
+        }
         if changes.contains(.overlayAppearance) {
             allTabbedOverlays.forEach { $0.overlayAppearance = configuration.overlayAppearance }
             resultPill?.overlayAppearance = configuration.overlayAppearance
@@ -3515,6 +3719,16 @@ final class BetterTileModel {
                 self.flushConfiguration()
             }
         })
+        // A flight can still contain a picture of the hidden app. Do not
+        // wait for the next layout pass or the landing read to retire it.
+        notificationTokens.append(workspaceCenter.addObserver(
+            forName: NSWorkspace.didHideApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isShutDown else { return }
+                self.stopWindowVisuals()
+            }
+        })
         let topologyNames: [Notification.Name] = [
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,
@@ -3572,6 +3786,9 @@ final class BetterTileModel {
             // placement continuation can raise or finish the request.
             MainActor.assumeIsolated {
                 guard let self, !self.isShutDown else { return }
+                if let application, application.processIdentifier != getpid(), application.activationPolicy == .regular {
+                    self.settingsForeground.otherAppActivated()
+                }
                 self.handleDisplayChangeApplicationActivation(bundleID: bundleID)
                 self.displayTriggerRuntime?.applicationActivated(bundleID: bundleID)
                 self.requestApplicationActivated(bundleID, processIdentifier: processIdentifier)
@@ -3596,6 +3813,7 @@ final class BetterTileModel {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settingsForeground.changingSpace() }
             Task { @MainActor in
                 guard let self, !self.isShutDown else { return }
                 self.beginActiveSpaceStabilization()
@@ -3639,6 +3857,8 @@ final class BetterTileModel {
     /// Retires only the quitting process's arrivals and discovery. Arrivals and
     /// discoveries of other applications keep their own deadlines.
     func handleApplicationTermination(processIdentifier: Int32?) {
+        guard !isShutDown else { return }
+        stopWindowVisuals()
         if let processIdentifier, processIdentifier == menuForeground?.processIdentifier { menuForeground = nil }
         if let processIdentifier { forgetUnreturnedFocusPeers(ofProcess: processIdentifier) }
         refreshApplicationTopology(retiring: processIdentifier)
@@ -4208,6 +4428,7 @@ final class BetterTileModel {
     }
 
     private func interruptGesturesForDisplayChange() {
+        stopWindowVisuals()
         if let interrupted = dividerResize.interruptForDisplayChange(),
            let owner = sessionStore.session(for: interrupted.displayID) {
             retainDisplayHoldRecovery(owner: owner, frames: interrupted.frames,
@@ -4359,6 +4580,8 @@ final class BetterTileModel {
     }
 
     func beginActiveSpaceStabilization() {
+        settingsForeground.changingSpace()
+        stopWindowVisuals()
         workspaceInterrupted?(false)
         desktopArrivalTask?.cancel()
         for transfer in pendingDisplayTransfers.values { transfer.retry.cancel() }
@@ -4420,6 +4643,7 @@ final class BetterTileModel {
                 guard !Task.isCancelled, self.spaceStabilizationGeneration == generation else { return }
                 guard let sampled = try? self.observeVisibleWindows() else {
                     self.isStabilizingSpace = false
+                    self.settingsForeground.clear()
                     self.allTabbedOverlays.forEach { $0.hide() }
                     self.schedulePendingWindowEvents()
                     self.dragSnap.resumeAfterDesktopChange()
@@ -4437,6 +4661,7 @@ final class BetterTileModel {
             self.coordinator.finishExpectedMutations(observing: latestWindows)
             self.suppressSpaceFrameEventsUntil = clock.now.advanced(by: .milliseconds(300))
             self.isStabilizingSpace = false
+            self.settingsForeground.settled()
             self.refreshActiveWindows(force: true, windows: latestWindows, desktopTransition: true)
             self.savedLayoutInventoryRevision &+= 1
             let returned = Set(latestWindows.filter {
@@ -4548,6 +4773,8 @@ final class BetterTileModel {
         layoutWheel.cancel(reason: .applicationActivated)
         refreshFocusedDisplayWithoutLayout(recordsUserAction: fromManagedApplication)
         handleTabbedFocus()
+        focusHalo.applicationActivated()
+        if effectiveWindowMotion == .spring { springMotion?.prepare() }
     }
 
     // Mission Control can finish the move after both stable samples, with
@@ -5036,6 +5263,14 @@ final class BetterTileModel {
             windowID: event.windowID, reason: "window_destroyed") }
         #endif
         guard !isShutDown else { return }
+        if event.kind == .destroyed || event.kind == .minimized {
+            // A Spring picture can include several windows, so a lost window
+            // ends it. The peers that Focus mode minimizes are in no picture;
+            // their late events must not cut the motion of the focus window.
+            // The halo has one owner and survives them too.
+            if event.kind == .destroyed || !isFocusModePeer(event.windowID) { coordinator.motion.finish() }
+            focusHalo.windowBecameUnavailable(event.windowID)
+        }
         if menuForeground?.processIdentifier == event.processIdentifier {
             observeMenuWindowVisibility(event)
         }
@@ -5216,6 +5451,7 @@ final class BetterTileModel {
         case .created, .destroyed, .minimized:
             pendingWindowEvents.record(event)
         case .focused:
+            if effectiveWindowMotion == .spring { springMotion?.prepare() }
             // AX focus events already have their own coalesced visibility checks below.
             // Record the target without the activation path's divider inventory.
             let current = try? system.focusedWindow()
@@ -5231,6 +5467,10 @@ final class BetterTileModel {
                rule(for: focused).allowsDirectPlacement {
                 recordWorkspaceFocus(focused.id)
                 refreshSavedLayoutActionTarget(remembering: focused.displayID)
+            }
+            if let focused = current, focused.processIdentifier == event.processIdentifier,
+               event.windowID == nil || event.windowID == focused.id {
+                focusHalo.focusChanged(to: focused)
             }
             handleTabbedFocus()
             layoutWheel.handleFocusedWindowChanged()
@@ -5826,6 +6066,7 @@ final class BetterTileModel {
             }
             return applyExternalFocusDrop(
                 plan: plan,
+                action: action,
                 windowID: windowID,
                 session: &session,
                 sourceBaselineFrame: sourceBaselineFrame,
@@ -5915,24 +6156,27 @@ final class BetterTileModel {
         return true
     }
 
-    /// Maximize on a tiled Bento window enters Focus mode at once: the window
-    /// covers the display and its peers are minimized in one transaction.
-    /// Restore, Maximize again, or restoring any peer from the Dock ends it
-    /// and returns the previous layout. Nil means the action is not a
+    /// Maximize, Almost Maximize, Center, or Center & Resize on a tiled Bento
+    /// window enters Focus mode at once, as a drag to such a zone does: the
+    /// window is placed and its peers are minimized in one transaction.
+    /// Restore, the same action again, or restoring any peer from the Dock
+    /// ends it and returns the previous layout. Another focus action resizes
+    /// the window and keeps its peers away. Nil means the action is not a
     /// Focus mode action for this window.
     private func performBentoFocusMode(
         _ action: WindowAction,
         window: WindowSnapshot,
         afterRestore: (@MainActor () -> Void)? = nil
     ) -> Bool? {
-        guard action == .maximize || action == .restore,
+        guard action.isRestore || BentoDropPlanner.focusActions.contains(action),
               var session = sessionStore.session(for: window.displayID), session.mode == .bento,
-              !session.automaticWritesSuspended, session.windowIDs.contains(window.id),
+              session.windowIDs.contains(window.id),
               let display = system.display(id: window.displayID) else { return nil }
+        let isInFocusMode = !session.excludedFocusWindowIDs.isEmpty
+        guard !isInFocusMode || !session.automaticWritesSuspended else { return nil }
         lastBentoFocusMessage = nil
         lastBentoFocusFeedback = nil
-        if !session.excludedFocusWindowIDs.isEmpty {
-            // Either action on the focused window ends Focus mode.
+        if isInFocusMode, action.isRestore || action == bentoFocusActions[session.id] ?? .maximize {
             let peers = session.excludedFocusWindowIDs
             let refused = restoreFocusPeers(peers, sessionID: session.id)
             sessionStore.update(display.id) { $0.excludedFocusWindowIDs.removeAll() }
@@ -5968,28 +6212,103 @@ final class BetterTileModel {
             lastBentoFocusMessage = "Layout restored"
             return true
         }
-        guard action == .maximize, let windows = try? observeVisibleWindows() else { return nil }
+        guard !action.isRestore, let windows = try? observeVisibleWindows() else { return nil }
         let displayWindows = windows.filter {
             $0.displayID == display.id && session.windowIDs.contains($0.id) && $0.isEligible && !$0.isFloating
         }
-        // A lone window has no peers to cover; it maximizes normally.
-        guard displayWindows.count > 1 else { return nil }
-        bentoStateBeforeFocus[session.id] = BentoFocusSnapshot(
-            layout: session.bentoState,
-            processes: Dictionary(displayWindows.map { ($0.id, FocusPeerProcess(window: $0)) },
-                                  uniquingKeysWith: { first, _ in first })
-        )
-        applyExternalSnap(
-            windowID: window.id, action: .maximize, session: &session,
-            sourceBaselineFrame: window.frame, displayWindows: displayWindows, display: display
-        )
-        let covered = sessionStore.session(for: display.id)?.excludedFocusWindowIDs.count ?? 0
-        guard covered > 0 else {
-            statusMessage = statusMessage ?? "Focus mode could not minimize the other windows."
+        // A lone window has no peers to cover; it is placed normally.
+        guard displayWindows.count > 1 || isInFocusMode else { return nil }
+        statusMessage = nil
+        guard let plan = BentoDropPlanner().plan(
+            intent: .snap(action: action, frame: display.visibleFrame),
+            sourceWindowID: window.id,
+            state: session.bentoState,
+            baselineFrames: Dictionary(displayWindows.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first }),
+            constraints: Dictionary(displayWindows.map { ($0.id, $0.constraints) }, uniquingKeysWith: { first, _ in first }),
+            contextWindowIDs: Set(displayWindows.map(\.id)),
+            in: display.visibleFrame
+        ) else {
+            statusMessage = "The window’s minimum size does not fit in that area."
             return false
         }
+        // An explicit action owns the desktop again after a recovery stop.
+        if session.automaticWritesSuspended {
+            session.resumeAutomaticWrites()
+            guard let resumed = sessionStore.commit(session, replacing: session.revision) else {
+                statusMessage = "The Adaptive layout changed before Focus mode could begin. Try again."
+                return false
+            }
+            session = resumed
+        }
+        let previousSnapshot = bentoStateBeforeFocus[session.id]
+        if !isInFocusMode || previousSnapshot == nil {
+            bentoStateBeforeFocus[session.id] = BentoFocusSnapshot(
+                layout: session.bentoState,
+                processes: Dictionary(displayWindows.map { ($0.id, FocusPeerProcess(window: $0)) },
+                                      uniquingKeysWith: { first, _ in first })
+            )
+        }
+        guard applyExternalFocusDrop(
+            plan: plan, action: action, windowID: window.id, session: &session,
+            sourceBaselineFrame: window.frame, displayWindows: displayWindows, display: display
+        ) == .committed else {
+            bentoStateBeforeFocus[session.id] = previousSnapshot
+            statusMessage = statusMessage ?? "Focus mode could not place the window and minimize its peers."
+            return false
+        }
+        let covered = sessionStore.session(for: display.id)?.excludedFocusWindowIDs.count ?? 0
         lastBentoFocusMessage = "Focus mode · \(covered) minimized"
         return true
+    }
+
+    /// Restore outside Focus mode on a tiled window. Its history can hold a
+    /// frame from before the layout, which would put it over its peers while
+    /// the layout still counts it as tiled. It returns to its pane instead.
+    /// Nil means that ordinary Restore applies.
+    private func planBentoPaneRestore(_ window: WindowSnapshot) -> LayoutWheelPlanOutcome? {
+        guard let session = sessionStore.session(for: window.displayID), session.mode == .bento,
+              session.excludedFocusWindowIDs.isEmpty,
+              session.bentoState.root?.contains(windowID: window.id) == true,
+              let display = system.display(id: window.displayID),
+              let windows = try? observeVisibleWindows() else { return nil }
+        let displayWindows = bentoEligible(windows.filter {
+            $0.displayID == display.id && session.windowIDs.contains($0.id) && $0.isEligible && !$0.isFloating
+        })
+        guard displayWindows.count > 1, displayWindows.contains(where: { $0.id == window.id }) else { return nil }
+        // After a move from another display, Restore returns the window there.
+        if case let .ready(plan) = coordinator.planExact(.restore, for: window.id),
+           !PlacementBounds.isReachable(plan.targetFrame, in: display.visibleFrame) { return nil }
+        let placements = BentoLayoutEngine(state: session.bentoState).placements(for: displayWindows, in: display)
+        guard let pane = placements.first(where: { $0.windowID == window.id })?.frame else { return nil }
+        guard !window.frame.approximatelyEquals(pane, tolerance: 2) else {
+            return .unavailable(reason: "This window is already in its pane.", displayID: display.id)
+        }
+        return .ready(.bento(BentoCommandProposal(
+            sourceWindowID: window.id, session: session,
+            plan: BentoDropPlan(state: session.bentoState, placements: placements),
+            display: display, windows: windows, displayWindows: displayWindows,
+            baselineFrames: Dictionary(displayWindows.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+        )))
+    }
+
+    private func commitBentoPaneRestore(_ outcome: LayoutWheelPlanOutcome) {
+        switch outcome {
+        case let .ready(.bento(proposal)):
+            statusMessage = nil
+            let succeeded = commitLayoutWheelBento(proposal)
+            presentActionResult(succeeded: succeeded, error: statusMessage, successMessage: "Layout restored",
+                                displayID: proposal.display.id)
+        case let .unavailable(reason, displayID):
+            statusMessage = reason
+            presentActionResult(succeeded: false, error: reason, displayID: displayID)
+        case .ready:
+            return
+        }
+    }
+
+    private func isFocusModePeer(_ id: WindowID?) -> Bool {
+        guard let id else { return false }
+        return sessionStore.containsActiveSession { $0.excludedFocusWindowIDs.contains(id) }
     }
 
     /// Repair asks macOS again for each Focus mode peer that did not come
@@ -6434,7 +6753,7 @@ final class BetterTileModel {
                     restored.windowIDs.subtract(arrivals)
                     let result = self.restoreBentoLayout(
                         session: restored, displayWindows: displayWindows, display: display,
-                        suspendOnRejection: true
+                        suspendOnRejection: true, motion: .adaptiveChange
                     )
                     // Measure arrivals in the next actor turn, after Focus releases
                     // ownership. A stale transaction already schedules its own
@@ -6475,6 +6794,7 @@ final class BetterTileModel {
     /// back the rest.
     private func applyExternalFocusDrop(
         plan: BentoDropPlan,
+        action: WindowAction,
         windowID: WindowID,
         session: inout LayoutSession,
         sourceBaselineFrame: BTRect,
@@ -6514,8 +6834,10 @@ final class BetterTileModel {
                 suspendAutomaticBentoWrites(displayID: display.id, sessionID: session.id, error: reason)
                 return .degraded
             }
+            if !stale { statusMessage = outcome.failureReason }
             return stale ? .stale : .rejected
         }
+        bentoFocusActions[session.id] = action
         session.excludedFocusWindowIDs.formUnion(plan.excludedWindowIDs)
         session.excludedFocusWindowIDs.remove(windowID)
         session.recordProposedFrames([placement.windowID: placement.frame])
@@ -6547,6 +6869,8 @@ final class BetterTileModel {
         recordHistory: Bool = false,
         surfaceFailure: Bool = true,
         revalidateBeforeEachWrite: Bool = false,
+        motion: WindowMotionKind? = nil,
+        sequence: WindowCoordinator.PlacementSequence = .init(),
         didCommitSettlement: @MainActor (LayoutSession) -> Void = { _ in },
         validating ownerIsCurrent: () -> Bool = { true }
     ) -> (result: BentoProposalCommitResult, failureReason: String?) {
@@ -6575,10 +6899,13 @@ final class BetterTileModel {
             }
             return (.rejected, statusMessage)
         }
-        let applyOutcome = coordinator.applyPlacements(placements, recordHistory: recordHistory, revalidateBeforeEachWrite: revalidateBeforeEachWrite || applicationRecoveryGeneration != nil, validating: {
-            ownerIsCurrent() && self.recoveryDesktopIsCurrent(for: session)
-                && self.sessionStore.isCurrent(session.id, revision: expectedRevision, on: display.id)
-        })
+        let applyOutcome = coordinator.withWindowMotion(motion, sequence: sequence) {
+            coordinator.applyPlacements(placements, recordHistory: recordHistory,
+                revalidateBeforeEachWrite: revalidateBeforeEachWrite || applicationRecoveryGeneration != nil, validating: {
+                    ownerIsCurrent() && self.recoveryDesktopIsCurrent(for: session)
+                        && self.sessionStore.isCurrent(session.id, revision: expectedRevision, on: display.id)
+                })
+        }
         guard applyOutcome.isApplied else {
             if case .failed = applyOutcome,
                !recoveryDesktopIsCurrent(for: session)
@@ -6599,15 +6926,17 @@ final class BetterTileModel {
             }
             return (.rejected, statusMessage)
         }
+        // An app can refuse the first size. Correct its actual frame without
+        // another capture or a second wait on the same user action.
         let correction = resolvedAfterMeasuredClamps(
-            placements, session: &session, display: display, recordHistory: recordHistory,
+            placements, session: &session, display: display, recordHistory: recordHistory, sequence: sequence,
             revalidateBeforeEachWrite: revalidateBeforeEachWrite, validating: ownerIsCurrent
         )
         if let reason = correction.degradedReason {
-            // The correction failed and its rollback did too: the windows are
-            // neither at the first placement nor at the correction.
+            // Losing a binding or failing a rollback ends the whole action.
+            // A second replan cannot establish consent for a replacement.
             statusMessage = reason
-            Self.bentoLog.error("measured-clamp correction left a mixed layout")
+            Self.bentoLog.error("measured-clamp correction could not finish safely")
             if surfaceFailure {
                 presentActionResult(succeeded: false, error: statusMessage, displayID: display.id)
             }
@@ -6667,8 +6996,8 @@ final class BetterTileModel {
         _ placements: [Placement],
         session: inout LayoutSession,
         display: DisplaySnapshot,
-        recordHistory: Bool, revalidateBeforeEachWrite: Bool = false,
-        validating ownerIsCurrent: () -> Bool = { true }
+        recordHistory: Bool, sequence: WindowCoordinator.PlacementSequence,
+        revalidateBeforeEachWrite: Bool = false, validating ownerIsCurrent: () -> Bool = { true }
     ) -> (placements: [Placement], degradedReason: String?) {
         let ids = Set(placements.map(\.windowID))
         guard session.mode == .bento, placements.count > 1,
@@ -6693,10 +7022,14 @@ final class BetterTileModel {
         // before the action; the others keep their single entry.
         let actionBaseline = coordinator.lastPlacementBaselineFrames
         // A cleanly rolled-back correction keeps the first placement.
-        switch coordinator.applyPlacements(next, recordHistory: false, revalidateBeforeEachWrite: revalidateBeforeEachWrite || applicationRecoveryGeneration != nil, validating: {
-            ownerIsCurrent() && self.recoveryDesktopIsCurrent(for: session)
-                && self.sessionStore.isCurrent(session.id, revision: session.revision, on: display.id)
-        }) {
+        let outcome = coordinator.withWindowMotion(nil, sequence: sequence) {
+            coordinator.applyPlacements(next, recordHistory: false,
+                revalidateBeforeEachWrite: revalidateBeforeEachWrite || applicationRecoveryGeneration != nil, validating: {
+                    ownerIsCurrent() && self.recoveryDesktopIsCurrent(for: session)
+                        && self.sessionStore.isCurrent(session.id, revision: session.revision, on: display.id)
+                })
+        }
+        switch outcome {
         case .applied:
             session.bentoState = solved
             if recordHistory {
@@ -6709,8 +7042,8 @@ final class BetterTileModel {
             return (next, nil)
         case let .degraded(reason):
             return (placements, reason)
-        case .failed:
-            return (placements, nil)
+        case let .failed(reason):
+            return (placements, sequence.interrupted ? reason : nil)
         }
     }
 
@@ -6765,6 +7098,11 @@ final class BetterTileModel {
     /// Snapshots already read by normal reconciliation. Settings never polls AX.
     private(set) var observedRuleWindows: [WindowSnapshot] = [] {
         didSet { refreshPaneApplicationWindowChoices() }
+    }
+
+    /// The name a person sees for the display of a window.
+    func displayName(of window: WindowSnapshot) -> String {
+        savedLayoutDisplayName(window.displayID, among: system.displays()) { savedLayoutScreenName($0) }
     }
 
     func matchingRuleWindows(for bundleIdentifier: String) -> [WindowSnapshot] {
@@ -6859,7 +7197,8 @@ final class BetterTileModel {
         session: LayoutSession,
         displayWindows: [WindowSnapshot],
         display: DisplaySnapshot,
-        suspendOnRejection: Bool = false
+        suspendOnRejection: Bool = false,
+        motion: WindowMotionKind? = nil
     ) -> BentoProposalCommitResult {
         guard !session.automaticWritesSuspended else { return .rejected }
         let placements = BentoLayoutEngine(state: session.bentoState)
@@ -6870,7 +7209,8 @@ final class BetterTileModel {
             placements,
             session: &proposed,
             display: display,
-            surfaceFailure: false
+            surfaceFailure: false,
+            motion: motion
         )
         if commitResult.result.needsRepair || (suspendOnRejection && commitResult.result == .rejected) {
             suspendAutomaticBentoWrites(
@@ -7580,7 +7920,8 @@ final class BetterTileModel {
                     [placement],
                     session: &session,
                     display: display,
-                    surfaceFailure: false
+                    surfaceFailure: false,
+                    motion: .adaptiveChange
                 )
                 sweepCommitted = sweepCommitted && result.result == .committed
                 sweepNeedsRetry = sweepNeedsRetry || (result.result != .committed
@@ -7599,7 +7940,8 @@ final class BetterTileModel {
                     placements,
                     session: &session,
                     display: display,
-                    surfaceFailure: false
+                    surfaceFailure: false,
+                    motion: .adaptiveChange
                 )
                 let applied = result.result == .committed
                 sweepCommitted = sweepCommitted && applied
@@ -7953,6 +8295,44 @@ final class BetterTileModel {
     func prepareWindowGesture() {
         invalidateMenuPanelFocusReplay()
         cancelPendingFocusRestore(on: nil)
+        stopWindowVisuals()
+    }
+
+    private func stopWindowVisuals() {
+        coordinator.motion.finish()
+        focusHalo.cancel()
+    }
+
+    // MARK: Focus halo
+
+    /// The one entry point for a BetterTile feature that focused a window,
+    /// including the switcher and Dock. The caller has confirmed native
+    /// focus on `windowID`. A repeat call for the same window is harmless.
+    func showFocusHalo(on windowID: WindowID, reason: FocusHaloReason,
+                       stillRequested: @escaping @MainActor () -> Bool = { true }) {
+        focusHalo.showFocusHalo(on: windowID, reason: reason, stillRequested: stillRequested)
+    }
+
+    private func makeFocusHaloHookup() -> FocusHaloHookup {
+        let presenter = focusHaloPresenterFactory()
+        presenter.showsInScreenRecordings = configuration.showsOverlaysInScreenRecordings
+        return FocusHaloHookup(mode: configuration.focusHalo, presenter: presenter, environment: .init(
+            now: { [clock] in clock.now },
+            focusedWindow: { [weak self] in (try? self?.system.focusedWindow()) ?? nil },
+            hasKeyboardFocus: { [weak self] window in
+                self?.workspaceHasFocus(window.id, process: window.processIdentifier, reported: window) == true
+            },
+            snapshot: { [weak self] id in (try? self?.system.windowSnapshots(ids: [id]))?.first },
+            isWindowGestureActive: { [weak self] in self?.isWindowGestureActive ?? false },
+            windowNumber: { [weak self] window in
+                (self?.system as? any TabbedWindowSystem)?.windowNumbers(for: [window])[window.id]
+            },
+            highlight: { [weak self] window, number, show in
+                self?.springMotion?.highlight(window.id, number: number, owner: window.processIdentifier,
+                                              afterLanding: show) ?? .stationary
+            },
+            cancelMovingHalo: { [weak self] in self?.springMotion?.cancelFocusHalo() }
+        ))
     }
 
     private func refreshDividerBoundaries(windows suppliedWindows: [WindowSnapshot]? = nil) {
@@ -8042,6 +8422,7 @@ final class BetterTileModel {
         feedback: ResultPillFeedback? = nil,
         displayID: DisplayID?
     ) {
+        focusHalo.actionFinished(succeeded: succeeded)
         let feedback = feedback ?? (succeeded
             ? successMessage.map(ResultPillFeedback.success) ?? ResultPillFeedback.success()
             : ResultPillFeedback.failure(error))
@@ -8185,6 +8566,7 @@ extension BetterTileModel {
     /// AX can report the last managed window while Settings or an excluded
     /// application is in front. Check the actual owner when ordering windows.
     private var protectedTabbedForeground: Int32? {
+        if settingsForeground.protectsSettings { return getpid() }
         guard let front = (system as? any TabbedWindowSystem)?.frontmostApplication else { return nil }
         // The menu defers focus until dismissal and keeps its own ordering rules.
         if front.processIdentifier == getpid() {
@@ -8791,6 +9173,7 @@ extension BetterTileModel {
                 presentLayoutWheelUnavailable("That window is no longer available.", displayID: displayID)
                 return
             }
+            focusHalo.actionFocuses(id)
         }
         handleTabbed(intent, on: displayID)
     }
@@ -10518,6 +10901,7 @@ extension BetterTileModel {
         applicationRecoveryFallbackMatches = applicationRecoveryFallbackMatches.filter { storedOwner($0.key) }
         spacePanelCorrections = spacePanelCorrections.filter { storedOwner($0) }
         bentoStateBeforeFocus = bentoStateBeforeFocus.filter { storedOwner($0.key) }
+        bentoFocusActions = bentoFocusActions.filter { storedOwner($0.key) }
         unreturnedFocusPeers = unreturnedFocusPeers.filter { storedOwner($0.key) }
         pruneUnreturnedFocusPeerProcesses()
         func displayOwner(_ id: DisplayID) -> Bool {
@@ -10537,7 +10921,8 @@ extension BetterTileModel {
     }
     #endif
 
-    private func leaveTabbed(displayID: DisplayID, destination: LayoutMode, focusedWindowID: WindowID?) {
+    private func leaveTabbed(displayID: DisplayID, destination: LayoutMode, focusedWindowID: WindowID?,
+                             reportsResult: Bool = true) {
         guard let exitOwner = sessionStore.session(for: displayID) else { return }
         guard tabbedExiting.insert(displayID).inserted else {
             deferredTabbedExits[displayID] = DeferredTabbedExit(owner: exitOwner.id, destination: destination, focus: focusedWindowID)
@@ -10626,12 +11011,15 @@ extension BetterTileModel {
                     revalidateBeforeEachWrite: true, validating: valid)
                 if result.result != .committed, valid() {
                     self.repairBento(displayID: displayID, focusedWindowID: focusedWindowID, grantingDisplayOverride: false)
+                } else if reportsResult, result.result == .committed {
+                    self.presentActionResult(succeeded: true, displayID: displayID)
                 }
                 self.refreshDividerBoundaries()
             } else if destination == .bento, valid() {
                 self.repairBento(displayID: displayID, focusedWindowID: focusedWindowID, grantingDisplayOverride: false)
             } else {
                 self.refreshActiveWindows(force: true)
+                if reportsResult, valid() { self.presentManualModeResult(on: displayID) }
             }
         }
     }
@@ -11437,14 +11825,28 @@ extension BetterTileModel {
               savedLayoutActions.store.settings(for: file).shortcut != nil,
               savedLayoutShortcutProblem(file) == nil else { return }
         layoutWheel.cancel(reason: .shortcut)
-        _ = applySavedLayoutAction(file)
+        applySavedLayoutReportingRefusal(file)
     }
+
+    /// A shortcut and the Layout Wheel have no page that shows a refusal.
+    private func applySavedLayoutReportingRefusal(_ file: String) {
+        guard !applySavedLayoutAction(file) else { return }
+        presentActionResult(succeeded: false, error: statusMessage, displayID: actionDisplayID())
+    }
+
+    /// Why macOS does not run this action's shortcut, if it refused it.
+    func shortcutProblem(_ action: WindowAction) -> String? {
+        configuration.keyboardShortcutsEnabled && shortcutFailures.contains(action) ? Self.shortcutNotRegistered : nil
+    }
+
+    private static let shortcutNotRegistered =
+        "macOS could not register this shortcut. It may be in use. Choose another shortcut."
 
     func savedLayoutShortcutProblem(_ file: String) -> String? {
         guard let key = savedLayoutActions.store.settings(for: file).shortcut else { return nil }
         return SavedLayoutShortcutPolicy.conflict(key, configuration: configuration,
             layouts: savedLayoutActions.store.values, excluding: file, names: savedLayoutActions.names)
-            ?? (savedLayoutShortcutFailures.contains(file) ? "macOS could not register this shortcut. It may be in use. Choose another shortcut." : nil)
+            ?? (savedLayoutShortcutFailures.contains(file) ? Self.shortcutNotRegistered : nil)
     }
 
     @discardableResult func setSavedLayoutActions(_ file: String, _ value: SavedLayoutActionSettings) -> Bool {
@@ -11630,6 +12032,8 @@ extension BetterTileModel {
         if result.automatic {
             showAutomaticPill(feedback, displayID: result.displayID)
         } else {
+            // Apply can take seconds, so its action opens with its result.
+            beginHaloForCommand()
             presentActionResult(succeeded: result.kind == .success, feedback: feedback, displayID: result.displayID)
         }
     }
@@ -11824,9 +12228,12 @@ extension BetterTileModel {
                 displayDestinations: displayDestinations, rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
                 onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) }, isCurrent: valid)
         case .bento, .manual:
-            outcome = placements.isEmpty ? .applied : coordinator.applyPlacements(placements, recordHistory: false, displayDestinations: displayDestinations,
-                rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
-                onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) }, validating: valid)
+            outcome = placements.isEmpty ? .applied : coordinator.withWindowMotion(.savedLayoutApply) {
+                coordinator.applyPlacements(placements, recordHistory: false, displayDestinations: displayDestinations,
+                    rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
+                    onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) },
+                    validating: valid)
+            }
         }
         ownedGenerations = Dictionary(uniqueKeysWithValues: ids.map { ($0, coordinator.mutationGeneration(for: $0)) })
         guard outcome.isApplied else {
@@ -12033,6 +12440,21 @@ extension BetterTileModel {
               let space = observation.currentSpace(on: display), observation.allowsAutomaticLayout(on: display)
         else { return nil }
         return (SavedLayoutDesktop(displayID: display, spaceID: space), observation)
+    }
+
+    /// focusedWindow() can fall back to the main or first window. Only
+    /// the application's focused-window attribute can confirm the choice.
+    private func workspaceHasFocus(_ id: WindowID, process: Int32, reported: WindowSnapshot? = nil) -> Bool {
+        workspaceFocus(id, process: process, reported: reported) == .confirmed
+    }
+
+    private func workspaceFocus(_ id: WindowID, process: Int32, reported: WindowSnapshot?) -> ApplicationFocusMatch {
+        guard let tabs = system as? any TabbedWindowSystem,
+              let actual = reported ?? (try? system.focusedWindow()),
+              actual.id == id, actual.processIdentifier == process, !actual.isMinimized, !actual.isHidden
+        else { return .unknown }
+        let evidence = tabs.applicationFocus(of: actual)
+        return tabs.frontmostProcessIdentifier == process ? evidence : .unknown
     }
 
     private func recordWorkspaceFocus(_ id: WindowID) {

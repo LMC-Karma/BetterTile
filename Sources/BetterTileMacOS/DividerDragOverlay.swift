@@ -1,5 +1,6 @@
 import AppKit
 import BetterTileCore
+import os
 
 /// A complete drawing sample, independent of the stationary input window.
 struct DividerHandleDrawing: Equatable {
@@ -23,12 +24,18 @@ struct DividerHandleDrawing: Equatable {
 /// window. The controller batches previews and knob in one disabled transaction.
 @MainActor
 final class DividerDragOverlay {
+    /// One interval per Resize Preview frame. The gap between two interval
+    /// starts is the frame gap; the duration is this overlay's own work.
+    private static let signposter = OSSignposter(subsystem: "com.lmckarma.BetterTile", category: "Motion")
     var panelFrameTransform: (NSRect) -> NSRect = { $0 }
     private(set) var panel: NSPanel?
     private let content: DividerDragOverlayView
     private let clock: BetterTileClock
     private var snapshots: [WindowID: WindowSnapshot] = [:]
-    private(set) var previewViews: [WindowID: GhostPreviewView] = [:]
+    private(set) var previewViews: [WindowID: ResizePreviewView] = [:]
+    /// App icons, looked up once per gesture and process.
+    var iconForProcess: (pid_t) -> NSImage? = { RunningApplicationLookup.application(processIdentifier: $0)?.icon }
+    private var icons: [pid_t: NSImage?] = [:]
     private(set) var limitedWindowIDs: Set<WindowID> = []
     private(set) var orderedBelowWindowNumber: Int?
     private(set) var orderCallCount = 0
@@ -82,7 +89,7 @@ final class DividerDragOverlay {
             panel = existing
             if panel.frame != frame { panel.setFrame(frame, display: false); frameSetCallCount += 1 }
         } else {
-            panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel = OverlayPanel(frame: frame, defer: false)
             panel.level = .floating
             panel.ignoresMouseEvents = true
             panel.isOpaque = false
@@ -104,26 +111,41 @@ final class DividerDragOverlay {
 
     func update(previews placements: [Placement], limitedWindowIDs: Set<WindowID> = []) {
         guard let panel, let mainFrame = NSScreen.screens.first?.frame else { return }
+        let signpost = placements.isEmpty ? nil : Self.signposter.beginInterval("ResizePreviewFrame")
+        defer { if let signpost { Self.signposter.endInterval("ResizePreviewFrame", signpost) } }
         self.limitedWindowIDs = limitedWindowIDs
         let ids = Set(placements.map(\.windowID))
         for id in previewViews.keys where !ids.contains(id) { previewViews.removeValue(forKey: id)?.removeFromSuperview() }
         for placement in placements {
+            // The pane covers the window's own frame, with no inset.
             let frame = panelFrameTransform(CoordinateConverter.toAppKit(placement.frame, mainScreenFrame: mainFrame))
-                .offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).insetBy(dx: 3, dy: 3)
-            let view: GhostPreviewView
+                .offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
+            let snapshot = snapshots[placement.windowID]
+            let view: ResizePreviewView
             if let existing = previewViews[placement.windowID] {
                 view = existing
                 if view.frame != frame { view.frame = frame }
             } else {
-                view = GhostPreviewView(frame: frame, snapshot: snapshots[placement.windowID])
+                view = ResizePreviewView(frame: frame, cornerRadius: WindowCorners.radius)
                 view.overlayAppearance = overlayAppearance
                 content.previews.addSubview(view)
                 previewViews[placement.windowID] = view
             }
-            view.update(snapshot: snapshots[placement.windowID], size: placement.frame.size,
-                        limited: limitedWindowIDs.contains(placement.windowID))
-            view.layoutSubtreeIfNeeded()
+            view.update(title: Self.title(for: snapshot), icon: snapshot.flatMap { icon(for: $0.processIdentifier) },
+                        size: placement.frame.size, limited: limitedWindowIDs.contains(placement.windowID))
         }
+    }
+
+    static func title(for snapshot: WindowSnapshot?) -> String {
+        guard let snapshot else { return "Window" }
+        return snapshot.title.isEmpty ? snapshot.bundleIdentifier ?? "Window" : snapshot.title
+    }
+
+    private func icon(for pid: pid_t) -> NSImage? {
+        if let cached = icons[pid] { return cached }
+        let icon = iconForProcess(pid)
+        icons[pid] = .some(icon)
+        return icon
     }
 
     func update(knob drawing: DividerHandleDrawing) {
@@ -205,6 +227,7 @@ final class DividerDragOverlay {
         for view in previewViews.values { view.removeFromSuperview() }
         previewViews = [:]
         snapshots = [:]
+        icons = [:]
         limitedWindowIDs = []
         drawing = nil
     }

@@ -75,7 +75,11 @@ public enum EnhancedUserInterfaceCoordinator {
 /// value it already has. The trailing size write corrects an application that
 /// clamped during the position write. Intermediate samples of a continuous
 /// gesture skip it: the next sample or the release corrects any clamp, and a
-/// size write costs several position writes.
+/// size write costs several position writes. An intermediate sample also
+/// skips the position write when the window already has the target origin,
+/// as for a window whose far edge follows a drag: a size write keeps the
+/// top-left corner, and the read-back of the sample shows any change, so the
+/// next sample writes the position again.
 public struct FrameWritePlan: Hashable, Sendable {
     public var writesInitialSize: Bool
     public var writesPosition: Bool
@@ -110,9 +114,11 @@ public enum FrameWritePlanner {
         }
         let sizeIsUnchanged = abs(knownCurrentFrame.size.width - target.size.width) <= tolerance
             && abs(knownCurrentFrame.size.height - target.size.height) <= tolerance
+        let originIsUnchanged = abs(knownCurrentFrame.minX - target.minX) <= tolerance
+            && abs(knownCurrentFrame.minY - target.minY) <= tolerance
         return FrameWritePlan(
             writesInitialSize: !sizeIsUnchanged,
-            writesPosition: true,
+            writesPosition: correctsClamping || !originIsUnchanged,
             writesFinalSize: correctsClamping
         )
     }
@@ -209,7 +215,7 @@ public enum WriteReadbackPolicy {
 /// hung applications, so every sweep waited out every timeout again.
 public struct UnresponsiveApplicationGate: Sendable {
     /// A `cannotComplete` that took this long waited out its timeout. The
-    /// shortest timeout BetterTile sets is 0.35 s.
+    /// ordinary read timeout is 0.35 s. Live writes use a separate gate.
     public static let stallSeconds = 0.3
     /// The call hold after every stall, and the first inventory backoff.
     public static let holdSeconds = 2.0

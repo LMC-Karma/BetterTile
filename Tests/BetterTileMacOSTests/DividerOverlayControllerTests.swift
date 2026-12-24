@@ -182,6 +182,12 @@ enum DividerTestEnding: CaseIterable {
         system.windows.removeLast()
         controller.drag(to: CGPoint(x: start.x + 60, y: screen.frame.maxY - (start.y + 60)))
         controller.displayTick()
+        if feedback == .ghost {
+            // A Resize Preview tick reads no participant; the window-list
+            // refresh (stationaryParticipantLoss) or the release finds the loss.
+            #expect(controller.isDragging)
+            controller.end(at: CGPoint(x: start.x + 60, y: screen.frame.maxY - (start.y + 60)))
+        }
         #expect(!controller.isDragging)
         #expect(system.windows.map(\.frame) == Array(original.dropLast()))
         return
@@ -1266,31 +1272,40 @@ final class ManualDividerReleaseTests {
     }
 }
 
-@Test func liveResizePacesOnlyHighRefreshDisplays() {
-    for (maximum, expected) in [(0, 60), (48, 48), (60, 60), (90, 90), (120, 120), (165, 120)] {
-        var cadence = LiveResizeCadence(displayMaximum: maximum)
-        for _ in 0..<120 { cadence.observe(seconds: 0.003) }
-        #expect(cadence.preferred == expected)
-        cadence.observe(seconds: 0.012)
-        cadence.observe(seconds: 0.012)
-        #expect(cadence.preferred == min(expected, 60))
-        for _ in 0..<120 { cadence.observe(seconds: 0.003) }
-        #expect(cadence.preferred == min(expected, 60))
+@Test(.macOSTestApplication) @MainActor func skippedShrinkDoesNotReadThePausedApplication() throws {
+    _ = NSApplication.shared
+    let system = FakeWindowSystem()
+    let bounds = BTRect(x: -10_000, y: -10_000, width: 800, height: 600)
+    let display = DisplayID(rawValue: "main")
+    system.availableDisplays = [DisplaySnapshot(id: display, frame: bounds, visibleFrame: bounds, isMain: true)]
+    let left = WindowID(rawValue: "left"), right = WindowID(rawValue: "right")
+    system.windows = [
+        WindowSnapshot(id: left, processIdentifier: 1, frame: BTRect(x: bounds.minX, y: bounds.minY, width: 400, height: 600), displayID: display),
+        WindowSnapshot(id: right, processIdentifier: 2, frame: BTRect(x: bounds.midX, y: bounds.minY, width: 400, height: 600), displayID: display),
+    ]
+    var config = BetterTileConfiguration()
+    config.resizeFeedbackMode = .live
+    let controller = DividerOverlayController(coordinator: WindowCoordinator(system: system), configuration: config)
+    let boundary = BoundaryDescriptor(
+        id: "native", displayID: display, axis: .vertical, coordinate: bounds.midX,
+        spanStart: bounds.minY, spanEnd: bounds.maxY, beforeWindowIDs: [left], afterWindowIDs: [right]
+    )
+    let start = BTPoint(x: bounds.midX, y: bounds.minY + 80)
+    let interaction = try #require(DividerInteractionResolver.resolve(
+        at: start, in: [boundary], hitWidth: 18, adjacencyTolerance: 6, paneGap: 0
+    ))
+    let screen = try #require(NSScreen.screens.first)
+    func drag(_ dx: Double) {
+        controller.drag(to: CGPoint(x: start.x + dx, y: screen.frame.maxY - start.y))
+        controller.displayTick()
     }
-    for work in [[0.008, 0.008], [0.012, 0.003]] {
-        var cadence = LiveResizeCadence(displayMaximum: 120)
-        for seconds in work { cadence.observe(seconds: seconds) }
-        #expect(cadence.preferred == 60)
-    }
-    var variable = LiveResizeCadence(displayMaximum: 144)
-    for _ in 0..<12 { variable.observe(seconds: 0.009, interval: 1.0 / 72) }
-    #expect(variable.preferred == 120)
-    variable.observe(seconds: 0.002, readbackLag: true)
-    variable.observe(seconds: 0.002, readbackLag: nil)
-    #expect(variable.preferred == 120)
-    variable.observe(seconds: 0.002, readbackLag: true)
-    #expect(variable.preferred == 60)
-    var stalled = LiveResizeCadence(displayMaximum: 120)
-    stalled.observe(seconds: 0.080)
-    #expect(stalled.preferred == 60)
+    controller.beginGesture(interaction: interaction, at: start)
+    defer { controller.hideAndCancel() }
+
+    system.timedOutIntermediateWindowIDs = [right]
+    var reads = 0
+    system.targetedSnapshotHandler = { if $0.contains(right) { reads += 1 } }
+    drag(40)
+    drag(60)
+    #expect(reads == 0)
 }

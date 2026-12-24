@@ -139,8 +139,10 @@ import Testing
         #expect(saved.removeValue(forKey: "keepsDesktopLayoutsAcrossDisplays") as? Bool == true)
         #expect(saved.removeValue(forKey: "showsOverlaysInScreenRecordings") as? Bool == false)
         #expect(saved.removeValue(forKey: "resultPills") as? String == "always")
+        #expect(saved.removeValue(forKey: "focusHalo") as? String == "afterActions")
         #expect(saved.removeValue(forKey: "showRepairMenuBarItem") as? Bool == true)
         #expect(saved.removeValue(forKey: "tabbedEntryPlacement") as? String == "allInOnePane")
+        #expect(saved.removeValue(forKey: "windowMotion") as? String == "instant")
         // The one documented change: an untouched One Level wheel's bottom slot
         // moves from Bottom Half to Repair Layout once.
         var expected = try #require(JSONSerialization.jsonObject(with: original) as? [String: Any])

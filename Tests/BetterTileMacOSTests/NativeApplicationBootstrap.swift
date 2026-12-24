@@ -18,6 +18,21 @@ struct NativeApplicationBootstrapError: Error, Equatable, CustomStringConvertibl
 @MainActor enum NativeApplicationBootstrap {
     private static var startup: Task<Void, any Error>?
     private(set) static var isReady = false
+    private(set) static var finishedLaunching = false
+    private static var pendingLaunch: (@MainActor () -> Void)?
+
+    /// A common-mode block can run during AppKit startup. Ordering even an
+    /// offscreen fixture then can bring the test process to the foreground.
+    static func performAfterLaunch(_ operation: @escaping @MainActor () -> Void) {
+        guard finishedLaunching else {
+            precondition(pendingLaunch == nil)
+            pendingLaunch = operation
+            return
+        }
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated { operation() }
+        }
+    }
 
     static func start(keepsApplicationRunning: Bool) async throws {
         NativeApplicationActivationTrace.install()
@@ -29,6 +44,21 @@ struct NativeApplicationBootstrapError: Error, Equatable, CustomStringConvertibl
                     "Native application bootstrap must begin with prohibited policy and no windows")
                 try #require(app.windows.isEmpty,
                     "Native application bootstrap must finish before any test creates a window; starting test: \(Test.current?.name ?? "unknown")")
+                let observer = NotificationCenter.default.addObserver(
+                    forName: NSApplication.didFinishLaunchingNotification, object: app, queue: nil
+                ) { _ in
+                    MainActor.assumeIsolated {
+                        finishedLaunching = true
+                        if let pendingLaunch {
+                            self.pendingLaunch = nil
+                            performAfterLaunch(pendingLaunch)
+                        }
+                    }
+                }
+                defer {
+                    pendingLaunch = nil
+                    NotificationCenter.default.removeObserver(observer)
+                }
                 if keepsApplicationRunning {
                     try await NativeEventLoopState.startApplicationHost()
                 } else {
@@ -36,6 +66,8 @@ struct NativeApplicationBootstrapError: Error, Equatable, CustomStringConvertibl
                         try withNativeEventLoop { }
                     }
                 }
+                try #require(finishedLaunching && app.windows.isEmpty,
+                             "AppKit must finish launching the empty host before native fixtures start")
                 try #require(NativeHostPolicyReading.current(of: app) == .accessory,
                              "Native application bootstrap must use accessory policy")
                 let processIsActive = NSRunningApplication.current.isActive
@@ -100,7 +132,6 @@ struct NativeApplicationTrait: TestTrait, SuiteTrait, TestScoping {
 }
 
 extension Trait where Self == NativeApplicationTrait {
-    static var appTestApplication: Self { Self(keepsApplicationRunning: true) }
     static var macOSTestApplication: Self { Self(keepsApplicationRunning: false) }
 }
 

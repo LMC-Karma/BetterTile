@@ -168,11 +168,9 @@ func verifyNativeTestApplicationState(after testName: String, boundary: String =
                             try prepareNativeTestApplication(NSApplication.shared)
                         }
                         catch { continuation.resume(throwing: error); return }
-                        RunLoop.main.perform(inModes: [.common]) {
-                            MainActor.assumeIsolated {
-                                keepsApplicationRunning = true
-                                continuation.resume(with: Result { try verifyBackgroundNativeTestApplication(NSApplication.shared) })
-                            }
+                        NativeApplicationBootstrap.performAfterLaunch {
+                            keepsApplicationRunning = true
+                            continuation.resume(with: Result { try verifyBackgroundNativeTestApplication(NSApplication.shared) })
                         }
                         NSApplication.shared.run()
                     }
@@ -227,15 +225,14 @@ func withNativeEventLoop<Value: Sendable>(_ operation: @escaping @MainActor @Sen
     RunLoop.main.add(watchdog, forMode: .common)
     defer { watchdog.invalidate() }
     // Pointer sequences can remain in event-tracking mode between inputs.
-    RunLoop.main.perform(inModes: [.common]) {
-        MainActor.assumeIsolated {
-            started = true
-            result = Result {
-                try verifyBackgroundNativeTestApplication(app, allowsActivation: allowsActivation)
-                return try operation()
-            }
-            stop()
+    NativeApplicationBootstrap.performAfterLaunch {
+        guard !finished else { return }
+        started = true
+        result = Result {
+            try verifyBackgroundNativeTestApplication(app, allowsActivation: allowsActivation)
+            return try operation()
         }
+        stop()
     }
     if pumpsEvents {
         let deadline = Date(timeIntervalSinceNow: 10)

@@ -75,16 +75,33 @@ stay on the Mac. Update checks send no window data, configuration, analytics,
 telemetry, crash reports, or system profile. Product behavior and material data
 handling are disclosed in this repository.
 
+The [API reference](docs/API_REFERENCE.md) lists the public APIs,
+undocumented system interfaces and private APIs that BetterTile uses.
+It explains what each one does, what it can read or change, which builds
+use it, and what happens when it fails. The
+[security disclosures](docs/SECURITY_DISCLOSURES.md) describe the effects
+of each feature.
+
 If an existing configuration cannot be read, BetterTile keeps the file and
 stops saving for that session. See
 [Configuration load failure](docs/SECURITY_DISCLOSURES.md#configuration-load-failure).
 
 ## Permissions
 
-BetterTile needs Accessibility to move and resize windows. The optional
-window previews use Screen Recording for individual window snapshots.
-Only the user's **Enable Window Previews** action can request this access.
-See [Desktop Workspaces](docs/SECURITY_DISCLOSURES.md#desktop-workspaces).
+BetterTile needs Accessibility to move and resize windows. Two optional
+features share the macOS Screen Recording grant. Each has its own opt-in.
+
+- **Enable Window Previews…** can request access for pictures of individual
+  windows. See [Desktop Workspaces](docs/SECURITY_DISCLOSURES.md#desktop-workspaces).
+- **Glide** uses temporary pictures of the area of a move, before and
+  while the windows travel. They can include other apps and messages, and
+  what lies behind windows that trade places. Choose **Use Glide** to confirm
+  that scope. Only **Continue** in the permission sheet can request access
+  for Glide. **Instant** is the default and needs no picture. See
+  [Window motion and focus](docs/SECURITY_DISCLOSURES.md#window-motion-and-focus).
+
+Neither feature requests access at launch.
+
 BetterTile also uses event taps for gestures, the optional Command-Tab
 replacement and the optional Layout Wheel middle click. It never calls the API that asks for Input
 Monitoring. **Launch at login** is off
@@ -135,8 +152,15 @@ invalid value uses the public fallback and never stops BetterTile from
 launching. The approved list, validation, and fallbacks are in
 [Private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
 
-To turn all private capabilities off, run this command, then quit and reopen
-BetterTile:
+The `disablePrivateAPIs` switch turns off these private observations.
+Some public calls still use undocumented names.
+For example, the Enhanced accessibility setting controls whether BetterTile
+restores an app's `AXEnhancedUserInterface` attribute after moving a window.
+The [API reference](docs/API_REFERENCE.md#undocumented-names-behind-public-calls)
+lists these exceptions and their controls.
+
+To disable the gated features, run this command, then quit and reopen
+BetterTile. For BetterTile Debug use the domain `com.lmckarma.BetterTile.debug`.
 
 ```sh
 defaults write com.lmckarma.BetterTile disablePrivateAPIs -bool true
@@ -180,13 +204,22 @@ automated reviewers use them.
   when the user benefit justifies it. Changes are judged on security, privacy,
   transparency, maintainability, and user benefit. There is no blanket ban on
   a technology.
+- **Consult the maintainer first.** Get written approval before adding a
+  dependency, using a new private or undocumented interface, expanding its
+  use, or adding a permission or privileged component. Consult the maintainer
+  before changing what user data the app can access, retain or send. Give
+  the user benefit, alternatives, risks and fallback. Approval to research
+  an API does not authorize shipping it. An experiment needs a separate
+  decision before it can enter standard builds.
 - **Private API.** Open a design discussion in an issue or a draft pull request
   first. The discussion must show that the API fits BetterTile's product goals
   and that no public API gives the same user benefit. It must cover scope,
   failure and compatibility risks, security and privacy impact, distribution,
   maintenance cost, the test plan, and a safe fallback for when the API is
   missing or changes. The maintainer must approve it before implementation.
-  Add a record to the disclosures before release. Test the fallback.
+  For a local experiment the maintainer can approve a written design
+  directly. Record the exact scope and build limits in the disclosures.
+  Test the fallback.
 - **Dependency.** Review need, maintenance, security history, license
   compatibility, update strategy, and removal cost. Pin it and record it in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Sparkle is the only
@@ -198,6 +231,9 @@ automated reviewers use them.
   separate design decision, informed opt-in, documented retention, and an off
   switch.
 - **Permission or privileged component.** See [Permissions](#permissions).
+- **API reference.** When an integration changes, update the
+  [API reference](docs/API_REFERENCE.md) in the same change. Include the
+  purpose, data access, build or OS limits and tested fallback.
 - **Disclosure.** A pull request must call out any change to networking,
   permissions, privileged components, dependencies, user-data handling,
   distribution, updates, private APIs, or architecture. An intentional
