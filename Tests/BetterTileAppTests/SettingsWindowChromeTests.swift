@@ -331,3 +331,177 @@ import Testing
         return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0, skipping: skipped) }
     }
 }
+
+@MainActor @Suite(.appTestApplication) struct SettingsForegroundTests {
+    @MainActor private final class Window {
+        let screen = DisplayID(rawValue: "external")
+        let desktop = NativeSpaceID(rawValue: 8)
+        let foreground = SettingsForeground()
+        var current: SettingsForeground.Snapshot?
+        var repairs: [BTRect] = []
+        let frame = BTRect(x: -900, y: 200, width: 600, height: 450)
+
+        init() {
+            current = .init(number: 41, display: screen, space: desktop, frame: frame)
+            foreground.read = { [weak self] in self?.current }
+            foreground.repair = { [weak self] in self?.repairs.append($0) }
+            foreground.selected()
+        }
+
+        func place(_ frame: BTRect? = nil) {
+            foreground.willPlace([Placement(windowID: WindowID(rawValue: "fixture"), frame: frame ?? self.frame)])
+        }
+
+        func leave() {
+            foreground.changingSpace()
+            current?.isOnActiveSpace = false
+            current?.isKey = false
+            current?.space = .init(rawValue: 9)
+            foreground.settled()
+        }
+
+        func returnToSettings() {
+            foreground.changingSpace()
+            current?.space = desktop
+            current?.isOnActiveSpace = true
+            foreground.settled()
+        }
+
+        func drain() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+    }
+
+    @Test func aSheetOrPopoverKeepsItsOwnOrder() async {
+        let w = Window()
+        w.current?.isKey = false
+        w.current?.canOrder = false
+        w.place()
+        await w.drain()
+        #expect(w.foreground.protectsSettings)
+        #expect(w.repairs.isEmpty)
+        w.current?.canOrder = true
+        w.current?.isKey = true
+        w.place()
+        w.place()
+        #expect(await waitFor { w.repairs.count == 1 })
+        w.place(w.frame.offsetBy(dx: 1600, dy: 0))
+        await w.drain()
+        #expect(w.repairs == [w.frame])
+    }
+
+    @Test(arguments: ["return", "click", "activation", "close", "instance", "display", "space", "teardown"])
+    func aReturnCanRepairOnlyTheChosenInstance(_ change: String) async {
+        let w = Window()
+        w.place()
+        w.leave()
+        w.foreground.clickedOutside()
+        w.foreground.otherAppActivated()
+        #expect(!w.foreground.protectsSettings)
+        w.place()
+        await w.drain()
+        #expect(w.repairs.isEmpty)
+        w.returnToSettings()
+        switch change {
+        case "click": w.foreground.clickedOutside()
+        case "activation": w.foreground.otherAppActivated()
+        case "close": w.current = nil
+        case "instance": w.current?.number = 42
+        case "display": w.current?.display = .init(rawValue: "main")
+        case "space": w.current?.space = .init(rawValue: 10)
+        case "teardown": w.foreground.clear()
+        default: break
+        }
+        await w.drain()
+        #expect(w.foreground.protectsSettings == (change == "return"))
+        #expect(w.repairs == (change == "return" ? [w.frame] : []))
+    }
+
+    @Test(arguments: ["before", "during", "late", "departure", "selected again"])
+    func anotherAppCanOwnTheReturnToTheSettingsDesktop(_ timing: String) async {
+        let w = Window()
+        w.foreground.changingSpace()
+        if timing == "departure" { w.foreground.otherAppActivated() }
+        w.current?.isOnActiveSpace = false
+        w.current?.isKey = false
+        w.current?.space = .init(rawValue: 9)
+        w.foreground.settled()
+        if timing == "before" {
+            w.current?.isOnActiveSpace = true
+            w.current?.space = w.desktop
+            w.foreground.otherAppActivated()
+        }
+        w.foreground.changingSpace()
+        if timing == "during" || timing == "selected again" {
+            w.foreground.otherAppActivated()
+            // The workspace notification and the stabilization task can
+            // both report the start of the same transition.
+            w.foreground.changingSpace()
+        }
+        w.current?.isOnActiveSpace = true
+        w.current?.space = w.desktop
+        if timing == "late" { w.foreground.otherAppActivated() }
+        if timing == "selected again" {
+            w.current?.isKey = true
+            w.foreground.selected()
+        }
+        w.foreground.settled()
+        await w.drain()
+        #expect(w.foreground.protectsSettings == (timing == "departure" || timing == "selected again"))
+        #expect(w.repairs == (timing == "departure" ? [w.frame] : []))
+    }
+
+    @Test func unknownSpaceNeverPromotesAnInactiveWindow() async {
+        let w = Window()
+        w.current?.space = nil
+        w.foreground.selected()
+        w.leave()
+        w.foreground.changingSpace()
+        w.current?.isOnActiveSpace = true
+        w.current?.space = nil
+        w.foreground.settled()
+        await w.drain()
+        #expect(w.repairs.isEmpty)
+        #expect(!w.foreground.protectsSettings)
+    }
+
+    @Test(arguments: LayoutMode.availableModes)
+    func desktopSettlementPreservesSettingsWithoutRefocusingThePreviousApp(_ mode: LayoutMode) async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let display = system.mainDisplay
+        let here = NativeSpaceID(rawValue: 3), other = NativeSpaceID(rawValue: 4)
+        let target = system.windows[0]
+        system.desktopObservation = .init(currentSpaceByDisplay: [display.id: here],
+            knownSpacesByDisplay: [display.id: [here, other]], windowMembership: [target.id: [here]])
+        system.desktopObservation?.desktopOrder[display.id] = [here, other]
+        let model = makeModel(system: system)
+        defer { model.shutdown() }
+        model.configuration.defaultLayoutMode = mode
+        model.ownWindowFrames = { [display.visibleFrame] }
+        let w = Window()
+        w.current = .init(number: 50, display: display.id, space: here, frame: display.visibleFrame)
+        model.settingsForeground.read = { w.current }
+        model.settingsForeground.repair = { w.repairs.append($0) }
+        model.settingsForeground.selected()
+        for space in [other, here] {
+            w.current?.isKey = false
+            w.current?.isOnActiveSpace = space == here
+            w.current?.space = space
+            system.desktopObservation?.currentSpaceByDisplay[display.id] = space
+            model.beginActiveSpaceStabilization()
+            try #require(await system.waitFor { !model.isStabilizingSpace })
+            #expect(model.settingsForeground.protectsSettings == (space == here))
+        }
+        try #require(await waitFor { !w.repairs.isEmpty })
+        #expect(system.focusRequests.isEmpty)
+        #expect(system.applicationActivations.isEmpty)
+        model.settingsForeground.clickedOutside()
+        #expect(!model.settingsForeground.protectsSettings)
+    }
+}
+
+extension SettingsForegroundTests {
+
+}

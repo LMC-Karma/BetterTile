@@ -265,7 +265,7 @@ struct MenuBarIconsGroup: View {
     @AppStorage(MenuBarUpdateMark.defaultsKey) private var markRawValue = MenuBarUpdateMark.defaultMark.rawValue
 
     static let hiddenIconCaption = "To open Settings, open BetterTile again from Finder or Spotlight."
-    static let repairCaption = "One click repairs the current layout. Repair Layout stays in the menu either way."
+    static let repairCaption = "One click repairs the current layout. In Manual with several windows, it switches the desktop to Adaptive. Repair Layout stays in the menu either way."
 
     private var showsIcon: Bool { model.configuration.showMenuBarIcon }
 

@@ -216,7 +216,7 @@ struct WindowLayoutSettings: View {
     }
 
     private var manualFooter: some View {
-        GroupFooter(help: "Manual keeps macOS windows with BetterTile snapping. Repair Layout stays available.",
+        GroupFooter(help: "Manual keeps macOS windows with BetterTile snapping. Repair Layout switches a desktop with several windows to Adaptive.",
                     isAtDefault: model.configuration.linkedResizeEnabled == defaults.linkedResizeEnabled) {
             model.updateConfiguration { $0.linkedResizeEnabled = defaults.linkedResizeEnabled }
         }
@@ -229,7 +229,7 @@ struct WindowLayoutSettings: View {
                 .labelsHidden().toggleStyle(.switch)
         }
         paneGapRow
-        SettingsRow("Swap delay", caption: "Wait before windows trade places while dragging a title bar.") {
+        SettingsRow("Swap delay", caption: Self.swapDelayCaption(snappingEnabled: model.configuration.snappingEnabled)) {
             Picker("Adaptive swap delay", selection: choiceBinding(\.bentoSwapHoverDelay, nearest: SwapDelayChoice.nearest)) {
                 ForEach(SwapDelayChoice.allCases, id: \.self) { choice in
                     Text(choice.title).tag(choice)
@@ -237,6 +237,14 @@ struct WindowLayoutSettings: View {
             }
             .settingsSegmented()
         }
+        .disabled(!model.configuration.snappingEnabled)
+        .opacity(model.configuration.snappingEnabled ? 1 : MenuBarIconsGroup.disabledOpacity)
+    }
+
+    /// Drag snapping owns title-bar drags, so without it nothing swaps.
+    static func swapDelayCaption(snappingEnabled: Bool) -> String {
+        snappingEnabled ? "Wait before windows trade places while dragging a title bar."
+            : "Turn on Drag snapping in Snap Zones to swap windows by dragging."
     }
 
     private var adaptiveFooter: some View {
@@ -392,6 +400,8 @@ struct WindowLayoutSettings: View {
                 }
                 .settingsSegmented()
             }
+            FocusHaloRow(selection: configurationBinding(\.focusHalo))
+            WindowMotionRow(model: model)
             SettingsRow("Divider width", caption: "A handle appears near a shared edge. Glass handles are 4 pt wider than this setting.") {
                 LazyVGrid(columns: PictureChoice<EmptyView>.gridColumns, spacing: SettingsSpacing.s2) {
                     ForEach(DividerWidthChoice.allCases, id: \.self) { choice in
@@ -410,10 +420,14 @@ struct WindowLayoutSettings: View {
             GroupFooter(
                 help: "Drag the grip to try the width. The preview is drawn at real size and never moves your windows. Earlier values between 2 and 12 pt round to the nearest choice.",
                 isAtDefault: model.configuration.resizeFeedbackMode == defaults.resizeFeedbackMode
+                    && model.configuration.focusHalo == defaults.focusHalo
+                    && model.configuration.windowMotion == defaults.windowMotion
                     && model.configuration.dividerThickness == defaults.dividerThickness
             ) {
                 model.updateConfiguration {
                     $0.resizeFeedbackMode = defaults.resizeFeedbackMode
+                    $0.focusHalo = defaults.focusHalo
+                    $0.windowMotion = defaults.windowMotion
                     $0.dividerThickness = defaults.dividerThickness
                 }
             }

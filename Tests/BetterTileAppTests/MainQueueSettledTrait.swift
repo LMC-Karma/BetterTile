@@ -4,10 +4,8 @@ import Testing
 
 /// Holds a test's cases until the main queue keeps up, so each case's time limit measures the test's own work.
 ///
-/// A full App test run starts about 1,500 tests together. Each main-actor step of one test waits behind the queued
-/// steps of every other test. For roughly the first minute of the run, one main-queue turn can take 20 s or more.
-/// A test that needs dozens of sequential turns, such as a manual-clock driver that visits every policy deadline,
-/// can spend its whole 60 s limit in that queue although it needs well under a second alone.
+/// Even with bounded concurrency, a manual-clock driver may need dozens
+/// of main-queue turns. Check the queue before starting its case timer.
 struct MainQueueSettledTrait: TestTrait, TestScoping {
     func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {
         // Swift Testing starts each case's time limit inside this outer function scope.

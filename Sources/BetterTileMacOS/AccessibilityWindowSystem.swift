@@ -5,7 +5,7 @@ import os
 import Synchronization
 
 @MainActor
-public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventSource, CreatedWindowReading, LaunchedApplicationReading {
+public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventSource, CreatedWindowReading, LaunchedApplicationReading, GestureFrameSampling {
     private static let signposter = OSSignposter(
         subsystem: "com.lmckarma.BetterTile",
         category: "Accessibility"
@@ -25,6 +25,20 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     public var pickerVisitSpaces: [WindowID: NativeSpaceID] { pickerVisits.mapValues(\.space) }
     private var metadata = WindowMetadata()
     private var continuousWriteDepth = 0
+    /// Applications whose intermediate write timed out in the current
+    /// continuous gesture, with the uptime until which their windows sit out.
+    private var continuousSlowApplications: [pid_t: ResizeBackoff] = [:]
+    private var requiresLivePosition = Set<WindowID>()
+
+    struct ResizeBackoff {
+        var until: TimeInterval = 0
+        var delay: TimeInterval = 0
+
+        mutating func pause(at now: TimeInterval) {
+            delay = min(2, max(AccessibilityWindowSystem.slowApplicationPauseSeconds, delay * 2))
+            until = now + delay
+        }
+    }
     private var identities = WindowIdentityRegistry()
     private let privateAPIsDisabled: Bool
     private let exactWindowIDResolver: ExactWindowIDResolver
@@ -42,6 +56,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         var instance: ApplicationLaunchInstance
         /// Kept because a process that quit can no longer report it.
         var bundleIdentifier: String? = nil
+        // Launch Services supplies no date for some command-line launches.
+        // Keep AppKit's process identity for these launches only.
+        var undatedApplication: NSRunningApplication?
+
+        func matches(_ app: NSRunningApplication, token: UInt64?) -> Bool {
+            guard instance.processIdentifier == app.processIdentifier, !app.isTerminated else { return false }
+            return PickerLaunch.matches(launchToken, token) {
+                guard let undatedApplication, !undatedApplication.isTerminated else { return false }
+                return undatedApplication.isEqual(app)
+            }
+        }
     }
     private var launchRecords: [pid_t: LaunchRecord] = [:]
     private var nextLaunchGeneration: UInt64 = 0
@@ -104,6 +129,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// released back to the process default. A spuriously timed-out write is
     /// worse than a slow one.
     private nonisolated static let frameWriteMessagingTimeout: Float = 1.5
+    /// Intermediate calls use this timeout. Release keeps the full timeout.
+    nonisolated static let intermediateWriteMessagingTimeout: Float = 0.1
+    /// After an intermediate write times out, that application's windows
+    /// sit out samples for this long at first. Repeated stalls double the delay.
+    nonisolated static let slowApplicationPauseSeconds: TimeInterval = 0.5
     /// Shared by the main actor and the per-application write threads.
     nonisolated static let unresponsiveApplications = Mutex(UnresponsiveApplicationGate())
     private nonisolated static let acceptedWriteErrors: [AXError] = [.success, .attributeUnsupported]
@@ -1486,10 +1516,23 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         metadata.liveRequestedSizes.removeAll()
         metadata.continuousSettable.removeAll()
         metadata.continuousSizeSettable.removeAll()
+        continuousSlowApplications.removeAll()
+        requiresLivePosition.removeAll()
         enhancedInterface.closeBatch(using: liveEnhancedInterfaceAccess)
     }
 
     public func measuredFrameAfterWrite(for windowID: WindowID) -> BTRect? { metadata.lastWriteReadback[windowID] }
+
+    /// Position and size in one request, without a snapshot. Only while the
+    /// window's application is frontmost, so a caller that tracks the focused
+    /// window notices when focus moves to another application.
+    func gestureSampleFrame(of windowID: WindowID) -> BTRect? {
+        guard let element = elements[windowID],
+              let pid = identities.records[windowID]?.application.processIdentifier,
+              pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
+        else { return nil }
+        return Self.frameAfterWrite(element)
+    }
 
     public func isApplicationUnresponsive(for windowID: WindowID) -> Bool {
         // The identity record outlives the cached element, which a failed
@@ -1508,58 +1551,125 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let plan: FrameWritePlan
     }
 
-    private struct IntermediateResult: @unchecked Sendable {
+    struct IntermediateResult: @unchecked Sendable {
         let windowID: WindowID
         let errors: [AXError]
         let actual: BTRect?
+        /// Seconds the application took to answer the writes.
+        var elapsed: TimeInterval = 0
+
+        var waitedOutTimeout: Bool {
+            errors.contains(.cannotComplete) && AccessibilityWindowSystem.timedOut(
+                elapsed: elapsed, timeout: AccessibilityWindowSystem.intermediateWriteMessagingTimeout
+            )
+        }
+    }
+
+    /// Jobs here belong to one process. After a timeout, report the
+    /// remaining windows as skipped without making another call.
+    nonisolated static func writeProcessSample<Job>(
+        _ jobs: [Job], id: (Job) -> WindowID, write: (Job) -> IntermediateResult,
+        record: (Job, IntermediateResult) -> Void
+    ) {
+        var stopped = false
+        for job in jobs {
+            let result = stopped
+                ? IntermediateResult(windowID: id(job), errors: [.cannotComplete], actual: nil)
+                : write(job)
+            stopped = stopped || result.waitedOutTimeout
+            record(job, result)
+        }
     }
 
     /// Writes each application's windows on its own thread. Accessibility
     /// calls block until the target application handles them, and some
     /// applications lay out synchronously for over 10 ms; writing them
     /// one after another overran the display frame.
-    public func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws {
+    ///
+    /// An application held as unresponsive, one that did not answer a check,
+    /// and one whose write in this gesture timed out recently sit this sample
+    /// out. The other applications are still written. A write that times out
+    /// skips its window too, instead of failing the sample.
+    @discardableResult
+    public func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws -> Set<WindowID> {
         try ensurePermission()
         var groups: [pid_t: [IntermediateJob]] = [:]
-        // Every window is checked before any is written, so a failure here
-        // leaves every window where it was.
+        var skipped = Set<WindowID>()
+        let now = ProcessInfo.processInfo.systemUptime
+        // BetterTile's own checks and the cached answers. An application
+        // that has to answer a check also shows up here.
+        let preflight = ResizeSignpost.signposter.beginInterval("ResizePreflight")
+        // Every window is checked before any is written. A window that is
+        // gone or cannot move fails the sample with every window in place.
         do { for write in writes {
             guard let element = elements[write.windowID] ?? refreshElement(for: write.windowID) else {
                 throw WindowSystemError.windowNotFound(write.windowID)
             }
-            try requireResponsive(element)
+            let pid = Self.processIdentifier(of: element)
+            guard !Self.isUnresponsive(pid), (continuousSlowApplications[pid]?.until ?? -.infinity) <= now else {
+                skipped.insert(write.windowID)
+                continue
+            }
             let movable: Bool
             if let cached = metadata.continuousSettable[write.windowID] { movable = cached } else {
-                movable = try movability(of: element)
+                // `movability` throws only when the application did not answer.
+                guard let answer = try? movability(of: element) else { skipped.insert(write.windowID); continue }
+                movable = answer
                 if continuousWriteDepth > 0 { metadata.continuousSettable[write.windowID] = movable }
             }
             guard movable else { throw WindowSystemError.unsupportedWindow(write.windowID) }
+            // `sizeIsSettable` also throws only without an answer.
+            guard let sizeSettable = try? sizeIsSettable(write.windowID, on: element) else {
+                skipped.insert(write.windowID)
+                continue
+            }
             _ = suspendEnhancedUserInterfaceIfNeeded(for: element)
-            var pid: pid_t = 0
-            AXUIElementGetPid(element, &pid)
             let previous = knownCurrentFrames[write.windowID]
             var plan = FrameWritePlanner.plan(target: write.frame, knownCurrentFrame: previous, correctsClamping: false)
-            if try !sizeIsSettable(write.windowID, on: element) { plan.writesInitialSize = false }
+            if !sizeSettable { plan.writesInitialSize = false }
+            if requiresLivePosition.contains(write.windowID) { plan.writesPosition = true }
             groups[pid, default: []].append(IntermediateJob(windowID: write.windowID, element: element,
                                                             frame: write.frame, previous: previous, plan: plan))
         } } catch {
+            ResizeSignpost.signposter.endInterval("ResizePreflight", preflight)
             throw FrameWritesNotStarted(error)
         }
+        ResizeSignpost.signposter.endInterval("ResizePreflight", preflight, "\(skipped.count) skipped")
         let jobs = Array(groups.values)
         let lock = NSLock()
         nonisolated(unsafe) var results: [(job: IntermediateJob, result: IntermediateResult)] = []
+        // The time the main thread waits for the slowest application.
+        let interval = ResizeSignpost.signposter.beginInterval("ResizeWrites")
         DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
-            for job in jobs[index] {
-                let result = Self.performIntermediateWrite(job)
+            Self.writeProcessSample(jobs[index], id: { $0.windowID }, write: Self.performIntermediateWrite) { job, result in
                 lock.lock(); results.append((job, result)); lock.unlock()
             }
         }
+        ResizeSignpost.signposter.endInterval("ResizeWrites", interval, "\(jobs.count) apps, \(writes.count) windows")
         let accepted: [AXError] = [.success, .attributeUnsupported]
         var failure: WindowID?
-        let now = ProcessInfo.processInfo.systemUptime
+        let answeredAt = ProcessInfo.processInfo.systemUptime
+        var answered = Set<pid_t>()
+        var stalled = Set<pid_t>()
         for (job, result) in results {
             metadata.lastWriteReadback.removeValue(forKey: result.windowID)
             minimumSizeLearner.discardClampCandidate(for: result.windowID)
+            if result.errors.contains(.cannotComplete) {
+                // The application did not answer in time. Its window's frame
+                // is unknown, and the write may still land.
+                skipped.insert(result.windowID)
+                if continuousWriteDepth > 0, result.waitedOutTimeout {
+                    stalled.insert(Self.processIdentifier(of: job.element))
+                }
+                continue
+            }
+            if !continuousSlowApplications.isEmpty {
+                answered.insert(Self.processIdentifier(of: job.element))
+            }
+            if continuousWriteDepth > 0, !job.plan.writesPosition, job.plan.writesInitialSize,
+               FrameWritePlanner.plan(target: job.frame, knownCurrentFrame: result.actual, correctsClamping: false).writesPosition {
+                requiresLivePosition.insert(job.windowID)
+            }
             if !result.errors.allSatisfy({ accepted.contains($0) }) {
                 elements.removeValue(forKey: result.windowID)
                 failure = failure ?? result.windowID
@@ -1573,12 +1683,29 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             if Self.observeLiveReadback(
                 &minimumSizeLearner, requestedSizes: &metadata.liveRequestedSizes,
                 windowID: result.windowID, application: metadata.applicationKeys[result.windowID],
-                requested: job.frame, previous: job.previous, actual: actual, now: now
+                requested: job.frame, previous: job.previous, actual: actual, now: answeredAt
             ) { snapshotGeneration &+= 1 }
         }
+        Self.updateBackoff(&continuousSlowApplications, answered: answered, stalled: stalled, now: answeredAt)
         if failure != nil {
-            throw WindowSystemError.operationFailed("macOS rejected the window frame update.")
+            let error = WindowSystemError.operationFailed("macOS rejected the window frame update.")
+            throw skipped.isEmpty ? error : IntermediateFrameWritesFailed(error, skipped: skipped)
         }
+        return skipped
+    }
+
+    /// One successful window cannot clear another window's timeout.
+    nonisolated static func updateBackoff(
+        _ pauses: inout [pid_t: ResizeBackoff], answered: Set<pid_t>, stalled: Set<pid_t>, now: TimeInterval
+    ) {
+        for pid in answered where !stalled.contains(pid) { pauses.removeValue(forKey: pid) }
+        for pid in stalled { pauses[pid, default: ResizeBackoff()].pause(at: now) }
+    }
+
+    /// True when a call that did not complete waited out most of its
+    /// timeout, rather than a busy application answering at once.
+    nonisolated static func timedOut(elapsed: TimeInterval, timeout: Float) -> Bool {
+        elapsed >= Double(timeout) * 0.8
     }
 
     /// One window's share of a concurrent committed write.
@@ -1775,17 +1902,33 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
               let sizeValue = AXValueCreate(.cgSize, &size) else {
             return IntermediateResult(windowID: job.windowID, errors: [.failure], actual: nil)
         }
-        AXUIElementSetMessagingTimeout(job.element, frameWriteMessagingTimeout)
+        AXUIElementSetMessagingTimeout(job.element, intermediateWriteMessagingTimeout)
         defer { AXUIElementSetMessagingTimeout(job.element, 0) }
         var errors: [AXError] = []
         func proceeds() -> Bool { errors.allSatisfy { acceptedWriteErrors.contains($0) } }
+        let start = ProcessInfo.processInfo.systemUptime
         if job.plan.writesInitialSize {
             errors.append(Self.setFrameAttribute(job.element, kAXSizeAttribute, sizeValue))
         }
         if job.plan.writesPosition, proceeds() {
             errors.append(Self.setFrameAttribute(job.element, kAXPositionAttribute, positionValue))
         }
-        let actual = proceeds() ? frameAfterWrite(job.element) : nil
+        guard proceeds() else {
+            return IntermediateResult(windowID: job.windowID, errors: errors, actual: nil,
+                                      elapsed: ProcessInfo.processInfo.systemUptime - start)
+        }
+        // Applications answer on their own threads, so each interval has its own ID.
+        let signposter = ResizeSignpost.signposter
+        let interval = signposter.beginInterval("ResizeReadback", id: signposter.makeSignpostID())
+        let readStart = ProcessInfo.processInfo.systemUptime
+        let actual = frameAfterWrite(job.element)
+        signposter.endInterval("ResizeReadback", interval)
+        if actual == nil {
+            let elapsed = ProcessInfo.processInfo.systemUptime - readStart
+            if timedOut(elapsed: elapsed, timeout: intermediateWriteMessagingTimeout) {
+                return IntermediateResult(windowID: job.windowID, errors: [.cannotComplete], actual: nil, elapsed: elapsed)
+            }
+        }
         return IntermediateResult(windowID: job.windowID, errors: errors, actual: actual)
     }
 
@@ -2538,7 +2681,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let pid = application.processIdentifier
         let launchToken = application.launchDate?.timeIntervalSinceReferenceDate.bitPattern
         let previous = launchRecords[pid]
-        if let previous, previous.launchToken == launchToken {
+        if let previous, previous.matches(application, token: launchToken) {
             return previous.instance
         }
         // A changed launch at a known process identifier means the previous
@@ -2558,7 +2701,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             generation: nextLaunchGeneration
         )
         launchRecords[pid] = LaunchRecord(
-            launchToken: launchToken, instance: instance, bundleIdentifier: application.bundleIdentifier
+            launchToken: launchToken, instance: instance, bundleIdentifier: application.bundleIdentifier,
+            undatedApplication: launchToken == nil ? application : nil
         )
         removeCachedState(for: closed, notifyClosure: true)
         if !quitApplications.isEmpty {
@@ -2926,6 +3070,50 @@ public enum OnscreenWindowMatcher {
         guard (0.45...2.2).contains(areaRatio) else { return false }
         let overlap = accessibilityFrame.intersection(windowServerFrame)?.area ?? 0
         return overlap / min(accessibilityFrame.area, windowServerFrame.area) >= 0.5
+    }
+}
+
+extension WindowIdentityRecord {
+    /// A conflicting or failed AX lookup can leave the old number in the
+    /// registry. Only the element behind this placement can confirm it.
+    func motionSource(launch: ApplicationLaunchInstance, owner: Int32?, hash: CFHashCode,
+                      number: CGWindowID?) -> WindowMotionSource? {
+        guard let number, owner == application.processIdentifier,
+              matchesPickerReference(launch: launch, hash: hash, number: number) else { return nil }
+        return WindowMotionSource(number: number, owner: application.processIdentifier, revision: bindingRevision)
+    }
+}
+
+extension AccessibilityWindowSystem: WindowMotionEvidenceReading {
+    func motionEvidence(for windows: [WindowID: WindowSnapshot]) -> WindowMotionEvidence? {
+        guard !UserDefaults.standard.bool(forKey: "disablePrivateAPIs") else { return nil }
+        var sources: [WindowID: WindowMotionSource] = [:]
+        for (id, window) in windows {
+            let pid = window.processIdentifier
+            guard let record = identities.records[id], let element = elements[id],
+                  let launch = launchRecords[pid], let app = runningApplicationLookup(pid),
+                  !app.isTerminated, !app.isHidden,
+                  launch.matches(app, token: app.launchDate?.timeIntervalSinceReferenceDate.bitPattern),
+                  let source = record.motionSource(launch: launch.instance, owner: Self.processIdentifier(of: element),
+                                                   hash: CFHash(element), number: exactWindowIDResolver.windowID(for: element))
+            else {
+                MotionTrace.mark("MotionBindingMissing")
+                return nil
+            }
+            sources[id] = source
+        }
+        let numbers = sources.mapValues(\.number)
+        guard Set(numbers.values).count == windows.count,
+              let desktop = nativeDesktopProvider.observation(displays: displays(), exactWindowIDs: numbers),
+              windows.allSatisfy({ id, window in
+                  guard let space = desktop.currentSpace(on: window.displayID) else { return false }
+                  return desktop.windowMembership[id] == [space] && !desktop.fullscreenSpaceIDs.contains(space)
+              }) else {
+            MotionTrace.mark("MotionDesktopUnverified")
+            return nil
+        }
+        return WindowMotionEvidence(sources: sources, current: desktop.currentSpaceByDisplay,
+                                    membership: desktop.windowMembership.filter { windows[$0.key] != nil })
     }
 }
 

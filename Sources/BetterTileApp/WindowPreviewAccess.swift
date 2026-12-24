@@ -20,7 +20,10 @@ import SwiftUI
         if systemGrant { return "Granted" }
         return requested ? "Waiting" : "Not granted"
     }
-    var detail: String {
+    func detail(motion: WindowMotionMode) -> String {
+        if motion == .spring {
+            return enabled ? "Previews on · Glide selected" : "For previews and Glide."
+        }
         if enabled { return "Window previews are on." }
         if requested { return "Allow access for window previews." }
         if systemGrant == true { return "Window previews are off." }
@@ -149,8 +152,11 @@ struct WindowPreviewControls: View {
     var inSettings = false
 
     private var reason: String {
-        let scope = access.includeOtherDesktops ? "across desktops" : "on current desktops"
-        return "Screen Recording shows pictures of individual windows \(scope). Pictures stay in memory while you browse. BetterTile never saves or shares them or records video or audio."
+        let scope = access.includeOtherDesktops ? " It covers other desktops when you include their windows." : ""
+        return "Screen Recording shows window pictures on current desktops.\(scope) They stay in memory while you browse. "
+            + "BetterTile saves no pictures and records no audio or video. Glide uses the same access for "
+            + "moving windows, wallpaper and visible app content in the motion area. "
+            + "Choose Instant in Window Layout to turn Glide off."
     }
     private var waiting: String {
         "In Privacy & Security → Screen & System Audio Recording, turn on \(BetterTileVariant.displayName). Reopen the app if asked. Until then, icons and titles still work."

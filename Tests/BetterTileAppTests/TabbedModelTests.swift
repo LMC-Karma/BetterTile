@@ -1991,3 +1991,41 @@ func steppedApplicationTabIsSelectedWithoutResizeLoops(emitsEvents: Bool) async 
     #expect(named, "\(model.dividerResize.currentBoundaries.map { ($0.beforeWindowIDs, $0.afterWindowIDs) })")
 }
 
+@Test(.appTestApplication) @MainActor
+func returningToSettingsDoesNotPromoteABackgroundTab() async throws {
+    let system = FakeAppWindowSystem()
+    let model = try await makeOnePaneWithHiddenTabs(system)
+    defer { model.shutdown() }
+    let display = system.mainDisplay
+    model.ownWindowFrames = { [display.visibleFrame] }
+    let state = try #require(model.activeTabbedState)
+    var snapshot = SettingsForeground.Snapshot(number: 80, display: display.id, space: .init(rawValue: 1),
+                                               frame: display.visibleFrame)
+    model.settingsForeground.read = { snapshot }
+    model.settingsForeground.selected()
+    system.frontmostOverride = getpid()
+    system.focusedID = system.windows[1].id
+    system.stack = system.windows.map(stackEntry)
+    system.stack?.swapAt(0, 1)
+    let raises = system.raiseRequests.count
+    #expect(model.repairTabbedOrder(state: state, windows: system.windows, bounds: display.visibleFrame,
+                                    displayID: display.id) == nil)
+    // Returning to the original Space can report the managed app as
+    // active while Settings is still the last deliberate foreground choice.
+    model.settingsForeground.changingSpace()
+    snapshot.isOnActiveSpace = false
+    model.settingsForeground.settled()
+    model.settingsForeground.changingSpace()
+    snapshot.isOnActiveSpace = true
+    snapshot.isKey = false
+    model.settingsForeground.settled()
+    system.frontmostOverride = nil
+    system.focusedID = system.windows[0].id
+    model.retryDeferredTabbedRepair()
+    #expect(system.raiseRequests.count == raises)
+    #expect(model.tabbedRepairDeferred.contains(display.id))
+    model.settingsForeground.clickedOutside()
+    model.retryDeferredTabbedRepair()
+    #expect(system.raiseRequests.dropFirst(raises).map(\.1) == [false])
+    #expect(model.tabbedRepairDeferred.isEmpty)
+}

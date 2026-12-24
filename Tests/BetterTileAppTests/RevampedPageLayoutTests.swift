@@ -13,7 +13,7 @@ import Testing
         "Default mode", "Keep desktop modes when displays change", "When a desktop has one window", "Leave space for Dock",
     ]
 
-    private static let allModeRows = ["Window feedback", "Divider width", "Use Liquid Glass", "Glass transparency"]
+    private static let allModeRows = ["Window feedback", "Window motion", "Divider width", "Use Liquid Glass", "Glass transparency"]
 
     private static let modeRows: [LayoutMode: [String]] = [
         .manual: ["Resize adjacent windows together"],

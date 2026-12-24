@@ -9,6 +9,15 @@ struct ApplicationLaunchInstance: Hashable {
     var generation: UInt64
 }
 
+enum PickerLaunch {
+    /// Absence of a date is never evidence that a PID still names the
+    /// same app. AppKit can compare the two running instances directly.
+    static func matches(_ previous: UInt64?, _ current: UInt64?, sameInstance: () -> Bool) -> Bool {
+        guard previous == current else { return false }
+        return previous != nil || sameInstance()
+    }
+}
+
 struct WindowIdentityRecord: Equatable {
     var windowID: WindowID
     var application: ApplicationLaunchInstance

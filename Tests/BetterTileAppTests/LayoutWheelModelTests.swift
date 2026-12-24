@@ -8,7 +8,7 @@ import Testing
 @testable import BetterTileApp
 
 @MainActor
-final class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, LaunchedApplicationReading, TabbedWindowSystem, MinimumSizeProbing, ApplicationWindowRequesting {
+class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, LaunchedApplicationReading, TabbedWindowSystem, MinimumSizeProbing, ApplicationWindowRequesting {
     let manualClock: ManualClock?
     /// Use registered deadlines even for short boundary waits.
     var drivesPolicyDeadlines = false
@@ -2576,7 +2576,9 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     let arrival = WindowID(rawValue: "arrival")
     system.windows.append(WindowSnapshot(id: arrival, processIdentifier: 81, bundleIdentifier: "com.example.Arrival",
         frame: BTRect(x: 100, y: 100, width: 400, height: 300), displayID: system.mainDisplay.id))
-    // The probe finds nothing for the arrival; the neighbour's height limit is unknown.
+    let motion = MotionLog()
+    model.windowMotionForTesting = motion
+    // The probe finds nothing for the arrival. The neighbour's height limit is unknown.
     system.focusedID = wide
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: arrival, processIdentifier: 81))
     var firstObservation: [WindowID: BTRect] = [:]
@@ -2586,6 +2588,9 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
         return true
     }
     #expect(BentoLayoutVerifier.overlappingWindowIDs(firstObservation).isEmpty, "\(firstObservation)")
+    // A minimum-size correction belongs to the original action. It must
+    // not start a second capture while the real windows are settling.
+    #expect(motion.kinds == [.adaptiveChange], "\(motion.kinds)")
 }
 
 /// A clamp correction that fails, and whose rollback fails too, leaves the
@@ -2698,6 +2703,9 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     }, "\(system.windows.map(\.frame))")
     try await Task.sleep(for: .milliseconds(400))
 
+    // On an Adaptive desktop Restore keeps a tiled window in its pane, so
+    // read the recorded history on a Manual one.
+    model.setActiveMode(.manual)
     system.focusedID = lead.id
     model.perform(.restore)
     #expect(await waitFor(timeout: .seconds(2)) { system.windows.first { $0.id == lead.id }?.frame == before },
@@ -2871,6 +2879,9 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     try #require(system.windows.first { $0.id == other.id }?.frame != before, "the correction moved the third window")
     try await Task.sleep(for: .milliseconds(400))
 
+    // On an Adaptive desktop Restore keeps a tiled window in its pane, so
+    // read the recorded history on a Manual one.
+    model.setActiveMode(.manual)
     system.focusedID = other.id
     model.perform(.restore)
     #expect(await waitFor(timeout: .seconds(2)) { system.windows.first { $0.id == other.id }?.frame == before },

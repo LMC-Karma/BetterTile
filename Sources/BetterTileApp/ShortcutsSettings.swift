@@ -143,8 +143,8 @@ struct ShortcutsSettings: View {
                                     recordingAction = action
                                 }
                                 .id(action)
-                                if let error = shortcutError, error.action == action {
-                                    Label(error.message, systemImage: "exclamationmark.circle")
+                                if let problem = problem(for: action) {
+                                    Label(problem, systemImage: "exclamationmark.circle")
                                         .font(SettingsFont.caption)
                                         .foregroundStyle(SettingsColor.problem)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -167,6 +167,12 @@ struct ShortcutsSettings: View {
                 }
             }
         }
+    }
+
+    /// A rejected recording, or a saved shortcut that macOS refused.
+    private func problem(for action: WindowAction) -> String? {
+        if let error = shortcutError, error.action == action { return error.message }
+        return model.shortcutProblem(action)
     }
 
     var filteredGroups: [WindowActionGroup] {

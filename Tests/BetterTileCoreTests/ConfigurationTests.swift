@@ -78,6 +78,7 @@ import Testing
         ([.menuBarIcon], { $0.showMenuBarIcon.toggle() }),
         ([.menuBarIcon], { $0.showRepairMenuBarItem.toggle() }),
         ([.resultPills], { $0.resultPills = .problemsOnly }),
+        ([.focusHalo], { $0.focusHalo = .everyFocusChange }),
         ([], { $0.accessibilityPromptRequested = true }),
     ]
 

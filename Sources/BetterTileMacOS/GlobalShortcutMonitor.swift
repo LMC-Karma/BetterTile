@@ -16,6 +16,9 @@ public final class GlobalShortcutMonitor {
     public var namedHandler: (String) -> Void = { _ in }
     public private(set) var failedNamedBindings: Set<String> = []
     public var namedRegistrationChanged: (Set<String>) -> Void = { _ in }
+    /// The window actions whose shortcut macOS refused.
+    public private(set) var failedActions: Set<WindowAction> = []
+    public var actionRegistrationChanged: (Set<WindowAction>) -> Void = { _ in }
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var eventHandler: EventHandlerRef?
     /// Transient: set while the user is recording a replacement shortcut.
@@ -86,9 +89,14 @@ public final class GlobalShortcutMonitor {
     private func registerHotKeys() {
         unregisterHotKeys()
         failedNamedBindings = []
-        defer { namedRegistrationChanged(failedNamedBindings) }
+        failedActions = []
+        defer {
+            namedRegistrationChanged(failedNamedBindings)
+            actionRegistrationChanged(failedActions)
+        }
         guard installEventHandlerIfNeeded() else {
             failedNamedBindings = Set(namedBindings.keys)
+            failedActions = Set(bindings.filter { $0.shortcut != nil }.map(\.action))
             return
         }
         for file in namedBindings.keys.sorted() {
@@ -109,9 +117,8 @@ public final class GlobalShortcutMonitor {
             var ref: EventHotKeyRef?
             let status = registerHotKey(shortcut.keyCode, shortcut.modifiers.carbonFlags,
                 EventHotKeyID(signature: betterTileHotKeySignature, id: id), &ref)
-            if status == noErr, let ref {
-                hotKeyRefs[id] = ref
-            }
+            if status == noErr, let ref { hotKeyRefs[id] = ref }
+            else { failedActions.insert(action) }
         }
     }
 

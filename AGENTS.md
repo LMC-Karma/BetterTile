@@ -47,6 +47,10 @@ xcodebuild -project BetterTile.xcodeproj -scheme BetterTile \
 Test `BetterTileMacOS` with the fake window system in
 `Tests/BetterTileMacOSTests/`, not with live Accessibility.
 
+Keep native test hosts inactive. Use the shared bootstrap so AppKit finishes
+launching before a fixture creates or orders a window. Record any test
+process activation, including when a retry passes.
+
 For a bug fix, record a reproduction that fails before the change and passes
 after it. For performance work, compare before and after on the same machine
 with the same configuration and workload. Distinguish measured improvement
@@ -113,9 +117,12 @@ public, documented macOS extension point, such as the Dock tile plug-in, is not
 code injection. Each use of such an extension point to load a BetterTile plug-in
 needs maintainer approval and a security disclosure entry. See `SECURITY.md`.
 
-Get maintainer approval through a written design discussion before implementing
-a private API. Follow the review, fallback, test, and disclosure rules in
-`SECURITY.md`. Record the disclosure in `docs/SECURITY_DISCLOSURES.md`.
+Consult the maintainer and obtain written approval before adding a dependency,
+adding or extending a private or undocumented API, or adding a permission or
+privileged component. Discuss changes in user-data access, retention or
+transmission first. Follow the written design, fallback, test and disclosure
+rules in `SECURITY.md`. Keep [the API reference](docs/API_REFERENCE.md) and
+[the security disclosures](docs/SECURITY_DISCLOSURES.md) current.
 
 Networking, dependencies, permissions, privileged components, user-data
 handling, distribution, updates, and intentional architecture changes also

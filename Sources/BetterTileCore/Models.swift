@@ -240,7 +240,13 @@ public protocol WindowSystem: AnyObject {
     /// Writes intermediate gesture samples. Implementations may write
     /// different applications concurrently, so one slow application does not
     /// delay the others within a display frame.
-    func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws
+    ///
+    /// Returns the windows left out of this sample because their application
+    /// is held as unresponsive or did not answer in time. Their frame is
+    /// unknown: a write that timed out can still land later. A failure that
+    /// follows a skip throws `IntermediateFrameWritesFailed`.
+    @discardableResult
+    func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws -> Set<WindowID>
     /// True while the window's application is held as unresponsive: calls
     /// to it fail at once instead of waiting, and its window has not closed.
     func isApplicationUnresponsive(for windowID: WindowID) -> Bool
@@ -272,10 +278,18 @@ public extension WindowSystem {
     func endContinuousWrites() {}
     func measuredFrameAfterWrite(for windowID: WindowID) -> BTRect? { nil }
     func isApplicationUnresponsive(for windowID: WindowID) -> Bool { false }
-    func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws {
+    @discardableResult
+    func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws -> Set<WindowID> {
+        var skipped = Set<WindowID>()
         for write in writes {
-            try setIntermediateFrame(write.frame, knownCurrentFrame: knownCurrentFrames[write.windowID], for: write.windowID)
+            if isApplicationUnresponsive(for: write.windowID) { skipped.insert(write.windowID); continue }
+            do {
+                try setIntermediateFrame(write.frame, knownCurrentFrame: knownCurrentFrames[write.windowID], for: write.windowID)
+            } catch {
+                throw skipped.isEmpty ? error : IntermediateFrameWritesFailed(error, skipped: skipped)
+            }
         }
+        return skipped
     }
     func setFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) -> FrameBatchResult {
         var attempted: [WindowID] = []
@@ -391,6 +405,19 @@ public protocol WindowEventSource: AnyObject {
 public struct FrameWritesNotStarted: Error, LocalizedError {
     public let underlying: any Error
     public init(_ underlying: any Error) { self.underlying = underlying }
+    public var errorDescription: String? { underlying.localizedDescription }
+}
+
+/// Thrown by `setIntermediateFrames` when a write fails in a sample that
+/// also skipped windows. A rollback leaves the skipped windows alone: they
+/// were not written, and their application may not answer.
+public struct IntermediateFrameWritesFailed: Error, LocalizedError {
+    public let underlying: any Error
+    public let skipped: Set<WindowID>
+    public init(_ underlying: any Error, skipped: Set<WindowID>) {
+        self.underlying = underlying
+        self.skipped = skipped
+    }
     public var errorDescription: String? { underlying.localizedDescription }
 }
 

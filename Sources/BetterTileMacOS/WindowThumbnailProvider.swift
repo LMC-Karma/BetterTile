@@ -26,7 +26,7 @@ public final class WindowThumbnailProvider {
     }
 
     nonisolated public static func preflight() -> Bool {
-        CGPreflightScreenCaptureAccess()
+        SystemScreenCaptureAccess.preflight()
     }
 
     /// The system check can take a whole display refresh. Keep this blocking
@@ -37,7 +37,7 @@ public final class WindowThumbnailProvider {
 
     /// Call only from a user action after explaining Screen Recording access.
     public static func requestAccess() -> Bool {
-        CGRequestScreenCaptureAccess()
+        SystemScreenCaptureAccess().request()
     }
 
     struct Window {

@@ -1,5 +1,15 @@
 import AppKit
 import BetterTileCore
+import os
+
+/// Reads one window's frame for a sample of a continuous gesture.
+@MainActor
+protocol GestureFrameSampling {
+    /// The window's current frame, from one request to its application. Nil
+    /// when that application is no longer frontmost or did not answer; the
+    /// caller then reads the focused window in full.
+    func gestureSampleFrame(of windowID: WindowID) -> BTRect?
+}
 
 /// Observes a user-driven resize gesture and keeps every window on the shared boundary connected.
 @MainActor
@@ -14,6 +24,8 @@ public final class LinkedResizeController {
         }
     }
     public var rollbackFailureHandler: ((DisplayID, String?) -> Void)?
+    /// The native source kept its new size and its peers went back to their original frames.
+    public var restoredPeersHandler: ((DisplayID) -> Void)?
     public var resizeEndedHandler: (() -> Void)?
     public var layoutChangedHandler: ((DisplayID, [WindowID: BTRect]) -> Void)?
     /// Runs when a drag first resizes a window, not on every click. The
@@ -47,6 +59,10 @@ public final class LinkedResizeController {
     }
     var removeEventMonitor: (Any) -> Void = { NSEvent.removeMonitor($0) }
     private var hasPendingDisplayUpdate = false
+    /// True from the first resize of a gesture until the gesture ends. The
+    /// neighbours' applications are prepared for frame writes once for the
+    /// gesture, not on every display tick.
+    private var holdsContinuousWrites = false
     public var primaryButtonIsPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
 
     public init(coordinator: WindowCoordinator, configuration: BetterTileConfiguration) {
@@ -80,12 +96,13 @@ public final class LinkedResizeController {
         lifecycleGeneration &+= 1
         var recovery: (displayID: DisplayID, frames: [WindowID: BTRect], applied: [WindowID: BTRect])?
         if let transaction {
-            if transaction.hasDegradedApply, let displayID = baselineWindows.first?.displayID {
+            if transaction.needsLiveRestore, let displayID = baselineWindows.first?.displayID {
                 recovery = (displayID, transaction.baselineFrames, transaction.lastAppliedFrames)
             }
             coordinator.finishLive(transaction: transaction, recordHistory: false)
         }
         self.transaction = nil
+        endContinuousWrites()
         hasStartedResizing = false
         isLeftButtonDown = false
         baselineWindows = []
@@ -223,13 +240,16 @@ public final class LinkedResizeController {
         GestureEventLatency.record(event, from: source, consumer: "linkedResize")
         switch event.kind {
         case .leftMouseDown:
+            ResizeSignpost.signposter.emitEvent("LinkedPress")
             // Another press can beat the idle tick after a lost release.
             // Never apply the old baseline to the new gesture's target.
-            if isGestureActive { endGesture() }
+            if isGestureActive { endGesture(supersededByPress: true) }
             isLeftButtonDown = true
             // Focus may settle after the press, but the native app can resize
             // before admission runs. Keep the original shared edges now.
+            let read = ResizeSignpost.signposter.beginInterval("LinkedPressRead")
             mouseDownWindows = captureMouseDownWindows(at: event.position)
+            ResizeSignpost.signposter.endInterval("LinkedPressRead", read)
             let generation = lifecycleGeneration
             Task { @MainActor [weak self] in
                 await Task.yield()
@@ -240,6 +260,7 @@ public final class LinkedResizeController {
             if sourceID == nil, isLeftButtonDown { beginGesture() }
             hasPendingDisplayUpdate = sourceID != nil
         case .leftMouseUp:
+            ResizeSignpost.signposter.emitEvent("LinkedRelease")
             finishRelease()
         }
     }
@@ -250,7 +271,10 @@ public final class LinkedResizeController {
         // Release still validates and applies the final source frame.
         if sourceID != nil {
             hasPendingDisplayUpdate = false
-            if !continueGesture(validateParticipants: true) { resendFinalPlacements() }
+            if !continueGesture(validateParticipants: true) {
+                ResizeSignpost.signposter.emitEvent("LinkedReleaseResend")
+                resendFinalPlacements()
+            }
         }
         endGesture()
     }
@@ -266,11 +290,20 @@ public final class LinkedResizeController {
             guard let target = try? hitTesting.window(at: point),
                   allowsLinkedResize(for: target)
             else { return nil }
+            // The native resize can advance during the inventory. Retain
+            // the earliest frame, but only for the same live participant.
+            guard var windows = try? coordinator.system.visibleWindows() else { return nil }
+            if let index = windows.firstIndex(where: { $0.id == target.id && $0.displayID == target.displayID }) {
+                windows[index].frame = target.frame
+            }
+            return windows
         }
         return try? coordinator.system.visibleWindows()
     }
 
     private func beginGesture() {
+        let signpost = ResizeSignpost.signposter.beginInterval("LinkedGestureBegin")
+        defer { ResizeSignpost.signposter.endInterval("LinkedGestureBegin", signpost) }
         guard configuration.linkedResizeEnabled else {
             endGesture()
             return
@@ -340,8 +373,8 @@ public final class LinkedResizeController {
         guard configuration.linkedResizeEnabled, let sourceID,
               let baseline = baselineWindows.first(where: { $0.id == sourceID }),
               isEnabledForDisplay?(baseline.displayID) == true,
-              let current = try? coordinator.system.focusedWindow(), current.id == sourceID,
-              let change = dominantResizeChange(from: baseline.frame, to: current.frame), abs(change.delta) >= 1,
+              let current = sourceFrame(sourceID, confirmingFocus: validateParticipants),
+              let change = dominantResizeChange(from: baseline.frame, to: current), abs(change.delta) >= 1,
               let workArea = coordinator.system.workArea(for: baseline.displayID),
               let result = LinkedResizeEngine(tolerance: configuration.adjacencyTolerance).resize(
                 windowID: sourceID,
@@ -355,7 +388,13 @@ public final class LinkedResizeController {
         if !hasStartedResizing {
             // The first real edge movement starts a resize. Tell the owner
             // once, then read the windows' current minimums and solve again.
+            let signpost = ResizeSignpost.signposter.beginInterval("LinkedResizeStart", "\(change.delta) pt")
+            defer { ResizeSignpost.signposter.endInterval("LinkedResizeStart", signpost) }
             hasStartedResizing = true
+            if !holdsContinuousWrites {
+                holdsContinuousWrites = true
+                coordinator.system.beginContinuousWrites()
+            }
             gestureWillBeginHandler?()
             resizeWillBeginHandler?(baseline.displayID)
             if let targeted = coordinator.system as? any TargetedWindowSystem,
@@ -388,6 +427,7 @@ public final class LinkedResizeController {
             return false
         }
         if (self.transaction?.liveWriteCount ?? 0) == 0, transaction.liveWriteCount > 0 {
+            ResizeSignpost.signposter.emitEvent("LinkedFirstWrite")
             displayTicks.confirmLinkedResize()
         }
         self.transaction = transaction
@@ -399,21 +439,30 @@ public final class LinkedResizeController {
         return true
     }
 
-    private func endGesture() {
+    private func endGesture(supersededByPress: Bool = false) {
         let wasResizing = hasStartedResizing
         hasStartedResizing = false
         var rollbackFailure: (DisplayID, String?)?
+        var restoredDisplay: DisplayID?
         if let transaction {
-            if transaction.hasDegradedApply {
+            if !supersededByPress, transaction.needsLiveRestore {
                 let outcome = coordinator.cancel(transaction: transaction)
-                if !outcome.isApplied, let displayID = baselineWindows.first?.displayID {
-                    if case let .degraded(reason) = outcome { rollbackFailure = (displayID, reason) }
+                if let displayID = baselineWindows.first?.displayID {
+                    // The drag belongs to the app. Restoring only its peers
+                    // can leave an overlap even when every write succeeds.
+                    if outcome.isApplied { restoredDisplay = displayID }
+                    else if case let .degraded(reason) = outcome { rollbackFailure = (displayID, reason) }
                     else if case let .failed(reason) = outcome { rollbackFailure = (displayID, reason) }
                 }
             } else {
-                coordinator.finishLive(transaction: transaction, recordHistory: false)
+                // BetterTile resized these neighbors, so Restore can return
+                // them, as after a divider drag. The user resized the source;
+                // it is not a participant.
+                coordinator.finishLive(transaction: transaction, recordHistory: !transaction.needsLiveRestore)
             }
         }
+        // After the rollback above, so it shares the gesture's write session.
+        endContinuousWrites()
         isLeftButtonDown = false
         baselineWindows = []
         mouseDownWindows = nil
@@ -424,7 +473,32 @@ public final class LinkedResizeController {
         removeGestureMonitors()
         applyPendingEventTapHandoff()
         if wasResizing { resizeEndedHandler?() }
+        if let restoredDisplay { restoredPeersHandler?(restoredDisplay) }
         if let (displayID, reason) = rollbackFailure { rollbackFailureHandler?(displayID, reason) }
+    }
+
+    private func endContinuousWrites() {
+        guard holdsContinuousWrites else { return }
+        holdsContinuousWrites = false
+        coordinator.system.endContinuousWrites()
+    }
+
+    /// The source window's frame for one sample. A display tick reads only its
+    /// position and size. The press and the release read the focused window
+    /// in full, and so does a tick that cannot take the short read.
+    private func sourceFrame(_ sourceID: WindowID, confirmingFocus: Bool) -> BTRect? {
+        if !confirmingFocus,
+           let frame = (coordinator.system as? any GestureFrameSampling)?.gestureSampleFrame(of: sourceID) {
+            return frame
+        }
+        guard let current = try? coordinator.system.focusedWindow(), current.id == sourceID else {
+            ResizeSignpost.signposter.emitEvent("LinkedFocusMiss")
+            return nil
+        }
+        if confirmingFocus {
+            ResizeSignpost.signposter.emitEvent("LinkedReleaseSource", "\(current.frame.size.width) x \(current.frame.size.height)")
+        }
+        return current.frame
     }
 
     private func screen(for displayID: DisplayID) -> NSScreen? {

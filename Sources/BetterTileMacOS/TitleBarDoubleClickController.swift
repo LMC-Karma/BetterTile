@@ -30,6 +30,10 @@ public final class TitleBarDoubleClickController {
     /// BetterTile to leave alone.
     public var applicationRules = ApplicationRuleSet()
     public var isTabbedMember: ((WindowID) -> Bool)?
+    /// Runs the action for the clicked window. The model connects its
+    /// shortcut path here, so Focus mode, motion, the halo and the Result
+    /// pill match the keyboard. Without it the coordinator places the window.
+    public var performAction: ((WindowAction, WindowSnapshot) -> Void)?
 
     public init(coordinator: WindowCoordinator, isEnabled: Bool = true) {
         self.coordinator = coordinator
@@ -102,6 +106,7 @@ public final class TitleBarDoubleClickController {
         let action: WindowAction = window.frame.approximatelyEquals(workArea, tolerance: 2)
             ? .restore
             : .maximize
+        if let performAction { return performAction(action, window) }
         guard case let .ready(plan) = coordinator.plan(action) else { return }
         _ = coordinator.perform(plan)
     }

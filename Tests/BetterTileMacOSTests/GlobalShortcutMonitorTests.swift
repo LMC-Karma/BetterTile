@@ -84,3 +84,28 @@ import Testing
     monitor.handleHotKey(id: id)
     #expect(calls == 0)
 }
+
+@Test(.macOSTestApplication) @MainActor func aRefusedWindowActionShortcutIsReportedUntilItRegisters() {
+    let monitor = GlobalShortcutMonitor { _ in }
+    monitor.unregisterHotKey = { _ in }
+    defer { monitor.stop() }
+    var refused: UInt32? = 18
+    monitor.registerHotKey = { code, _, id, ref in
+        if code == refused { return OSStatus(eventHotKeyExistsErr) }
+        ref = EventHotKeyRef(bitPattern: Int(id.id)); return noErr
+    }
+    var reports: [Set<WindowAction>] = []
+    monitor.actionRegistrationChanged = { reports.append($0) }
+    let bindings = [
+        ShortcutBinding(action: .leftHalf, shortcut: KeyboardShortcut(keyCode: 18, modifiers: [.command], keyLabel: "1")),
+        ShortcutBinding(action: .rightHalf, shortcut: KeyboardShortcut(keyCode: 19, modifiers: [.command], keyLabel: "2")),
+        ShortcutBinding(action: .maximize, shortcut: nil),
+    ]
+    monitor.update(bindings: bindings)
+    #expect(monitor.failedActions == [.leftHalf])
+    #expect(reports.last == [.leftHalf])
+    refused = nil
+    monitor.update(bindings: bindings)
+    #expect(monitor.failedActions.isEmpty)
+    #expect(reports.last == [])
+}

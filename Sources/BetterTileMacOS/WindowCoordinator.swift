@@ -99,6 +99,9 @@ public struct WindowFrameTransaction: Sendable {
     /// ever succeeded. A later fully successful apply clears it — every
     /// participant was just written, so no window remains in unknown state.
     public fileprivate(set) var hasDegradedApply: Bool
+    /// The drop lost its original participants before any write. Do not
+    /// restore an earlier drag frame over the user's new arrangement.
+    public fileprivate(set) var interruptedBeforeWrite = false
     /// True when a live tick left a growing window one sample behind. The next
     /// tick completes it, even without a new sample.
     public fileprivate(set) var hasTrailingWrites = false
@@ -108,6 +111,13 @@ public struct WindowFrameTransaction: Sendable {
     /// less than the write tolerance per tick, so the next write compares
     /// with what the window reported, not with the last request.
     fileprivate var measuredLiveFrames: [WindowID: BTRect] = [:]
+    /// Windows a live tick skipped because their application did not take
+    /// the sample. Reserve all possible late writes until a fresh read.
+    /// Then reserve only the measured and requested frames if the window
+    /// still extends outside the target.
+    fileprivate var unconfirmedLiveFrames: [WindowID: BTRect] = [:]
+
+    var needsLiveRestore: Bool { hasDegradedApply || !unconfirmedLiveFrames.isEmpty }
 
     /// Only the latest writes count, including any intentional growth delay.
     fileprivate(set) var hasLaggingReadback: Bool?
@@ -168,6 +178,63 @@ public final class WindowCoordinator {
     /// Repeating a half shortcut within this many seconds cycles to the next
     /// size. Tests on a loaded runner lengthen it.
     public var shortcutCycleInterval: TimeInterval = 2
+    /// Draws placements inside a `withWindowMotion` scope. Instant by default.
+    public var motion: any WindowMotion = InstantWindowMotion()
+
+    /// Hide any effect from the previous action before checking the stacking
+    /// order. A normal-level effect could still cover a neighbouring window.
+    public var willPrepareWindowMotion: (() -> Void)?
+    /// Reports the frames of an ordinary layout batch before it moves any
+    /// window, including when Spring is off or unavailable.
+    public var willPlaceWindows: (([Placement]) -> Void)?
+    /// The action of the innermost `withWindowMotion` scope.
+    private var motionKind: WindowMotionKind?
+    private var placementSequence: PlacementSequence?
+
+    /// A placement and its measured corrections share this object only
+    /// during one synchronous action. A picture can finish sooner.
+    @MainActor public final class PlacementSequence {
+        fileprivate var original: [WindowID: WindowSnapshot]?
+        fileprivate var displays: [DisplaySnapshot]?
+        fileprivate var evidence: WindowMotionEvidence?
+        fileprivate var sentToMotion = false
+        fileprivate var crossing: DropDestination?
+        fileprivate var awaitingParticipants = false
+        public private(set) var interrupted = false
+
+        public init() {}
+
+        /// An animated action ends here. With Instant, a correction that
+        /// stops leaves the first placement as it is.
+        fileprivate func interrupt() {
+            if sentToMotion || evidence != nil { interrupted = true }
+        }
+
+        /// A measured frame or minimum can change. The original participants,
+        /// their owners and any exact native bindings must stay the same.
+        /// Only the dragged window can land on its approved display.
+        fileprivate func matches(_ windows: [WindowID: WindowSnapshot], in system: any WindowSystem) -> Bool {
+            guard !interrupted, let original, original.count == windows.count,
+                  original.allSatisfy({ id, before in
+                      guard let after = windows[id] else { return false }
+                      let display = crossing.flatMap { $0.sourceWindowID == id ? $0.displayID : nil }
+                      return before.processIdentifier == after.processIdentifier
+                          && before.bundleIdentifier == after.bundleIdentifier
+                          && (display ?? before.displayID) == after.displayID
+                  }) else { return false }
+            // Instant actions have no picture proof. They keep their ordinary
+            // placement guards and never start a private lookup here.
+            guard let displays else { return true }
+            guard var expected = evidence, let reader = system as? any WindowMotionEvidenceReading else { return false }
+            if let crossing {
+                // Use the desktop known at release, never a newly current one.
+                guard let target = expected.current[crossing.displayID] else { return false }
+                expected.membership[crossing.sourceWindowID] = [target]
+            }
+            return WorkspaceSetupMap.sameDisplays(displays, system.displays())
+                && reader.motionEvidence(for: windows) == expected
+        }
+    }
 
     public init(system: any WindowSystem & ApplicationActivating & ApplicationWindowRequesting, historyCapacity: Int = 10, actionEngine: StandardActionEngine = StandardActionEngine(), clock: BetterTileClock = .live) {
         self.system = system
@@ -335,11 +402,45 @@ public final class WindowCoordinator {
         perform(WindowPlacementPlan(plan), restoringHistory: plan.resolvedAction.isRestore)
     }
 
-    public func perform(_ plan: WindowPlacementPlan) -> WindowMutationOutcome {
-        perform(plan, restoringHistory: false)
+    /// - Parameter isDrop: The window is under the pointer, away from the
+    ///   plan's source frame. Motion starts at its live frame. Rollback and
+    ///   history keep the source frame.
+    public func perform(_ plan: WindowPlacementPlan, isDrop: Bool = false) -> WindowMutationOutcome {
+        perform(plan, restoringHistory: false, isDrop: isDrop)
     }
 
-    private func perform(_ plan: WindowPlacementPlan, restoringHistory: Bool) -> WindowMutationOutcome {
+    /// Runs `body` as one user action whose placements may move with motion.
+    ///
+    /// Inside the scope, each forward write of `perform`, `applyPlacements`
+    /// and `commit` goes through `motion` once. Rollback writes, Tabbed
+    /// placement, Live Resize and linked resizing never do. The scope ends
+    /// when `body` returns, so a later asynchronous write is not part of it.
+    /// The innermost scope names the action. A nil kind keeps the enclosing
+    /// scope, or none.
+    /// Supplying the same sequence again corrects its first placement
+    /// without waiting for another picture, even after a capture timeout.
+    public func withWindowMotion<T>(_ kind: WindowMotionKind?, sequence: PlacementSequence? = nil,
+                                    _ body: () throws -> T) rethrows -> T {
+        guard kind != nil || sequence != nil else { return try body() }
+        let outer = (motionKind, placementSequence)
+        motionKind = kind ?? motionKind
+        placementSequence = sequence
+        // A vanished or ineligible participant can stop a correction before
+        // the transaction reaches writeWithMotion. Do not let a subsequent
+        // Repair Layout replan treat that interruption as a clean rollback.
+        let correction = sequence?.original == nil ? nil : sequence
+        correction?.awaitingParticipants = true
+        defer {
+            if let correction, correction.awaitingParticipants {
+                correction.interrupt()
+                motion.finish()
+            }
+            (motionKind, placementSequence) = outer
+        }
+        return try body()
+    }
+
+    private func perform(_ plan: WindowPlacementPlan, restoringHistory: Bool, isDrop: Bool = false) -> WindowMutationOutcome {
         if restoringHistory, history.peek(for: plan.windowID) != plan.targetFrame {
             return .failed(reason: "The restore history changed before the action could be applied.")
         }
@@ -351,9 +452,14 @@ public final class WindowCoordinator {
             return .failed(reason: "The previous window position is off screen.")
         }
         do {
+            // Rollback must accept the window on the display it was sent to.
+            let target = PointerDisplay.display(at: plan.targetFrame.center, in: system.displays())
             try applyAtomically(
                 [Placement(windowID: plan.windowID, frame: plan.targetFrame)],
-                rollbackFrames: [plan.windowID: plan.sourceFrame]
+                rollbackFrames: [plan.windowID: plan.sourceFrame],
+                animates: true,
+                participants: isDrop ? try motionSnapshots([plan.windowID]) : nil,
+                approvedDisplays: target.map { [plan.windowID: $0.id] } ?? [:]
             )
             if restoringHistory {
                 _ = history.restore(for: plan.windowID)
@@ -666,18 +772,31 @@ public final class WindowCoordinator {
         onFinalValidationFailure: (() -> Void)? = nil
     ) -> WindowMutationOutcome {
         lastPlacementBaselineFrames = transaction.baselineFrames
+        transaction.interruptedBeforeWrite = false
         if let placements, case let .failed(reason) = preview(transaction: &transaction, placements: placements) {
             return .failed(reason: reason)
         }
         do {
-            try validate(transaction.proposedPlacements, destination: destination, displayDestinations: displayDestinations)
+            let participants = try validate(transaction.proposedPlacements, destination: destination, displayDestinations: displayDestinations)
             guard validation?() != false else { return .failed(reason: "The layout changed before placement.") }
             // A corrective commit starts from the frames an earlier commit
             // wrote, so shrink-before-grow compares against those.
+            let initialDrop = motionKind == .dragSnap && !isDisplayTransfer && displayDestinations.isEmpty
+                && placementSequence?.original == nil
+            // Use the same destinations and precedence as validate(). A
+            // transfer also has a special write order, independent of proof.
+            var approved = displayDestinations
+            if let destination, approved[destination.sourceWindowID] == nil {
+                approved[destination.sourceWindowID] = destination.displayID
+            }
             try applyAtomically(transaction.proposedPlacements, rollbackFrames: transaction.baselineFrames,
-                                currentFrames: transaction.lastAppliedFrames,
-                                transfer: isDisplayTransfer ? destination : nil, validating: validation,
+                                currentFrames: transaction.lastAppliedFrames, animates: true, participants: participants,
+                                approvedDisplays: approved, transfer: isDisplayTransfer ? destination : nil, validating: validation,
                                 rollbackValidating: rollbackValidation, revalidateBeforeEachWrite: revalidateBeforeEachWrite, onFinalValidationFailure: onFinalValidationFailure)
+            if initialDrop, let destination, let source = participants[destination.sourceWindowID],
+               source.displayID != destination.displayID {
+                placementSequence?.crossing = destination
+            }
             if recordHistory {
                 recordChangedHistoryFrames(
                     transaction.baselineFrames,
@@ -718,14 +837,15 @@ public final class WindowCoordinator {
             return .failed(reason: reason)
         }
         do {
-            if validateParticipants { try validate(transaction.proposedPlacements) }
+            let validated = validateParticipants ? try validate(transaction.proposedPlacements) : nil
             // Intermediate ticks skip frames already requested. A validated
             // apply resends every frame: an application can accept a write
             // and ignore it, so the last request is not proof of its frame.
             let changed = validateParticipants || transaction.hasDegradedApply
                 ? transaction.proposedPlacements
                 : transaction.proposedPlacements.filter {
-                    transaction.lastAppliedFrames[$0.windowID]?.approximatelyEquals($0.frame, tolerance: 0.01) != true
+                    transaction.unconfirmedLiveFrames[$0.windowID] != nil
+                        || transaction.lastAppliedFrames[$0.windowID]?.approximatelyEquals($0.frame, tolerance: 0.01) != true
                 }
             var writes = changed
             var trailing = false
@@ -749,8 +869,10 @@ public final class WindowCoordinator {
                 let growing = changed.filter { !shrinkingIDs.contains($0.windowID) }
                 if !changed.isEmpty {
                     let refused = refusedFrames(transaction: transaction, excluding: Set(growing.map(\.windowID)))
-                    func isHeld(_ frame: BTRect) -> Bool {
-                        refused.contains { Self.overlaps(frame, $0) }
+                    // A growing window is never held by its own unconfirmed
+                    // space, or it could not be written again.
+                    func isHeld(_ frame: BTRect, ignoring id: WindowID? = nil) -> Bool {
+                        refused.contains { $0.id != id && Self.overlaps(frame, $0.frame) }
                     }
                     writes = changed.compactMap { placement in
                         if shrinkingIDs.contains(placement.windowID) {
@@ -758,12 +880,12 @@ public final class WindowCoordinator {
                             // other at a junction. Its growing axis trails
                             // like any growing window.
                             guard let old = previous[placement.windowID] else { return placement }
-                            let held = isHeld(placement.frame) ? old : (previousProposal[placement.windowID] ?? old)
+                            let held = isHeld(placement.frame, ignoring: placement.windowID) ? old : (previousProposal[placement.windowID] ?? old)
                             let frame = Self.trailingGrowth(placement.frame, from: old, held: held)
                             if !frame.approximatelyEquals(placement.frame, tolerance: 0.01) { trailing = true }
                             return Placement(windowID: placement.windowID, frame: frame)
                         }
-                        if isHeld(placement.frame) { held = true; return nil }
+                        if isHeld(placement.frame, ignoring: placement.windowID) { held = true; return nil }
                         guard let earlier = previousProposal[placement.windowID] ?? previous[placement.windowID],
                               earlier.size.width <= placement.frame.size.width + 0.5,
                               earlier.size.height <= placement.frame.size.height + 0.5,
@@ -774,15 +896,34 @@ public final class WindowCoordinator {
                         return Placement(windowID: placement.windowID, frame: earlier)
                     }
                 }
-                try applyAtomically(
-                    writes,
-                    rollbackFrames: previous,
-                    currentFrames: previous.merging(transaction.measuredLiveFrames) { _, measured in measured },
-                    intermediate: true
-                )
+                // A skipped window's frame is unknown, so its next write
+                // takes the full sequence.
+                let skipped = try applyLiveSample(writes, transaction: &transaction)
+                writes.removeAll { skipped.contains($0.windowID) }
+                if !skipped.isEmpty { held = true }
                 transaction.liveWriteCount += writes.count
                 for placement in writes {
-                    let actual = system.measuredFrameAfterWrite(for: placement.windowID)
+                    var actual = system.measuredFrameAfterWrite(for: placement.windowID)
+                    if let reserved = transaction.unconfirmedLiveFrames[placement.windowID] {
+                        // An accepted retry may have been ignored. Only a
+                        // confirmed frame releases the neighbour's space.
+                        if actual == nil {
+                            actual = try? snapshots(ids: [placement.windowID]).first { $0.id == placement.windowID }?.frame
+                        }
+                        if let actual {
+                            // A stepped size can leave extra room. A fresh
+                            // read replaces the history of timed-out writes.
+                            let target = placement.frame
+                            if actual.minX >= target.minX - 2, actual.maxX <= target.maxX + 2,
+                               actual.minY >= target.minY - 2, actual.maxY <= target.maxY + 2 {
+                                transaction.unconfirmedLiveFrames.removeValue(forKey: placement.windowID)
+                            } else {
+                                transaction.unconfirmedLiveFrames[placement.windowID] = Self.union(actual, target)
+                            }
+                        } else {
+                            transaction.unconfirmedLiveFrames[placement.windowID] = Self.union(reserved, placement.frame)
+                        }
+                    }
                     transaction.measuredLiveFrames[placement.windowID] = actual
                     if let actual, transaction.hasLaggingReadback != true {
                         transaction.hasLaggingReadback = !actual.approximatelyEquals(placement.frame, tolerance: 2)
@@ -792,8 +933,11 @@ public final class WindowCoordinator {
                 try applyAtomically(
                     changed,
                     rollbackFrames: transaction.lastAppliedFrames,
-                    intermediate: false
+                    currentFrames: validated?.mapValues(\.frame)
                 )
+                // Every participant was written with the full sequence.
+                transaction.unconfirmedLiveFrames.removeAll()
+                transaction.measuredLiveFrames.removeAll()
             }
             // A window that trailed keeps the frame it was sent, so the next
             // tick sends the rest of its change.
@@ -808,7 +952,8 @@ public final class WindowCoordinator {
             // A tick that wrote nothing leaves a held window's inputs
             // unchanged, so another tick without a new sample cannot
             // release it. It waits for the next sample or the release.
-            transaction.hasTrailingWrites = trailing || (held && !writes.isEmpty)
+            let madeProgress = writes.contains { transaction.unconfirmedLiveFrames[$0.windowID] == nil }
+            transaction.hasTrailingWrites = (trailing || held) && madeProgress
             transaction.hasLiveChanges = true
             transaction.hasDegradedApply = false
             return .applied
@@ -834,34 +979,127 @@ public final class WindowCoordinator {
         return BTRect(x: x.origin, y: y.origin, width: x.size, height: y.size)
     }
 
-    /// The read-back frames of windows other than `excluding` that have not
-    /// given up their space: each read back larger than the size it was sent.
-    private func refusedFrames(transaction: WindowFrameTransaction, excluding: Set<WindowID>) -> [BTRect] {
-        let candidates = transaction.lastAppliedFrames.filter { !excluding.contains($0.key) && transaction.baselineFrames[$0.key] != $0.value }
-        guard !candidates.isEmpty else { return [] }
+    /// The space that windows have not given up: the read-back frame of each
+    /// window other than `excluding` that read back larger than the size it
+    /// was sent, and the unconfirmed space of every skipped window. A skipped
+    /// window counts whatever its last request was, because its last written
+    /// frame is no evidence of where it is.
+    private func refusedFrames(
+        transaction: WindowFrameTransaction, excluding: Set<WindowID>
+    ) -> [(id: WindowID, frame: BTRect)] {
+        let unconfirmed = transaction.unconfirmedLiveFrames.map { (id: $0.key, frame: $0.value) }
+        let candidates = transaction.lastAppliedFrames.filter {
+            !excluding.contains($0.key) && transaction.baselineFrames[$0.key] != $0.value
+                && transaction.unconfirmedLiveFrames[$0.key] == nil
+        }
+        guard !candidates.isEmpty else { return unconfirmed }
         func refused(_ actual: BTRect, sent: BTRect) -> Bool {
             actual.size.width > sent.size.width + 2 || actual.size.height > sent.size.height + 2
         }
-        var frames: [BTRect] = []
+        var frames: [(id: WindowID, frame: BTRect)] = []
         var unread = Set<WindowID>()
         for (id, sent) in candidates {
             if let actual = system.measuredFrameAfterWrite(for: id) {
-                if refused(actual, sent: sent) { frames.append(actual) }
+                if refused(actual, sent: sent) { frames.append((id, actual)) }
             } else {
                 unread.insert(id)
             }
         }
         if !unread.isEmpty, let read = try? snapshots(ids: unread) {
             for snapshot in read {
-                if let sent = candidates[snapshot.id], refused(snapshot.frame, sent: sent) { frames.append(snapshot.frame) }
+                if let sent = candidates[snapshot.id], refused(snapshot.frame, sent: sent) { frames.append((snapshot.id, snapshot.frame)) }
             }
         }
-        return frames
+        return frames + unconfirmed
     }
 
     /// True when the two frames share more than a 2 pt sliver on both axes.
     static func overlaps(_ a: BTRect, _ b: BTRect) -> Bool {
         min(a.maxX, b.maxX) - max(a.minX, b.minX) > 2 && min(a.maxY, b.maxY) - max(a.minY, b.minY) > 2
+    }
+
+    /// The smallest frame that holds both frames.
+    static func union(_ a: BTRect, _ b: BTRect) -> BTRect {
+        let minX = min(a.minX, b.minX), minY = min(a.minY, b.minY)
+        return BTRect(x: minX, y: minY, width: max(a.maxX, b.maxX) - minX, height: max(a.maxY, b.maxY) - minY)
+    }
+
+    /// Writes one unvalidated sample of a continuous gesture to every
+    /// application at once. A rejected sample restores the previous sample's
+    /// frames; rollback writes always use the full sequence. Returns the
+    /// windows the adapter skipped because their applications did not take
+    /// the sample. A rollback leaves those alone.
+    private func applyLiveSample(
+        _ placements: [Placement],
+        transaction: inout WindowFrameTransaction
+    ) throws -> Set<WindowID> {
+        guard !placements.isEmpty else { return [] }
+        let rollbackFrames = transaction.lastAppliedFrames
+        let known = rollbackFrames.merging(transaction.measuredLiveFrames) { _, measured in measured }
+            .filter { transaction.unconfirmedLiveFrames[$0.key] == nil }
+        var skipped = Set<WindowID>()
+        // A timed-out request can land even if another write failed and
+        // rolled back. Retry it even when the pointer returns to its start.
+        defer {
+            for placement in placements where skipped.contains(placement.windowID) {
+                let id = placement.windowID
+                let confirmed = transaction.unconfirmedLiveFrames[id]
+                    ?? transaction.measuredLiveFrames[id] ?? rollbackFrames[id] ?? placement.frame
+                // The size can land without the following position.
+                let old = transaction.measuredLiveFrames[id] ?? rollbackFrames[id] ?? confirmed
+                let partial = BTRect(x: old.minX, y: old.minY, width: placement.frame.size.width, height: placement.frame.size.height)
+                transaction.unconfirmedLiveFrames[id] = Self.union(Self.union(confirmed, placement.frame), partial)
+                transaction.measuredLiveFrames.removeValue(forKey: id)
+            }
+        }
+        try system.withFrameWriteBatch {
+            var generationsWritten: [WindowID: UInt64] = [:]
+            for placement in placements {
+                let generation = allocateGeneration(for: placement.windowID)
+                generationsWritten[placement.windowID] = generation
+                expect(placement.frame, for: placement.windowID, generation: generation)
+            }
+            do {
+                skipped = try system.setIntermediateFrames(placements, knownCurrentFrames: known)
+                // A skipped window expects no event for this sample.
+                for id in skipped {
+                    if let generation = generationsWritten[id] { cancelExpectedMutation(for: id, generation: generation) }
+                }
+            } catch let notStarted as FrameWritesNotStarted {
+                // Nothing was written, so there is nothing to roll back.
+                // The next sample tries again.
+                for (id, generation) in generationsWritten { cancelExpectedMutation(for: id, generation: generation) }
+                throw notStarted.underlying
+            } catch {
+                for (id, generation) in generationsWritten { cancelExpectedMutation(for: id, generation: generation) }
+                skipped = (error as? IntermediateFrameWritesFailed)?.skipped ?? []
+                let underlying = (error as? IntermediateFrameWritesFailed)?.underlying ?? error
+                var rollbackFailed = false
+                // Other applications may already hold this sample. Shrink
+                // windows back before regrowing their neighbours.
+                func shrinksBack(_ placement: Placement) -> Bool {
+                    guard let frame = rollbackFrames[placement.windowID] else { return false }
+                    return frame.size.width < placement.frame.size.width - 0.5
+                        || frame.size.height < placement.frame.size.height - 0.5
+                }
+                for placement in placements.sorted(by: { shrinksBack($0) && !shrinksBack($1) })
+                    where !skipped.contains(placement.windowID) {
+                    guard let frame = rollbackFrames[placement.windowID] else { continue }
+                    do {
+                        try apply(frame, to: placement.windowID, knownCurrentFrame: placement.frame)
+                    } catch where system.isApplicationUnresponsive(for: placement.windowID) {
+                        // A drag sample is rewritten by the next tick or
+                        // the release once the application answers, so a
+                        // held window is skipped, not a failed rollback.
+                    } catch { rollbackFailed = true }
+                }
+                if rollbackFailed {
+                    throw DegradedApplyError(message: "A window update failed and the previous layout could not be fully restored.")
+                }
+                throw underlying
+            }
+        }
+        return skipped
     }
 
     /// Returns the frames it added to the history, for `discardHistory(_:)`.
@@ -875,7 +1113,7 @@ public final class WindowCoordinator {
     }
 
     public func cancel(transaction: WindowFrameTransaction) -> WindowMutationOutcome {
-        guard transaction.hasLiveChanges || transaction.hasDegradedApply else { return .applied }
+        guard transaction.hasLiveChanges || transaction.needsLiveRestore else { return .applied }
         return restoreBaseline(of: transaction)
     }
 
@@ -886,7 +1124,8 @@ public final class WindowCoordinator {
             try applyAtomically(
                 transaction.baselineFrames.filter { generations[$0.key] != nil }
                     .map { Placement(windowID: $0.key, frame: $0.value) },
-                rollbackFrames: transaction.lastAppliedFrames
+                rollbackFrames: transaction.lastAppliedFrames,
+                currentFrames: transaction.lastAppliedFrames.filter { transaction.unconfirmedLiveFrames[$0.key] == nil }
             )
             return .applied
         } catch {
@@ -899,21 +1138,73 @@ public final class WindowCoordinator {
     /// Applies a focus drop as one best-effort atomic operation. If any
     /// minimize request fails, every already-minimized window is restored and
     /// the source returns to its mouse-down frame.
+    ///
+    /// Inside a `withWindowMotion` scope the source moves with motion. macOS
+    /// animates the minimizing peers, so no picture includes them. The whole
+    /// transaction runs in the motion's one commit; a rollback ends the motion.
+    /// - Parameter interruptedBeforeWrite: Runs when a window changed while
+    ///   its picture was taken. Nothing was written, so there is no frame to
+    ///   roll back.
     public func applyFocusDrop(
         placement: Placement,
         minimizing windowIDs: Set<WindowID>,
         sourceBaselineFrame: BTRect,
         destination: DropDestination? = nil,
-        validating isCurrent: () -> Bool = { true }
+        validating isCurrent: () -> Bool = { true },
+        interruptedBeforeWrite: () -> Void = {}
+    ) -> WindowMutationOutcome {
+        let participants: [WindowID: WindowSnapshot]
+        do {
+            participants = try validate([placement], destination: destination)
+            try system.preflightFrameWrites(windowIDs)
+        } catch {
+            return .failed(reason: error.localizedDescription)
+        }
+        // A preceding snap must not keep its picture when this frame does not
+        // change and so asks for no new motion.
+        if participants[placement.windowID]?.frame.approximatelyEquals(placement.frame, tolerance: 0.5) != false {
+            motion.finish()
+        }
+        willPlaceWindows?([placement])
+        guard isCurrent() else { return .failed(reason: "The layout changed before the focus drop.") }
+        // A drop can carry the source to another display before its rollback.
+        var crossings: [WindowID: DisplayID] = [:]
+        if let displayID = destination?.displayID, participants[placement.windowID]?.displayID != displayID {
+            crossings[placement.windowID] = displayID
+        }
+        struct NotApplied: Error {}
+        var outcome: WindowMutationOutcome?
+        do {
+            try withoutActuallyEscaping(isCurrent) { isCurrent in
+                try writeWithMotion([placement], from: [placement.windowID: sourceBaselineFrame],
+                                    participants: participants, sequence: nil, validating: isCurrent) { originalIsCurrent in
+                    let result = writeFocusDrop(
+                        placement, minimizing: windowIDs, sourceBaselineFrame: sourceBaselineFrame,
+                        validating: isCurrent, canRestoreSource: { originalIsCurrent(crossings) })
+                    outcome = result
+                    if !result.isApplied { throw NotApplied() }
+                }
+            }
+        } catch {
+            guard let outcome else {
+                interruptedBeforeWrite()
+                return .failed(reason: error.localizedDescription)
+            }
+            return outcome
+        }
+        return outcome ?? .failed(reason: "The focus drop was not applied.")
+    }
+
+    private func writeFocusDrop(
+        _ placement: Placement,
+        minimizing windowIDs: Set<WindowID>,
+        sourceBaselineFrame: BTRect,
+        validating isCurrent: () -> Bool,
+        canRestoreSource: () -> Bool
     ) -> WindowMutationOutcome {
         var minimized: [WindowID] = []
-        var sourceWriteAttempted = false
         var sourceWriteCompleted = false
         do {
-            try validate([placement], destination: destination)
-            try system.preflightFrameWrites(windowIDs)
-            guard isCurrent() else { return .failed(reason: "The layout changed before the focus drop.") }
-            sourceWriteAttempted = true
             try apply(placement.frame, to: placement.windowID, knownCurrentFrame: sourceBaselineFrame)
             sourceWriteCompleted = true
             for windowID in windowIDs.sorted() {
@@ -927,7 +1218,6 @@ public final class WindowCoordinator {
             }
             return .applied
         } catch {
-            guard sourceWriteAttempted else { return .failed(reason: error.localizedDescription) }
             let degraded = WindowMutationOutcome.degraded(reason: "The focus drop failed and the previous layout could not be fully restored.")
             var rollbackFailed = false
             for windowID in minimized.reversed() {
@@ -947,7 +1237,7 @@ public final class WindowCoordinator {
                 sourceNeedsRestore = !source.frame.approximatelyEquals(sourceBaselineFrame, tolerance: 0.01)
             }
             if sourceNeedsRestore {
-                guard isCurrent() else { return degraded }
+                guard isCurrent(), canRestoreSource() else { return degraded }
                 do {
                     try apply(
                         sourceBaselineFrame,
@@ -958,9 +1248,7 @@ public final class WindowCoordinator {
                     rollbackFailed = true
                 }
             }
-            return rollbackFailed
-                ? .degraded(reason: "The focus drop failed and the previous layout could not be fully restored.")
-                : .failed(reason: error.localizedDescription)
+            return rollbackFailed ? degraded : .failed(reason: error.localizedDescription)
         }
     }
 
@@ -1055,12 +1343,13 @@ public final class WindowCoordinator {
     ///   wherever its center happens to be, often the neighbouring display at
     ///   a shared edge. Every other window keeps its own display, so a window
     ///   an application moved to another display is still rejected.
+    @discardableResult
     private func validate(
         _ placements: [Placement],
         sizeTolerance: Double = 0,
         destination: DropDestination? = nil,
         displayDestinations: [WindowID: DisplayID] = [:]
-    ) throws {
+    ) throws -> [WindowID: WindowSnapshot] {
         let ids = Set(placements.map(\.windowID))
         let snapshots = Dictionary(uniqueKeysWithValues: try snapshots(ids: ids).map { ($0.id, $0) })
         let displays = Dictionary(uniqueKeysWithValues: system.displays().map { ($0.id, $0) })
@@ -1102,15 +1391,18 @@ public final class WindowCoordinator {
                 )
             }
         }
+        return snapshots
     }
 
-    /// - Parameter intermediate: The placements are an unvalidated sample of
-    ///   a continuous gesture. Rollback writes always use the full sequence.
+    /// - Parameter animates: A forward write that may move with motion inside
+    ///   a `withWindowMotion` scope. Rollback writes are never animated.
     private func applyAtomically(
         _ placements: [Placement],
         rollbackFrames: [WindowID: BTRect],
         currentFrames: [WindowID: BTRect]? = nil,
-        intermediate: Bool = false,
+        animates: Bool = false,
+        participants: [WindowID: WindowSnapshot]? = nil,
+        approvedDisplays: [WindowID: DisplayID] = [:],
         transfer: DropDestination? = nil,
         validating isCurrent: (() -> Bool)? = nil,
         rollbackValidating canRestore: (() -> Bool)? = nil,
@@ -1119,54 +1411,20 @@ public final class WindowCoordinator {
     ) throws {
         guard !placements.isEmpty else { return }
         let known = currentFrames ?? rollbackFrames
-        if intermediate {
-            // Gesture samples go to every application at once; a rejected
-            // sample restores the previous sample's frames.
-            try system.withFrameWriteBatch {
-                var generationsWritten: [WindowID: UInt64] = [:]
-                for placement in placements {
-                    let generation = allocateGeneration(for: placement.windowID)
-                    generationsWritten[placement.windowID] = generation
-                    expect(placement.frame, for: placement.windowID, generation: generation)
-                }
-                do {
-                    try system.setIntermediateFrames(placements, knownCurrentFrames: known)
-                } catch let notStarted as FrameWritesNotStarted {
-                    // Nothing was written, so there is nothing to roll back.
-                    // A held application must not turn a skipped sample into
-                    // a failed rollback; the next sample tries again.
-                    for (id, generation) in generationsWritten { cancelExpectedMutation(for: id, generation: generation) }
-                    throw notStarted.underlying
-                } catch {
-                    for (id, generation) in generationsWritten { cancelExpectedMutation(for: id, generation: generation) }
-                    var rollbackFailed = false
-                    // Other applications may already hold this sample. Shrink
-                    // windows back before regrowing their neighbours.
-                    func shrinksBack(_ placement: Placement) -> Bool {
-                        guard let frame = rollbackFrames[placement.windowID] else { return false }
-                        return frame.size.width < placement.frame.size.width - 0.5
-                            || frame.size.height < placement.frame.size.height - 0.5
-                    }
-                    for placement in placements.sorted(by: { shrinksBack($0) && !shrinksBack($1) }) {
-                        guard let frame = rollbackFrames[placement.windowID] else { continue }
-                        do {
-                            try apply(frame, to: placement.windowID, knownCurrentFrame: placement.frame)
-                        } catch where system.isApplicationUnresponsive(for: placement.windowID) {
-                            // A drag sample is rewritten by the next tick or
-                            // the release once the application answers, so a
-                            // held window is skipped, not a failed rollback.
-                        } catch { rollbackFailed = true }
-                    }
-                    if rollbackFailed {
-                        throw DegradedApplyError(message: "A window update failed and the previous layout could not be fully restored.")
-                    }
-                    throw error
-                }
+        let sequence = animates ? placementSequence : nil
+        let correction = sequence?.original == nil ? nil : sequence
+        func canCorrect() -> Bool {
+            guard let correction else { return true }
+            guard let participants, correction.matches(participants, in: system) else {
+                correction.interrupt()
+                return false
             }
-            return
+            return true
         }
+        willPlaceWindows?(placements)
         refusedSizes = [:] // Each batch reports only its own refusals.
-        try system.withFrameWriteBatch {
+        try writeWithMotion(animates ? placements : [], from: known, participants: participants,
+                            sequence: sequence, validating: isCurrent) { originalIsCurrent in try system.withFrameWriteBatch {
             var attempted: [WindowID] = []
             var failedWindowID: WindowID?
             var generationsWritten: [WindowID: UInt64] = [:]
@@ -1207,7 +1465,7 @@ public final class WindowCoordinator {
                 // Only callers with changing ownership opt into serial dispatch.
                 // Preflight the entire batch before its first write, including
                 // responsiveness and current AX movability in the adapter.
-                if revalidateBeforeEachWrite {
+                if revalidateBeforeEachWrite || correction?.evidence != nil {
                     try system.preflightFrameWrites(Set(ordered.map(\.windowID)))
                     passes = passes.flatMap { $0.map { [$0] } }
                 }
@@ -1218,6 +1476,7 @@ public final class WindowCoordinator {
                     #if DEBUG
                     if arrivalTrace.isEnabled { for placement in pass { arrivalTrace.willWrite(placement) } }
                     #endif
+                    guard canCorrect() else { throw MotionInterrupted() }
                     let result = system.setFrames(pass, knownCurrentFrames: known)
                     attempted.append(contentsOf: result.attempted)
                     if let failure = result.failure {
@@ -1249,6 +1508,7 @@ public final class WindowCoordinator {
                     onFinalValidationFailure?()
                     throw WindowSystemError.operationFailed("The desktop changed during placement.")
                 }
+                guard canCorrect() else { throw MotionInterrupted() }
             } catch {
                 for id in Set(placements.map(\.windowID)).subtracting(attempted) {
                     if let generation = generationsWritten[id] { cancelExpectedMutation(for: id, generation: generation) }
@@ -1276,13 +1536,20 @@ public final class WindowCoordinator {
                 }) == true {
                     if let generation = generationsWritten[id] { cancelExpectedMutation(for: id, generation: generation) }
                 }
+                let crossings = approvedDisplays.filter { id, display in
+                    participants?[id]?.displayID != display && attempted.contains(id)
+                }
                 var rollbackFailures: [WindowID] = []
                 for id in attempted.reversed() {
-                    guard canRestore?() ?? isCurrent?() ?? true else {
+                    guard canRestore?() ?? isCurrent?() ?? true, canCorrect() else {
                         throw DegradedApplyError(message: "The desktop changed before the previous layout could be fully restored. Use Repair Layout.")
                     }
                     guard let frame = rollbackFrames[id] else { continue }
                     if id == failedWindowID, actualFrames[id]?.approximatelyEquals(frame, tolerance: 0.01) == true { continue }
+                    guard originalIsCurrent(crossings) else {
+                        sequence?.interrupt()
+                        throw DegradedApplyError(message: "A window or desktop changed before the previous layout could be fully restored. Use Repair Layout.")
+                    }
                     do {
                         try apply(frame, to: id, knownCurrentFrame: actualFrames[id])
                     } catch {
@@ -1297,7 +1564,162 @@ public final class WindowCoordinator {
                 }
                 throw error
             }
+        } }
+    }
+
+    /// The one place where a placement meets motion. The write runs once, now,
+    /// whatever the motion; outside a `withWindowMotion` scope, or when no
+    /// window changes its frame, it runs without one.
+    private func writeWithMotion(
+        _ placements: [Placement], from known: [WindowID: BTRect],
+        participants: [WindowID: WindowSnapshot]?, sequence: PlacementSequence?,
+        validating isCurrent: (() -> Bool)?,
+        commit: (_ originalIsCurrent: ([WindowID: DisplayID]) -> Bool) throws -> Void
+    ) throws {
+        // A correction uses its sequence's checks. Instant placements have
+        // only the transaction's own guards. Neither acquires new evidence.
+        func write() throws { try commit { _ in true } }
+        if let sequence, sequence.original != nil {
+            MotionTrace.mark("MeasuredCorrection")
+            sequence.awaitingParticipants = false
+            do {
+                guard let participants, !Task.isCancelled, isCurrent?() != false,
+                      sequence.matches(participants, in: system) else { throw MotionInterrupted() }
+                if sequence.sentToMotion, sequence.crossing != nil {
+                    // The picture belongs to the source desktop. Correct the
+                    // verified landing without reusing that picture.
+                    motion.finish()
+                    sequence.sentToMotion = false
+                }
+                guard sequence.sentToMotion, let drawing = motion.activeMotion else { return try write() }
+                let changes = placements.compactMap { placement -> WindowMotionMove? in
+                    guard let from = participants[placement.windowID]?.frame else { return nil }
+                    return .init(windowID: placement.windowID, from: from, to: placement.frame)
+                }
+                let correction = WindowMotionCorrection(moves: changes, evidence: sequence.evidence)
+                return try drawing.correct(correction) {
+                    guard !Task.isCancelled, isCurrent?() != false else { throw MotionInterrupted() }
+                    try write()
+                }
+            } catch is MotionInterrupted {
+                sequence.interrupt()
+                motion.finish()
+                throw MotionInterrupted()
+            }
         }
+        sequence?.original = participants
+        guard let kind = motionKind, !placements.isEmpty else {
+            MotionTrace.mark("NoMotionScope")
+            motion.finish()
+            return try write()
+        }
+        #if DEBUG
+        switch kind {
+        case .keyboardSnap: MotionTrace.mark("KeyboardSnap")
+        case .dragSnap: MotionTrace.mark("DragSnap")
+        case .layoutWheel: MotionTrace.mark("LayoutWheel")
+        case .adaptiveChange: MotionTrace.mark("AdaptiveChange")
+        case .savedLayoutApply: MotionTrace.mark("SavedLayoutApply")
+        case .repairLayout: MotionTrace.mark("RepairLayout")
+        }
+        #endif
+        guard let drawing = motion.activeMotion else { return try write() }
+        let ids = Set(placements.map(\.windowID))
+        // For a drop, the real source is already under the pointer. Its
+        // rollback frame is the slot it occupied before the drag.
+        let before: [WindowID: WindowSnapshot]
+        if let participants {
+            before = participants
+        } else {
+            // The source is also the rollback frame and the history entry.
+            // A changed frame invalidates the plan, even before capture.
+            guard let current = try? motionSnapshots(ids), current.allSatisfy({ id, window in
+                known[id]?.approximatelyEquals(window.frame, tolerance: 1) == true
+            }) else {
+                MotionTrace.mark("StaleMotionPlan")
+                drawing.finish()
+                throw MotionInterrupted()
+            }
+            before = current
+        }
+        let moves = placements.compactMap { placement -> WindowMotionMove? in
+            guard let from = before[placement.windowID]?.frame,
+                  !from.approximatelyEquals(placement.frame, tolerance: 0.5) else { return nil }
+            return WindowMotionMove(windowID: placement.windowID, from: from, to: placement.frame)
+        }
+        guard !moves.isEmpty else {
+            MotionTrace.mark("NoMotionDelta")
+            return try write()
+        }
+        let reader = system as? any WindowMotionEvidenceReading
+        let displays = system.displays()
+        let evidence = reader?.motionEvidence(for: before)
+        if let evidence {
+            sequence?.displays = displays
+            sequence?.evidence = evidence
+        } else if reader != nil {
+            // No picture was authorized. Keep the same guards as Instant
+            // for any correction. An existing proof can never take this path.
+            drawing.finish()
+            return try write()
+        }
+        var request = WindowMotionRequest(kind: kind, moves: moves)
+        request.evidence = evidence
+        if let evidence {
+            for move in moves {
+                request.sources[move.windowID] = evidence.sources[move.windowID]
+            }
+        }
+        willPrepareWindowMotion?()
+        try drawing.perform(request) {
+            // Picture preparation can block even on a timeout. Repeat this
+            // check for every participant, including its unchanged neighbours,
+            // before any generations, expectations or rollback writes exist.
+            let after = try motionSnapshots(ids)
+            guard before.allSatisfy({ id, first in
+                guard let last = after[id] else { return false }
+                return first.processIdentifier == last.processIdentifier && first.bundleIdentifier == last.bundleIdentifier
+                    && first.displayID == last.displayID && first.constraints == last.constraints
+                    && first.frame.approximatelyEquals(last.frame, tolerance: 0.5)
+            }), reader?.motionEvidence(for: after) == evidence,
+                WorkspaceSetupMap.sameDisplays(displays, system.displays()), !Task.isCancelled, isCurrent?() != false
+            else {
+                MotionTrace.mark("MotionApprovalExpired")
+                throw MotionInterrupted()
+            }
+            MotionTrace.mark("PlacementBegin")
+            defer { MotionTrace.mark("PlacementEnd") }
+            // The first batch can fail before any correction exists. Keep
+            // its proof through each rollback even for a single placement.
+            try commit { crossings in
+                guard var expected = evidence else { return true }
+                var participants = before
+                if !crossings.isEmpty {
+                    // A previous write may have crossed a display boundary
+                    // in either direction. Read every participant before each
+                    // rollback. Never adopt a new binding or desktop map.
+                    guard let live = try? motionSnapshots(ids) else { return false }
+                    for (id, original) in before {
+                        guard let window = live[id], window.processIdentifier == original.processIdentifier,
+                              window.bundleIdentifier == original.bundleIdentifier else { return false }
+                        guard window.displayID != original.displayID else { continue }
+                        guard window.displayID == crossings[id],
+                              let desktop = expected.current[window.displayID] else { return false }
+                        expected.membership[id] = [desktop]
+                    }
+                    participants = live
+                }
+                return WorkspaceSetupMap.sameDisplays(displays, system.displays())
+                    && reader?.motionEvidence(for: participants) == expected
+            }
+        }
+        sequence?.sentToMotion = true
+    }
+
+    private func motionSnapshots(_ ids: Set<WindowID>) throws -> [WindowID: WindowSnapshot] {
+        guard let rows = try? snapshots(ids: ids), rows.count == ids.count,
+              Set(rows.map(\.id)) == ids, rows.allSatisfy(\.isEligible) else { throw MotionInterrupted() }
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
     }
 
     /// Translates an apply failure into its outcome and marks the transaction
@@ -1307,6 +1729,7 @@ public final class WindowCoordinator {
         for error: Error,
         transaction: inout WindowFrameTransaction
     ) -> WindowMutationOutcome {
+        if error is MotionInterrupted { transaction.interruptedBeforeWrite = true }
         if let degraded = error as? DegradedApplyError {
             transaction.hasDegradedApply = true
             return .degraded(reason: degraded.message)
@@ -1473,6 +1896,8 @@ extension WindowCoordinator {
         }.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
         guard isCurrent(), (ignoresRequestCancellation || !Task.isCancelled), !required.isEmpty,
               required.isSubset(of: Set(current.keys)) else { return degraded }
+        // Checkpoint recovery bypasses the ordinary motion-aware write.
+        motion.finish()
         var failedWrite = false
         var observedMismatch = false
         func incompleteRestoration() -> WindowMutationOutcome {
@@ -1483,11 +1908,16 @@ extension WindowCoordinator {
             }
             return degraded
         }
+        let changes = frames.compactMap { id, frame -> Placement? in
+            guard let existing = current[id], !existing.approximatelyEquals(frame, tolerance: 1) else { return nil }
+            return Placement(windowID: id, frame: frame)
+        }.sorted { $0.windowID < $1.windowID }
+        if !changes.isEmpty { willPlaceWindows?(changes) }
         system.withFrameWriteBatch {
-            for (id, frame) in frames.sorted(by: { $0.key < $1.key })
-                where current[id] != nil && current[id]?.approximatelyEquals(frame, tolerance: 1) != true {
+            for placement in changes {
                 guard isCurrent(), (ignoresRequestCancellation || !Task.isCancelled) else { break }
-                do { try apply(frame, to: id, knownCurrentFrame: current[id]) }
+                let id = placement.windowID
+                do { try apply(placement.frame, to: id, knownCurrentFrame: current[id]) }
                 catch { rollbackWriteFailureGenerations[id, default: 0] &+= 1; failedWrite = true }
             }
         }
@@ -1631,6 +2061,12 @@ extension WindowCoordinator {
         do {
             let changed = placements.filter { !(currentFrames[$0.windowID]?.approximatelyEquals($0.frame, tolerance: 0.5) ?? false) }
             touched = !changed.isEmpty || !changedBestEffort.isEmpty
+            // A hidden tab can be the only window changing frames. In
+            // that case the empty required batch skips motion teardown.
+            if !changedBestEffort.isEmpty {
+                if changed.isEmpty { motion.finish() }
+                willPlaceWindows?(changedBestEffort)
+            }
             // A window that resizes in steps settles within one step of its
             // request; that size is its step, not a minimum to learn.
             try system.withSteppedSizes { try system.withFrameWriteBatch {

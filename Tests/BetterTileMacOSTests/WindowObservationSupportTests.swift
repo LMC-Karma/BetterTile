@@ -384,6 +384,26 @@ func invalidAccessibilityElementConfirmsClosureOnlyAfterSuccessfulAbsentInventor
     #expect(registry.removeClosedWindowsAfterSweep(observedApplications: observations, windowServer: index).isEmpty)
 }
 
+@Test(.macOSTestApplication) func motionRequiresTheCurrentAXNumberEvenWhenTheRegistryRemembersAnother() throws {
+    let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+    var registry = WindowIdentityRegistry()
+    let first = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 90)
+    _ = registry.resolve(application: launch, accessibilityHash: 2, exactWindowID: 91)
+    let original = try #require(registry.records[first])
+    let confirmed = try #require(original.motionSource(launch: launch, owner: 42, hash: 1, number: 90))
+    #expect(confirmed == WindowMotionSource(number: 90, owner: 42, revision: original.bindingRevision))
+    #expect(original.motionSource(launch: launch, owner: 42, hash: 1, number: nil) == nil)
+    #expect(original.motionSource(launch: launch, owner: 42, hash: 2, number: 90) == nil)
+    #expect(original.motionSource(launch: launch, owner: 73, hash: 1, number: 90) == nil)
+    let relaunched = ApplicationLaunchInstance(processIdentifier: 42, generation: 2)
+    #expect(original.motionSource(launch: relaunched, owner: 42, hash: 1, number: 90) == nil)
+    // A conflicting lookup keeps a cached number for later inventory reconciliation.
+    _ = registry.resolve(application: launch, accessibilityHash: 1, exactWindowID: 91)
+    let conflict = try #require(registry.records[first])
+    #expect(conflict.exactWindowID == 90)
+    #expect(conflict.motionSource(launch: launch, owner: 42, hash: 1, number: 91) == nil)
+}
+
 @Test(.macOSTestApplication) func pickerBindingsExpireOnlyForTheReassignedWindow() {
     let launch = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
     var registry = WindowIdentityRegistry()

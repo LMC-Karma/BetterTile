@@ -6,7 +6,7 @@ import Testing
 /// BetterTileMacOS test suite. Failure knobs simulate rejected, ignored,
 /// numbered-failing, clamped, and late-settling Accessibility writes.
 @MainActor
-final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting, WindowSystem, TargetedWindowSystem, WindowEventSource, TabbedWindowSystem, WindowStackReading, MinimumSizeProbing, WindowHitTesting {
+class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting, WindowSystem, TargetedWindowSystem, WindowEventSource, TabbedWindowSystem, WindowStackReading, MinimumSizeProbing, WindowHitTesting {
     func activateApplication(bundleIdentifier: String, processIdentifier: Int32?) -> ApplicationActivationResult {
         .unavailable
     }
@@ -180,6 +180,7 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
 
     func requestAccessibilityPermission(prompt: Bool) -> Bool { true }
     func focusedWindow() throws -> WindowSnapshot? {
+        focusedWindowReadCount += 1
         if focusedWindowReadFails { throw WindowSystemError.operationFailed("Simulated focused-window failure") }
         if let pending = pendingFocusWindowID {
             if delayedFocusReads > 0 { delayedFocusReads -= 1 } else { focusedWindowID = pending; pendingFocusWindowID = nil }
@@ -190,7 +191,9 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
     /// classify every snapshot with it when it is set.
     var nativeObservation: NativeDesktopObservation?
     private(set) var visibleWindowsReadCount = 0
+    var beforeVisibleWindowsRead: (() -> Void)?
     func visibleWindows() throws -> [WindowSnapshot] {
+        beforeVisibleWindowsRead?()
         visibleWindowsReadCount += 1
         settlePendingFrames()
         return nativeObservation?.windowsOnCurrentSpaces(windows) ?? windows
@@ -221,6 +224,22 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
     func stopWindowObservation() {}
     func emit(_ event: WindowSystemEvent) { eventHandler?(event) }
 
+    /// Continuous-write sessions that began and ended, and the intermediate
+    /// batches written while one was open.
+    private(set) var continuousWriteBegins = 0
+    private(set) var continuousWriteEnds = 0
+    private(set) var intermediateBatchesInsideContinuousWrites = 0
+    private(set) var intermediateBatchesOutsideContinuousWrites = 0
+    var holdsContinuousWrites: Bool { continuousWriteBegins > continuousWriteEnds }
+    func beginContinuousWrites() { continuousWriteBegins += 1 }
+    func endContinuousWrites() { continuousWriteEnds += 1 }
+
+    /// Full focused-window reads and short gesture samples.
+    private(set) var focusedWindowReadCount = 0
+    private(set) var gestureSampleReadCount = 0
+    /// False models an adapter, or a moment, without the short read.
+    var suppliesGestureSamples = true
+
     var intermediateFrameWriteCounts: [WindowID: Int] = [:]
     /// Like the Accessibility adapter, writes every window of a live tick
     /// before it reports the first failure.
@@ -231,23 +250,57 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
     func isApplicationUnresponsive(for windowID: WindowID) -> Bool { heldWindowIDs.contains(windowID) }
 
     /// Fails a live tick that includes this window before writing any window,
-    /// as the adapter does while an application is held as unresponsive.
+    /// as the adapter does for a window that closed or cannot move.
     var unpreparedIntermediateWindowID: WindowID?
 
-    func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws {
-        if let unpreparedIntermediateWindowID, writes.contains(where: { $0.windowID == unpreparedIntermediateWindowID }) {
-            throw FrameWritesNotStarted(WindowSystemError.operationFailed(AccessibilityWindowSystem.unresponsiveApplicationMessage))
+    /// Windows whose application does not answer a live tick's write in
+    /// time. The adapter skips them; the write may still land later, which
+    /// `landLateIntermediateWrites()` simulates.
+    var timedOutIntermediateWindowIDs: Set<WindowID> = []
+    /// The application of a window whose live-tick write fails is held as
+    /// unresponsive from then on, as when it stops answering mid-write.
+    var holdsApplicationAfterFailedIntermediateWrite = false
+    private(set) var lateIntermediateWrites: [WindowID: BTRect] = [:]
+    /// The windows each live tick skipped, in call order.
+    private(set) var skippedIntermediateWrites: [Set<WindowID>] = []
+
+    func landLateIntermediateWrites() {
+        for (id, frame) in lateIntermediateWrites {
+            if let index = windows.firstIndex(where: { $0.id == id }) { windows[index].frame = frame }
+        }
+        lateIntermediateWrites = [:]
+    }
+
+    @discardableResult
+    func setIntermediateFrames(_ writes: [Placement], knownCurrentFrames: [WindowID: BTRect]) throws -> Set<WindowID> {
+        if holdsContinuousWrites { intermediateBatchesInsideContinuousWrites += 1 }
+        else { intermediateBatchesOutsideContinuousWrites += 1 }
+        // Like the adapter: a held application's windows sit the tick out
+        // before any window is checked or written.
+        var skipped = Set(writes.map(\.windowID)).intersection(heldWindowIDs)
+        if let unpreparedIntermediateWindowID,
+           writes.contains(where: { $0.windowID == unpreparedIntermediateWindowID && !skipped.contains($0.windowID) }) {
+            throw FrameWritesNotStarted(WindowSystemError.windowNotFound(unpreparedIntermediateWindowID))
         }
         var failure: Error?
-        for write in writes {
+        for write in writes where !skipped.contains(write.windowID) {
+            if timedOutIntermediateWindowIDs.contains(write.windowID) {
+                intermediateFrameWriteCounts[write.windowID, default: 0] += 1
+                lateIntermediateWrites[write.windowID] = write.frame
+                skipped.insert(write.windowID)
+                continue
+            }
             do {
                 try setIntermediateFrame(write.frame, knownCurrentFrame: knownCurrentFrames[write.windowID], for: write.windowID)
             } catch {
                 failure = failure ?? error
-                if !attemptsWholeIntermediateBatch { throw error }
+                if holdsApplicationAfterFailedIntermediateWrite { heldWindowIDs.insert(write.windowID) }
+                if !attemptsWholeIntermediateBatch { break }
             }
         }
-        if let failure { throw failure }
+        skippedIntermediateWrites.append(skipped)
+        if let failure { throw skipped.isEmpty ? failure : IntermediateFrameWritesFailed(failure, skipped: skipped) }
+        return skipped
     }
 
     func setIntermediateFrame(_ frame: BTRect, knownCurrentFrame: BTRect?, for windowID: WindowID) throws {
@@ -360,5 +413,18 @@ final class FakeWindowSystem: ApplicationActivating, ApplicationWindowRequesting
             id: WindowID(rawValue: "second"), processIdentifier: 43, bundleIdentifier: "com.example.Second",
             frame: BTRect(x: 800, y: 200, width: 200, height: 400), displayID: DisplayID(rawValue: "main")
         ))
+    }
+}
+
+/// Like the Accessibility adapter: the short read answers only for the
+/// frontmost application, and not while a focused-window read would fail.
+extension FakeWindowSystem: GestureFrameSampling {
+    func gestureSampleFrame(of windowID: WindowID) -> BTRect? {
+        guard suppliesGestureSamples, !focusedWindowReadFails,
+              let focused = windows.first(where: { $0.id == (focusedWindowID ?? windows.first?.id) }),
+              let frame = windows.first(where: { $0.id == windowID && $0.processIdentifier == focused.processIdentifier })?.frame
+        else { return nil }
+        gestureSampleReadCount += 1
+        return frame
     }
 }
