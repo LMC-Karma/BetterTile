@@ -2,7 +2,6 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
 import Synchronization
-import os
 
 /// A session-only reservation. The app owns opt-in and decides when to stop it.
 @MainActor
@@ -15,22 +14,26 @@ public final class CommandTabShortcut {
     }
 
     private let onEvent: @MainActor (Event) -> Void
-    private let isTrusted: () -> Bool
+    private let isTrusted: @Sendable () -> Bool
     private let install: (CommandTabTap) -> Bool
     private var tap: CommandTabTap?
     private let uptime: @Sendable () -> UInt64
-    private var isSwitching = false
+    /// The gesture whose step arrived last. Nil after its release or cancellation.
+    private var gesture: UInt?
     /// The earliest uptime, in `ProcessInfo.systemUptime` seconds, at which
     /// input can follow the user's actual Command release. It is set only
     /// during the synchronous `.release` callback. Nil means the release
     /// carried no valid time and cannot prove that later input is absent.
     public private(set) var releaseInputSince: TimeInterval?
-    /// A permanent OS tap failure gives Command-Tab back to macOS. Keep the
-    /// saved choice intact while allowing Settings to offer a retry.
+    /// The tap failed for good and Command-Tab is with macOS. The app decides
+    /// when to start again.
     public var onInterruption: (@MainActor () -> Void)?
 
-    /// A fast readiness check for the first press. No inventory or window reads.
-    public var canBegin: @MainActor () -> Bool = { true }
+    /// Leaves new Command-Tab presses with macOS. The tap reads it without
+    /// waiting for the main actor, so a busy app still keeps the shortcut.
+    public var isPaused = false {
+        didSet { tap?.paused.store(isPaused, ordering: .releasing) }
+    }
 
     public convenience init(onEvent: @escaping @MainActor (Event) -> Void) {
         self.init(onEvent: onEvent, isTrusted: { AXIsProcessTrusted() }, install: { $0.install() })
@@ -40,7 +43,7 @@ public final class CommandTabShortcut {
     /// inject a synthetic clock.
     init(
         onEvent: @escaping @MainActor (Event) -> Void,
-        isTrusted: @escaping () -> Bool,
+        isTrusted: @escaping @Sendable () -> Bool,
         install: @escaping (CommandTabTap) -> Bool,
         uptime: @escaping @Sendable () -> UInt64 = { GestureEventClock.uptimeNanoseconds }
     ) {
@@ -60,10 +63,7 @@ public final class CommandTabShortcut {
         }
         if let tap, tap.isRunning { return true }
         stop()
-        let candidate = CommandTabTap(canBegin: { [weak self] in
-            guard let self else { return false }
-            return self.canBegin() && self.isTrusted()
-        }, uptime: uptime) { [weak self] source, generation, event, since in
+        let candidate = CommandTabTap(isTrusted: isTrusted, uptime: uptime) { [weak self] source, gesture, event, since in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.tap === source else { return }
                 guard source.isRunning else {
@@ -71,8 +71,17 @@ public final class CommandTabShortcut {
                     self.onInterruption?()
                     return
                 }
-                guard generation == source.generation else { return }
-                self.isSwitching = if case .step = event { true } else { false }
+                source.answered.store(gesture, ordering: .releasing)
+                guard source.isLive(gesture) else {
+                    // The tap can end a gesture that already has a picker.
+                    // Its release is in this queue too, so close the picker now.
+                    if let held = self.gesture, !source.isLive(held) {
+                        self.gesture = nil
+                        self.onEvent(.cancel)
+                    }
+                    return
+                }
+                self.gesture = if case .step = event { gesture } else { nil }
                 // The boundary was fixed on the tap thread. A late main actor
                 // must not move it past input typed after the release.
                 self.releaseInputSince = event == .release ? since : nil
@@ -80,6 +89,7 @@ public final class CommandTabShortcut {
                 self.onEvent(event)
             }
         }
+        candidate.paused.store(isPaused, ordering: .releasing)
         guard install(candidate) else {
             candidate.stop()
             return false
@@ -96,33 +106,44 @@ public final class CommandTabShortcut {
 
     /// Only the visible picker can interpret the active keyboard layout.
     public func beginBrowsing() {
-        if isSwitching { tap?.browsing.store(true, ordering: .releasing) }
+        if let gesture { tap?.browsing.store(gesture, ordering: .releasing) }
     }
 
-    /// Drop pending events too, including a release queued before cancellation.
+    /// The picker closed, but the gesture goes on. A held Tab must not queue steps.
+    public func endBrowsing() { tap?.browsing.store(0, ordering: .releasing) }
+
+    /// Drop the rest of this gesture, including a release already queued.
+    /// Keep a newer press: macOS no longer sees it, so dropping it would lose it.
     public func cancel() {
-        tap?.cancel()
-        guard isSwitching else { return }
-        isSwitching = false
+        guard let gesture else { return }
+        tap?.retire(through: gesture)
+        self.gesture = nil
         onEvent(.cancel)
     }
 }
 
 /// One instance per installation. Only the tap thread touches key state.
-/// Generation zero stops capture. A new generation invalidates the current
-/// chord. Only a new Command-Tab press checks whether the app can take it.
+/// Each new Command-Tab chord is a numbered gesture. The callback never waits
+/// for the main actor, so a stalled app cannot delay the keyboard.
 final class CommandTabTap: @unchecked Sendable {
     typealias Event = CommandTabShortcut.Event
-    private let canBegin: @MainActor @Sendable () -> Bool
+    private let isTrusted: @Sendable () -> Bool
     private let uptime: @Sendable () -> UInt64
     /// The last argument is a release's input boundary. Other events pass nil.
     private let deliver: @Sendable (CommandTabTap, UInt, Event, TimeInterval?) -> Void
-    private let epoch = Atomic<UInt>(1)
-    fileprivate let browsing = Atomic<Bool>(false)
-    var generation: UInt { epoch.load(ordering: .acquiring) }
-    var isRunning: Bool { generation != 0 }
+    /// Gestures up to this number are over. `UInt.max` stops the tap for good.
+    private let retired = Atomic<UInt>(0)
+    /// The newest gesture that reached the main actor.
+    fileprivate let answered = Atomic<UInt>(0)
+    /// The gesture whose picker is visible.
+    fileprivate let browsing = Atomic<UInt>(0)
+    fileprivate let paused = Atomic<Bool>(false)
+    var isRunning: Bool { retired.load(ordering: .acquiring) != .max }
 
     private var active: UInt?
+    private var lastGesture: UInt = 0
+    /// When the oldest press that the main actor has not received arrived.
+    private var unansweredSince: UInt64 = 0
     private var belongsToSystem = false
     private var tabDown = false
     private var escapeDown = false
@@ -134,11 +155,15 @@ final class CommandTabTap: @unchecked Sendable {
 
     /// Treat older events as stale or in a different time base.
     static let maximumReleaseAge: UInt64 = 1_000_000_000
+    /// A press after this long without an answer goes to macOS, so a hung app
+    /// cannot take the shortcut away.
+    static let maximumStall: UInt64 = 2_000_000_000
+    private static let healthCheckInterval: CFTimeInterval = 5
 
-    init(canBegin: @escaping @MainActor @Sendable () -> Bool,
+    init(isTrusted: @escaping @Sendable () -> Bool,
          uptime: @escaping @Sendable () -> UInt64 = { GestureEventClock.uptimeNanoseconds },
          deliver: @escaping @Sendable (CommandTabTap, UInt, Event, TimeInterval?) -> Void) {
-        self.canBegin = canBegin
+        self.isTrusted = isTrusted
         self.uptime = uptime
         self.deliver = deliver
     }
@@ -156,34 +181,26 @@ final class CommandTabTap: @unchecked Sendable {
         return TimeInterval(received - age) / 1_000_000_000
     }
 
-    /// A busy main thread cannot claim the shortcut later. The reply only
-    /// grants permission to swallow the first Tab. It never opens a picker.
-    /// Repeats, releases and ordinary keys bypass this check completely.
-    private func acceptsFirstPress(_ current: UInt) -> Bool {
-        if Thread.isMainThread { return MainActor.assumeIsolated { canBegin() && generation == current } }
-        // Allow a short main-actor stall on the first press only. An
-        // explicit refusal should give macOS the chord immediately.
-        let ready = DispatchSemaphore(value: 0)
-        let accepted = OSAllocatedUnfairLock(initialState: false)
-        let deadline = DispatchTime.now() + .milliseconds(12)
-        DispatchQueue.main.async { [weak self] in
-            defer { ready.signal() }
-            guard let self, generation == current, DispatchTime.now() < deadline,
-                  canBegin(), DispatchTime.now() < deadline else { return }
-            accepted.withLock { $0 = true }
-        }
-        return ready.wait(timeout: deadline) == .success && accepted.withLock { $0 } && generation == current
+    /// Keep the rest of the chord with macOS until Command lifts.
+    private func leaveToSystem() -> Bool {
+        belongsToSystem = true
+        tabDown = false
+        escapeDown = false
+        active = nil
+        return false
     }
 
-    func cancel() {
-        // A concurrent failure must never be able to restart a stopped tap.
-        let previous = generation
-        guard previous != 0 else { return }
-        _ = epoch.compareExchange(expected: previous, desired: previous &+ 1, ordering: .acquiringAndReleasing)
+    private var mainActorIsStuck: Bool {
+        lastGesture > answered.load(ordering: .acquiring) && uptime() > unansweredSince + Self.maximumStall
     }
+
+    func isLive(_ gesture: UInt) -> Bool { gesture > retired.load(ordering: .acquiring) }
+
+    /// `max` keeps a stopped tap stopped.
+    func retire(through gesture: UInt) { retired.max(gesture, ordering: .acquiringAndReleasing) }
 
     func stop() {
-        epoch.store(0, ordering: .releasing)
+        retired.store(.max, ordering: .releasing)
         guard let loop = loopLock.withLock({ loop }) else { return }
         // A direct stop can be lost between publishing the loop and entering it.
         CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) {
@@ -223,7 +240,15 @@ final class CommandTabTap: @unchecked Sendable {
         let loop: CFRunLoop = CFRunLoopGetCurrent()
         loopLock.withLock { self.loop = loop }
         CFRunLoopAddSource(loop, source, .defaultMode)
+        let timer = CFRunLoopTimerCreateWithHandler(
+            kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + Self.healthCheckInterval, Self.healthCheckInterval, 0, 0
+        ) { [unowned self] _ in
+            checkHealth(isEnabled: { CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port) }, enable: enable)
+        }
+        CFRunLoopTimerSetTolerance(timer, Self.healthCheckInterval / 2)
+        CFRunLoopAddTimer(loop, timer, .defaultMode)
         if isRunning { CFRunLoopRun() }
+        CFRunLoopTimerInvalidate(timer)
         loopLock.withLock { self.loop = nil }
         CFRunLoopRemoveSource(loop, source, .defaultMode)
         CFMachPortInvalidate(port)
@@ -239,11 +264,7 @@ final class CommandTabTap: @unchecked Sendable {
         guard let context else { return Unmanaged.passUnretained(event) }
         let tap = Unmanaged<CommandTabTap>.fromOpaque(context).takeUnretainedValue()
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            tap.disabled {
-                guard let port = tap.port else { return false }
-                CGEvent.tapEnable(tap: port, enable: true)
-                return CGEvent.tapIsEnabled(tap: port)
-            }
+            tap.disabled(recover: tap.enable)
             return Unmanaged.passUnretained(event)
         }
         let consumed = tap.consume(
@@ -257,14 +278,28 @@ final class CommandTabTap: @unchecked Sendable {
         return consumed ? nil : Unmanaged.passUnretained(event)
     }
 
+    private func enable() -> Bool {
+        guard let port, CFMachPortIsValid(port) else { return false }
+        CGEvent.tapEnable(tap: port, enable: true)
+        return CGEvent.tapIsEnabled(tap: port)
+    }
+
+    /// Finds a tap that macOS disabled without a callback, and lost trust,
+    /// without waiting for the main actor.
+    func checkHealth(isEnabled: () -> Bool, enable: () -> Bool) {
+        guard isRunning else { return }
+        if !isTrusted() { fail() } else if !isEnabled() { disabled(recover: enable) }
+    }
+
     func disabled(recover: () -> Bool) {
-        let current = generation
-        guard current != 0 else { return }
+        guard isRunning else { return }
         tabDown = false
         escapeDown = false
-        if active == current { deliver(self, current, .cancel, nil) }
+        // The Command release can be among the events that were missed.
+        belongsToSystem = false
+        if let active, isLive(active) { deliver(self, active, .cancel, nil) }
         active = nil
-        if !recover() { fail() }
+        if !isTrusted() || !recover() { fail() }
     }
 
     // Command can lift before Tab or Escape. Keep their remaining repeats
@@ -295,12 +330,13 @@ final class CommandTabTap: @unchecked Sendable {
         secureInput: @autoclosure () -> Bool = false,
         timestamp: @autoclosure () -> CGEventTimestamp = 0
     ) -> Bool {
-        let current = generation
-        guard current != 0 else { return false }
+        guard isRunning else { return false }
+        let current = active.flatMap { isLive($0) ? $0 : nil }
+        let isBrowsing = current != nil && current == browsing.load(ordering: .acquiring)
         let command = flags.contains(.maskCommand)
         let captured = tabDown || escapeDown
         if (active != nil || command || captured) && secureInput() {
-            if active == current { deliver(self, current, .cancel, nil) }
+            if let current { deliver(self, current, .cancel, nil) }
             active = nil
             belongsToSystem = command
             tabDown = false
@@ -309,7 +345,7 @@ final class CommandTabTap: @unchecked Sendable {
         }
         if !command {
             belongsToSystem = false
-            if active == current {
+            if let current {
                 if type == .flagsChanged {
                     let stamp = timestamp()
                     #if DEBUG
@@ -334,8 +370,7 @@ final class CommandTabTap: @unchecked Sendable {
         guard command, type == .keyDown else { return false }
         // Arrow events often carry both Fn and numeric-pad flags. Leave
         // navigation to the key panel without retiring the held gesture.
-        if active == current, browsing.load(ordering: .acquiring),
-           flags.isDisjoint(with: [.maskAlternate, .maskControl, .maskHelp]) {
+        if isBrowsing, flags.isDisjoint(with: [.maskAlternate, .maskControl, .maskHelp]) {
             switch keyCode() {
             case Int64(kVK_LeftArrow), Int64(kVK_RightArrow), Int64(kVK_UpArrow), Int64(kVK_DownArrow):
                 return false
@@ -347,24 +382,34 @@ final class CommandTabTap: @unchecked Sendable {
             case Int64(kVK_Tab):
                 // A repeat belongs to its original press, even if the user
                 // cancels and starts another gesture before releasing Command.
-                if repeating(), !tabDown || active != current { return tabDown }
-                if active != current, !acceptsFirstPress(current) {
-                    // Keep all further Tab presses with macOS until Command lifts.
-                    belongsToSystem = true
-                    tabDown = false
-                    escapeDown = false
-                    active = nil
-                    return false
+                // Before the picker is visible, a held Tab must not queue steps.
+                if repeating(), !tabDown || !isBrowsing { return tabDown }
+                if mainActorIsStuck {
+                    // A late picker must not follow the system switcher.
+                    retire(through: lastGesture)
+                    deliver(self, lastGesture, .cancel, nil)
+                    return leaveToSystem()
                 }
-                if active != current { browsing.store(false, ordering: .releasing) }
+                var gesture = current
+                if gesture == nil {
+                    if paused.load(ordering: .acquiring) { return leaveToSystem() }
+                    guard isTrusted() else {
+                        fail()
+                        return false
+                    }
+                    if lastGesture <= answered.load(ordering: .acquiring) { unansweredSince = uptime() }
+                    lastGesture += 1
+                    gesture = lastGesture
+                }
+                guard let gesture else { return false }
                 tabDown = true
-                active = current
-                deliver(self, current, .step(reverse: flags.contains(.maskShift)), nil)
+                active = gesture
+                deliver(self, gesture, .step(reverse: flags.contains(.maskShift)), nil)
                 return true
             case Int64(kVK_Escape):
                 if repeating() { return escapeDown }
-                escapeDown = active == current
-                guard escapeDown else { return false }
+                escapeDown = current != nil
+                guard let current else { return false }
                 deliver(self, current, .cancel, nil)
                 active = nil
                 return true
@@ -372,14 +417,14 @@ final class CommandTabTap: @unchecked Sendable {
             }
         }
         // The key panel interprets text (including keypad digits) and Find.
-        if active == current, browsing.load(ordering: .acquiring),
+        if let current, isBrowsing,
            flags.isDisjoint(with: [.maskAlternate, .maskControl, .maskSecondaryFn, .maskHelp]) {
             active = nil
             deliver(self, current, .keyEquivalent, nil)
             return false
         }
         // Let another shortcut through without committing the current selection.
-        if active == current { deliver(self, current, .cancel, nil) }
+        if let current { deliver(self, current, .cancel, nil) }
         active = nil
         return false
     }

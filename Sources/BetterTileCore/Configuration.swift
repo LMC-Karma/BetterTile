@@ -162,6 +162,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
     public var resizeFeedbackMode: ResizeFeedbackMode
     /// When the Focus halo plays around the focused window.
     public var focusHalo: FocusHaloMode = .afterActions
+    /// The border, the dimming and the color of the focused window's effects.
+    public var focusEffects = FocusEffects()
     public var windowMotion: WindowMotionMode
     public var dividerVisibility: DividerVisibility
     public var dividerThickness: Double
@@ -207,6 +209,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         singleWindowPlacement: WindowAction? = .maximize,
         resizeFeedbackMode: ResizeFeedbackMode = .ghost,
         focusHalo: FocusHaloMode = .afterActions,
+        focusEffects: FocusEffects = FocusEffects(),
         windowMotion: WindowMotionMode = .instant,
         dividerVisibility: DividerVisibility = .hoverAndDrag,
         dividerThickness: Double = 8,
@@ -244,6 +247,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         self.singleWindowPlacement = Self.normalizedSingleWindowPlacement(singleWindowPlacement)
         self.resizeFeedbackMode = resizeFeedbackMode
         self.focusHalo = focusHalo
+        self.focusEffects = focusEffects
         self.windowMotion = windowMotion
         self.dividerVisibility = dividerVisibility
         self.dividerThickness = dividerThickness
@@ -276,7 +280,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         case macOSTilingRecommendationAcknowledged, stageManagerRecommendationAcknowledged, accessibilityPromptRequested
         case showDockIcon, showMenuBarIcon, showRepairMenuBarItem, showsOverlaysInScreenRecordings, snappingEnabled, linkedResizeEnabled
         case resultPills
-        case focusHalo
+        case focusHalo, focusEffects
         case defaultTabbedPreset
         case keepsDesktopLayoutsAcrossDisplays
         case tabbedEntryPlacement
@@ -364,6 +368,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         resizeFeedbackMode = try container.decodeIfPresent(ResizeFeedbackMode.self, forKey: .resizeFeedbackMode) ?? .ghost
         // Configurations saved before this setting existed get the default halo.
         focusHalo = try container.decodeIfPresent(FocusHaloMode.self, forKey: .focusHalo) ?? .afterActions
+        focusEffects = (try? container.decodeIfPresent(FocusEffects.self, forKey: .focusEffects)) ?? FocusEffects()
         // Files without a motion preference use Instant. A saved Glide
         // value still needs the app's separate approval on this Mac.
         windowMotion = try container.decodeIfPresent(WindowMotionMode.self, forKey: .windowMotion) ?? .instant
@@ -467,6 +472,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         try container.encodeIfPresent(singleWindowPlacement, forKey: .singleWindowPlacement)
         try container.encode(resizeFeedbackMode, forKey: .resizeFeedbackMode)
         try container.encode(focusHalo, forKey: .focusHalo)
+        try container.encode(focusEffects, forKey: .focusEffects)
         try container.encode(windowMotion, forKey: .windowMotion)
         try container.encode(dividerVisibility, forKey: .dividerVisibility)
         try container.encode(dividerThickness, forKey: .dividerThickness)
@@ -570,6 +576,11 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
     }
 }
 
+public extension BetterTileConfiguration {
+    /// When the halo plays, with the switch over all focus effects applied.
+    var activeFocusHalo: FocusHaloMode { focusEffects.isEnabled ? focusHalo : .off }
+}
+
 public struct ConfigurationChangeSet: OptionSet, Hashable, Sendable {
     public let rawValue: UInt
 
@@ -609,7 +620,7 @@ public struct ConfigurationChangeSet: OptionSet, Hashable, Sendable {
         if old.resultPills != new.resultPills {
             changes.insert(.resultPills)
         }
-        if old.focusHalo != new.focusHalo {
+        if old.focusHalo != new.focusHalo || old.focusEffects != new.focusEffects {
             changes.insert(.focusHalo)
         }
         if old.overlayAppearance != new.overlayAppearance {

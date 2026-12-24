@@ -139,14 +139,26 @@ visibility preference does not grant capture access.
 
 After opt-in, BetterTile checks authorization before using ScreenCaptureKit.
 While browsing, permission checks run off the main actor. They cannot prompt
-or authorize another request with an earlier result. Revocation and opt-out
+or authorize another request with an earlier result. A check directly before
+the window list also covers that list. Each capture still has its own check. Revocation and opt-out
 discard pending results. BetterTile checks again after each capture.
 It requests still images only for visible rows, tiles and desktop hover
-cards with verified window numbers, processes and bundle IDs. It excludes
-its own process, nonshareable windows, hidden tabs, hidden apps, minimized
+cards with verified window numbers, processes and bundle IDs. For a Dock
+item or a desktop, the request starts when the pointer has been still on it
+for 50 ms, before the card opens at 230 ms. Movement within 4 pt counts
+as still. A pointer that keeps moving starts no request. It covers only the cards that will be
+in view. If the pointer leaves first, BetterTile discards the pictures and
+no card shows them. For Window Switcher, the request starts with the first
+press of the shortcut, 95 ms before the panel opens. A quick tap that switches
+without the panel can therefore take pictures too. BetterTile discards them on
+release. Windows that do not overlap can share one capture of their display. It
+includes only the requested windows, never the desktop or another app. BetterTile
+leaves out its own process, nonshareable windows, hidden tabs, hidden apps, minimized
 windows and full-screen windows. If an identity
 cannot be verified, the row keeps its icon. Each batch requests at most
-12 windows, two at a time, at up to 360 by 220 pixels. BetterTile starts
+12 windows, with up to three captures at a time. A picture has up to 360 by 220
+pixels. A shared capture can hold all 12 windows at up to 2560 by 1600 pixels.
+BetterTile drops it as soon as the pictures are cut out. BetterTile starts
 no video or audio stream. A visible remote row can retry a missing
 picture once, behind fresh requests. A result from an earlier request
 cannot replace a newer one. BetterTile drops images when a row leaves the list,
@@ -172,7 +184,7 @@ new system permission or desktop-wide image capture. Turning off pictures
 from other desktops discards their pending and displayed images. Local
 pictures remain available while permission and opt-in still apply.
 
-A Dock preview can omit a standard title bar. After capture, BetterTile
+A Dock preview can omit a standard title bar. During the capture, BetterTile
 checks for a title element and reads the position and size of that window's
 Accessibility close button. It does not read the title text for this check.
 If the title element is absent or the bounds do not match a standard title
@@ -206,10 +218,17 @@ They do not start a capture or change permission.
   grants no further raise and does not extend the deadline.
   A missing focused-element role cannot authorize a raise.
   It can suppress the native switcher. It records no keystrokes. Choose
-  **Off** to release it. A failed event tap returns control to macOS.
-  The first press requires a positive reply within 12 ms. A refusal
-  returns immediately. A busy app, permission loss and workspace dialogs leave a new
-  Command-Tab sequence with macOS. The tap passes navigation and text
+  **Off** to release it. **Off** and quitting return the shortcut at once.
+  The tap takes a new Command-Tab without waiting for the app. If the app
+  is busy, the press opens the switcher when the app is free. If the app
+  does not receive a press for 2 seconds, the next one goes to macOS. If
+  the desktop does not settle in 2 seconds, a message says so and macOS
+  handles the shortcut until it settles. Workspace dialogs, a held window,
+  permission loss and Secure Input leave Command-Tab with macOS.
+  The tap thread checks Accessibility trust on each new sequence and every
+  5 seconds. It closes the tap when trust is gone. A failed tap returns
+  control to macOS, and BetterTile tries to start a new one until you
+  choose **Off**. The tap passes navigation and text
   events to the visible switcher. It identifies arrow keys during the
   gesture but reads no characters. Only the key panel handles typing.
   While the shortcut is held, the panel ignores its modifier for search
@@ -503,13 +522,17 @@ or its approved destination. Both require the desktop recorded for that
 display before placement. Missing or changed evidence stops further
 writes. A correction never waits for a capture.
 
-**Focus halo and Resize Preview.** These draw shapes from geometry.
+**Focus effects and Resize Preview.** These draw shapes from geometry.
 They require no Screen Recording access. BetterTile does not read the real
 corner radius of a window. It draws every window outline with a radius of
 16 points, so an outline can differ from a window with other corners.
-While a halo plays, public Core Graphics metadata for that one window keeps
-the halo on it. BetterTile reads only the number, bounds and on-screen state,
-and saves nothing. These reads never authorize a window mutation.
+While a halo plays or the window with a focus border
+moves, public Core Graphics metadata for that one window keeps the shape
+on it. The dimming is a black layer behind the focused window. It reads
+no screen content. When the focus moves, or the focused window can have been
+raised, during a Glide, the same metadata lists the windows above the picture. BetterTile uses only the number,
+bounds, on-screen state and order, and saves nothing.
+These reads never authorize a window mutation.
 
 ## Debug arrival diagnostics
 
@@ -1019,6 +1042,9 @@ insufficient, tap creation fails, or a disabled tap cannot be re-enabled, both
 gesture consumers return to their public `NSEvent` monitors automatically.
 The tap copies only scalar position, button, modifier, timestamp, and event-kind
 values to the main actor. It neither changes nor retains system events.
+The optional Focus border uses the same tap, so that it can hide during a drag
+and stay in sight after a click. The tap then also runs with drag snapping and
+linked resizing off. Turning the border off stops it again.
 
 The main actor uses public `NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`
 hit testing at mouse-down to keep BetterTile's AppKit controls out of native

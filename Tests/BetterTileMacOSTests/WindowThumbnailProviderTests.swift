@@ -99,6 +99,23 @@ struct WindowThumbnailProviderTests {
         #expect(fake.captures.isEmpty)
     }
 
+    /// The check directly before a list covers that list, and no picture.
+    @Test func aFreshPermissionCoversTheListOnly() async {
+        for fresh in [true, false] {
+            let fake = Fake(), wanted = target(1)
+            var checks = 0
+            let provider = WindowThumbnailProvider(hasAccess: { checks += 1; return false }) { _ in
+                fake.queries += 1
+                return [fake.window(wanted)]
+            }
+            await provider.images(for: [wanted], shouldCapture: { _ in true }, permissionIsFresh: fresh) { target, _ in
+                fake.received.append(target)
+            }
+            #expect(fake.queries == (fresh ? 1 : 0) && checks == 1)
+            #expect(fake.captures.isEmpty && fake.received.isEmpty)
+        }
+    }
+
     @Test func matchesOnlyRequestedVisibleNormalWindowsWithTheSameOwner() async {
         let fake = Fake()
         let targets = (1...7).map { target($0) }
@@ -171,7 +188,7 @@ struct WindowThumbnailProviderTests {
         #expect(fake.received.count == 2)
     }
 
-    @Test func oneQueryFeedsAtMostTwelveCapturesAndTwoWorkers() async {
+    @Test func oneQueryFeedsAtMostTwelveCapturesAndThreeWorkers() async {
         let fake = Fake()
         let targets = (1...15).map { target($0) }
         var inFlight = 0
@@ -191,7 +208,7 @@ struct WindowThumbnailProviderTests {
         }
         await fake.run(targets, windows: targets.reversed().map { fake.window($0) })
         #expect(fake.queries == 1)
-        #expect(peak == 2)
+        #expect(peak == 3)
         #expect(fake.captures.count == 12)
         #expect(Set(fake.received) == Set(targets.prefix(12)))
     }
@@ -237,5 +254,124 @@ struct WindowThumbnailProviderTests {
         await batch.value
         #expect(fake.captures.count == 1)
         #expect(fake.received.isEmpty)
+    }
+
+    // MARK: Shared captures
+
+    /// A window at a place on a display.
+    private func placed(_ number: UInt32, _ frame: CGRect, on display: WindowThumbnailProvider.Display?, _ fake: Fake) -> Window {
+        var window = fake.window(target(number), size: frame.size)
+        window.origin = frame.origin
+        window.display = display
+        return window
+    }
+
+    private static func bitmap(_ width: Int, _ height: Int, _ draw: (CGContext) -> Void = { _ in }) -> CGImage {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        draw(context)
+        return context.makeImage()!
+    }
+
+    @Test func windowsThatDoNotOverlapShareOneCapture() async {
+        let fake = Fake()
+        var shared: [[UInt32]] = []
+        var fails = false
+        let screen = CGRect(x: 1000, y: 0, width: 1600, height: 900)
+        let display = WindowThumbnailProvider.Display(id: 1, frame: screen) { batch, region, scale in
+            shared.append(batch.map(\.target.number))
+            if fails { throw CocoaError(.fileNoSuchFile) }
+            return Self.bitmap(Int((region.width * scale).rounded()), Int((region.height * scale).rounded())) {
+                $0.fill(CGRect(x: 0, y: 0, width: 4000, height: 4000))
+            }
+        }
+        let windows = [
+            placed(1, CGRect(x: 1000, y: 0, width: 800, height: 900), on: display, fake),
+            // Its edge touches the first window.
+            placed(2, CGRect(x: 1800, y: 0, width: 800, height: 450), on: display, fake),
+            placed(3, CGRect(x: 1400, y: 300, width: 800, height: 450), on: display, fake),
+            // On another desktop, or partly off the display.
+            placed(4, CGRect(x: 1800, y: 450, width: 800, height: 450), on: nil, fake),
+            placed(5, CGRect(x: 1800, y: 450, width: 800, height: 450), on: display, fake),
+        ]
+        await fake.run(windows.map(\.target), windows: windows)
+        #expect(shared == [[1, 2, 5]] && fake.captures.map(\.number) == [3, 4])
+        #expect(Set(fake.received.map(\.number)) == [1, 2, 3, 4, 5] && fake.received.count == 5)
+
+        // A window moved during the capture: each one gets its own.
+        fails = true
+        shared = []
+        fake.captures = []
+        fake.received = []
+        await fake.run(windows.map(\.target), windows: windows)
+        #expect(shared.count == 1 && Set(fake.captures.map(\.number)) == [1, 2, 3, 4, 5])
+        #expect(fake.received.count == 5)
+    }
+
+    @Test func aSharedCaptureStillNeedsThePermissionAndEveryRow() async {
+        let fake = Fake()
+        var visible: Set<UInt32> = [1, 2]
+        var shared: [[UInt32]] = []
+        let display = WindowThumbnailProvider.Display(id: 1, frame: CGRect(x: 0, y: 0, width: 900, height: 300)) { batch, region, scale in
+            shared.append(batch.map(\.target.number))
+            fake.allowed = shared.count == 1
+            return Self.bitmap(Int((region.width * scale).rounded()), Int((region.height * scale).rounded())) {
+                $0.fill(CGRect(x: 0, y: 0, width: 4000, height: 4000))
+            }
+        }
+        let windows = (0..<3).map { placed(UInt32($0 + 1), CGRect(x: Double($0) * 300, y: 0, width: 300, height: 300), on: display, fake) }
+        func run() async {
+            await WindowThumbnailProvider(hasAccess: { fake.allowed }, windows: { _ in windows })
+                .images(for: windows.map(\.target), shouldCapture: { visible.contains($0.number) }) { target, _ in fake.received.append(target) }
+        }
+        await run()
+        #expect(shared == [[1, 2]] && fake.received.map(\.number) == [1, 2])
+        // The grant goes away while the window server draws.
+        visible = [1, 2, 3]
+        await run()
+        #expect(shared.count == 2 && fake.received.count == 2 && fake.captures.isEmpty)
+    }
+
+    @Test func aMovedOrClosedWindowSpoilsASharedCapture() {
+        let fake = Fake()
+        let frames = [CGRect(x: -900, y: 40, width: 400, height: 300), CGRect(x: -500, y: 40, width: 400, height: 300)]
+        let batch = frames.enumerated().map { placed(UInt32($0 + 1), $1, on: nil, fake) }
+        #expect(WindowThumbnailProvider.stayed(batch, at: [1: frames[0], 2: frames[1]]))
+        #expect(!WindowThumbnailProvider.stayed(batch, at: [1: frames[0], 2: frames[1].offsetBy(dx: 1, dy: 0)]))
+        #expect(!WindowThumbnailProvider.stayed(batch, at: [1: frames[0]]))
+        // A display to the left of the main one.
+        #expect(WindowThumbnailProvider.sourceRect(frames[0].union(frames[1]), on: CGRect(x: -1000, y: 20, width: 1000, height: 700))
+            == CGRect(x: 100, y: 20, width: 800, height: 300))
+    }
+
+    /// The window is not where the capture looked, for example while macOS shows the desktop.
+    @Test func anEmptyCutIsNoPicture() async {
+        let image = Self.bitmap(200, 100) { $0.fill(CGRect(x: 0, y: 0, width: 100, height: 100)) }
+        let left = CGRect(x: 0, y: 0, width: 100, height: 100), region = CGRect(x: 0, y: 0, width: 200, height: 100)
+        #expect(await WindowThumbnailProvider.cut(image, of: region, into: [left])?.count == 1)
+        #expect(await WindowThumbnailProvider.cut(image, of: region, into: [left, left.offsetBy(dx: 100, dy: 0)]) == nil)
+    }
+
+    @Test func eachWindowIsCutOutWithoutItsNeighbour() async throws {
+        // Red and blue halves with a clear strip below, at half size.
+        let image = Self.bitmap(720, 220) {
+            $0.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+            $0.fill(CGRect(x: 0, y: 20, width: 360, height: 200))
+            $0.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+            $0.fill(CGRect(x: 360, y: 20, width: 360, height: 200))
+        }
+        let region = CGRect(x: 100, y: 50, width: 1440, height: 440)
+        let parts = try #require(await WindowThumbnailProvider.cut(image, of: region, into: [
+            CGRect(x: 100, y: 50, width: 720, height: 400), CGRect(x: 820, y: 50, width: 720, height: 400),
+        ]))
+        for (part, blue) in zip(parts, [false, true]) {
+            #expect(part.width == 360 && part.height == 200)
+            let data = try #require(part.dataProvider?.data as Data?)
+            for (x, y) in [(0, 0), (359, 0), (0, 199), (359, 199), (180, 100)] {
+                let at = y * part.bytesPerRow + x * 4
+                // Stored as blue, green, red, alpha.
+                #expect(Array(data[at..<(at + 4)]) == (blue ? [255, 0, 0, 255] : [0, 0, 255, 255]))
+            }
+        }
     }
 }

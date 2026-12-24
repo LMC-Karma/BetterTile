@@ -181,9 +181,6 @@ public final class WindowCoordinator {
     /// Draws placements inside a `withWindowMotion` scope. Instant by default.
     public var motion: any WindowMotion = InstantWindowMotion()
 
-    /// Hide any effect from the previous action before checking the stacking
-    /// order. A normal-level effect could still cover a neighbouring window.
-    public var willPrepareWindowMotion: (() -> Void)?
     /// Reports the frames of an ordinary layout batch before it moves any
     /// window, including when Spring is off or unavailable.
     public var willPlaceWindows: (([Placement]) -> Void)?
@@ -1670,7 +1667,6 @@ public final class WindowCoordinator {
                 request.sources[move.windowID] = evidence.sources[move.windowID]
             }
         }
-        willPrepareWindowMotion?()
         try drawing.perform(request) {
             // Picture preparation can block even on a timeout. Repeat this
             // check for every participant, including its unchanged neighbours,

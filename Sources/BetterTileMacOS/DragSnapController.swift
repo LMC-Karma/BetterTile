@@ -134,6 +134,8 @@ public final class DragSnapController {
     /// physical button cannot start or hold a gesture.
     public var primaryButtonIsPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
 
+    /// `isGestureActive` can have changed.
+    public var gestureActivityHandler: (() -> Void)?
     public var isGestureActive: Bool {
         dragGate.isTracking
             || draggedWindowID != nil
@@ -162,8 +164,8 @@ public final class DragSnapController {
     /// Whether this gesture showed any drop. A fast flick shows none, so its
     /// release evaluates the release point once.
     private var showedDropTarget = false
-    private var dragGate = WindowDragGate()
-    private var draggedWindowID: WindowID?
+    private var dragGate = WindowDragGate() { didSet { gestureActivityHandler?() } }
+    private var draggedWindowID: WindowID? { didSet { gestureActivityHandler?() } }
     private var snapSourceWindow: WindowSnapshot?
     private var bentoDragDisplayID: DisplayID?
     private var bentoHover = BentoDropHoverState()
@@ -175,8 +177,8 @@ public final class DragSnapController {
     let capturePolicy: OverlayCapturePolicy
     private let previewPanelFactory: () -> NSPanel
     private var restoredDragTask: Task<Void, Never>?
-    private var pendingRestoredWindowID: WindowID?
-    private var pendingStageManagerWindowID: CGWindowID?
+    private var pendingRestoredWindowID: WindowID? { didSet { gestureActivityHandler?() } }
+    private var pendingStageManagerWindowID: CGWindowID? { didSet { gestureActivityHandler?() } }
     private var mouseDownPoint: BTPoint?
     private var resolvedDragTarget = false
     /// A drag sample arrived since the press, even one suppressed by the

@@ -31,6 +31,8 @@ import Testing
     var secureInput: Bool { get { presents.secure } set { presents.secure = newValue } }
     var reducesMotion = false
     var hasFrames = true
+    /// A real display asks for the frame it shows next, ahead of the last sample.
+    var displayLead = 0.0
     private(set) var seconds = 100.0
     /// The bar's frame callback. Nil while nothing moves.
     private(set) var draw: ((Double) -> Void)?
@@ -87,6 +89,13 @@ import Testing
     func close() { runtime.stop(); fixture.close() }
     var preview: NSPanel? { presents.panels.last { $0.contentView != nil && !($0.contentView is WorkspaceControlClipView) } }
     var control: NSPanel? { presents.panels.last { $0.contentView is WorkspaceControlClipView } }
+    /// Whether the bar's panel gets a click in its middle. The window below gets it otherwise.
+    var takesClickAtCenter: Bool? {
+        (control as? WorkspacePanel).map { panel in
+            panel.updatePointer(at: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
+            return !panel.ignoresMouseEvents
+        }
+    }
     var isOpen: Bool { runtime.drawerFrame != nil && runtime.drawerRows != nil && preview != nil }
 
     private func moved(_ rect: BTRect) -> BTRect {
@@ -136,7 +145,7 @@ import Testing
                 } while clock.returningSleepCount > 0
             }
             await runtime.sampleDock(at: now)
-            draw?(seconds)
+            draw?(seconds + displayLead)
         }
     }
 

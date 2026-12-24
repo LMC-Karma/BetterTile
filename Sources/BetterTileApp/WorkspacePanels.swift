@@ -137,7 +137,7 @@ import SwiftUI
     /// control and `visible` its part on the display, or the folded handle.
     /// With `parked`, prepare the host while the panel stays ordered out.
     func showControl(frame: NSRect, visible: NSRect? = nil, content: AnyView, interactive: Bool = true,
-                     parked: Bool = false, opacity: Double = 1, cornerRadius: CGFloat = 0) {
+                     holdsClicks: Bool = false, parked: Bool = false, opacity: Double = 1, cornerRadius: CGFloat = 0) {
         let panel = control ?? WorkspacePanel(keyboard: false)
         control = panel
         // The bar arrives with each desktop, not a moment later. It never
@@ -146,7 +146,7 @@ import SwiftUI
         if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }
         panel.hasShadow = false
         panel.showControl(frame: visible ?? frame, contentFrame: frame, content: content,
-                          interactive: interactive && !parked, cornerRadius: cornerRadius)
+                          interactive: interactive && !parked, holdsClicks: holdsClicks && !parked, cornerRadius: cornerRadius)
         if panel.alphaValue != opacity { panel.alphaValue = opacity }
         controlParked = parked
         if parked { panel.orderOut(nil) } else { _ = present(panel) }
@@ -181,10 +181,10 @@ import SwiftUI
     /// An invalid request parks the control and returns false, so a stale
     /// panel never stays on screen.
     @discardableResult
-    func moveControl(frame: NSRect, contentFrame: NSRect, interactive: Bool, opacity: Double = 1) -> Bool {
+    func moveControl(frame: NSRect, contentFrame: NSRect, interactive: Bool, holdsClicks: Bool = false, opacity: Double = 1) -> Bool {
         guard let panel = control else { return false }
         if !interactive { endBarKeyboard() }
-        guard panel.moveControl(frame: frame, contentFrame: contentFrame, interactive: interactive) else {
+        guard panel.moveControl(frame: frame, contentFrame: contentFrame, interactive: interactive, holdsClicks: holdsClicks) else {
             parkControl()
             return false
         }
@@ -193,6 +193,8 @@ import SwiftUI
         _ = present(panel)
         return true
     }
+
+    var controlTakesClicks: Bool { (control?.contentView as? WorkspaceControlClipView)?.exposesContent == true }
 
     /// Order the control out between slides. Keep its host for `moveControl`.
     /// `hideControl` releases it.
@@ -384,6 +386,9 @@ import SwiftUI
         }
     }
 
+    /// Other content can now be where the user clicked.
+    func forgetHeldClick() { (control?.contentView as? WorkspaceControlClipView)?.forgetHeldClick() }
+
     func hideControl() {
         controlParked = false
         control?.dismiss()
@@ -524,18 +529,25 @@ import SwiftUI
     }
 
     func updatePointer(at point: NSPoint) {
-        let parked = isRetired || (contentView as? WorkspaceControlClipView)?.exposesContent == false
-        let ignore = parked || frame.contains(point) && !containsSurface(at: point)
+        let clip = contentView as? WorkspaceControlClipView
+        let holds = clip?.holdsClicks == true
+        let parked = isRetired || clip?.exposesContent == false && !holds
+        let surface = holds ? clip?.covers(convertPoint(fromScreen: point)) == true : containsSurface(at: point)
+        let ignore = parked || frame.contains(point) && !surface
         if ignoresMouseEvents != ignore { ignoresMouseEvents = ignore }
     }
 
     /// The control keeps one fixed-size host inside a clipping view. A slide
     /// moves the window over the visible part and shifts the host inside it.
-    func showControl(frame: NSRect, contentFrame: NSRect? = nil, content: AnyView, interactive: Bool, cornerRadius: CGFloat) {
+    func showControl(frame: NSRect, contentFrame: NSRect? = nil, content: AnyView, interactive: Bool,
+                     holdsClicks: Bool = false, cornerRadius: CGFloat) {
         let contentFrame = contentFrame ?? frame
         let clip = contentView as? WorkspaceControlClipView ?? {
             let clip = WorkspaceControlClipView(frame: NSRect(origin: .zero, size: frame.size))
             contentView = clip
+            // Until someone sets this, macOS sends a click on a clear pixel to
+            // the window below. The glass of a bar that never slid is clear.
+            ignoresMouseEvents = false
             return clip
         }()
         let host: WorkspaceHostingView
@@ -550,13 +562,13 @@ import SwiftUI
         }
         clip.expandedRadius = cornerRadius
         if host.frame.size != contentFrame.size { host.setFrameSize(contentFrame.size) }
-        placeControl(frame: frame, contentFrame: contentFrame, interactive: interactive, clip: clip, host: host)
+        placeControl(frame: frame, contentFrame: contentFrame, interactive: interactive, holdsClicks: holdsClicks, clip: clip, host: host)
     }
 
-    func moveControl(frame: NSRect, contentFrame: NSRect, interactive: Bool) -> Bool {
+    func moveControl(frame: NSRect, contentFrame: NSRect, interactive: Bool, holdsClicks: Bool = false) -> Bool {
         guard let clip = contentView as? WorkspaceControlClipView, let host = clip.host,
               Self.canClip(frame: frame, contentFrame: contentFrame, hostSize: host.frame.size) else { return false }
-        placeControl(frame: frame, contentFrame: contentFrame, interactive: interactive, clip: clip, host: host)
+        placeControl(frame: frame, contentFrame: contentFrame, interactive: interactive, holdsClicks: holdsClicks, clip: clip, host: host)
         return true
     }
 
@@ -572,10 +584,12 @@ import SwiftUI
     func parkControl() {
         ignoresMouseEvents = true
         (contentView as? WorkspaceControlClipView)?.exposesContent = false
+        (contentView as? WorkspaceControlClipView)?.holdsClicks = false
+        (contentView as? WorkspaceControlClipView)?.heldClick = nil
         orderOut(nil)
     }
 
-    private func placeControl(frame: NSRect, contentFrame: NSRect, interactive: Bool,
+    private func placeControl(frame: NSRect, contentFrame: NSRect, interactive: Bool, holdsClicks: Bool = false,
                               clip: WorkspaceControlClipView, host: WorkspaceHostingView) {
         let origin = NSPoint(x: contentFrame.minX - frame.minX, y: contentFrame.minY - frame.minY)
         // One transaction carries the window frame and the host offset, with
@@ -584,6 +598,7 @@ import SwiftUI
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         clip.exposesContent = interactive
+        clip.holdsClicks = holdsClicks
         if self.frame != frame { setFrame(frame, display: false) }
         let bounds = NSRect(origin: .zero, size: frame.size)
         if clip.frame != bounds { clip.frame = bounds }
@@ -591,6 +606,7 @@ import SwiftUI
         updatePointer(at: NSEvent.mouseLocation)
         displayIfNeeded()
         CATransaction.commit()
+        clip.finishHeldClick()
     }
 
     // Typing, a click or Find takes over before releasing the modifier can commit
@@ -723,14 +739,28 @@ import SwiftUI
 /// parked control takes no clicks and shows no accessibility children.
 @MainActor final class WorkspaceControlClipView: NSView {
     var exposesContent = true
+    /// The bar slides in. A click must not reach the window below. It waits
+    /// here until the bar rests.
+    var holdsClicks = false
+    /// Where a held click began, in the full control's own coordinates.
+    /// `end` is how far away the button was released.
+    fileprivate(set) var heldClick: (point: NSPoint, screen: NSPoint, time: TimeInterval, end: CGSize?)?
+    /// SwiftUI controls answer only events that come through their window.
+    /// A test window is not on screen and routes none.
+    var deliver: (NSWindow, NSEvent) -> Void = { $0.sendEvent($1) }
+    /// A later click is no longer what the user saw.
+    static let longestHold = 1.0
     var expandedRadius: CGFloat = 0
     /// The shape of a bar with a chevron, also while it opens and closes.
     weak var foldRegion: DesktopBarFoldRegion.Region?
 
     /// A settled clip smaller than the host is the folded capsule. Slides
     /// are noninteractive and never expose their partial control.
-    func containsControl(_ point: NSPoint) -> Bool {
-        guard exposesContent, bounds.contains(point), let host else { return false }
+    func containsControl(_ point: NSPoint) -> Bool { exposesContent && covers(point) }
+
+    /// Whether the visible shape is here, also while it takes no clicks.
+    func covers(_ point: NSPoint) -> Bool {
+        guard bounds.contains(point), let host else { return false }
         if let foldRegion, foldRegion.isDescendant(of: host) { return foldRegion.contains(point, from: self) }
         let folded = host.frame.width > bounds.width + 0.5 || host.frame.height > bounds.height + 0.5
         let radius = folded ? min(bounds.width, bounds.height) / 2 : expandedRadius
@@ -755,7 +785,55 @@ import SwiftUI
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        containsControl(convert(point, from: superview)) ? super.hitTest(point) : nil
+        let local = convert(point, from: superview)
+        if holdsClicks { return covers(local) ? self : nil }
+        return containsControl(local) ? super.hitTest(point) : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard holdsClicks, let host, event.modifierFlags.isDisjoint(with: [.control, .option, .command, .shift]) else { return }
+        heldClick = (host.convert(event.locationInWindow, from: nil), Self.screenPoint(event), event.timestamp, nil)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        // The release of a click that was not kept changes nothing.
+        guard let start = heldClick?.screen, heldClick?.end == nil else { return }
+        let end = Self.screenPoint(event)
+        heldClick?.end = CGSize(width: end.x - start.x, height: end.y - start.y)
+        finishHeldClick()
+    }
+
+    /// The bar moves under a still pointer, so its window can't tell whether
+    /// the pointer moved.
+    private static func screenPoint(_ event: NSEvent) -> NSPoint {
+        guard let point = event.cgEvent?.location else { return event.locationInWindow }
+        return NSPoint(x: point.x, y: -point.y)
+    }
+
+    func forgetHeldClick() { heldClick = nil }
+
+    /// Give a complete click to the resting control, at the place the user
+    /// clicked. A bar that turns around forgets it.
+    fileprivate func finishHeldClick() {
+        guard let click = heldClick else { return }
+        let age = ProcessInfo.processInfo.systemUptime - click.time
+        guard exposesContent || holdsClicks, age < Self.longestHold else { heldClick = nil; return }
+        guard exposesContent, let end = click.end else { return }
+        heldClick = nil
+        // The click can place the bar again. Let this placement end first.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, exposesContent, let window, let host else { return }
+            let point = host.convert(click.point, to: nil)
+            // A release beside the button cancels, as on a bar that rests.
+            let release = NSPoint(x: point.x + end.width, y: point.y + end.height)
+            for (type, point) in [(NSEvent.EventType.leftMouseDown, point), (.leftMouseUp, release)] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                ) else { return }
+                deliver(window, event)
+            }
+        }
     }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { exposesContent ? super.accessibilityChildren() : [] }

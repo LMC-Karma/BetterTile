@@ -194,7 +194,7 @@ Use a normal Debug build with test windows. These commands affect real apps.
   Repeat with Command-Tab. A first-visit card must not offer Close or Minimize.
 - Open **Settings → Window Switcher**. Choose Option-Tab or Command-Tab.
   Tap to go back or hold to browse. Shift reverses direction. Release to
-  select. Try List and Grid. Open the switcher under a parked pointer.
+  select. Try Grid and List. Open the switcher under a parked pointer.
   Press Tab twice quickly while holding the modifier. Check that the picker
   appears on the pointer's display and advances by window. Choose Active
   Window and Main Display in turn. Confirm that a stationary pointer cannot
@@ -233,6 +233,9 @@ Use a normal Debug build with test windows. These commands affect real apps.
   button. Verify that no layout is applied. Click **+** in the grid and
   cancel. No desktop should be created. Repeat the numbered switch with a
   full-screen app between ordinary desktops. The app has no number of its own.
+- Choose **Left of Dock**, then **Right of Dock**. Check that the bar moves to
+  that end at once. Click its buttons right after an auto-hidden Dock appears.
+  Every click must reach the bar, not the window below it.
 - Try Numbers, Miniatures and Buttons. Verify
   a six-desktop bar beside a 72 pt Dock with 120 pt available. Check each
   row, the gap between the Dock and bar, and the list and grid buttons.

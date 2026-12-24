@@ -73,7 +73,7 @@ public final class SpringMotionEngine: WindowMotion {
         let overlay: SpringMotionOverlay
         /// The newest picture that shows each window's content.
         var contents: [WindowID: WindowPicture]
-        var landing: (id: WindowID, play: @MainActor () -> Void)?
+        var landing: (id: WindowID, play: @MainActor (_ confirmsFocus: Bool) -> Void)?
         /// When the session's time was last brought up to date.
         var updated: ContinuousClock.Instant
         var clock: Task<Void, Never>?
@@ -116,6 +116,12 @@ public final class SpringMotionEngine: WindowMotion {
     public var readFrames: ReadFrames?
     /// The application must authorize the picture for this Mac.
     var allowsScene: @MainActor () -> Bool = { false }
+    /// The steady focus border and the dimming that a picture has to match.
+    public weak var focusEffects: (any GlideFocusEffects)?
+    /// The color of the halo on a moving picture.
+    public var haloColor = FocusEffectColor.blue
+    /// The halo on the real window. The first picture takes it over.
+    public weak var halo: FocusHaloController?
 
     public convenience init() { self.init(pictures: WindowPictures()) }
 
@@ -157,7 +163,7 @@ public final class SpringMotionEngine: WindowMotion {
         let start = environment.now()
         if let nextCapture, start < nextCapture {
             MotionTrace.mark("CaptureCooldown")
-            finish()
+            finishKeepingHalo()
             return try commit()
         }
         nextCapture = nil
@@ -173,7 +179,7 @@ public final class SpringMotionEngine: WindowMotion {
                   SpringMotionCover.contains(screen.frame, $0.from) && SpringMotionCover.contains(screen.frame, $0.to)
               }) else {
             MotionTrace.mark("IneligibleMotionDisplayOrBinding")
-            finish()
+            finishKeepingHalo()
             return try commit()
         }
         // Evidence also covers unchanged neighbours. Only the moving windows
@@ -181,7 +187,7 @@ public final class SpringMotionEngine: WindowMotion {
         guard allowsScene(), let evidence = request.evidence,
               let space = evidence.membership[ids[0]]?.first, evidence.current.values.contains(space),
               ids.allSatisfy({ sources[$0] == evidence.sources[$0] && evidence.membership[$0] == [space] }) else {
-            finish()
+            finishKeepingHalo()
             return try commit()
         }
 
@@ -199,13 +205,13 @@ public final class SpringMotionEngine: WindowMotion {
         // meanwhile. The new one continues from its places and speeds. An
         // older panel that still covers for the current one stays too.
         if flight == nil {
-            lifting?.close()
+            lifting.map(free)
             lifting = nil
         }
         guard let region = SpringMotionCover.region(for: moves.flatMap { [$0.from, $0.to] }, on: screen.frame),
               let picture = firstPicture(of: moves, sources: sources, region: region, screen: screen, since: start),
               allowsScene(), !environment.reduceMotion(), environment.displays() == displays else {
-            finish()
+            finishKeepingHalo()
             return try commit()
         }
 
@@ -248,7 +254,7 @@ public final class SpringMotionEngine: WindowMotion {
               Set(relevant.map(\.windowID)) == covered,
               correction.moves.allSatisfy({ covered.contains($0.windowID) || $0.from.approximatelyEquals($0.to, tolerance: 0.5) }),
               retarget(flight, to: relevant) else {
-            finish()
+            finishKeepingHalo()
             return try commit()
         }
         CATransaction.flush()
@@ -269,7 +275,7 @@ public final class SpringMotionEngine: WindowMotion {
               moves.allSatisfy({ flight.session.targets[$0.windowID]?.approximatelyEquals($0.from, tolerance: 1) == true }),
               retarget(flight, to: moves) else { return false }
         MotionTrace.mark("RetargetPicture")
-        cancelFocusHalo()
+        // The halo stays on the picture. The next action can restart its fade.
         CATransaction.flush()
         return true
     }
@@ -344,7 +350,34 @@ public final class SpringMotionEngine: WindowMotion {
         }
         let rate = environment.lowPowerMode() ? min(60, screen.maximumFramesPerSecond) : screen.maximumFramesPerSecond
         let overlay = SpringMotionOverlay(picture: picture, windows: windows, targets: Dictionary(moves.map { ($0.windowID, $0.to) }, uniquingKeysWith: { first, _ in first }),
-                                          display: screen, framesPerSecond: rate, mainScreenFrame: environment.mainScreenFrame())
+                                          display: screen, framesPerSecond: rate, mainScreenFrame: environment.mainScreenFrame(),
+                                          dimming: focusEffects.map { $0.leavingDimming(on: screen.id)?.strength ?? $0.dimming(on: screen.id) } ?? 0, focused: focusEffects?.focusedWindowID,
+                                          outline: focusEffects?.focusedOutline)
+        let bordered = focusEffects.flatMap { effects in
+            effects.focusedWindowID.flatMap { id in
+                sources[id] == nil ? nil : effects.border(for: id).map { (id: id, look: $0) }
+            }
+        }
+        if let bordered, let focusEffects {
+            overlay.carry(bordered.look, on: bordered.id) { [weak focusEffects] in focusEffects?.borderInset(at: $0) ?? 0 }
+        }
+        if let leaving = focusEffects?.leavingDimming(on: screen.id) {
+            // Fade in step with the desktop around it.
+            overlay.fadeDimming(from: leaving.strength, for: leaving.seconds)
+        }
+        focusEffects?.pictureFocusMoved = { [weak overlay] in overlay?.focusMoved(to: $0) }
+        focusEffects?.pictureOrderChanged = { [weak overlay, weak focusEffects] in
+            guard let overlay, let focusEffects, overlay.isDimmed else { return true }
+            guard focusEffects.dimmingLeft(overlay.panel.windowNumber, on: overlay.display.id) else { return false }
+            overlay.dropDimming(for: focusEffects.dimmingFade)
+            return true
+        }
+        focusEffects?.dimmingOpened = { [weak overlay, weak focusEffects] in
+            guard let overlay, let focusEffects,
+                  !focusEffects.dimmingLeft(overlay.panel.windowNumber, on: overlay.display.id) else { return }
+            overlay.darken(to: focusEffects.dimming(on: overlay.display.id), focused: focusEffects.focusedWindowID,
+                           outline: focusEffects.focusedOutline)
+        }
         var springs = Dictionary(moves.compactMap { move in
             previous?.session.spring(of: move.windowID).map { (move.windowID, $0) }
         }, uniquingKeysWith: { first, _ in first })
@@ -359,12 +392,29 @@ public final class SpringMotionEngine: WindowMotion {
         let next = Flight(session: session, sources: sources, evidence: evidence, displays: displays,
                           overlay: overlay, picture: picture, updated: environment.now())
         overlay.place(Dictionary(session.frames.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first }))
+        // A halo that plays goes on in the picture. Otherwise it would be gone
+        // until the placement ends.
+        let still = halo?.playing.flatMap { sources[$0.id] == nil ? nil : $0 }
+        let playing = previous?.overlay.halo ?? still.map { (id: $0.id, strength: $0.strength) }
+        next.landing = previous?.landing.flatMap { sources[$0.id] == nil ? nil : $0 }
         if environment.presentsPanels {
             // Above the older panel, and above the windows if one is in front of it.
-            overlay.show(above: Set(sources.values.map(\.number) + [previous?.overlay.number].compactMap { $0 }))
+            overlay.show(above: Set(sources.values.map(\.number) + [previous?.overlay.number, still.flatMap { CGWindowID(exactly: $0.panel) }].compactMap { $0 })
+                .union(focusEffects?.frontNumbers ?? []))
         }
+        if let playing { overlay.highlight(playing.id, color: haloColor, continuing: playing.strength) }
+        if still != nil { halo?.pictureCovers(after: overlay.appears - CACurrentMediaTime()) }
         if let previous { handOver(previous, to: overlay) }
         flight = next
+        if let id = focusEffects?.focusedWindowID, sources[id] != nil {
+            // Also after a drop. The drag hid the border, and it must not
+            // return where the window was dropped.
+            focusEffects?.glideBegan(with: id, at: overlay.appears)
+        } else {
+            // An earlier picture can have the border.
+            focusEffects?.glideEnded()
+            focusEffects?.keepBorder(above: overlay.panel.windowNumber, unlessOn: Set(sources.keys))
+        }
         return next
     }
 
@@ -428,7 +478,7 @@ public final class SpringMotionEngine: WindowMotion {
         // above it. Both show the same edge, so its strength stays the same.
         CATransaction.begin()
         land(flight)
-        play?()
+        play?(true)
         CATransaction.commit()
     }
 
@@ -438,6 +488,10 @@ public final class SpringMotionEngine: WindowMotion {
         flight.stop()
         self.flight = nil
         mark(flight, landed: true)
+        // The focused window's own border returns under the picture's one.
+        // Changes in two windows can reach the screen one frame apart, so the
+        // picture keeps its border and fades out with it.
+        focusEffects?.glideEnded()
         flight.overlay.lift()
         close(flight.overlay, after: SpringMotionOverlay.liftTime)
     }
@@ -455,23 +509,47 @@ public final class SpringMotionEngine: WindowMotion {
     }
 
     private func close(_ overlay: SpringMotionOverlay, after seconds: Double) {
-        lifting?.close()
+        lifting.map(free)
         lifting = overlay
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            overlay.close()
-            if let self, self.lifting === overlay { self.lifting = nil }
+            guard let self else { return overlay.close() }
+            // Another motion or `finish()` can have closed it already.
+            guard self.lifting === overlay else { return }
+            self.free(overlay)
+            self.lifting = nil
         }
+    }
+
+    private func free(_ overlay: SpringMotionOverlay) {
+        let number = overlay.panel.windowNumber
+        overlay.close()
+        focusEffects?.pictureClosed(number)
+    }
+
+    /// The motion ends early, but its window stays. Without this, the halo
+    /// would be gone until the next one, for example during the write.
+    private func finishKeepingHalo() {
+        let play = flight?.landing?.play
+        CATransaction.begin()
+        finish()
+        play?(false)
+        CATransaction.commit()
+    }
+
+    public func finish(losing window: WindowID?) {
+        if let window, let landing = flight?.landing, landing.id != window { finishKeepingHalo() } else { finish() }
     }
 
     /// Ends the motion now and frees its panel, layers and pictures.
     public func finish() {
-        lifting?.close()
+        lifting.map(free)
         lifting = nil
         guard let flight else { return }
         self.flight = nil
         flight.stop()
-        flight.overlay.close()
+        focusEffects?.glideEnded()
+        free(flight.overlay)
         mark(flight, landed: flight.session.isFinished)
     }
 
@@ -569,11 +647,16 @@ public final class SpringMotionEngine: WindowMotion {
 
     /// Real writes never wait for this visual effect. Check the binding
     /// against the picture before attaching an edge for its first frame.
+    /// - Parameter play: Shows the halo on the real window. Its argument is
+    ///   false when the motion ended early. A write can follow then, so it
+    ///   must not wait for a read of the focus.
     public func highlight(_ id: WindowID, number: Int, owner: Int32,
-                          afterLanding play: @escaping @MainActor () -> Void) -> FocusHaloPlacement {
+                          afterLanding play: @escaping @MainActor (_ confirmsFocus: Bool) -> Void) -> FocusHaloPlacement {
         guard let flight, let source = flight.sources[id] else { return .stationary }
         guard source.number == CGWindowID(exactly: number), source.owner == owner else { return .stale }
-        flight.overlay.highlight(id)
+        flight.overlay.highlight(id, color: haloColor)
+        // As in FocusHaloController.show.
+        CATransaction.flush()
         flight.landing = (id, play)
         return .moving
     }

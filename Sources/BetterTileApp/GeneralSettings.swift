@@ -225,7 +225,7 @@ struct GeneralSettings: View {
             .settingsFrameProbe(Self.appIconCaptionProbePrefix + appIconRowCaption)
             SettingsRow(
                 "Show overlays in screen recordings",
-                caption: "Includes the Layout Wheel, previews, drop cues and Focus halo in recordings. "
+                caption: "Includes the Layout Wheel, previews, drop cues and focus effects in recordings. "
                     + "Tab bars, dividers and result pills you allow always show."
             ) {
                 Toggle("Show overlays in screen recordings", isOn: configurationBinding(\.showsOverlaysInScreenRecordings))
@@ -340,7 +340,7 @@ struct GeneralSettings: View {
     private var privacy: some View {
         SettingsGroup("Privacy") {
             SettingsRow("Window Previews", caption: model.windowPreviews.enabled
-                        ? "On. Pictures stay in memory while you browse."
+                        ? "On. Pictures stay in memory only while you switch or browse."
                         : "Optional. App icons and window titles work without Screen Recording.") {
                 Button("Window Previews") { model.requestedSettingsDestination = .windowPreviews }
             }

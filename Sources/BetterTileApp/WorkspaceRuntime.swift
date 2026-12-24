@@ -203,10 +203,20 @@ import os
     private static let foldedKey = "BetterTileFoldDesktopBar"
     private var option: WindowSwitcherShortcut?
     private var command: CommandTabShortcut?
+    private var commandRetry: Task<Void, Never>?
+    private static let firstCommandRetry = Duration.milliseconds(250)
+    /// Command-Tab input that arrived while no picker could open. macOS no
+    /// longer sees these keys, so they wait for the desktop to settle.
+    private var commandWait: Task<Void, Never>?
+    /// The Tab presses of the held gesture. True is reverse.
+    private var heldSteps: [Bool] = []
+    private var waitingInput: [(event: CommandTabShortcut.Event, since: TimeInterval?)] = []
+    /// The wait took too long. macOS has Command-Tab until the desktop settles.
+    private var commandWaitExpired = false { didSet { updateCommandPause() } }
     var makeCommandShortcut = CommandTabShortcut.init(onEvent:)
     var makeOptionShortcut = WindowSwitcherShortcut.init(onEvent:)
     private var thumbnails: WindowThumbnails?
-    private var picker: WindowSwitcherSession?
+    private(set) var picker: WindowSwitcherSession?
     private var pickerDelay: Task<Void, Never>?
     private var presentHeldPicker: (() -> Void)?
     private var reservations: [WorkspaceID: WorkspaceReservation] = [:]
@@ -216,7 +226,7 @@ import os
     private var lastGeometryChange = ContinuousClock.now
     private var captureTask: Task<Void, Never>?
     private var loginTask: Task<Void, Never>?
-    private var navigation: Task<Void, Never>?
+    private var navigation: Task<Void, Never>? { didSet { updateCommandPause() } }
     /// The bar is folding closed. Its panel keeps the open size until the
     /// shape rests, also when new desktops arrive on the way.
     private var foldIsClosing = false
@@ -230,7 +240,7 @@ import os
     /// click, another Tab cycles the existing results until Return or Escape.
     private enum PickerInput { case inactive, held, interactive }
     private var pickerInput = PickerInput.inactive
-    private var suspended = false
+    private var suspended = false { didSet { updateCommandPause() } }
     private var dockTask: Task<Void, Never>?
     let observer = DockCompanionObserver()
     /// Tests replace these to run the checks against a simulated Dock.
@@ -248,10 +258,34 @@ import os
         case desktop(NativeSpaceID)
     }
     var pointerButtonDown: @MainActor () -> Bool = { NSEvent.pressedMouseButtons != 0 }
-    private var interaction = DockCompanionInteraction<HoverTarget>.closed
+    private var interaction = DockCompanionInteraction<HoverTarget>.closed {
+        didSet { dropPreparedPreview() }
+    }
+    /// What the next preview needs, read and requested while the pointer
+    /// rests on its target. It never outlives that hover.
+    private struct PreparedPreview {
+        let target: HoverTarget
+        /// Nil when the read failed. The panel then reads again when it opens.
+        let source: WorkspaceObservation?
+        let thumbnails: WindowThumbnails?
+        /// The model's count of window changes before the read.
+        let revision: Int
+    }
+    private var prepared: PreparedPreview?
+    private var pointerRest = PointerRest()
+    /// The window list leaves hidden apps out, so their desktop is not known.
+    var hasHiddenApps: @MainActor () -> Bool = {
+        NSWorkspace.shared.runningApplications.contains { $0.activationPolicy == .regular && $0.isHidden }
+    }
+    /// Tests supply pictures without a window server.
+    lazy var makeThumbnails: @MainActor (WorkspaceObservation, [WindowSwitcherRow], Bool) -> WindowThumbnails? = { [weak model] in
+        model?.thumbnails(for: $0, rows: $1, dockPreview: $2)
+    }
     private(set) var bar: DesktopBarSnapshot?
     private var barAppearance: OverlayAppearance?
     private var barDisplay: DisplaySnapshot?
+    /// The placement the bar was last put at. A new choice keeps no old end.
+    private var barPlacementInUse: DesktopBarPlacement?
     private static let styleKey = "BetterTileDesktopBarStyle"
     private static let independentHoverKey = "BetterTileShowDockWindowPreviews"
     private static let previewAxisKey = "BetterTileDockPreviewAxis"
@@ -370,7 +404,7 @@ import os
             guard let self else { return }
             guard trigger != .off else {
                 // The change can end the conflict that paused the switcher.
-                if switching.shortcutFailure == nil { resumeShortcut() }
+                if switching.shortcutFailure == nil || switching.shortcut == .command { resumeShortcut() }
                 return
             }
             // Applying a layout or changing Spaces only pauses new chords.
@@ -382,7 +416,14 @@ import os
         model.workspaceResumed = { [weak self] in self?.resumePreferences() }
         model.workspaceInterrupted = { [weak self] stop in
             guard let self else { return }
-            guard stop else { self.cancel(); return }
+            guard stop else {
+                self.waitWithHeldCommand()
+                self.cancel()
+                // Sleep and lock stop the tap. Take the keys back before the
+                // displays settle, so an early press waits instead.
+                if switching.shortcut == .command { self.resumeShortcut() }
+                return
+            }
             // Access can also return. Like a lock or sleep, that relinks only
             // desktops that `resumeBindings` finds unchanged. Automatic
             // arrangement updates stay paused until the user resumes them.
@@ -513,16 +554,40 @@ import os
     }
 
     func resumePreferences() {
-        guard model.workspaceAvailable else { return }
+        guard model.workspaceAvailable else {
+            // Nothing calls this again when a desktop change ends.
+            if switching.shortcut == .command { resumeShortcut() }
+            return
+        }
         resumeBindings()
         if dockTask == nil, switching.dock || hoverApps { startDockChecks() }
         resumeShortcut()
     }
 
-    private func resumeShortcut() {
-        guard trigger == .off, switching.shortcut != .off, model.workspaceAvailable,
-              !shortcutConflict(switching.shortcut) else { return }
+    private func resumeShortcut(retryAfter delay: Duration = firstCommandRetry) {
+        guard trigger == .off, switching.shortcut != .off, !model.isShortcutCaptureActive,
+              canStart(switching.shortcut), !shortcutConflict(switching.shortcut) else { return }
+        let reason = switching.shortcutFailure
         selectTrigger(switching.shortcut, interactive: false)
+        guard trigger == .off, switching.shortcut == .command else { return }
+        // A retry that fails tells nothing new. Keep the first reason.
+        if let reason { switching.shortcutFailure = reason }
+        retryCommand(after: delay)
+    }
+
+    /// Command-Tab can start while the desktop settles, because its presses wait.
+    /// A locked screen or another user's session keeps its own keys.
+    private func canStart(_ choice: Trigger) -> Bool {
+        model.workspaceAvailable || (choice == .command && model.hasAccessibilityPermission && model.isSessionActive)
+    }
+
+    private func retryCommand(after delay: Duration = firstCommandRetry) {
+        commandRetry?.cancel()
+        commandRetry = Task { [weak self, clock = model.clock] in
+            do { try await clock.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.resumeShortcut(retryAfter: min(delay * 2, .seconds(30)))
+        }
     }
 
     /// Why the chosen shortcut is off now. Nil while it works. It is read
@@ -601,11 +666,15 @@ import os
     private func cancelPicker() {
         picker?.cancel()
         option?.cancel()
-        command?.cancel()
+        // A waiting press has no picker yet, and its release must still arrive.
+        if commandWait == nil { command?.cancel() }
     }
 
     private func disableShortcuts() {
         trigger = .off
+        commandRetry?.cancel()
+        commandRetry = nil
+        endCommandWait()
         option?.stop()
         command?.stop()
         option = nil
@@ -647,7 +716,7 @@ import os
         disableShortcuts()
         switching.shortcutFailure = nil
         guard choice != .off else { return }
-        guard model.workspaceAvailable, !shortcutConflict(choice) else {
+        guard canStart(choice), !shortcutConflict(choice) else {
             if interactive { explain("Check Accessibility and turn on BetterTile shortcuts. Choose a shortcut that’s free.") }
             return
         }
@@ -666,22 +735,15 @@ import os
         case .command:
             let shortcut = makeCommandShortcut { [weak self] event in
                 guard let self, trigger == .command else { return }
-                switch event {
-                case let .step(reverse): step(reverse: reverse)
-                case .release: release(since: command?.releaseInputSince)
-                case .keyEquivalent: handOffKeyEquivalent()
-                case .cancel: if pickerInput != .inactive { picker?.cancel() }
-                }
-            }
-            shortcut.canBegin = { [weak self] in
-                guard let self, trigger == .command, !suspended else { return false }
-                return model.workspaceAvailable
+                receiveCommand(event, since: command?.releaseInputSince)
             }
             shortcut.onInterruption = { [weak self] in
                 guard let self, trigger == .command else { return }
                 disableShortcuts()
-                switching.shortcutFailure = "macOS is handling Command-Tab. Choose Try Again to resume Window Switcher."
+                switching.shortcutFailure = "macOS is handling Command-Tab. BetterTile will try to resume Window Switcher."
+                retryCommand()
             }
+            shortcut.isPaused = pausesCommand
             if shortcut.start() { command = shortcut; trigger = choice }
         }
         if trigger == .off { switching.shortcutFailure = Self.shortcutInUse }
@@ -689,6 +751,77 @@ import os
     }
 
     private static let shortcutInUse = "That shortcut is in use. Check other window switchers or choose a different shortcut."
+
+    private func receiveCommand(_ event: CommandTabShortcut.Event, since: TimeInterval?) {
+        if commandWait != nil {
+            guard !commandWaitExpired else { return }
+            if event == .cancel { endCommandWait() } else { waitingInput.append((event, since)) }
+            return
+        }
+        switch event {
+        case let .step(reverse): step(reverse: reverse)
+        case .release: release(since: since)
+        case .keyEquivalent: handOffKeyEquivalent()
+        case .cancel: if pickerInput != .inactive { picker?.cancel() }
+        }
+    }
+
+    /// A dialog, a menu or a held window leaves new presses with macOS. A
+    /// desktop visit ends by itself, so a press during one waits.
+    private var pausesCommand: Bool {
+        commandWaitExpired || (suspended && navigation == nil) || model.isPointerHoldingWindow
+    }
+    func updateCommandPause() { command?.isPaused = pausesCommand }
+
+    private func waitForDesktop(_ steps: [Bool]) {
+        waitingInput = steps.map { (.step(reverse: $0), nil) }
+        let deadline = model.clock.now + .seconds(2)
+        commandWait = Task { [weak self, clock = model.clock] in
+            while !Task.isCancelled, let delay = self?.continueCommandWait(until: deadline) {
+                do { try await clock.sleep(for: delay) } catch { return }
+            }
+        }
+    }
+
+    /// Nil when the wait is over.
+    private func continueCommandWait(until deadline: ContinuousClock.Instant) -> Duration? {
+        if model.workspaceAvailable, !suspended {
+            let input = waitingInput
+            waitingInput = []
+            commandWaitExpired = false
+            // Not cancelled: the visit below runs in this task and checks for that.
+            commandWait = nil
+            for (event, since) in input { receiveCommand(event, since: since) }
+            return nil
+        }
+        if !commandWaitExpired, model.clock.now >= deadline {
+            commandWaitExpired = true
+            waitingInput = []
+            command?.cancel()
+            report("Window Switcher could not open because the desktop is still changing. macOS handles Command-Tab until it settles.",
+                   title: "Window Switcher isn’t ready", detail: "macOS handles Command-Tab until the desktop settles.")
+        }
+        return .milliseconds(commandWaitExpired ? 250 : 20)
+    }
+
+    private func endCommandWait() {
+        commandWait?.cancel()
+        commandWait = nil
+        waitingInput = []
+        commandWaitExpired = false
+    }
+
+    /// A desktop change closes the picker of a held Command-Tab. Open it
+    /// again on the new desktop with the same presses.
+    private func waitWithHeldCommand() {
+        guard trigger == .command, pickerInput == .held, commandWait == nil, let picker else { return }
+        // Inactive input keeps the gesture alive when its picker closes.
+        pickerInput = .inactive
+        picker.cancel()
+        // A held Tab must not queue steps while no picker shows them.
+        command?.endBrowsing()
+        waitForDesktop(heldSteps)
+    }
 
     /// A system-wide shortcut can take the key before it reaches our panel.
     /// Let Find or a click take over, then dismiss an unclaimed picker.
@@ -705,14 +838,23 @@ import os
     private func step(reverse: Bool) {
         // Changes to shortcuts or layout bindings already invalidate a held gesture.
         if pickerInput != .held, shortcutConflict(trigger) { disableShortcuts(); return }
-        guard model.workspaceAvailable, !suspended, !secureInputEnabled() else { cancelPicker(); return }
+        guard !secureInputEnabled() else { cancelPicker(); return }
+        guard model.workspaceAvailable, !suspended else {
+            guard trigger == .command, picker == nil else { cancelPicker(); return }
+            // Without access the keys belong to macOS until access returns.
+            guard model.hasAccessibilityPermission else { disableShortcuts(); return }
+            waitForDesktop([reverse])
+            return
+        }
         if let picker, pickerInput != .inactive {
             // A registered shortcut can consume Tab before the panel sees it.
             panels.resumeCycling(holding: trigger == .command ? .command : .option)
             picker.move(reverse ? .reverse : .forward, pointer: NSEvent.mouseLocation)
+            heldSteps.append(reverse)
             presentHeldPicker?()
             if pickerInput == .interactive { command?.beginBrowsing() }
         } else {
+            heldSteps = [reverse]
             beginPicker(held: true, reverse: reverse)
         }
     }
@@ -801,6 +943,9 @@ import os
             else { WorkspaceVisitCheck.trace("PickerCancelled") }
         }
         picker = session
+        // The panel opens 95 ms after the press. Use that time for its
+        // pictures. A quick tap closes this session before anything shows.
+        if held { prepareSwitcherPictures(source, rows: candidates, selected: session.selection?.index) }
         let show = { [weak self, weak session] in
             guard let self, let session, picker === session else { return }
             presentHeldPicker = nil
@@ -813,7 +958,7 @@ import os
             let data = held ? switchingRows(source) : initial
             if held { session.updateRows(data.rows) }
             session.beginBrowsing(pointer: NSEvent.mouseLocation)
-            thumbnails = model.thumbnails(for: source, rows: data.rows)
+            if thumbnails?.closed != false { thumbnails = makeThumbnails(source, data.rows, false) }
             let content = WindowSwitcherView(session: session, appearance: model.configuration.overlayAppearance,
                 style: switching.switcherStyle, sizing: switching.switcherSize,
                 availableWidth: area.width, availableHeight: area.height,
@@ -832,6 +977,10 @@ import os
                         if !model.performSwitcherAction(action, on: id, from: source) { NSSound.beep() }
                     }
                 }, icon: { data.icons[$0] })
+            // A second press or another display can change what is in view.
+            let opening = content.layout.opening(data.rows, selected: session.selection?.index).map(\.id)
+            thumbnails?.keep(only: opening)
+            thumbnails?.prepare(opening)
             let takeOver = { [weak self, weak session] in
                 guard let self, let session, picker === session else { return }
                 pickerDelay?.cancel()
@@ -866,6 +1015,16 @@ import os
                 presentHeldPicker?()
             }
         } else { show() }
+    }
+
+    private func prepareSwitcherPictures(_ source: WorkspaceObservation, rows: [WindowSwitcherRow], selected: Int?) {
+        thumbnails = makeThumbnails(source, rows, false)
+        let focused = source.windows.first { $0.id == source.focusedID }?.displayID
+        guard let thumbnails, let area = panels.switcherArea(.init(focused: focused, preference: switching.switcherDisplay))
+        else { return }
+        let layout = WindowSwitcherLayout(style: switching.switcherStyle, count: rows.count, pictures: true,
+                                          availableWidth: area.width, availableHeight: area.height, sizing: switching.switcherSize)
+        thumbnails.prepare(layout.opening(rows, selected: selected).map(\.id))
     }
 
     func showOtherWindows(from source: WorkspaceObservation, app: String? = nil) {
@@ -1516,7 +1675,8 @@ import os
         let following = entry.map { automatic.contains($0.id) } ?? false
         let map = model.workspaceDisplays().first(where: { $0.id == here.displayID }).flatMap {
             DesktopBarSnapshot(display: $0, observation: observation, bindings: bindings,
-                               sessions: model.desktopBarSessions(on: here.displayID), thumbnails: true)
+                               sessions: model.desktopBarSessions(on: here.displayID), thumbnails: true,
+                               emptyDesktops: model.emptyDesktops)
         }
         return WorkspaceContinuitySettings(desktop: desktop, entry: entry, navigation: proof,
             position: position(for: desktop, in: proof), originalPosition: entry.flatMap { reservations[$0.id] },
@@ -1696,6 +1856,7 @@ import os
         selectTrigger(choice, interactive: false)
         guard trigger == choice else {
             if previous != .off { selectTrigger(previous, interactive: false) }
+            else if switching.shortcut == .command { retryCommand() }
             switching.problem = Self.shortcutInUse
             return
         }
@@ -2421,6 +2582,7 @@ import os
         let cursor = readPointer()
         let point = CoordinateConverter.pointToTopLeft(cursor, mainScreenFrame: main)
         let changed = lastPointer != cursor
+        pointerRest.track(point, at: now)
         if changed { panels.updateControlPointer(at: cursor) }
         if changed || interaction != .closed { observer.stopWaitingForMovement() }
         let edge = switching.dock ? switching.barPlacement.edge : nil
@@ -2440,6 +2602,7 @@ import os
             return finishPaused(check, sample: reading.sample, time: reading.time)
         }
         let expired = (interaction.deadline.map { now >= $0 } ?? false) || (edgeUntil.map { now >= $0 } ?? false)
+            || (preparationDue.map { now >= $0 } ?? false)
         let watching = watchUntil.map { now < $0 } ?? false
         if watching, dockHides, edge == nil { dockSchedule.geometryChanged(at: now) }
         let resumes = previewIsStale || barChangedDesktop || checksAfterPause
@@ -2720,7 +2883,8 @@ import os
             if refresh || previous != destination || bar == nil {
                 snapshot = edgeTopology.flatMap {
                     DesktopBarSnapshot(display: destination, observation: $0, bindings: bindings,
-                        sessions: model.desktopBarSessions(on: destination.id), thumbnails: barStyle == .thumbnails)
+                        sessions: model.desktopBarSessions(on: destination.id), thumbnails: barStyle == .thumbnails,
+                               emptyDesktops: model.emptyDesktops)
                 }
             } else { snapshot = bar }
             let rail = DockCompanionPlacement(side: edge, display: destination, dock: dock, tile: tile,
@@ -2793,7 +2957,13 @@ import os
     }
 
     private func sendBar(to end: Double, main: NSRect) {
-        guard placement != nil, barSlide.hidden != end || barSlide.destination != end || barSlide.isMoving else { return }
+        guard placement != nil else { return }
+        guard barSlide.hidden != end || barSlide.destination != end || barSlide.isMoving else {
+            // The bar can arrive before the Dock's last sample. It took no
+            // clicks then, and nothing moves now that would turn them on.
+            if end == 0, !panels.controlTakesClicks { moveBar(main: main) }
+            return
+        }
         barSlide.settle(to: end, now: mediaTime(), fades: reduceMotion())
         startBarMotion(main: main)
     }
@@ -2863,7 +3033,10 @@ import os
 
     /// The bar can show an older snapshot during a pause. Refuse a click
     /// instead of acting on it.
-    var barHasActions: Bool { barIsAtRest && dockSlide == nil && dockReadiness == .ready }
+    var barHasActions: Bool { barTakesClicks && dockReadiness == .ready }
+    private var barTakesClicks: Bool { barIsAtRest && dockSlide == nil }
+    /// The bar arrives. It keeps a click and acts on it at rest.
+    private var barHoldsClicks: Bool { !barTakesClicks && barSlide.destination == 0 }
 
     /// A bar beside the Dock is solid like the Dock. A bar on its own edge
     /// fades over the outer half of its way.
@@ -3019,6 +3192,9 @@ import os
         } else {
             interaction.hover(target, at: now)
         }
+        if let preparationDue, now >= preparationDue, let item = interaction.preparation?.target {
+            preparePreview(item, sample: sample, display: display, point: point)
+        }
         if case let .preview(item, _) = interaction {
             if drawerFrame == nil {
                 guard item == target else { closeDrawer(); return .milliseconds(120) }
@@ -3046,6 +3222,70 @@ import os
         return changed ? .milliseconds(40) : nextDockCheck(at: now)
     }
 
+    /// When to prepare the preview of the target under the pointer. Nil once
+    /// that is done, so a failed read is not repeated.
+    private var preparationDue: ContinuousClock.Instant? {
+        guard let next = interaction.preparation, prepared?.target != next.target else { return nil }
+        return pointerRest.reaches(DockCompanionInteraction<HoverTarget>.crossing).map { max($0, next.at) } ?? next.at
+    }
+
+    /// Use the rest of the dwell. The read of the windows and the pictures of
+    /// the cards that will be in view start now. The panel takes them over.
+    private func preparePreview(_ item: HoverTarget, sample: DockCompanionObserver.Sample?, display: DisplaySnapshot?,
+                                point: BTPoint) {
+        let revision = model.savedLayoutInventoryRevision
+        var source: WorkspaceObservation?
+        var pictures: WindowThumbnails?
+        switch item {
+        case let .application(app):
+            source = model.observeWorkspace(includeRemote: switching.remote, app: app)
+            guard let source, let sample, let display,
+                  let area = DockPreviewArea(dock: sample.dock, display: display, control: visibleBarRegion,
+                                             tile: sample.hoveredFrame) else { break }
+            bindings.reconcile(source.desktop)
+            let rows = switchingRows(source, app: app, loadMetadata: false).rows
+            pictures = makeThumbnails(source, rows, true)
+            let layout = DockWindowPreviewLayout(in: area, anchor: sample.hoveredFrame?.center ?? point,
+                windowCount: rows.count, pictures: true, axis: switching.previewAxis,
+                scale: switching.previewSize.scale, style: switching.previewStyle, tile: sample.hoveredFrame)
+            pictures?.prepare(rows.prefix(layout?.visibleCount ?? 0).map(\.id))
+        case let .desktop(id):
+            source = model.observeWorkspace()
+            guard let source, let bar, let content = DesktopPreviewContent(id, bar: bar, source: source) else { break }
+            let rows = WorkspaceRows(source, bindings: bindings, members: content.members, loadMetadata: false).rows
+            pictures = makeThumbnails(source, rows, false)
+            pictures?.prepare(rows.map(\.id))
+        }
+        prepared = PreparedPreview(target: item, source: source, thumbnails: pictures, revision: revision)
+    }
+
+    /// The prepared read, or a new one if there is none, or if a window or
+    /// the desktop changed since.
+    private func openingPreview(_ item: HoverTarget, read: () -> WorkspaceObservation?)
+        -> (source: WorkspaceObservation, thumbnails: WindowThumbnails?)? {
+        let ready = prepared
+        prepared = nil
+        if let ready, ready.target == item, let source = ready.source, model.isWorkspaceCurrent(source.generation),
+           ready.revision == model.savedLayoutInventoryRevision, source.bindingRevision == model.workspaceBindingRevision {
+            return (source, ready.thumbnails)
+        }
+        ready?.thumbnails?.close()
+        return read().map { ($0, nil) }
+    }
+
+    /// Every way out of a hover passes here: the pointer leaves or moves to
+    /// another target, the Dock or a permission goes away, a panel opens.
+    private func dropPreparedPreview() {
+        guard let prepared else { return }
+        switch interaction {
+        case let .dwelling(target, _) where target == prepared.target: return
+        case let .preview(target, _) where target == prepared.target: return
+        default:
+            prepared.thumbnails?.close()
+            self.prepared = nil
+        }
+    }
+
     private func keepsPreview(at point: BTPoint) -> Bool {
         if previewMenuIsOpen || panels.drawerHasKeyboard { return true }
         if let previewLayout { return previewLayout.keepsPointer(at: point) }
@@ -3058,7 +3298,9 @@ import os
             edgeUntil = now + .milliseconds(220)
         }
         if edgeUntil != nil { return .milliseconds(40) }
-        if let deadline = interaction.deadline { return min(.milliseconds(40), max(.milliseconds(1), now.duration(to: deadline))) }
+        if let deadline = [interaction.deadline, preparationDue].compactMap({ $0 }).min() {
+            return min(.milliseconds(40), max(.milliseconds(1), now.duration(to: deadline)))
+        }
         if case .preview = interaction { return .milliseconds(55) }
         if interaction == .closed, let delay = dockSchedule.idleDelay(at: now),
            observer.wakeOnMovement({ [weak self] in self?.startDockChecks() }) {
@@ -3094,7 +3336,7 @@ import os
         }
         if !panels.moveControl(frame: CoordinateConverter.toAppKit(drawn.visible, mainScreenFrame: main),
                                contentFrame: CoordinateConverter.toAppKit(drawn.content, mainScreenFrame: main),
-                               interactive: barIsAtRest && dockSlide == nil, opacity: barOpacity(for: position)) {
+                               interactive: barTakesClicks, holdsClicks: barHoldsClicks, opacity: barOpacity(for: position)) {
             panels.parkControl()
             barAppearance = nil
         }
@@ -3139,15 +3381,19 @@ import os
             guard observation?.isFullscreenSpace(on: display.id) != true else { return false }
             snapshot = showingBar ? observation.flatMap {
                 DesktopBarSnapshot(display: display, observation: $0, bindings: bindings,
-                                   sessions: model.desktopBarSessions(on: display.id), thumbnails: barStyle == .thumbnails)
+                                   sessions: model.desktopBarSessions(on: display.id), thumbnails: barStyle == .thumbnails,
+                               emptyDesktops: model.emptyDesktops)
             } : nil
         }
         let named = snapshot?.items.firstIndex { $0.current && $0.name != nil }
         let position = showingBar ? DockCompanionPlacement(dock: dock, edge: edge, display: display,
             desktopCount: snapshot?.items.count ?? 0, style: barStyle, namedIndex: named,
             customThickness: switching.customThickness, tile: tile, showsChevron: switching.showsChevron,
-            previous: barDisplay?.id == display.id && placement?.edge == edge ? placement?.anchor : nil,
+            preferred: switching.barPlacement.dockEnd,
+            previous: barDisplay?.id == display.id && placement?.edge == edge && barPlacementInUse == switching.barPlacement
+                ? placement?.anchor : nil,
             overflow: switching.barOverflow) : nil
+        barPlacementInUse = switching.barPlacement
         if !showingBar {
             switching.barNotice = nil
         } else if snapshot == nil && barStyle != .compact {
@@ -3209,6 +3455,7 @@ import os
         }
         if position?.bar != placement?.bar || position?.edge != placement?.edge || bar?.navigation != snapshot?.navigation {
             panels.endBarKeyboard()
+            panels.forgetHeldClick()
             barNavigation = nil
         }
         placement = position
@@ -3251,7 +3498,7 @@ import os
         let drawn = drawnBar(position, snapshot: snapshot)
         panels.showControl(frame: CoordinateConverter.toAppKit(drawn?.content ?? position.control, mainScreenFrame: main),
                            visible: drawn.map { CoordinateConverter.toAppKit($0.visible, mainScreenFrame: main) },
-                           content: AnyView(control), interactive: barIsAtRest && dockSlide == nil,
+                           content: AnyView(control), interactive: barTakesClicks, holdsClicks: barHoldsClicks,
                            parked: drawn == nil, opacity: barOpacity(for: position),
                            cornerRadius: position.bar.cornerRadius)
         return true
@@ -3273,7 +3520,12 @@ import os
     func showAppPreview(_ app: String, in area: DockPreviewArea, anchor: BTPoint, main: NSRect, tile: BTRect? = nil,
                         holding pointer: BTPoint? = nil) {
         previewLayout = nil
-        guard let source = model.observeWorkspace(includeRemote: switching.remote, app: app) else { closeDrawer(); return }
+        guard let handed = openingPreview(.application(app), read: {
+            model.observeWorkspace(includeRemote: switching.remote, app: app)
+        }) else { closeDrawer(); return }
+        let source = handed.source
+        // Own the pictures now, so every way out below also closes them.
+        thumbnails = handed.thumbnails
         bindings.reconcile(source.desktop)
         let data = switchingRows(source, app: app)
         drawerRows = data
@@ -3317,7 +3569,7 @@ import os
                                          icon: label.image.map { Image(nsImage: $0) }, isRestore: true))
                 }
             }
-            thumbnails = model.thumbnails(for: source, rows: data.rows, dockPreview: true)
+            thumbnails = thumbnails ?? makeThumbnails(source, data.rows, true)
             guard var layout = DockWindowPreviewLayout(in: area, anchor: anchor, windowCount: windows.count,
                 pictures: thumbnails != nil, axis: switching.previewAxis, scale: switching.previewSize.scale,
                 style: switching.previewStyle, tile: tile) else {
@@ -3325,6 +3577,7 @@ import os
                 return
             }
             if let pointer { layout = layout.holding(pointer, in: area) }
+            thumbnails?.keep(only: data.rows.prefix(layout.visibleCount).map(\.id))
             previewLayout = layout
             frame = layout.frame
             view = AnyView(DockWindowPreview(layout: layout, windows: windows, thumbnails: thumbnails,
@@ -3360,8 +3613,10 @@ import os
     }
 
     private func showDesktopPreview(_ id: NativeSpaceID, frame: BTRect, main: NSRect) {
-        guard let bar, let source = model.observeWorkspace(),
-              let picture = DesktopPreviewContent(id, bar: bar, source: source) else {
+        let handed = openingPreview(.desktop(id)) { model.observeWorkspace() }
+        thumbnails = handed?.thumbnails
+        guard let bar, let source = handed?.source,
+              let picture = DesktopPreviewContent(id, bar: bar, source: source, hiddenApps: hasHiddenApps) else {
             closeDrawer()
             dockSchedule.invalidateTopology()
             return
@@ -3369,7 +3624,11 @@ import os
         let data = WorkspaceRows(source, bindings: bindings, members: picture.members)
         drawerRows = data
         let ids = picture.members.map(\.id)
-        thumbnails = model.thumbnails(for: source, rows: data.rows)
+        thumbnails = thumbnails ?? makeThumbnails(source, data.rows, false)
+        thumbnails?.keep(only: ids)
+        // A refresh replaces the session under a card that is already open.
+        // Its rows do not appear again to ask for their pictures.
+        thumbnails?.prepare(ids)
         let card = DesktopPreviewCard(item: picture.item, ids: ids, icons: ids.map { data.icons[$0] },
                                       thumbnails: thumbnails) { [weak self] in
             self?.visitDesktop(id, from: bar)

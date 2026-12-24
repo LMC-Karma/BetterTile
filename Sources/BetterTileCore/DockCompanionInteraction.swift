@@ -409,6 +409,18 @@ public enum DockCompanionInteraction<Target: Equatable & Sendable>: Equatable, S
     case preview(Target, closeAt: BetterTileClock.Instant? = nil)
     case drawer
 
+    /// How long the pointer rests on one target before its preview opens.
+    public static var dwell: Duration { .milliseconds(230) }
+    /// A pointer that was not still for this long can be crossing the target.
+    /// After it, the rest of the dwell can prepare the preview.
+    public static var crossing: Duration { .milliseconds(50) }
+
+    /// The target to prepare, and when. Nil unless the pointer dwells.
+    public var preparation: (target: Target, at: BetterTileClock.Instant)? {
+        guard case let .dwelling(target, until) = self else { return nil }
+        return (target, until - Self.dwell + Self.crossing)
+    }
+
     public var deadline: BetterTileClock.Instant? {
         switch self {
         case .dwelling(_, let until): until
@@ -425,7 +437,7 @@ public enum DockCompanionInteraction<Target: Equatable & Sendable>: Equatable, S
             switch self {
             case .dwelling(let current, _) where target == current: break
             case .preview(let current, _) where target == current: self = .preview(target)
-            default: self = .dwelling(target, until: now + .milliseconds(230))
+            default: self = .dwelling(target, until: now + Self.dwell)
             }
         } else {
             switch self {
@@ -448,6 +460,28 @@ public enum DockCompanionInteraction<Target: Equatable & Sendable>: Equatable, S
     public mutating func clickCompanion() {
         self = self == .drawer ? .closed : .drawer
     }
+}
+
+/// How long the pointer has been in one place. An ordinary pass over the Dock
+/// can take longer than `crossing` on one wide item, so time over the item
+/// alone does not show that the user chose it.
+public struct PointerRest: Sendable {
+    /// A hand on a mouse is never quite still.
+    public static let slack = 4.0
+
+    private var place: BTPoint?
+    private var since: BetterTileClock.Instant?
+
+    public init() {}
+
+    public mutating func track(_ point: BTPoint, at now: BetterTileClock.Instant) {
+        if let place, hypot(point.x - place.x, point.y - place.y) <= Self.slack { return }
+        place = point
+        since = now
+    }
+
+    /// The earliest time that counts as a rest of `duration`.
+    public func reaches(_ duration: Duration) -> BetterTileClock.Instant? { since.map { $0 + duration } }
 }
 
 /// Keep a previously visible destination reachable as the Dock retreats.

@@ -7,7 +7,7 @@ import BetterTileMacOS
 import Carbon.HIToolbox
 import SwiftUI
 
-enum WindowSwitcherStyle: String, CaseIterable { case list, grid }
+enum WindowSwitcherStyle: String, CaseIterable { case grid, list }
 
 /// Size from the unfiltered inventory. Typing and image delivery must never
 /// move the search field or change which window is under the pointer.
@@ -18,6 +18,16 @@ struct WindowSwitcherLayout {
     let spacing: CGFloat
     let inset: CGFloat
     let size: NSSize
+    /// Full rows in view without scrolling.
+    let visibleRows: Int
+
+    /// The cards in view when the panel opens on this selection, which comes first.
+    func opening<Row>(_ rows: [Row], selected: Int?) -> [Row] {
+        guard let selected, rows.indices.contains(selected) else { return Array(rows.prefix(visibleRows * columns)) }
+        let first = max(0, selected / columns + 1 - visibleRows) * columns
+        let shown = rows.indices.dropFirst(first).prefix(visibleRows * columns)
+        return [rows[selected]] + shown.filter { $0 != selected }.map { rows[$0] }
+    }
 
     init(style: WindowSwitcherStyle, count: Int, pictures: Bool, availableWidth: CGFloat = .infinity,
          availableHeight: CGFloat = .infinity, sizing: SwitchingSize = .medium) {
@@ -33,6 +43,7 @@ struct WindowSwitcherLayout {
             cardWidth = max(1, width - 2 * inset)
             let fitting = max(1, min(CGFloat(rows), floor((bodyHeight - 60) / rowHeight)))
             size = NSSize(width: width, height: min(bodyHeight, fitting * rowHeight + 60))
+            visibleRows = Int(fitting)
             return
         }
 
@@ -57,6 +68,7 @@ struct WindowSwitcherLayout {
         rowHeight = min(contentHeight, max(112, (214 * scale * cardWidth / preferred).rounded()))
         let fitting = floor((contentHeight + spacing) / (rowHeight + spacing))
         let visible = min(CGFloat(rows), height.isFinite ? fitting : 3)
+        visibleRows = max(1, Int(visible))
         size = NSSize(width: min(width, 2 * inset + CGFloat(columns) * cardWidth + gaps),
                       height: min(height, chrome + visible * rowHeight + (visible - 1) * spacing))
     }

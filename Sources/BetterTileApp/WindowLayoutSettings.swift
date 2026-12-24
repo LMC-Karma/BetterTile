@@ -64,6 +64,7 @@ struct WindowLayoutSettings: View {
             VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
                 windowModeGroup
                 modeSettingsGroup
+                FocusEffectsGroup(halo: configurationBinding(\.focusHalo), effects: configurationBinding(\.focusEffects))
                 resizeGroup
                 appearanceGroup
                 StatusMessage(model: model)
@@ -400,7 +401,6 @@ struct WindowLayoutSettings: View {
                 }
                 .settingsSegmented()
             }
-            FocusHaloRow(selection: configurationBinding(\.focusHalo))
             WindowMotionRow(model: model)
             SettingsRow("Divider width", caption: "A handle appears near a shared edge. Glass handles are 4 pt wider than this setting.") {
                 LazyVGrid(columns: PictureChoice<EmptyView>.gridColumns, spacing: SettingsSpacing.s2) {
@@ -420,13 +420,11 @@ struct WindowLayoutSettings: View {
             GroupFooter(
                 help: "Drag the grip to try the width. The preview is drawn at real size and never moves your windows. Earlier values between 2 and 12 pt round to the nearest choice.",
                 isAtDefault: model.configuration.resizeFeedbackMode == defaults.resizeFeedbackMode
-                    && model.configuration.focusHalo == defaults.focusHalo
                     && model.configuration.windowMotion == defaults.windowMotion
                     && model.configuration.dividerThickness == defaults.dividerThickness
             ) {
                 model.updateConfiguration {
                     $0.resizeFeedbackMode = defaults.resizeFeedbackMode
-                    $0.focusHalo = defaults.focusHalo
                     $0.windowMotion = defaults.windowMotion
                     $0.dividerThickness = defaults.dividerThickness
                 }

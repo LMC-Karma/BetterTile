@@ -500,7 +500,9 @@ public final class DividerOverlayController {
     public var gestureEndedHandler: (() -> Void)?
     /// Runs once when a gesture starts, before it reads its windows.
     public var gestureWillBeginHandler: (() -> Void)?
-    public private(set) var isDragging = false
+    public private(set) var isDragging = false { didSet { gestureActivityHandler?() } }
+    /// `isDragging` can have changed.
+    public var gestureActivityHandler: (() -> Void)?
     var dragLimit: DragLimit { handlePanel?.limit ?? DragLimit() }
     var limitedGhostWindowIDs: Set<WindowID> { dragOverlay.limitedWindowIDs }
     var visibleHandleView: DividerHandleView? { handlePanel?.contentView as? DividerHandleView }

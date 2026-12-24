@@ -8,7 +8,11 @@ import Testing
 @MainActor
 struct CommandTabShortcutTests {
     private final class Fixture {
-        var trusted = true
+        let trust = OSAllocatedUnfairLock(initialState: true)
+        var trusted: Bool {
+            get { trust.withLock { $0 } }
+            set { trust.withLock { $0 = newValue } }
+        }
         var canInstall = true
         var taps: [CommandTabTap] = []
         var events: [CommandTabShortcut.Event] = []
@@ -22,7 +26,7 @@ struct CommandTabShortcutTests {
             let shortcut = CommandTabShortcut(onEvent: {
                 self.events.append($0)
                 self.since.append(self.shortcut?.releaseInputSince)
-            }, isTrusted: { self.trusted }, install: { tap in
+            }, isTrusted: { [trust] in trust.withLock { $0 } }, install: { tap in
                 self.taps.append(tap)
                 return self.canInstall
             }, uptime: { [clock] in clock.withLock { $0 } })
@@ -43,45 +47,29 @@ struct CommandTabShortcutTests {
     private let tab = Int64(kVK_Tab)
     private let escape = Int64(kVK_Escape)
 
-    @Test func cancelledReadinessCannotSwallowTheFirstTabOrClaimItsRepeats() async throws {
+    @Test func aBusyMainActorStillTakesTheChordAndDeliversAQuickRelease() async throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()
         defer { shortcut.stop() }
         #expect(shortcut.start())
         let tap = try #require(fixture.taps.last)
-        shortcut.canBegin = { [weak tap] in tap?.cancel(); return true }
-        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
-        shortcut.canBegin = { true }
-        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true))
-        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
-        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
-        await drain()
+        let consumed = whileMainActorIsOccupied {
+            [tap.consume(.keyDown, flags: .maskCommand, keyCode: Int64(kVK_Tab)),
+             tap.consume(.keyUp, flags: .maskCommand, keyCode: Int64(kVK_Tab)),
+             tap.consume(.flagsChanged, flags: [], keyCode: 0)]
+        }
+        #expect(consumed == [true, true, false])
         #expect(fixture.events.isEmpty)
-        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        await drain()
+        #expect(fixture.events == [.step(reverse: false), .release])
     }
 
-    @Test func busyMainActorLeavesTheChordWithMacOSWithoutALateStep() async throws {
-        let fixture = Fixture()
-        let shortcut = fixture.makeShortcut()
-        defer { shortcut.stop() }
-        #expect(shortcut.start())
-        let tap = try #require(fixture.taps.last)
-        #expect(!pressWhileMainActorIsOccupied(tap))
-        await drain()
-        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
-        #expect(!tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
-        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
-        await drain()
-        #expect(fixture.events.isEmpty)
-    }
-
-    // Hold the main actor until the real tap path returns. The only deadline
-    // is the production readiness budget. A late reply runs during drain().
-    private func pressWhileMainActorIsOccupied(_ tap: CommandTabTap) -> Bool {
-        let result = OSAllocatedUnfairLock(initialState: false)
+    // Hold the main actor until the real tap path returns.
+    private func whileMainActorIsOccupied(_ input: @escaping @Sendable () -> [Bool]) -> [Bool] {
+        let result = OSAllocatedUnfairLock(initialState: [Bool]())
         let finished = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
-            let consumed = tap.consume(.keyDown, flags: .maskCommand, keyCode: Int64(kVK_Tab))
+            let consumed = input()
             result.withLock { $0 = consumed }
             finished.signal()
         }
@@ -89,45 +77,133 @@ struct CommandTabShortcutTests {
         return result.withLock { $0 }
     }
 
-    @Test func onlyNewChordsAskForReadinessAndRefusalsSendNoEvents() async throws {
+    @Test func aStuckMainActorGivesTheNextPressToMacOSWithoutALatePicker() async throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()
-        var checks = 0
-        shortcut.canBegin = { checks += 1; return checks > 1 }
         defer { shortcut.stop() }
         #expect(shortcut.start())
         let tap = try #require(fixture.taps.last)
+        fixture.setClock(1)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        // A second press does not restart the time of the first.
+        fixture.setClock(1 + CommandTabTap.maximumStall)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        fixture.setClock(2 + CommandTabTap.maximumStall)
         #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
         #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
-        #expect(!tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
-        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         await drain()
-        #expect(checks == 1 && fixture.events.isEmpty)
+        #expect(fixture.events.isEmpty)
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
-        for _ in 0..<20 { #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true)) }
-        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
-        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         await drain()
-        #expect(checks == 2 && fixture.events.count == 22 && fixture.events.last == .release)
+        #expect(fixture.events == [.step(reverse: false)])
     }
 
-    @Test func trustLossGivesTheWholeChordBackToMacOS() async throws {
+    /// The stall can begin after the first press opened a picker. Its release
+    /// is among the events that the tap gave up.
+    @Test(arguments: [false, true])
+    func aStallClosesAPickerThatIsAlreadyOpen(released: Bool) async throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()
         defer { shortcut.stop() }
         #expect(shortcut.start())
         let tap = try #require(fixture.taps.last)
-        fixture.trusted = false
+        fixture.setClock(1)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        await drain()
+        if released {
+            #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        }
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        if released { #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0)) }
+        fixture.setClock(3 + CommandTabTap.maximumStall)
+        let taken = tap.consume(.keyDown, flags: .maskCommand, keyCode: tab)
+        await drain()
+        #expect(fixture.events.last == (taken ? .step(reverse: false) : .cancel))
+        #expect(fixture.events.filter { $0 == .cancel }.count == (taken ? 0 : 1))
+        #expect(taken == !released)
+    }
+
+    @Test func aPauseLeavesTheWholeChordWithMacOS() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        shortcut.isPaused = true
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
         #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
-        fixture.trusted = true
+        shortcut.isPaused = false
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true))
         #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
         #expect(!tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
         #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         await drain()
         #expect(fixture.events.isEmpty)
         #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+    }
+
+    @Test func aHeldTabStepsOnlyWhileThePickerIsVisible() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        for _ in 0..<20 { #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true)) }
         await drain()
         #expect(fixture.events == [.step(reverse: false)])
+        shortcut.beginBrowsing()
+        for _ in 0..<2 { #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true)) }
+        await drain()
+        #expect(fixture.events.count == 3)
+    }
+
+    @Test(arguments: [false, true])
+    func lostTrustStopsTheTapWithoutTheMainActor(onPress: Bool) async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        var failures = 0
+        shortcut.onInterruption = { failures += 1 }
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        fixture.trusted = false
+        if onPress { #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab)) }
+        else {
+            tap.checkHealth(isEnabled: { true }, enable: {
+                Issue.record("Enabled a tap without trust")
+                return true
+            })
+        }
+        #expect(!tap.isRunning)
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        await drain()
+        #expect(failures == 1 && fixture.events.isEmpty)
+        #expect(!shortcut.start())
+        fixture.trusted = true
+        #expect(shortcut.start())
+        #expect(try #require(fixture.taps.last).consume(.keyDown, flags: .maskCommand, keyCode: tab))
+    }
+
+    @Test func theHealthCheckEnablesATapThatStoppedWithoutACallback() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        var failures = 0
+        shortcut.onInterruption = { failures += 1 }
+        defer { shortcut.stop() }
+        #expect(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        var enables = 0
+        tap.checkHealth(isEnabled: { true }, enable: { enables += 1; return true })
+        #expect(enables == 0)
+        tap.checkHealth(isEnabled: { false }, enable: { enables += 1; return true })
+        #expect(enables == 1 && tap.isRunning)
+        tap.checkHealth(isEnabled: { false }, enable: { false })
+        #expect(!tap.isRunning)
+        await drain()
+        #expect(failures == 1)
     }
 
     @Test(arguments: [kVK_ANSI_F, kVK_ANSI_Y, kVK_ANSI_Keypad1])
@@ -146,26 +222,6 @@ struct CommandTabShortcutTests {
         #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         await drain()
         #expect(fixture.events == [.step(reverse: false), .keyEquivalent])
-    }
-
-    @Test func trustAndInstallationGateCapture() throws {
-        let fixture = Fixture()
-        let shortcut = fixture.makeShortcut()
-        fixture.trusted = false
-        #expect(!shortcut.start())
-        #expect(fixture.taps.isEmpty)
-        fixture.trusted = true
-        fixture.canInstall = false
-        #expect(!shortcut.start())
-        let failed = try #require(fixture.taps.last)
-        #expect(!failed.consume(.keyDown, flags: .maskCommand, keyCode: tab))
-        fixture.canInstall = true
-        #expect(shortcut.start())
-        #expect(shortcut.start())
-        #expect(fixture.taps.count == 2)
-        fixture.trusted = false
-        #expect(!shortcut.start())
-        #expect(fixture.taps.allSatisfy { !$0.isRunning })
     }
 
     @Test func ordinaryTypingAndOtherModifiersSkipKeyCodes() async throws {
@@ -224,12 +280,11 @@ struct CommandTabShortcutTests {
         #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
         #expect(!tap.consume(.flagsChanged, flags: [.maskCommand, .maskShift], keyCode: 0))
         #expect(tap.consume(.keyDown, flags: [.maskCommand, .maskShift], keyCode: tab))
-        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, repeating: true))
         #expect(!tap.consume(.flagsChanged, flags: .maskShift, keyCode: 0))
         #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         #expect(fixture.events.isEmpty)
         await drain()
-        #expect(fixture.events == [.step(reverse: false), .step(reverse: true), .step(reverse: false), .release])
+        #expect(fixture.events == [.step(reverse: false), .step(reverse: true), .release])
     }
 
     @Test(arguments: [false, true])
@@ -326,25 +381,6 @@ struct CommandTabShortcutTests {
         #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         await drain()
         #expect(fixture.events == [.step(reverse: false), .cancel])
-    }
-
-    @Test func reportsPermanentFailureEvenWhenTheShortcutIsIdle() async throws {
-        let fixture = Fixture()
-        let shortcut = fixture.makeShortcut()
-        var failures = 0
-        shortcut.onInterruption = { failures += 1 }
-        try #require(shortcut.start())
-        let tap = try #require(fixture.taps.last)
-        tap.disabled { true }
-        await drain()
-        #expect(failures == 0)
-        tap.disabled { false }
-        await drain()
-        #expect(failures == 1)
-        #expect(shortcut.start())
-        shortcut.stop()
-        await drain()
-        #expect(failures == 1)
     }
 
     @Test func disableCancelsAndFailureLeavesCommandTabToMacOS() async throws {

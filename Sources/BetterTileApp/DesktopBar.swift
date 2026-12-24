@@ -5,6 +5,36 @@ import AppKit
 import BetterTileCore
 import SwiftUI
 
+/// Why a desktop shows no window. A blank picture alone could also mean that
+/// something is still loading or broken.
+enum DesktopVacancy: Equatable {
+    case empty
+    /// Nothing to see, but a hidden app can still have a window there.
+    case noneVisible
+    case minimized(Int)
+    /// A window is there that BetterTile cannot read or does not draw.
+    /// Never call this empty.
+    case unreadable
+
+    var title: String {
+        switch self {
+        case .empty: "No windows"
+        case .noneVisible: "No visible windows"
+        case .minimized(1): "1 minimized window"
+        case let .minimized(count): "\(count) minimized windows"
+        case .unreadable: "Can’t show its windows"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .empty, .noneVisible: "macwindow"
+        case .minimized: "dock.arrow.down.rectangle"
+        case .unreadable: "questionmark.square.dashed"
+        }
+    }
+}
+
 /// The strip retains only the shape of each desktop, never titles or pictures.
 /// A fresh observation supplies verified window identities on a settled hover.
 struct DesktopBarItem: Identifiable, Equatable {
@@ -16,6 +46,9 @@ struct DesktopBarItem: Identifiable, Equatable {
     let mode: LayoutMode?
     let screen: BTRect
     var frames: [BTRect]
+    /// Set only when it is known. The bar knows an empty desktop from the
+    /// last look at it, a preview from a fresh read.
+    var vacancy: DesktopVacancy? = nil
 
     var title: String { name ?? "Desktop \(number)" }
     var label: String { name.map { "Desktop \(number), \($0)" } ?? title }
@@ -39,7 +72,7 @@ struct DesktopBarSnapshot: Equatable {
     }
 
     init?(display: DisplaySnapshot, observation: NativeDesktopObservation, bindings: WorkspaceBindings,
-          sessions: [LayoutSession], thumbnails: Bool) {
+          sessions: [LayoutSession], thumbnails: Bool, emptyDesktops: Set<SavedLayoutDesktop> = []) {
         // Another display can report an active Space before its list arrives.
         // Never number that Space on two displays during a transfer.
         guard let navigation = DesktopNavigation(observation, display: display.id),
@@ -64,7 +97,8 @@ struct DesktopBarSnapshot: Equatable {
             let entry = bindings.entry(for: desktop)
             return DesktopBarItem(desktop: desktop, number: index + 1, name: entry?.customName,
                                   current: space == navigation.current, mode: session?.mode ?? entry?.defaultMode?.mode,
-                                  screen: display.frame, frames: frames)
+                                  screen: display.frame, frames: frames,
+                                  vacancy: thumbnails && frames.isEmpty && emptyDesktops.contains(desktop) ? .empty : nil)
         }
     }
 }
@@ -282,6 +316,11 @@ struct DesktopBarCell {
         return CGSize(width: horizontal ? along : across, height: horizontal ? across : along)
     }
 
+    /// The miniature stays inside the cell's outline on every edge.
+    var diagram: CGSize {
+        CGSize(width: min(46, highlight.width - 4), height: min(32, highlight.height - 4))
+    }
+
     var radius: Double { min(highlight.width, highlight.height) * (miniature ? 0.28 : 0.36) }
 
     var fontSize: Double {
@@ -304,24 +343,31 @@ struct DesktopBarCellLabel: View {
         let metrics = cell.metrics
         let miniature = cell.miniature
         let size = cell.highlight
-        let width = cell.horizontal ? cell.length : metrics.lineThickness
-        let height = cell.horizontal ? metrics.lineThickness : cell.length
+        // A number alone means that this desktop was not seen yet.
+        let empty = item.frames.isEmpty && item.vacancy == .empty
+        // A tall cell has room for the number under the mark.
+        let stacked = empty && size.height >= 40 && size.height > size.width
+        let plain = item.frames.isEmpty && (!empty || stacked)
         HStack(spacing: 5) {
             if miniature {
                 DesktopDiagram(screen: item.screen, frames: item.frames, small: true, inBar: true)
-                    .frame(width: min(46, width - 8), height: min(32, height - 6))
-                    .overlay(alignment: item.frames.isEmpty ? .center : .bottomTrailing) {
+                    .frame(width: cell.diagram.width, height: cell.diagram.height)
+                    .overlay {
+                        if empty { EmptyDesktopMark(cell: size).offset(y: stacked ? -8 : 0) }
+                    }
+                    .overlay(alignment: plain ? .center : .bottomTrailing) {
                         Text(String(item.number))
-                            .font(.system(size: item.frames.isEmpty ? 12 : 10, weight: .bold, design: .rounded))
+                            .font(.system(size: plain ? 12 : 10, weight: .bold, design: .rounded))
                             .lineLimit(1).minimumScaleFactor(0.75)
-                            .padding(.horizontal, item.frames.isEmpty ? 0 : 3)
-                            .foregroundStyle(item.frames.isEmpty ? AnyShapeStyle(.foreground) : AnyShapeStyle(Color.white))
+                            .padding(.horizontal, plain ? 0 : 3)
+                            .foregroundStyle(plain ? AnyShapeStyle(.foreground) : AnyShapeStyle(Color.white))
                             .background {
-                                if !item.frames.isEmpty {
+                                if !plain {
                                     Capsule().fill(item.current ? Color(nsColor: PickerText.selectionBackgroundColor)
                                                    : Color(white: 0.15))
                                 }
                             }
+                            .offset(y: stacked ? 9 : 0)
                     }
             } else {
                 Text(String(item.number))
@@ -337,6 +383,22 @@ struct DesktopBarCellLabel: View {
         }
         .padding(.horizontal, miniature ? 2 : item.current && metrics.showsName ? 6 : 1)
         .frame(width: size.width, height: size.height)
+    }
+}
+
+/// The place where a window would be, in a miniature that has none. It stays
+/// inside the cell, so it works in a bar of any size on any edge.
+private struct EmptyDesktopMark: View {
+    let cell: CGSize
+
+    var body: some View {
+        let width = max(12, min(24, cell.width - 12)), height = max(9, min(16, cell.height - 12, width * 0.72))
+        // A small square cell has its number in the corner.
+        let small = max(cell.width, cell.height) < 40
+        RoundedRectangle(cornerRadius: 3)
+            .strokeBorder(.primary.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [3, 2.2]))
+            .frame(width: width, height: height)
+            .offset(x: small ? -3 : 0, y: small ? -3 : 0)
     }
 }
 
@@ -391,6 +453,7 @@ struct DesktopDiagram: View {
             if !small, side >= 12 {
                 if let thumbnails, windowIDs.indices.contains(index), let image = thumbnails.images[windowIDs[index]] {
                     Image(nsImage: image).resizable().scaledToFill()
+                        .transition(.latePicture)
                 } else {
                     VStack(spacing: 4) {
                         if icons.indices.contains(index), let icon = icons[index] {
@@ -403,13 +466,30 @@ struct DesktopDiagram: View {
                                 .truncationMode(.middle).padding(.horizontal, 4)
                         }
                     }
+                    .transition(.pictureFallback)
                 }
             }
         }
         .frame(width: width, height: height)
+        .animation(.latePicture, value: windowIDs.indices.contains(index) && thumbnails?.images[windowIDs[index]] != nil)
         .clipShape(shape)
         .overlay(shape.strokeBorder(.primary.opacity(0.28), lineWidth: small ? 0.5 : 1))
         .position(x: frame.midX, y: frame.midY)
+    }
+}
+
+/// Stands on the empty screen in place of its windows.
+private struct DesktopVacancyLabel: View {
+    let vacancy: DesktopVacancy
+
+    var body: some View {
+        VStack(spacing: 7) {
+            Image(systemName: vacancy.symbol).font(.system(size: 26, weight: .light))
+            Text(vacancy.title).font(.callout.weight(.medium))
+        }
+        .foregroundStyle(.primary.opacity(0.68))
+        .lineLimit(1)
+        .accessibilityHidden(true)
     }
 }
 
@@ -422,6 +502,8 @@ struct DesktopPreviewCard: View {
     let visit: () -> Void
     static let height: CGFloat = 222
 
+    private var vacancy: DesktopVacancy? { ids.isEmpty ? item.vacancy ?? .unreadable : nil }
+
     var body: some View {
         Button(action: visit) {
             VStack(spacing: 10) {
@@ -433,8 +515,9 @@ struct DesktopPreviewCard: View {
                     if let mode = item.mode { Text(mode.title).font(.callout) }
                 }
                 DesktopDiagram(screen: item.screen, frames: item.frames, icons: icons, windowIDs: ids, thumbnails: thumbnails)
+                    .overlay { if let vacancy { DesktopVacancyLabel(vacancy: vacancy) } }
                 HStack {
-                    Text(ids.count == 1 ? "1 window" : "\(ids.count) windows")
+                    if vacancy == nil { Text(ids.count == 1 ? "1 window" : "\(ids.count) windows") }
                     Spacer()
                     Text(item.current ? "Current desktop" : "Click to switch")
                         .fontWeight(.medium)
@@ -445,7 +528,7 @@ struct DesktopPreviewCard: View {
             .contentShape(RoundedRectangle(cornerRadius: DetachedSearchGeometry.radius, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item.label + (item.current ? ", current desktop" : ", switch to desktop"))
+        .accessibilityLabel(item.label + (vacancy.map { ", " + $0.title } ?? "") + (item.current ? ", current desktop" : ", switch to desktop"))
         .onAppear { for id in ids { thumbnails?.show(id, visible: true) } }
         .onDisappear { for id in ids { thumbnails?.show(id, visible: false) } }
     }
@@ -456,7 +539,8 @@ struct DesktopPreviewContent {
     let item: DesktopBarItem
     let members: [WindowInventory.Row]
 
-    init?(_ target: NativeSpaceID, bar: DesktopBarSnapshot, source: WorkspaceObservation) {
+    init?(_ target: NativeSpaceID, bar: DesktopBarSnapshot, source: WorkspaceObservation,
+          hiddenApps: () -> Bool = { false }) {
         guard let observation = source.desktop,
               DesktopNavigation(observation, display: bar.navigation.display) == bar.navigation,
               var item = bar.items.first(where: { $0.id == target }) else { return nil }
@@ -473,8 +557,34 @@ struct DesktopPreviewContent {
             members.append(row)
         }
         item.frames = frames
+        item.vacancy = members.isEmpty
+            ? Self.vacancy(of: item, desktop: observation, source: source, hiddenApps: hiddenApps) : nil
         self.item = item
         self.members = members
+    }
+
+    /// No window can be drawn. Say why, and only as much as the read proves.
+    /// The picker rows leave out minimized windows and ignored apps, so look
+    /// at every window of the read.
+    private static func vacancy(of item: DesktopBarItem, desktop: NativeDesktopObservation,
+                                source: WorkspaceObservation, hiddenApps: () -> Bool) -> DesktopVacancy {
+        let target = item.id, membership = desktop.windowMembership
+        let read = Set(source.windows.map(\.id)), unread = source.unreadApplications
+        let here = source.windows.filter { window in
+            if let spaces = membership[window.id], !spaces.isEmpty { return spaces.contains(target) }
+            return item.current && !window.isMinimized && window.displayID == item.desktop.displayID
+        }
+        guard !unread.contains(""), !item.current || unread.isEmpty,
+              !source.unresolvedPickerSpaces.values.contains(target),
+              !membership.contains(where: { $0.value.contains(target) && !read.contains($0.key) }),
+              here.allSatisfy(\.isMinimized) else { return .unreadable }
+        guard here.isEmpty else { return .minimized(here.count) }
+        // A minimized window without a known desktop could belong here.
+        let lost = source.windows.contains { $0.isMinimized && membership[$0.id]?.isEmpty != false }
+        // An offscreen window that macOS puts on no desktop proves nothing.
+        // Apps keep closed windows like that. One that is on this desktop and
+        // could not be read is in `unresolvedPickerSpaces` above.
+        return lost || hiddenApps() ? .noneVisible : .empty
     }
 }
 

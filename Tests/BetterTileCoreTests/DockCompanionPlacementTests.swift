@@ -61,6 +61,32 @@ extension DockCompanionPlacementTests {
 
 extension DockCompanionPlacementTests {
 
+    @Test(arguments: [DockCompanionPlacement.Edge.bottom, .left, .right])
+    func theChosenEndOfTheDockIsUsedUntilOnlyTheOtherHasRoom(_ edge: DockCompanionPlacement.Edge) throws {
+        let screen = DisplaySnapshot(id: display.id, frame: .init(x: 0, y: 0, width: 1500, height: 1000),
+                                     visibleFrame: .init(x: 0, y: 0, width: 1500, height: 1000))
+        func plan(from start: Double, to end: Double, _ preferred: DockCompanionPlacement.Anchor,
+                  previous: DockCompanionPlacement.Anchor? = nil) throws -> DockCompanionPlacement {
+            let dock = switch edge {
+            case .bottom: BTRect(x: start, y: 930, width: end - start, height: 64)
+            case .left: BTRect(x: 6, y: start, width: 64, height: end - start)
+            case .right: BTRect(x: 1430, y: start, width: 64, height: end - start)
+            }
+            return try #require(DockCompanionPlacement(dock: dock, edge: edge, display: screen, desktopCount: 3,
+                                                       preferred: preferred, previous: previous))
+        }
+        let length = edge == .bottom ? 1500.0 : 1000
+        for end in [DockCompanionPlacement.Anchor.beforeDock, .afterDock] {
+            let both = try plan(from: 350, to: length - 350, end)
+            #expect(both.anchor == end)
+            let isBefore = edge == .bottom ? both.control.maxX <= 350 : both.control.maxY <= 350
+            #expect(isBefore == (end == .beforeDock))
+        }
+        #expect(try plan(from: 20, to: length - 350, .beforeDock).anchor == .afterDock)
+        #expect(try plan(from: 350, to: length - 20, .afterDock).anchor == .beforeDock)
+        #expect(try plan(from: 350, to: length - 350, .beforeDock, previous: .afterDock).anchor == .afterDock, "It keeps an end that fits")
+    }
+
 }
 
 extension DockCompanionPlacementTests {

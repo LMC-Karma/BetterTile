@@ -103,8 +103,8 @@ features share the macOS Screen Recording grant. Each has its own opt-in.
 Neither feature requests access at launch. The Desktop Bar glass does
 not use Screen Recording.
 
-BetterTile also uses event taps for gestures, the optional Command-Tab
-replacement and the optional Layout Wheel middle click. It never calls the API that asks for Input
+BetterTile also uses event taps for gestures, the optional Focus border, the
+optional Command-Tab replacement and the optional Layout Wheel middle click. It never calls the API that asks for Input
 Monitoring. **Launch at login** is off
 by default.
 

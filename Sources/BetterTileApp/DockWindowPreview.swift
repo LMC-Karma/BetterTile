@@ -341,6 +341,8 @@ struct DockWindowCard<Picture: View>: View {
                 }
             }
             .frame(width: layout.cardWidth, height: layout.cardHeight)
+            // Compact swaps the caption for a tag. Fade with the picture.
+            .animation(.latePicture, value: loaded)
             .contentShape(Rectangle())
         }
         .buttonStyle(DockButtonStyle(radius: 12))

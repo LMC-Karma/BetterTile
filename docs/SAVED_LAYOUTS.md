@@ -87,8 +87,8 @@ choices and workspaces.
   still pictures. macOS asks for Screen Recording access. Check its status
   beside Accessibility in **Settings → General**. Click the status to open
   **Window Previews**. Permission alone does not turn on pictures.
-  BetterTile keeps pictures in memory while you browse. **Turn Off Previews**
-  clears them. If macOS asks you to reopen BetterTile, you can finish Setup
+  BetterTile keeps pictures in memory only while you switch or browse.
+  **Turn Off Previews** clears them. If macOS asks you to reopen BetterTile, you can finish Setup
   first. Previews start when access takes effect. Choose **Use Icons Only** to
   cancel the request. You can manage the macOS permission in System Settings.
 - **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
@@ -110,13 +110,18 @@ choices and workspaces.
   the results. Search by app, title or workspace, even while holding the
   shortcut. Search stays open when you release the key.
   Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
-  macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
+  If the desktop is changing when you press Command-Tab, the switcher opens
+  when it settles. If that takes more than 2 seconds, BetterTile shows a
+  message and macOS handles Command-Tab until then. macOS also handles it
+  while you hold a window by its title bar, and
+  while a workspace dialog is open or a password field blocks the shortcut.
   You can also open **Desktop Workspaces → Window Switcher…** directly.
-  **Switcher size** changes both List and Grid. The switcher always shows
+  **Switcher size** changes both Grid and List. The switcher always shows
   app names and icons. In Grid they sit below each picture.
 - **Desktop Bar**. Turn on **Show Desktop Bar**. You can start without
   workspaces or Saved Layouts. Choose Numbers, Miniatures or Buttons.
-  **Beside Dock** follows the Dock. Turn off **Match Dock size** to choose
+  **Left of Dock** and **Right of Dock** follow the Dock. The bar uses the
+  other end when only that one has room. Turn off **Match Dock size** to choose
   Small, Medium or Large. For **Left Edge** and **Right Edge**, choose the
   main display or the display under the pointer. Point at the middle of
   that edge to reveal the bar, or turn on **Stay visible**.

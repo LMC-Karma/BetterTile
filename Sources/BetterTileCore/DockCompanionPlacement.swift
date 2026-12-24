@@ -546,9 +546,11 @@ public struct DockCompanionPlacement: Equatable, Sendable {
     }
 
     /// Requires the currently shown Dock list, never a cached strip thickness.
+    /// - Parameter preferred: The end of the Dock to use when both show as many desktops.
+    ///   Before the Dock is left of it, or above a Dock at the side.
     public init?(dock: BTRect?, edge: Edge, display: DisplaySnapshot, desktopCount: Int = 0,
                  style: DesktopBarStyle = .numbers, namedIndex: Int? = nil, customThickness: Double? = nil,
-                 tile: BTRect? = nil, showsChevron: Bool = false, previous: Anchor? = nil,
+                 tile: BTRect? = nil, showsChevron: Bool = false, preferred: Anchor = .afterDock, previous: Anchor? = nil,
                  overflow: DesktopBarOverflow = .pages) {
         guard let dock, let work = DockPreviewArea(dock: dock, display: display, tile: tile),
               work.edge == edge else { return nil }
@@ -595,9 +597,7 @@ public struct DockCompanionPlacement: Equatable, Sendable {
                 return a.cellLengths.count < b.cellLengths.count
             }
             if previous == first.side || previous == second.side { return previous == second.side }
-            if a.wraps != b.wraps { return a.wraps }
-            // Keep the trailing end on an equal fit.
-            return first.side == .beforeDock
+            return second.side == preferred
         }
         guard let choice else {
             // No icon-free end can hold the tools. Keep a small list/grid

@@ -40,6 +40,7 @@ public final class WindowMotionRouter: WindowMotion {
     }
 
     public func finish() { spring?.finish() }
+    public func finish(losing window: WindowID?) { spring?.finish(losing: window) }
 
     public var activeMotion: (any WindowMotion)? {
         // Stop before the coordinator reads frames and desktop membership.
