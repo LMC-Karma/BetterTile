@@ -76,6 +76,8 @@ final class SpringMotionOverlay {
         let clip = CALayer()
         var pictures: [(layer: CALayer, natural: CGSize, opaqueAt: CFTimeInterval)] = []
         var edge: CALayer?
+        /// The steady focus border, under the halo's edge.
+        var border: (layer: CALayer, look: FocusBorderLook, inset: @MainActor (BTRect) -> Double)?
 
         init(_ window: Window) {
             self.window = window
@@ -112,17 +114,36 @@ final class SpringMotionOverlay {
     private var path = SpringMotionPath(frames: [:], duration: 0)
     private var begin: CFTimeInterval = 0
     private let framesPerSecond: Float
+    /// How dark the desktop behind the focused window is, or becomes. A part
+    /// that this picture adds later joins the same change.
+    private struct Dimming {
+        var from = 0.0
+        var to: Double
+        var begin: CFTimeInterval = 0
+        var duration = 0.0
+        var timing = CAMediaTimingFunctionName.linear
+        var isOver: Bool { CACurrentMediaTime() >= begin + duration }
+    }
+    private var dimming: Dimming
+    private var needsShades: Bool { dimming.to > 0 || !dimming.isOver }
+    /// The dark layers of this picture.
+    private var shades: [CALayer] = []
+    /// The focused window when it does not fly. It stays bright.
+    private var bright: (frame: BTRect, radius: Double)?
 
     /// The panel's window number, to leave it out of later pictures.
     var number: CGWindowID? { CGWindowID(exactly: panel.windowNumber) }
 
     /// - Parameter windows: In front-to-back order.
     init(picture: WindowPicture, windows: [Window], targets: [WindowID: BTRect], display: SpringMotionDisplay,
-         framesPerSecond: Int, mainScreenFrame: CGRect) {
+         framesPerSecond: Int, mainScreenFrame: CGRect, dimming: Double = 0, focused: WindowID? = nil,
+         outline: (frame: BTRect, radius: Double)? = nil) {
         self.picture = picture
         self.display = display
         self.targets = targets
         self.framesPerSecond = Float(framesPerSecond)
+        self.dimming = Dimming(to: dimming)
+        bright = windows.contains { $0.id == focused } ? nil : outline
         region = picture.shot.region
         shells = windows.map(Shell.init)
         holes = SpringMotionCover.holes(from: windows.compactMap { picture.crops[$0.number]?.frame }, to: Array(targets.values))
@@ -145,8 +166,134 @@ final class SpringMotionOverlay {
                 shell.layer.shadowOffset = CGSize(width: 0, height: Self.shadowOffset)
                 root.addSublayer(shell.layer)
                 addPicture(picture, to: shell)
+                if needsShades, shell.window.id != focused { shade(shell) }
             }
         }
+    }
+
+    private func shade(_ shell: Shell) {
+        let shade = plainShade()
+        shade.frame = CGRect(x: 0, y: 0, width: region.size.width * 2, height: region.size.height * 2)
+        shade.zPosition = 1
+        shell.clip.addSublayer(shade)
+        shades.append(shade)
+    }
+
+    private func shade(_ layer: CALayer, over part: BTRect) {
+        let shade = shade(over: part)
+        shade.frame = layer.bounds
+        // The bright window can reach outside this part.
+        layer.masksToBounds = true
+        layer.addSublayer(shade)
+        shades.append(shade)
+    }
+
+    /// The desktop around this picture became darker. Follow it.
+    func darken(to dimming: Double, focused: WindowID?, outline: (frame: BTRect, radius: Double)?) {
+        guard self.dimming.to == 0, dimming > 0 else { return }
+        // It can still fade out from the action before.
+        let from = self.dimming.isOver ? 0 : strength
+        self.dimming = Dimming(from: from, to: dimming, begin: CACurrentMediaTime(),
+                               duration: FocusFrameController.fadeTime, timing: .easeOut)
+        bright = shells.contains { $0.window.id == focused } ? nil : outline
+        unanimated {
+            shades.forEach { $0.removeFromSuperlayer() }
+            shades = []
+            for layer in layers + covers {
+                shade(layer, over: BTRect(x: region.minX + layer.frame.minX, y: region.minY + layer.frame.minY,
+                                          width: layer.frame.width, height: layer.frame.height))
+            }
+            for shell in shells where shell.window.id != focused { shade(shell) }
+        }
+    }
+
+    /// The pictures come without BetterTile's own panels. Darken the still
+    /// parts like the real desktop around them.
+    private func plainShade() -> CALayer {
+        let shade = CALayer()
+        shade.anchorPoint = .zero
+        shade.backgroundColor = .black
+        play(dimming, on: shade)
+        return shade
+    }
+
+    private func play(_ change: Dimming, on shade: CALayer) {
+        shade.opacity = Float(change.to)
+        guard !change.isOver else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = change.from
+        fade.toValue = change.to
+        fade.beginTime = change.begin
+        fade.duration = change.duration
+        fade.fillMode = .backwards
+        fade.timingFunction = CAMediaTimingFunction(name: change.timing)
+        fade.isRemovedOnCompletion = false
+        shade.add(fade, forKey: "opacity")
+    }
+
+    /// How dark this picture is on screen now.
+    private var strength: Double {
+        let undrawn = dimming.isOver ? dimming.to : dimming.from
+        return shades.first?.presentation().map { Double($0.opacity) } ?? undrawn
+    }
+
+    private func shade(over part: BTRect) -> CALayer {
+        guard let bright, part.intersection(bright.frame) != nil else { return plainShade() }
+        let shade = CAShapeLayer(), path = CGMutablePath()
+        path.addRect(CGRect(x: 0, y: 0, width: part.size.width, height: part.size.height))
+        path.addPath(WindowCorners.outline(of: Self.local(bright.frame, in: part), radius: bright.radius))
+        shade.anchorPoint = .zero
+        shade.path = path
+        shade.fillRule = .evenOdd
+        shade.fillColor = .black
+        play(dimming, on: shade)
+        return shade
+    }
+
+    /// Carries the steady border of the focused window.
+    func carry(_ look: FocusBorderLook, on id: WindowID, inset: @escaping @MainActor (BTRect) -> Double) {
+        guard let shell = shells.first(where: { $0.window.id == id }) else { return }
+        unanimated {
+            let layer = FocusBorderDrawing.make(look, scale: display.scale, isFlipped: true)
+            shell.border = (layer, look, inset)
+            shell.layer.addSublayer(layer)
+        }
+    }
+
+    /// Another window has the border now, or none has.
+    func focusMoved(to id: WindowID?) {
+        unanimated {
+            for shell in shells where shell.window.id != id {
+                if let layer = shell.border?.layer, layer.opacity > 0 { fadeOut(layer, for: FocusFrameController.pauseTime) }
+            }
+        }
+    }
+
+    /// False as soon as the dimming starts to go.
+    var isDimmed: Bool { dimming.to > 0 }
+
+    /// The desktop's own dimming is above this picture now, or went away.
+    /// Together with the picture's dimming it would be wrong.
+    func dropDimming(for seconds: Double = SpringMotionOverlay.liftTime) {
+        guard isDimmed else { return }
+        // The desktop's dimming comes above this picture up to a frame
+        // later. Without a slow start, the picture would flash until then.
+        fadeDimming(from: strength, for: seconds, seconds == Self.liftTime ? .easeIn : .linear)
+    }
+
+    /// The desktop's dimming was already going when this picture opened.
+    func fadeDimming(from strength: Double, for seconds: Double, _ timing: CAMediaTimingFunctionName = .linear) {
+        dimming = Dimming(from: strength, to: 0, begin: CACurrentMediaTime(), duration: seconds, timing: timing)
+        unanimated { for shade in shades { play(dimming, on: shade) } }
+    }
+
+    private func fadeOut(_ layer: CALayer, for seconds: Double) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
+        fade.duration = seconds
+        fade.isRemovedOnCompletion = false
+        layer.opacity = 0
+        layer.add(fade, forKey: "opacity")
     }
 
     private func unanimated(_ change: () -> Void) {
@@ -165,6 +312,7 @@ final class SpringMotionOverlay {
         layer.contentsRect = Self.contentsRect(SpringMotionCover.unitRect(of: part, in: picture.shot.region))
         layer.contentsScale = picture.scale
         layer.contentsGravity = .resize
+        if needsShades { shade(layer, over: part) }
         root.addSublayer(layer)
         return layer
     }
@@ -175,6 +323,7 @@ final class SpringMotionOverlay {
     /// content would show outside the corners of a landing picture.
     private func cover(_ targets: [WindowID: BTRect]) {
         covers.forEach(Self.release)
+        shades.removeAll { $0.superlayer?.superlayer == nil }
         covers = shells.flatMap { shell -> [CALayer] in
             guard let target = targets[shell.window.id] else { return [] }
             return holes.compactMap { $0.intersection(target)?.intersection(region) }.map { part in
@@ -214,7 +363,8 @@ final class SpringMotionOverlay {
     static func appearSteps(at framesPerSecond: Int) -> Int {
         Int((max(0.05, 4 / Double(max(30, framesPerSecond))) * SpringMotionPath.rate - 1e-6).rounded(.up))
     }
-    private var appears = 0.0
+    /// When the panel can be seen, on Core Animation's clock.
+    private(set) var appears = 0.0
     /// What the windows still do in the motion that this one replaces.
     private var lead: (path: SpringMotionPath, begin: CFTimeInterval)?
 
@@ -281,6 +431,13 @@ final class SpringMotionOverlay {
             return CGPath(roundedRect: CGRect(origin: .zero, size: size), cornerWidth: radius, cornerHeight: radius, transform: nil)
         })
         for picture in shell.pictures { extend(picture, to: sizes) }
+        if let border = shell.border {
+            let real = path.frames[shell.window.id] ?? []
+            surround(shell, with: border.layer, sizes: sizes) { index, size in
+                FocusBorderDrawing.position(border.layer, look: border.look, on: CGRect(origin: .zero, size: size),
+                                            radius: self.radius(of: shell, at: size), inset: border.inset(real[index]))
+            }
+        }
         if let edge = shell.edge { surround(shell, with: edge, sizes: sizes) }
     }
 
@@ -294,15 +451,20 @@ final class SpringMotionOverlay {
 
     /// The halo code positions the edge for one size. Record what it sets at
     /// each size of the flight, whatever layers it uses.
-    private func surround(_ shell: Shell, with edge: CALayer, sizes: [CGSize]) {
+    private func surround(_ shell: Shell, with edge: CALayer, sizes: [CGSize],
+                          position: ((Int, CGSize) -> Void)? = nil) {
         func tree(_ layer: CALayer) -> [CALayer] {
             [layer] + (layer.mask.map(tree) ?? []) + (layer.sublayers ?? []).flatMap(tree)
         }
         let parts = tree(edge)
         let keys = ["position", "bounds", "cornerRadius", "shadowPath", "path"]
         var values = parts.map { part in keys.map { key in (key: key, values: key == "path" && !(part is CAShapeLayer) ? nil : [Any]()) } }
-        for size in sizes {
-            FocusHaloController.positionEdge(edge, on: CGRect(origin: .zero, size: size), radius: radius(of: shell, at: size))
+        for (index, size) in sizes.enumerated() {
+            if let position {
+                position(index, size)
+            } else {
+                FocusHaloController.positionEdge(edge, on: CGRect(origin: .zero, size: size), radius: radius(of: shell, at: size))
+            }
             for (index, part) in parts.enumerated() {
                 for key in values[index].indices {
                     if let value = part.value(forKey: values[index][key].key) { values[index][key].values?.append(value) }
@@ -378,22 +540,39 @@ final class SpringMotionOverlay {
         layer.add(fade, forKey: "opacity")
     }
 
+    /// The window that carries the halo, and how strong it is now.
+    var halo: (id: WindowID, strength: Double)? {
+        shells.lazy.compactMap { shell in shell.edge.map { (shell.window.id, FocusHaloController.strength(of: $0)) } }.first
+    }
+
     /// Keep the edge in the shell's coordinates. Translation is automatic.
-    func highlight(_ id: WindowID) {
-        removeHighlight()
-        guard let shell = shells.first(where: { $0.window.id == id }) else { return }
+    /// A window that has an edge gets the new one at the same strength.
+    /// - Parameter strength: Set for a halo that continues here. It becomes no
+    ///   stronger.
+    func highlight(_ id: WindowID, color: FocusEffectColor = .blue, continuing strength: Double? = nil) {
+        guard let shell = shells.first(where: { $0.window.id == id }) else { return removeHighlight() }
         unanimated {
-            let edge = FocusHaloController.makeEdge(scale: display.scale)
+            let old = shell.edge
+            shell.edge = nil
+            removeHighlight()
+            let edge = FocusHaloController.makeEdge(
+                scale: display.scale, color: color, strength: strength ?? FocusHaloAppearance.peakOpacity,
+                from: strength ?? old.map(FocusHaloController.strength) ?? 0,
+                // Before that, the rise would be over in the first visible frame.
+                after: old == nil && strength == nil ? appears - CACurrentMediaTime() : 0
+            )
+            old?.removeFromSuperlayer()
             shell.edge = edge
             shell.layer.addSublayer(edge)
             surround(shell, with: edge, sizes: (path.frames[id] ?? []).map { pixelAligned($0).size })
         }
     }
 
+    /// The edge fades out. Its layer goes with the overlay.
     func removeHighlight() {
         unanimated {
             for shell in shells {
-                shell.edge?.removeFromSuperlayer()
+                shell.edge.map { FocusHaloController.fadeOut($0) }
                 shell.edge = nil
             }
         }
@@ -434,13 +613,17 @@ final class SpringMotionOverlay {
     /// Removes the panel, every layer and every surface reference.
     func close() {
         guard panel.contentView != nil else { return }
-        removeHighlight()
         unanimated {
             (layers + covers + shells.flatMap { $0.pictures.map(\.layer) }).forEach(Self.release)
             layers = []
             covers = []
+            shades = []
             for shell in shells {
                 shell.pictures = []
+                shell.border?.layer.removeFromSuperlayer()
+                shell.border = nil
+                shell.edge?.removeFromSuperlayer()
+                shell.edge = nil
                 shell.layer.removeFromSuperlayer()
             }
             panel.orderOut(nil)

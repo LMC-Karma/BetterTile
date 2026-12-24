@@ -5,6 +5,7 @@ import Testing
 @testable import BetterTileApp
 
 @MainActor final class RecordingHaloPresenter: FocusHaloPresenting {
+    var color = FocusEffectColor.blue
     var showsInScreenRecordings = false
     private(set) var shown: [FocusHaloTarget] = []
     private(set) var cancelCount = 0
@@ -17,7 +18,9 @@ import Testing
     }
     private(set) var prepared: FocusHaloTarget?
     func prepare(_ target: FocusHaloTarget) { prepared = target }
-    func cancel() {
+    private(set) var endedAtOnce = false
+    func cancel(atOnce: Bool) {
+        endedAtOnce = atOnce
         playingTarget = nil
         prepared = nil
         cancelCount += 1
@@ -34,7 +37,8 @@ import Testing
     var gestureActive = false
     var flying: WindowID?
     var attached: Int?
-    var landed: (@MainActor () -> Void)?
+    var landed: (@MainActor (Bool) -> Void)?
+    private(set) var plays = 0
     private(set) var focusReads = 0
     private(set) var keyboardFocusReads = 0
     private(set) var hookup: FocusHaloHookup!
@@ -56,7 +60,8 @@ import Testing
                 landed = play
                 return .moving
             },
-            cancelMovingHalo: { [unowned self] in attached = nil }
+            cancelMovingHalo: { [unowned self] in attached = nil },
+            played: { [unowned self] in plays += 1 }
         ))
     }
 
@@ -154,11 +159,28 @@ import Testing
         case "setting": h.hookup.mode = .off
         default: break
         }
-        play()
-        play()
+        play(true)
+        play(true)
         if change == "landed" { #expect(h.presenter.offsets == [0.28]) }
-        #expect(h.shownIDs == (change == "landed" ? ["w2"] : []))
+        // A new action keeps the halo until it has its own.
+        #expect(h.shownIDs == (["landed", "new action"].contains(change) ? ["w2"] : []))
         if change == "landed" { #expect(h.presenter.shown.first?.frame.minX == 270) }
+    }
+
+    /// A picture can take the halo of a resting window without telling the hookup.
+    @Test func aFocusChangeAlsoEndsAHaloThatAPictureTookOver() {
+        let h = HaloHarness(mode: .afterActions)
+        h.focused = h.window(1)
+        h.hookup.actionBegan(.keyboardShortcut)
+        h.hookup.actionFinished(succeeded: true)
+        h.attached = 1
+        h.focused = h.window(2)
+        h.hookup.focusChanged(to: h.focused)
+        #expect(h.attached == nil && !h.presenter.endedAtOnce)
+        h.hookup.actionBegan(.keyboardShortcut)
+        h.hookup.actionFinished(succeeded: true)
+        h.hookup.windowBecameUnavailable(h.focused?.id)
+        #expect(h.presenter.endedAtOnce, "No outline stays where the window closed")
     }
 
     @Test func offReadsNothingAndPlaysNothing() {
@@ -200,18 +222,6 @@ import Testing
         harness.focused = next
         harness.hookup.focusChanged(to: next)
         #expect(harness.shownIDs == ["w2"])
-    }
-
-    @Test func anExplicitFocusChangeRetiresThePreviousActionHighlight() {
-        let h = HaloHarness(mode: .afterActions)
-        h.focused = h.window(1)
-        h.hookup.actionBegan(.keyboardShortcut)
-        h.hookup.actionFinished(succeeded: true)
-        #expect(h.presenter.playingTarget?.windowID == h.focused?.id)
-        h.focused = h.window(2)
-        h.hookup.focusChanged(to: h.focused)
-        #expect(h.presenter.playingTarget == nil)
-        #expect(h.shownIDs == ["w1"])
     }
 
     @Test func titleBarClickPlaysAtReleaseAndDragDoesNot() {

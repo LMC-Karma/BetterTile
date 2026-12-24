@@ -26,9 +26,9 @@ public struct FocusHaloTarget: Equatable, Sendable {
 ///
 /// The panel exists only while a halo plays. Core Animation runs the fade and
 /// the hue sweep in the render server. At the end the panel closes and its
-/// layers are released. A new halo replaces one that still
-/// plays. A repeat for the same window at the same frame keeps the halo that
-/// plays; a moved window gets a new one.
+/// layers are released. A halo on another window comes in while the old one
+/// fades out. A repeat for the same window keeps the panel. When the window
+/// has another frame, the halo returns to full strength from its strength now.
 ///
 /// Some apps apply a new frame late, in steps or twice. While a halo plays,
 /// it reads the bounds WindowServer shows for that one window up to 60 times a
@@ -40,6 +40,8 @@ public final class FocusHaloController {
 
     /// Whether the panel appears in screenshots and screen recordings.
     public var showsInScreenRecordings = false
+    /// The color of the next halo.
+    public var color = FocusEffectColor.blue
     /// Reduce Motion plays a plain fade without the hue sweep.
     public var reduceMotion: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// The screen scale for a frame in AppKit coordinates.
@@ -97,28 +99,32 @@ public final class FocusHaloController {
         guard elapsed >= 0, elapsed < FocusHaloAppearance.duration else { return }
         if playingTarget != nil, requestedTarget == target || playingTarget == target { return }
         let isPrepared = playingTarget == nil && preparedNumber == target.windowNumber
-        if !isPrepared { end() }
-        guard target.windowNumber > 0, !target.frame.isEmpty, mainScreenFrame() != nil else { return end() }
+        let continues = playingTarget?.windowNumber == target.windowNumber
+        if !isPrepared, !continues { leave() }
+        guard target.windowNumber > 0, !target.frame.isEmpty, mainScreenFrame() != nil else { return leave() }
         // An app can report a new frame before its window shows it.
         var shown = target
         if let live = liveWindow(target.windowNumber), live.isOnScreen, !live.frame.isEmpty {
             shown.frame = live.frame
             wasOnScreen = true
         }
-        signpost = Self.signposter.beginInterval("FocusHalo")
-        if !isPrepared { open() }
+        if signpost == nil { signpost = Self.signposter.beginInterval("FocusHalo") }
+        if !isPrepared, !continues { open() }
         guard let panel, let view = panel.contentView, let glowLayer, let gradientLayer, let edgeLayer else { return end() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         requestedTarget = target
         playingTarget = shown
         place(shown)
-        Self.fade(edgeLayer, strength: FocusHaloAppearance.peakOpacity, elapsed: elapsed)
-        Self.animate(glow: glowLayer, gradient: gradientLayer, sweeps: !reduceMotion(), elapsed: elapsed)
+        Self.fade(edgeLayer, strength: FocusHaloAppearance.peakOpacity, elapsed: elapsed, from: Self.strength(of: edgeLayer))
+        // A sweep that already turns goes on. A new one would jump back.
+        Self.animate(glow: glowLayer, gradient: gradientLayer, sweeps: !continues && !reduceMotion(), elapsed: elapsed)
         glowLayer.isHidden = false
         edgeLayer.isHidden = false
         CATransaction.commit()
         if !isPrepared { orderAbove(panel, target.windowNumber) }
+        // Reads of the focus can follow. The rise runs on the clock and must not wait for them.
+        CATransaction.flush()
         preparedNumber = nil
         startFollowing(view)
         end(after: FocusHaloAppearance.duration - elapsed)
@@ -129,7 +135,7 @@ public final class FocusHaloController {
     /// replace the picture's edge at once. It closes itself when no halo
     /// follows.
     public func prepare(_ target: FocusHaloTarget) {
-        end()
+        leave()
         guard target.windowNumber > 0, !target.frame.isEmpty, mainScreenFrame() != nil else { return }
         open()
         guard let panel else { return }
@@ -149,8 +155,8 @@ public final class FocusHaloController {
         view.wantsLayer = true
         view.layerContentsRedrawPolicy = .never
         panel.contentView = view
-        let (glow, gradient) = Self.makeGlow()
-        let edge = Self.makeEdge(scale: 2)
+        let (glow, gradient) = Self.makeGlow(color)
+        let edge = Self.makeEdge(scale: 2, color: color)
         view.layer?.addSublayer(glow)
         view.layer?.addSublayer(edge)
         self.panel = panel
@@ -203,7 +209,7 @@ public final class FocusHaloController {
     }
 
     private func startFollowing(_ view: NSView) {
-        guard usesDisplayLink else { return }
+        guard usesDisplayLink, link == nil else { return }
         // The view's link stops when its display does. A read waits for
         // WindowServer, so a faster display gets one every second refresh.
         let link = view.displayLink(target: FocusHaloFollower(controller: self), selector: #selector(FocusHaloFollower.fire))
@@ -228,13 +234,40 @@ public final class FocusHaloController {
         place(target)
     }
 
-    /// Ends the halo that plays, if any, and frees everything it held.
-    public func cancel() {
-        let wasShowing = panel != nil
+    /// Ends the halo that plays, if any.
+    /// - Parameter atOnce: Without the short fade, for a window that closes or
+    ///   leaves its place. The outline would stay behind.
+    public func cancel(atOnce: Bool = false) { atOnce ? end() : leave() }
+
+    /// What a Glide's first picture takes over from the halo on the real window.
+    var playing: (id: WindowID, panel: Int, strength: Double)? {
+        guard let playingTarget, let panel, let edgeLayer else { return nil }
+        return (playingTarget.windowID, panel.windowNumber, Self.strength(of: edgeLayer))
+    }
+
+    /// A picture covers the window in this many seconds and carries the halo
+    /// from then on. Until then, the halo stays as strong as it is.
+    func pictureCovers(after seconds: TimeInterval) {
+        guard playingTarget != nil else { return }
+        leave(after: seconds)
+    }
+
+    /// Lets the halo fade out on its own while another one can start.
+    private func leave(after delay: TimeInterval = 0) {
+        guard let panel, playingTarget != nil, let glowLayer, let edgeLayer else { return end() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [glowLayer, edgeLayer] { Self.fadeOut(layer, after: delay) }
+        CATransaction.commit()
+        self.panel = nil
+        self.glowLayer = nil
+        self.edgeLayer = nil
+        gradientLayer = nil
         end()
-        // A new placement may check window order before the run loop turns.
-        // Publish the removal so the old halo cannot obscure a neighbour.
-        if wasShowing { CATransaction.flush() }
+        Task { @MainActor [clock] in
+            try? await clock.sleep(for: .seconds(max(0, delay) + FocusHaloAppearance.leaveTime) + .milliseconds(20))
+            Self.close(panel)
+        }
     }
 
     private func end() {
@@ -243,11 +276,7 @@ public final class FocusHaloController {
         link?.invalidate()
         link = nil
         wasOnScreen = false
-        if let panel {
-            panel.orderOut(nil)
-            panel.contentView = nil
-            panel.close()
-        }
+        panel.map(Self.close)
         glowLayer?.removeAllAnimations()
         gradientLayer?.removeAllAnimations()
         edgeLayer?.removeAllAnimations()
@@ -263,6 +292,12 @@ public final class FocusHaloController {
             Self.signposter.endInterval("FocusHalo", signpost)
             self.signpost = nil
         }
+    }
+
+    private static func close(_ panel: NSPanel) {
+        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.close()
     }
 
     private static func makeDefaultPanel(_ frame: CGRect) -> NSPanel {
@@ -283,8 +318,8 @@ public final class FocusHaloController {
     /// The glow is soft: half a pixel per point keeps its look and cuts the
     /// GPU's fill work to a quarter or less of a full-resolution pass.
     static let glowRasterScale: CGFloat = 0.5
-    /// The slow fade and sweep need no more than 30 frames a second.
-    static let frameRate = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+    /// At 30 frames a second, the fade shows its steps.
+    static let frameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
     static let glowStrength = 0.22
     /// How long the glow takes to join a halo that began on a moving picture.
     static let glowArrival = 0.12
@@ -292,7 +327,7 @@ public final class FocusHaloController {
     /// The glow layer, masked by the blurred halo shape, holds a conic
     /// gradient that turns for the hue sweep. Core Animation renders the
     /// masked glow off screen at `glowRasterScale` on each frame.
-    static func makeGlow() -> (CALayer, CAGradientLayer) {
+    static func makeGlow(_ color: FocusEffectColor = .blue) -> (CALayer, CAGradientLayer) {
         let glow = CALayer()
         glow.opacity = 0
         glow.shouldRasterize = true
@@ -300,7 +335,7 @@ public final class FocusHaloController {
 
         let gradient = CAGradientLayer()
         gradient.type = .conic
-        gradient.colors = FocusHaloAppearance.colors.map {
+        gradient.colors = color.haloColors.map {
             CGColor(srgbRed: $0.red, green: $0.green, blue: $0.blue, alpha: 1)
         }
         gradient.locations = FocusHaloAppearance.colorLocations.map { NSNumber(value: $0) }
@@ -325,19 +360,19 @@ public final class FocusHaloController {
 
     /// The moving picture and the real window use the same border. Drawing
     /// half of it inside the edge also keeps it visible against a screen edge.
-    static func makeEdge(scale: CGFloat, elapsed: TimeInterval = 0) -> CALayer {
+    static func makeEdge(scale: CGFloat, color: FocusEffectColor = .blue, strength: Double = FocusHaloAppearance.peakOpacity,
+                         from: Double = 0, after delay: TimeInterval = 0) -> CALayer {
         let edge = CALayer()
         edge.contentsScale = scale
         edge.cornerCurve = .continuous
         edge.borderWidth = FocusHaloAppearance.strokeWidth
-        edge.borderColor = NSColor.systemBlue.blended(withFraction: 0.33, of: .white)?.cgColor
-            ?? NSColor.systemBlue.cgColor
-        edge.shadowColor = NSColor.systemBlue.cgColor
+        edge.borderColor = color.nsColor.blended(withFraction: 0.33, of: .white)?.cgColor ?? color.nsColor.cgColor
+        edge.shadowColor = color.nsColor.cgColor
         edge.shadowOpacity = 0.56
         edge.shadowRadius = 3
         edge.shadowOffset = .zero
         edge.opacity = 0
-        fade(edge, strength: FocusHaloAppearance.peakOpacity, elapsed: elapsed)
+        fade(edge, strength: strength, elapsed: 0, from: from, after: delay)
         return edge
     }
 
@@ -350,11 +385,32 @@ public final class FocusHaloController {
         edge.shadowPath = outline.copy(strokingWithWidth: edge.borderWidth, lineCap: .round, lineJoin: .round, miterLimit: 1)
     }
 
-    private static func fade(_ layer: CALayer, strength: Double, elapsed: TimeInterval) {
+    /// How strong a layer is on screen now.
+    static func strength(of layer: CALayer) -> Double { layer.presentation().map { Double($0.opacity) } ?? 0 }
+
+    static func fadeOut(_ layer: CALayer, after delay: TimeInterval = 0) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = strength(of: layer)
+        fade.toValue = 0
+        fade.beginTime = CACurrentMediaTime() + max(0, delay)
+        fade.duration = FocusHaloAppearance.leaveTime
+        fade.isRemovedOnCompletion = false
+        fade.fillMode = .both
+        layer.add(fade, forKey: "FocusHaloFade")
+    }
+
+    /// - Parameter delay: The layer's panel appears this much later. Only the
+    ///   rise waits for it, so the end stays in step with the still halo.
+    private static func fade(_ layer: CALayer, strength: Double, elapsed: TimeInterval, from: Double = 0,
+                             after delay: TimeInterval = 0) {
         let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [strength, strength, 0]
-        fade.keyTimes = [0, NSNumber(value: FocusHaloAppearance.fadeStart), 1]
-        fade.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeOut)]
+        let latest = FocusHaloAppearance.fadeStart * FocusHaloAppearance.duration - FocusHaloAppearance.riseTime
+        let wait = min(max(0, delay), latest)
+        fade.values = (wait > 0 ? [from] : []) + [from, strength, strength, 0]
+        fade.keyTimes = ((wait > 0 ? [0] : []) + [wait / FocusHaloAppearance.duration,
+                         (wait + FocusHaloAppearance.riseTime) / FocusHaloAppearance.duration,
+                         FocusHaloAppearance.fadeStart, 1]).map { NSNumber(value: $0) }
+        fade.timingFunctions = ((wait > 0 ? [.linear] : []) + [.easeOut, .linear, .easeOut]).map { CAMediaTimingFunction(name: $0) }
         fade.duration = FocusHaloAppearance.duration
         // Name the start. Otherwise it is the next commit, and the edge on a
         // moving picture and the still halo fade out of step.
@@ -366,7 +422,7 @@ public final class FocusHaloController {
     }
 
     static func animate(glow: CALayer, gradient: CAGradientLayer, sweeps: Bool, elapsed: TimeInterval) {
-        fade(glow, strength: glowStrength, elapsed: elapsed)
+        fade(glow, strength: glowStrength, elapsed: elapsed, from: strength(of: glow))
         if elapsed > 0 {
             // The moving picture carried the rim alone. Bring the soft glow
             // in gently when the halo continues on the real window.

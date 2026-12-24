@@ -114,6 +114,8 @@ public protocol WindowMotion: AnyObject {
     /// Resolve Settings before doing any extra work for a picture.
     var activeMotion: (any WindowMotion)? { get }
     func finish()
+    /// A window is gone. The motion ends, and the halo of another window stays.
+    func finish(losing window: WindowID?)
     func correct(_ correction: WindowMotionCorrection, commit: () throws -> Void) throws
     func perform(_ request: WindowMotionRequest, commit: () throws -> Void) rethrows
 }
@@ -121,6 +123,7 @@ public protocol WindowMotion: AnyObject {
 public extension WindowMotion {
     var activeMotion: (any WindowMotion)? { self }
     func finish() {}
+    func finish(losing window: WindowID?) { finish() }
     func correct(_ correction: WindowMotionCorrection, commit: () throws -> Void) throws {
         finish()
         try commit()

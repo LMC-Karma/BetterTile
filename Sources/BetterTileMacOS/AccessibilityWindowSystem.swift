@@ -3424,8 +3424,11 @@ extension AccessibilityWindowSystem: TabbedWindowSystem {
         guard !managed.isEmpty,
               let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [NSDictionary] else { return nil }
+        let overlays = OverlayPanel.openNumbers
         return Self.windowServerRecords(from: info, defaultOnscreen: true).compactMap { record in
-            guard record.layer == 0, record.isOnscreen, !windowNumbers.contains(Int(record.windowID)) else { return nil }
+            // A focus border or the dimming covers no window.
+            guard record.layer == 0, record.isOnscreen, !windowNumbers.contains(Int(record.windowID)),
+                  !overlays.contains(record.windowID) else { return nil }
             // An identity whose process no longer matches is not addressable.
             let window = managed[record.windowID].flatMap { $0.processIdentifier == record.processIdentifier ? $0 : nil }
             return TabbedStackEntry(windowID: window?.id, frame: record.frame)

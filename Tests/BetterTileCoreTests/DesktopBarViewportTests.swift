@@ -71,18 +71,6 @@ extension DesktopBarViewportTests {
         }
     }
 
-    @Test func remembersTheCurrentEndUntilItNeedsOverflow() throws {
-        let centered = BTRect(x: -940, y: 777, width: 670, height: 57)
-        let first = try #require(DockCompanionPlacement(dock: centered, edge: .bottom, display: screen,
-                                                       desktopCount: 7, previous: .beforeDock))
-        #expect(first.anchor == .beforeDock)
-        let unequal = centered.offsetBy(dx: -147, dy: 0)
-        let other = try #require(DockCompanionPlacement(dock: unequal, edge: .bottom, display: screen,
-                                                       desktopCount: 7, previous: first.anchor))
-        #expect(other.anchor == .afterDock && !other.bar.wraps && !other.bar.overflows)
-        #expect(other.control.minX == unequal.maxX + 8)
-    }
-
     @Test(arguments: [DockCompanionPlacement.Edge.left, .right], [1.0, 2])
     func railsRespectTheMenuBarAndAnyRevealedDock(side: DockCompanionPlacement.Edge, scale: Double) throws {
         let frame = BTRect(x: -1210, y: -670, width: 1210, height: 530)

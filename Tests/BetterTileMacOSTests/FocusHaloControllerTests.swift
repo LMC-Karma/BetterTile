@@ -37,10 +37,10 @@ private func target(_ id: String, number: Int, x: Double = 200) -> FocusHaloTarg
     #expect(controller.playingWindowID == WindowID(rawValue: "a"))
     #expect(controller.glowLayer?.animation(forKey: "FocusHaloFade") != nil)
     #expect(controller.gradientLayer?.animation(forKey: "FocusHaloSweep") != nil)
-    // The soft glow renders at half a pixel per point and at most 30 frames a second.
+    // The soft glow renders at half a pixel per point and at most 60 frames a second.
     #expect(controller.glowLayer?.shouldRasterize == true)
     #expect(controller.glowLayer?.rasterizationScale == 0.5)
-    #expect(controller.glowLayer?.animation(forKey: "FocusHaloFade")?.preferredFrameRateRange.maximum == 30)
+    #expect(controller.glowLayer?.animation(forKey: "FocusHaloFade")?.preferredFrameRateRange.maximum == 60)
 
     let end = try #require(controller.endTask)
     await clock.waitForSleepers(count: 1)
@@ -56,7 +56,7 @@ private func target(_ id: String, number: Int, x: Double = 200) -> FocusHaloTarg
 }
 
 @MainActor
-@Test(.macOSTestApplication) func repeatForTheSameWindowKeepsTheHaloAndANewWindowReplacesIt() throws {
+@Test(.macOSTestApplication) func repeatForTheSameWindowKeepsTheHaloAndANewWindowReplacesIt() async throws {
     let clock = ManualClock()
     let (controller, ordered) = makeController(clock: clock)
     controller.show(target("a", number: 1))
@@ -65,15 +65,19 @@ private func target(_ id: String, number: Int, x: Double = 200) -> FocusHaloTarg
     #expect(controller.panel === first)
     // The same window after a snap: the halo follows it.
     controller.show(target("a", number: 1, x: 260))
-    let moved = try #require(controller.panel)
-    #expect(moved !== first)
-    #expect(first.contentView == nil)
+    #expect(controller.panel === first && first.frame.minX == 260 - FocusHaloAppearance.padding)
+    let edge = try #require(controller.edgeLayer)
     controller.show(target("b", number: 2, x: 900))
-    #expect(controller.panel !== moved)
     #expect(controller.panel !== first)
     #expect(controller.playingWindowID == WindowID(rawValue: "b"))
-    #expect(moved.contentView == nil)
     #expect(ordered() == [1, 1, 2])
+    // The old one fades out while the new one comes in.
+    #expect((edge.animation(forKey: "FocusHaloFade") as? CABasicAnimation)?.duration == FocusHaloAppearance.leaveTime)
+    #expect(first.contentView != nil)
+    // The new halo's own end waits too.
+    await clock.waitForSleepers(count: 2)
+    clock.advance(by: .milliseconds(200))
+    #expect(await waitUntil { first.contentView == nil })
     controller.cancel()
     #expect(controller.panel == nil)
 }
@@ -94,6 +98,11 @@ private func target(_ id: String, number: Int, x: Double = 200) -> FocusHaloTarg
     controller.show(target("a", number: 1))
     #expect(controller.panel?.sharingType == .readOnly)
     controller.cancel()
+}
+
+@MainActor private func waitUntil(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<1_000 where !condition() { await Task.yield() }
+    return condition()
 }
 
 /// How long a layer's fade has run, in seconds.

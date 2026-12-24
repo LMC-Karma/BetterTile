@@ -279,6 +279,11 @@ final class BetterTileModel {
     var focusHaloPresenterFactory: () -> any FocusHaloPresenting = { FocusHaloController() }
     /// Plays the Focus halo. It is made on first use.
     @ObservationIgnored private(set) lazy var focusHalo: FocusHaloHookup = makeFocusHaloHookup()
+    /// Tests replace the presenter that draws the steady focus effects.
+    @ObservationIgnored
+    var focusFramePresenterFactory: () -> any FocusFramePresenting = { FocusFrameController() }
+    /// Keeps the focus border and the dimming on the focused window.
+    @ObservationIgnored private(set) lazy var focusFrame: FocusFrameHookup = makeFocusFrameHookup()
     /// Automatic Apply shows one pill on each display, so two displays do not replace each other's.
     private var automaticResultPills: [DisplayID: ResultPillController] = [:]
     private var sessionStore = LayoutSessionStore() {
@@ -926,9 +931,9 @@ final class BetterTileModel {
         }
         self.windowMotionRouter = windowMotionRouter
         coordinator.motion = windowMotionRouter
-        coordinator.willPrepareWindowMotion = { [weak self] in self?.focusHalo.cancel() }
         coordinator.willPlaceWindows = { [weak self] placements in
             self?.settingsForeground.willPlace(placements)
+            self?.focusFrame.willPlaceWindows()
         }
         titleBarDoubleClick.isTabbedMember = { [weak self] id in self?.isTabbedMember(id) == true }
         titleBarDoubleClick.performAction = { [weak self] action, window in
@@ -964,6 +969,7 @@ final class BetterTileModel {
             self.workspaceRuntime?.schedulePendingCapture()
             self.schedulePendingWindowEvents()
             self.focusHalo.gestureEnded()
+            self.focusFrame.refresh()
         }
         dragSnap.carriedWindowSnappedHandler = { [weak self] displayID, _ in
             // The user placed a window carried from another desktop with a
@@ -1053,6 +1059,10 @@ final class BetterTileModel {
             self.statusMessage = message
             self.presentActionResult(succeeded: false, error: message, displayID: displayID)
         }
+        let gestureActivity: () -> Void = { [weak self] in self?.workspaceRuntime?.updateCommandPause() }
+        dragSnap.gestureActivityHandler = gestureActivity
+        linkedResize.gestureActivityHandler = gestureActivity
+        dividerResize.gestureActivityHandler = gestureActivity
         dividerResize.gestureWillBeginHandler = { [weak self] in self?.prepareWindowGesture() }
         linkedResize.gestureWillBeginHandler = { [weak self] in
             self?.prepareWindowGesture()
@@ -1063,6 +1073,7 @@ final class BetterTileModel {
         // A resize that starts during a hold is a new explicit action on its display.
         linkedResize.resizeWillBeginHandler = { [weak self] in self?.releaseDisplayChangeHoldForUserAction(on: $0) }
         dividerResize.gestureEndedHandler = { [weak self] in
+            self?.focusFrame.refresh()
             self?.workspaceRuntime?.schedulePendingCapture()
             self?.schedulePendingWindowEvents()
         }
@@ -1071,7 +1082,9 @@ final class BetterTileModel {
             return self.activeMode(for: displayID) == .manual && !self.dividerResize.isDragging
         }
         linkedResize.resizeEndedHandler = { [weak self] in
-            guard let self, !self.isShutDown, !self.isHoldingDisplayChange else { return }
+            guard let self, !self.isShutDown else { return }
+            self.focusFrame.refresh()
+            guard !self.isHoldingDisplayChange else { return }
             self.workspaceRuntime?.schedulePendingCapture()
             // A queued topology pass already refreshes the handles. Run
             // that single inventory on the next turn, after the final write.
@@ -1108,7 +1121,9 @@ final class BetterTileModel {
         }
         dragSnap.chooserMouseDownHandler = { [weak self] event in
             self?.receiveTabbedChooserMouseEvent(event)
-            self?.receivePaneApplicationMouseEvent(event, feed: "fallback")
+            guard let self else { return }
+            self.receivePaneApplicationMouseEvent(event, feed: "fallback")
+            if self.appKitWindowGestureFilter.allows(event) { self.focusFrame.pointer(event) }
         }
         dragSnap.requestMouseSequenceHandler = { [weak self] event in
             self?.receivePaneApplicationMouseEvent(event, feed: "fallback")
@@ -1118,6 +1133,7 @@ final class BetterTileModel {
             self.receiveTabbedChooserMouseEvent(event)
             self.receivePaneApplicationMouseEvent(event, feed: "event-tap")
             guard self.appKitWindowGestureFilter.allows(event) else { return }
+            self.focusFrame.pointer(event)
             // Capture the pressed edge before drag snapping reads focus and
             // inventories the desktop. Keep drag and release ordering intact.
             if event.kind == .leftMouseDown { self.linkedResize.handleSharedGestureEvent(event) }
@@ -1259,7 +1275,7 @@ final class BetterTileModel {
     /// The menu panel can still hold keyboard focus, so the halo waits until
     /// focus returns to the window named here. Under Off it reads nothing.
     private func beginHaloForCommand() {
-        guard configuration.focusHalo != .off else { return }
+        guard configuration.activeFocusHalo != .off else { return }
         let focused = try? system.focusedWindow()
         focusHalo.actionBegan(.command, windowID: focused?.id)
     }
@@ -3389,6 +3405,7 @@ final class BetterTileModel {
             settingsForeground.clear()
             workspaceInterrupted?(true)
             stopWindowVisuals()
+            focusFrame.stop()
         }
         syncSharedGestureMonitoring()
         syncLayoutWheelMonitoring()
@@ -3411,6 +3428,7 @@ final class BetterTileModel {
             statusMessage = "Accessibility access granted."
             workspaceResumed?()
             if recoverWindows { refreshActiveWindows(force: true) }
+            focusFrame.refresh()
             if effectiveWindowMotion == .spring { springMotion?.prepare() }
         } else {
             system.stopWindowObservation()
@@ -3644,6 +3662,8 @@ final class BetterTileModel {
         dragSnap.stop()
         titleBarDoubleClick.stop()
         linkedResize.stop()
+        // Last, because the end of a drag refreshes the effects.
+        focusFrame.stop()
         resultPill?.hide()
         resultPill = nil
         automaticResultPills.values.forEach { $0.hide() }
@@ -3703,10 +3723,11 @@ final class BetterTileModel {
             springMotion?.finish()
         }
         if changes.contains(.focusHalo) {
-            focusHalo.mode = configuration.focusHalo
+            applyFocusEffects()
         }
         if changes.contains(.overlayCapture) {
             focusHalo.presenter.showsInScreenRecordings = configuration.showsOverlaysInScreenRecordings
+            focusFrame.presenter.showsInScreenRecordings = configuration.showsOverlaysInScreenRecordings
         }
         if changes.contains(.overlayAppearance) {
             allTabbedOverlays.forEach { $0.overlayAppearance = configuration.overlayAppearance }
@@ -3745,10 +3766,13 @@ final class BetterTileModel {
         let hasChooser = paneApplicationPopover != nil || tabbedOverlays.values.contains(where: \.hasLayoutGallery)
         let observesRequests = paneApplicationRequest != nil
             || !completedRequestFocus.isEmpty
-        dragSnap.observesChooserMouseDown = hasChooser || observesRequests
+        // A click can raise a window above its border without another event.
+        let watchesBorder = configuration.focusEffects.showsBorder
+        dragSnap.observesChooserMouseDown = hasChooser || observesRequests || watchesBorder
         dragSnap.observesRequestMouseSequence = paneApplicationRequest != nil
         guard !isShutDown, hasAccessibilityPermission,
               configuration.snappingEnabled || configuration.linkedResizeEnabled || hasChooser || observesRequests
+                || watchesBorder
         else {
             sharedGestureEvents.stop()
             setUsesSharedGestureEvents(false)
@@ -3806,10 +3830,13 @@ final class BetterTileModel {
         // wait for the next layout pass or the landing read to retire it.
         notificationTokens.append(workspaceCenter.addObserver(
             forName: NSWorkspace.didHideApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let pid = application?.processIdentifier
             MainActor.assumeIsolated {
                 guard let self, !self.isShutDown else { return }
                 self.stopWindowVisuals()
+                if let pid { self.focusFrame.applicationHidden(pid) }
             }
         })
         let topologyNames: [Notification.Name] = [
@@ -4123,7 +4150,12 @@ final class BetterTileModel {
     /// A gesture, a display hold or a Space change defers window-event passes
     /// and launch discovery reads alike.
     var isWindowGestureActive: Bool {
-        activeBentoDrag != nil || dragSnap.isGestureActive || dividerResize.isDragging || linkedResize.isResizing
+        activeBentoDrag != nil || isPointerHoldingWindow
+    }
+
+    /// The part of a window gesture that lasts until the user lets go.
+    var isPointerHoldingWindow: Bool {
+        dragSnap.isGestureActive || dividerResize.isDragging || linkedResize.isResizing
     }
 
     private var defersWindowEventWork: Bool {
@@ -4667,6 +4699,7 @@ final class BetterTileModel {
             self.refreshActiveWindows(force: true)
             self.savedLayoutInventoryRevision &+= 1
             self.refreshSavedLayoutActionTarget()
+            self.focusFrame.refresh()
             self.displayTriggerRuntime?.displaysChanged()
         }
     }
@@ -4759,6 +4792,7 @@ final class BetterTileModel {
             self.suppressSpaceFrameEventsUntil = clock.now.advanced(by: .milliseconds(300))
             self.isStabilizingSpace = false
             self.settingsForeground.settled()
+            self.focusFrame.refresh()
             if self.pendingWorkspaceVisit != nil || self.pendingDesktopArrival != nil {
                 WorkspaceVisitCheck.trace("SpaceSettled", pending: self.pendingWorkspaceVisit ?? self.pendingDesktopArrival)
                 self.pendingWorkspaceVisit?.wake()
@@ -4877,6 +4911,7 @@ final class BetterTileModel {
         refreshFocusedDisplayWithoutLayout(recordsUserAction: fromManagedApplication)
         handleTabbedFocus()
         focusHalo.applicationActivated()
+        focusFrame.refresh()
         if effectiveWindowMotion == .spring { springMotion?.prepare() }
     }
 
@@ -5102,6 +5137,7 @@ final class BetterTileModel {
         guard let windows = try? observeVisibleWindows(reconcilesRecovery: true) else { return }
         let nativeObservation = system.nativeDesktopObservation()
         recordObservedWindows(windows, observation: nativeObservation)
+        recordEmptyDesktops(windows, observation: nativeObservation)
         let frameEvents = applicationRecoveryFrameEventPIDs
         if !frameEvents.isEmpty, windows.contains(where: { frameEvents[$0.id] != nil }) {
             pendingWindowEvents.recordTopologyChange()
@@ -5371,9 +5407,10 @@ final class BetterTileModel {
             // ends it. The peers that Focus mode minimizes are in no picture;
             // their late events must not cut the motion of the focus window.
             // The halo has one owner and survives them too.
-            if event.kind == .destroyed || !isFocusModePeer(event.windowID) { coordinator.motion.finish() }
+            if event.kind == .destroyed || !isFocusModePeer(event.windowID) { coordinator.motion.finish(losing: event.windowID) }
             focusHalo.windowBecameUnavailable(event.windowID)
         }
+        focusFrame.windowEvent(event)
         if menuForeground?.processIdentifier == event.processIdentifier {
             observeMenuWindowVisibility(event)
         }
@@ -7200,6 +7237,36 @@ final class BetterTileModel {
         }
         endLaunchDiscoveries(satisfiedBy: windows)
     }
+
+    /// Desktops where the last settled look found no visible window, also none
+    /// that no layout takes: a floating, a fixed-size or an excluded one.
+    @ObservationIgnored private(set) var emptyDesktops: Set<SavedLayoutDesktop> = []
+
+    /// - Parameter windows: Every window of a complete, settled read.
+    private func recordEmptyDesktops(_ windows: [WindowSnapshot], observation: NativeDesktopObservation?) {
+        guard let observation else { return emptyDesktops.removeAll() }
+        let shown = observation.windowsOnCurrentSpaces(windows).filter { !$0.isMinimized }
+        let minimized = Set(windows.lazy.filter(\.isMinimized).map(\.id))
+        // A window can go to a desktop that is not on screen.
+        let used = observation.windowMembership.reduce(into: Set<NativeSpaceID>()) {
+            if !minimized.contains($1.key) { $0.formUnion($1.value) }
+        }
+        emptyDesktops = emptyDesktops.filter {
+            observation.knownSpacesByDisplay[$0.displayID]?.contains($0.spaceID) == true && !used.contains($0.spaceID)
+        }
+        // An app that does not answer can have a window anywhere on screen.
+        let isComplete = system.unreadVisibleApplicationBundles.isEmpty
+            && system.unresponsiveApplicationRecoveryDeadlines.isEmpty
+        for (display, space) in observation.currentSpaceByDisplay {
+            let desktop = SavedLayoutDesktop(displayID: display, spaceID: space)
+            if isComplete, !used.contains(space), !shown.contains(where: { $0.displayID == display }) {
+                emptyDesktops.insert(desktop)
+            } else {
+                emptyDesktops.remove(desktop)
+            }
+        }
+    }
+
     /// Snapshots already read by normal reconciliation. Settings never polls AX.
     private(set) var observedRuleWindows: [WindowSnapshot] = [] {
         didSet { refreshPaneApplicationWindowChoices() }
@@ -7718,6 +7785,7 @@ final class BetterTileModel {
         #endif
         defer { scheduleUnresponsiveApplicationRecovery() }
         recordObservedWindows(observedWindows, observation: nativeObservation)
+        recordEmptyDesktops(observedWindows, observation: nativeObservation)
         if nativeObservation == nil { discardSpacePanelOverlays() }
         let windows = nativeObservation?.windowsOnCurrentSpaces(observedWindows) ?? observedWindows
         let previousFallbackMatches = applicationRecoveryFallbackMatches
@@ -8405,7 +8473,8 @@ final class BetterTileModel {
 
     private func stopWindowVisuals() {
         coordinator.motion.finish()
-        focusHalo.cancel()
+        focusHalo.cancel(atOnce: true)
+        focusFrame.gestureBegan()
     }
 
     // MARK: Focus halo
@@ -8421,7 +8490,9 @@ final class BetterTileModel {
     private func makeFocusHaloHookup() -> FocusHaloHookup {
         let presenter = focusHaloPresenterFactory()
         presenter.showsInScreenRecordings = configuration.showsOverlaysInScreenRecordings
-        return FocusHaloHookup(mode: configuration.focusHalo, presenter: presenter, environment: .init(
+        presenter.color = configuration.focusEffects.color
+        springMotion?.halo = presenter as? FocusHaloController
+        return FocusHaloHookup(mode: configuration.activeFocusHalo, presenter: presenter, environment: .init(
             now: { [clock] in clock.now },
             focusedWindow: { [weak self] in (try? self?.system.focusedWindow()) ?? nil },
             hasKeyboardFocus: { [weak self] window in
@@ -8436,8 +8507,48 @@ final class BetterTileModel {
                 self?.springMotion?.highlight(window.id, number: number, owner: window.processIdentifier,
                                               afterLanding: show) ?? .stationary
             },
-            cancelMovingHalo: { [weak self] in self?.springMotion?.cancelFocusHalo() }
+            cancelMovingHalo: { [weak self] in self?.springMotion?.cancelFocusHalo() },
+            played: { [weak self] in self?.focusFrame.haloPlayed() }
         ))
+    }
+
+    // MARK: Focus border and dimming
+
+    private func makeFocusFrameHookup() -> FocusFrameHookup {
+        let presenter = focusFramePresenterFactory()
+        presenter.showsInScreenRecordings = configuration.showsOverlaysInScreenRecordings
+        presenter.effects = configuration.focusEffects
+        springMotion?.focusEffects = presenter as? any GlideFocusEffects
+        springMotion?.haloColor = configuration.focusEffects.color
+        let hookup = FocusFrameHookup(presenter: presenter, environment: .init(
+            focusedWindow: { [weak self] in
+                // The end of a canceled drag refreshes the effects, also after access was removed.
+                guard let self, self.hasAccessibilityPermission, !self.isShutDown else { return nil }
+                return (try? self.system.focusedWindow()) ?? nil
+            },
+            hasKeyboardFocus: { [weak self] window in
+                self?.workspaceHasFocus(window.id, process: window.processIdentifier, reported: window) == true
+            },
+            isWindowGestureActive: { [weak self] in self?.isWindowGestureActive ?? false },
+            primaryButtonIsPressed: { [weak self] in self?.primaryButtonIsPressed() == true },
+            isTransientPopup: { [weak self] in (self?.system as? any TabbedWindowSystem)?.isTransientPopup($0) == true },
+            frontProcess: { [weak self] in (self?.system as? any TabbedWindowSystem)?.frontmostProcessIdentifier },
+            hasNoFocusedWindow: { [weak self] in (self?.system as? any TabbedWindowSystem)?.applicationFocus(of: $0) == .noWindow },
+            windowNumber: { [weak self] window in
+                (self?.system as? any TabbedWindowSystem)?.windowNumbers(for: [window])[window.id]
+            }
+        ), clock: clock)
+        hookup.dimsOnFocusChange = configuration.activeFocusHalo == .off
+        return hookup
+    }
+
+    private func applyFocusEffects() {
+        focusHalo.mode = configuration.activeFocusHalo
+        focusHalo.presenter.color = configuration.focusEffects.color
+        springMotion?.haloColor = configuration.focusEffects.color
+        focusFrame.dimsOnFocusChange = configuration.activeFocusHalo == .off
+        focusFrame.effects = configuration.focusEffects
+        syncSharedGestureMonitoring()
     }
 
     private func refreshDividerBoundaries(windows suppliedWindows: [WindowSnapshot]? = nil) {
@@ -9013,6 +9124,8 @@ extension BetterTileModel {
         overlay.showsOverlaysInScreenRecordings = configuration.showsOverlaysInScreenRecordings
         let sessionID = session.id
         overlay.onChooserVisibilityChange = { [weak self] in self?.syncSharedGestureMonitoring() }
+        // The focus border must stay below the bar's tabs.
+        overlay.onBarReveal = { [weak self] in self?.focusFrame.restack() }
         overlay.onAddApplication = { [weak self, weak overlay] paneID, view, rect in
             guard let self, let overlay, self.sessionStore.session(for: display.id)?.id == sessionID else { return }
             guard self.spacePanelOwnerIsCurrent(session, overlay: overlay) else { return }
@@ -12606,6 +12719,9 @@ struct WorkspaceObservation {
     let bindingRevision: UInt64
     var unresolvedPickerSpaces: [WindowID: NativeSpaceID] = [:]
     var incompleteActivationProcesses: Set<Int32> = []
+    /// Apps with a window on screen that did not answer. An empty name means
+    /// that the window server gave no list.
+    var unreadApplications: [String] = []
 
     /// Whole-app activation needs evidence for every sibling, including
     /// ordinary windows the app or the desktop lookup left out of the list.
@@ -12646,6 +12762,9 @@ extension BetterTileModel {
     }
 
     var workspaceAvailable: Bool { workspaceSessionAvailable && !isStabilizingSpace }
+
+    /// This user's session is on screen and unlocked.
+    var isSessionActive: Bool { displayChangeWorkspaceIsActive && !displayChangeScreenWasLocked }
 
     var workspaceGeneration: Int { spaceStabilizationGeneration }
 
@@ -13303,7 +13422,8 @@ extension BetterTileModel {
                                     frontmostPID: frontmost, focusedID: focused?.id, generation: spaceStabilizationGeneration,
                                     target: target, bindingRevision: bindingRevision,
                                     unresolvedPickerSpaces: includeRemote ? system.unresolvedPickerSpaces : [:],
-                                    incompleteActivationProcesses: incomplete)
+                                    incompleteActivationProcesses: incomplete,
+                                    unreadApplications: system.unreadVisibleApplicationBundles)
     }
 
     enum WorkspaceVisit {

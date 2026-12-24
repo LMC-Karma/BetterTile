@@ -809,7 +809,8 @@ sweep; it never confirms closure by itself.
 
 One listen-only session event tap forwards ordered scalar left-button values
 from a dedicated run loop to the main actor. Drag snapping and linked resizing
-share that stream. If tap creation or recovery fails, both consumers switch to
+share that stream. The Focus border listens to it too, also when both are off.
+If tap creation or recovery fails, both consumers switch to
 their existing `NSEvent` monitors as one unit so one physical event has one
 owner. Those monitors read each event's own location, so a stalled
 main actor cannot move a release point.
@@ -2884,8 +2885,9 @@ original bindings. It retires the source picture before the correction.
 The engine retargets the existing picture from its current position and
 velocity. A newly moving participant without a picture ends the motion and
 uses Instant. Neither path waits for another picture.
-Before preparing pictures, the model hides the previous Focus halo so it
-cannot mask a neighbouring source. Other app windows still block capture.
+A visible Focus halo stays while pictures are prepared. Capture leaves out
+every `OverlayPanel`, so the halo cannot mask a neighbouring source. Other app
+windows still block capture.
 
 The Focus halo requires the foreground app to confirm keyboard focus on
 the exact window. A main-window fallback cannot start or continue it.
@@ -2894,7 +2896,19 @@ A verified moving picture carries a narrow highlight from its first frame.
 The model checks the owner, window number and focus again on landing.
 A click-through panel
 above the real window continues the same fade with a transparent center.
-A new action, interruption or failed landing discards the pending effect.
+The halo never changes its strength within one frame. It rises in 0.1 seconds.
+When its window loses it, it leaves in 0.12 seconds. A second halo on the same
+window keeps its panel and goes on from the strength it has.
+A Glide that starts while a halo plays takes the halo into its picture at the
+same strength. The panel's halo goes when that picture is on screen. A change
+of direction in flight keeps the highlight.
+The rise on a new picture waits until the panel can be seen. The end does not
+wait, so it stays in step with the halo on the real window.
+A Glide that ends early gives the halo back to the real window at the same
+point of its fade. This happens before the next window write, without an
+Accessibility read. The halo ends without a fade when its window closes, moves
+with the pointer or lands in another place, because its outline would stay
+behind.
 Closing or minimizing any window ends the group picture, except a peer that
 Focus mode minimized. That peer is in no picture.
 When a Glide starts, the halo opens its own panel with hidden layers. A new
@@ -2902,18 +2916,58 @@ panel draws one refresh late, so this lets the still halo replace the
 moving picture in one Core Animation transaction at landing.
 The rim, its light and the glow follow a continuous corner, the curve that
 macOS uses. BetterTile does not read a window's real corner radius. The halo,
-Resize Preview and the Glide shells use 16 points for every window. Titled windows measured 16 on macOS 27.0.1. macOS 26 rounds a window
+the Focus border, Resize Preview and the Glide shells use 16 points for every
+window. Titled windows measured 16 on macOS 27.0.1. macOS 26 rounds a window
 with a toolbar more, so the outline can differ there. The glow's strength
 depends on the distance to that outline.
 While a halo plays, it compares its frame with the bounds WindowServer
 shows for that one window. It moves without restarting its fade, so an app
 that resizes late, in steps or twice keeps its halo. The halo ends when the
-window closes, is hidden or minimized, or leaves the desktop. With
-Instant, a layout batch does not end the halo. Glide clears any visible
-halo before preparing a picture.
+window closes, is hidden or minimized, or leaves the desktop. A layout batch
+does not end the halo.
 Hidden tab writes and Tabbed checkpoint recovery end an earlier flight
 before changing frames. Focus mode does so when that flight includes a
 peer. The Result pill has a separate lifetime.
+
+The Focus border and the dimming stay while a window has focus. With brief
+dimming, the desktop darkens for 1.2 seconds and clears in 0.4 seconds. Each
+halo starts it. With the halo off, each focus change starts it. A new start
+extends the dimming without a step in its strength. An action during the last
+0.4 seconds takes the same panels back, and a Glide picture that opens then
+fades in step with them. Two dark layers never lie on one another. The
+dimming also clears this way when the focused window closes.
+`FocusFrameHookup` reads focus after a focus, window, desktop or display
+event, and twice more within 600 ms, because an app can raise its windows
+after it reports focus. No timer runs while nothing changes.
+`FocusFrameController` keeps one click-through panel just above the focused
+window for the border, and one per display just below it for the dimming. Core Animation shapes draw both, so
+there is no bitmap. After a possible move, the controller compares the frame
+with WindowServer up to 60 times a second until the window rests for 0.4
+seconds. `FocusBorderGeometry` keeps the border inside the usable area.
+A Glide picture draws the same border on its moving window and darkens its
+still parts by the same amount. The panel hides its own border at the moment
+the picture appears. When the picture lands, the panel shows its border again
+under the picture's one, and the picture fades out over it. Changes in two
+windows can reach the screen one frame apart, so there is always one border.
+If the focus moves to another window during the Glide, the picture's border goes
+and the other window gets its own. A click raises that window, and the desktop's
+dimming with it, above the picture. An app can raise its window a moment after
+it reports the focus. The controller therefore asks WindowServer up to 60 times
+a second whether the desktop's dimming is above the picture. Only then does the
+picture's own dimming go.
+The border hides as soon as the pointer drags the window by its title bar or an
+edge, before drag snapping has found the window.
+Reads of the window order leave out every `OverlayPanel`.
+A click can raise the focused window above its border without an event. A
+press in the window therefore puts the border one window level higher, and
+150 ms later the panels go back around the window in the ordinary order. They
+do so again at 500 ms, because a busy app can raise its window late.
+During a Glide of other windows, the picture opens above the border and the
+dimming. The border then goes above the picture until its panel is gone. After a drop,
+the border fades in when the window has landed and the picture is gone.
+A sheet or a popup of the same app keeps the effects on the window behind it.
+A click on the desktop and a full-screen window remove them.
+A window that is not on screen gets no effects.
 
 ## Configuration
 
@@ -3640,12 +3694,40 @@ a Result pill on the display concerned. Workspaces also shows the full
 status line. A success that is already visible has no pill. The sign-in
 check stays quiet about success and about an unplugged display.
 
-Command-Tab checks readiness before taking the first Tab. The tap allows
-up to 12 ms for the main actor to check workspace availability and trust.
-This check reads no windows. An explicit refusal signals the waiting tap
-immediately. A timeout, cancellation or refusal leaves the whole sequence
-with macOS until Command lifts. A late reply cannot start a picker. Repeats
-and ordinary keys bypass the check. The tap passes arrows and typing
+The Command-Tab tap takes the first Tab without waiting for the main actor.
+The main actor opens the picker when it is free. A release that arrives in
+the meantime stays queued behind the press, so a quick tap still switches to
+the previous window. Each chord has a number. Cancelling a gesture retires
+its own number and keeps a newer press.
+
+A press stays with macOS until Command lifts in two cases:
+
+- A BetterTile dialog or menu is open, or the pointer holds a window by its
+  title bar, an edge or a divider. The main actor sets this flag before the
+  press, and the tap only reads it.
+- The main actor has not received an earlier press for more than 2 seconds.
+  The queued presses are dropped, and a picker that an earlier press opened
+  closes, so no late picker follows the system one.
+
+A press can arrive while the desktop changes, a layout applies or a desktop
+visit runs. It waits up to 2 seconds and opens on the
+settled desktop. A picker that a desktop change closes during the hold opens
+again in the same way, with the Tab presses of the gesture. After 2 seconds, a result pill gives the reason and
+macOS handles Command-Tab until the desktop settles. Escape or another
+shortcut ends the wait.
+
+The tap checks trust on each new chord. Every 5 seconds its own thread checks
+trust and whether macOS disabled the tap. Without trust, the tap closes and
+is never enabled again. After a failure, the runtime starts a new tap in
+250 ms. Each further attempt doubles the delay, up to 30 seconds. Sleep, lock
+and a session switch stop the tap. It returns with the wake or unlock event,
+before the displays settle, and never while the screen is locked.
+
+BetterTile does not move its tap ahead of one that another app installs
+later. That tap can only consume the event or pass it on, and two apps that
+reorder their taps would compete without end.
+
+A held Tab adds no steps until the picker is visible. The tap passes arrows and typing
 to the visible picker without reading any characters. The key panel uses
 the current keyboard layout to interpret text without the held modifier.
 It gives text to the native field editor locally. If another global
@@ -3654,8 +3736,7 @@ the picker after 250 ms. Typing, Find or a click cancels that dismissal. A short
 before presentation cancels the pending picker. Recording a shortcut pauses switching.
 Finishing recording or enabling shortcuts rechecks registration and conflicts.
 A conflict with another BetterTile shortcut pauses the switcher. It returns
-when the conflict ends. If macOS takes over Command-Tab, a changed shortcut
-does not resume the switcher. While the shortcut is paused, Settings and
+when the conflict ends. While the shortcut is paused, Settings and
 Setup name the reason from the live state.
 Losing focus retires the matching gesture. Held Tab repeats cannot reopen
 it after release. A late callback cannot retire a newer session.
@@ -3688,7 +3769,9 @@ Return in an interactive picker starts a separate request.
 Window Switcher uses one sweep and its native desktop observation. Each Tab
 advances one window, including siblings in the same app. A single tap can
 switch without loading icons or building a panel. The reveal deadline is
-95 ms from the first step. A second Tab requests the panel immediately.
+95 ms from the first step. The pictures of the cards that will be in view are
+requested at that first step, the highlighted window first. A quick tap
+discards them. A second Tab requests the panel immediately.
 Browsing and filtering use immutable rows and cached icons. A panel
 reads only the screen labels it needs. It reuses each result, including a
 missing label, until dismissal. Display names never determine ownership.
@@ -3888,11 +3971,13 @@ A full-screen selection requests focus on one verified window and checks
 the same full-screen Space, process, topology and focused window. Failure
 does not open the overview or take the window out of full screen.
 
-Desktop Bar can follow the Dock or use one screen edge. Beside Dock
-uses the display containing the Dock. Match Dock size reads the full
+Desktop Bar can follow the Dock or use one screen edge. Left of Dock and
+Right of Dock use the display containing the Dock. With a Dock at the side of
+the screen, they mean above and below it. Match Dock size reads the full
 thickness of its Accessibility list and estimates the center of the
 visible glass from its outer gap. Fit the tools and optional fold button
-at both ends of the list. Keep the same end while it fits. Try a single
+at both ends of the list. The chosen end wins when both show as many desktops.
+Until the choice changes, keep the same end while it fits. Try a single
 row, then two rows at least 58 points tall, even on a thin Dock. When
 neither end fits all desktops, Pages uses the fewest pages that fit.
 It distributes desktops evenly across those pages and centers each row.
@@ -3911,8 +3996,11 @@ Dock hover. Otherwise the pointer reveals it at the chosen edge. Hide it
 when the display disconnects or shows a full-screen Space. App preview
 hover resolves the Dock display separately. The bar slides in from its
 edge and fades over the outer half of the way, in about 300 ms, and leaves
-the same way. It turns around from its current position and speed. Clicks
-pass through until it rests.
+the same way. It turns around from its current position and speed. While it
+arrives, its visible shape keeps a plain click and gives it to the control
+under it when the bar rests, for up to one second. A release beside the
+control cancels, as it does at rest. A bar that turns around or shows other
+desktops forgets the click. While the bar leaves, clicks pass through.
 
 A desktop change, a window drag, an open switcher or Secure Input can stop
 workspace actions for a moment. The bar keeps its panel and its last
@@ -3955,12 +4043,12 @@ between the two finished shapes.
 Dock preview placement, magnification and collision checks reserve just
 the handle while folded. Revealing the bar also reveals the active
 desktop. The panel clips the host to the visible rectangle. Its rounded
-corners pass clicks through. A partial slide exposes neither mouse nor
-accessibility targets. A drag of five points or more cancels a desktop
+corners pass clicks through. A partial slide exposes no controls to the mouse
+or to accessibility. A drag of five points or more cancels a desktop
 click. An explicit overflow arrow press can give the panel keyboard
 focus. Hover and scrolling leave focus alone.
 
-For Beside Dock, `DesktopBarSlide` in Core follows the Dock. The observer
+For a bar beside the Dock, `DesktopBarSlide` in Core follows the Dock. The observer
 reads the Dock's list on a background queue and stamps each position with
 its time. The samples set position and speed. A display link asks the
 slide for a position at the time each frame appears, so no frame waits for
@@ -4071,11 +4159,36 @@ owns the visible rows and images for one panel. Opt-in reserves the space
 for each picture. Icons appear while visible rows wait for permission.
 The macOS adapter checks the grant off the main actor before enumerating
 windows, before capture and before delivering an image. These checks do
-not prompt. On return, cancellation and revocation take precedence over
+not prompt. One check covers the start of a request and the window list
+that follows it. Every capture has its own check before and after it. On return, cancellation and revocation take precedence over
 a pending result. The app checks that the same row is still visible.
 New visible requests keep their arrival order. A missing offscreen picture
 can retry once after fresh requests. A stale callback cannot supply an image
 to the retry or a recycled row.
+
+A Dock item or desktop preview opens after the pointer rests on its target
+for 230 ms. Once the pointer has been still for 50 ms, `WorkspaceRuntime`
+reads the windows once and requests the pictures of the cards that will be in view. The panel takes
+over this read and this `WindowThumbnails` session when it opens. A pointer
+that keeps moving over a target requests nothing. `PointerRest` counts
+movement within 4 pt as still. A window that
+opens or closes before the panel makes it read again. If the pointer leaves or moves
+to another target, or if the Dock, the desktop or a permission changes,
+`dropPreparedPreview` closes the session and discards its pictures. No
+picture outlives its hover. The first request of a session starts at once.
+Later requests come from scrolling and wait 55 ms for rows that only pass
+by. The window server draws one capture at a time, about 25 to 30 ms each,
+whatever it shows. Windows on one display that do not overlap therefore share
+one capture of that display, which names only those windows
+(`WindowThumbnailProvider.batches`). Each window is cut out into its own
+picture. A pixel that two windows share belongs to neither. If one of them
+moved meanwhile, or a cut is empty, each window gets its own capture before the
+windows that come later. Windows in one capture never
+overlap each other, so a stack of windows needs one capture for each layer. A
+window that crosses a display edge or is on another desktop always gets its
+own. Three workers keep it busy during the permission checks and the title bar
+read. At most three title bars are read at a time. More workers do not make it faster. A picture that arrives after its
+card fades in over the icon. A discarded picture disappears at once.
 The macOS adapter checks window identity and sharing state before
 and after each ScreenCaptureKit request. General and the switching pages
 use an asynchronous system preflight on appearance and reactivation. They
@@ -4092,6 +4205,19 @@ Turning off pictures from other desktops removes those images and pending
 requests. Visible local pictures survive. Interrupted local requests can
 resume. Revoking access or turning off previews clears both. The same session supplies
 the Dock preview, desktop diagram or switcher currently on screen.
+
+A desktop card without a picture states its reason. `DesktopPreviewContent`
+compares the window read with the desktop membership of every known window.
+**No windows** needs a complete read. A minimized window, a hidden app or a
+window that BetterTile cannot read or draws no card for has its own text.
+The window list does not include accessory apps or BetterTile itself.
+A miniature has only the last layout of its desktop, and a layout leaves out
+floating, fixed-size and excluded windows. `emptyDesktops` therefore keeps the
+desktops where the last settled look found no visible window of any kind. There, a small
+dashed outline stands where a window would be. A desktop that was not seen, or
+that got a window since, shows its number only. An app can also open a new
+window on a desktop that is not on screen. The outline then stays until the
+next visit.
 
 The Clear bar draws its reflection and rim inside its own edge. The system
 glass supplies tint, blur and refraction. Drawers and previews keep a separate

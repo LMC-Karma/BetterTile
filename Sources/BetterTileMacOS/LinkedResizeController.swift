@@ -35,7 +35,9 @@ public final class LinkedResizeController {
     /// the target of a new explicit action.
     public var resizeWillBeginHandler: ((DisplayID) -> Void)?
     public var isResizing: Bool { hasStartedResizing }
-    private var hasStartedResizing = false
+    private var hasStartedResizing = false { didSet { gestureActivityHandler?() } }
+    /// `isResizing` can have changed.
+    public var gestureActivityHandler: (() -> Void)?
     public var isEnabledForDisplay: ((DisplayID) -> Bool)?
 
     private let coordinator: WindowCoordinator

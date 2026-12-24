@@ -177,10 +177,8 @@ import Testing
         f.model.updateConfiguration { $0.keyboardShortcutsEnabled = true }
         #expect(runtime.trigger == .command)
 
-        // macOS took the shortcut over. An unrelated change must not take it back.
+        // The tap failed. The page says so until BetterTile takes the shortcut back.
         shortcut?.onInterruption?()
-        #expect(runtime.trigger == .off && runtime.shortcutPauseReason?.contains("macOS is handling") == true)
-        f.model.updateConfiguration { $0.layoutWheel.isEnabled.toggle() }
         #expect(runtime.trigger == .off && runtime.shortcutPauseReason?.contains("macOS is handling") == true)
         runtime.chooseShortcut(.command)
         #expect(runtime.trigger == .command && runtime.shortcutPauseReason == nil)

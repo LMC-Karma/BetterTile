@@ -204,7 +204,13 @@ public struct DiagnosticsReport: Equatable, Sendable {
             Setting("Snapping", onOff(c.snappingEnabled)),
             Setting("Linked resize", onOff(c.linkedResizeEnabled)),
             Setting("Resize feedback", c.resizeFeedbackMode == .ghost ? "Resize Preview" : "Live Resize"),
+            Setting("Focus effects", c.focusEffects.isEnabled ? "On" : "Off"),
             Setting("Focus halo", c.focusHalo.title),
+            Setting("Focus border", c.focusEffects.border == .off ? "Off"
+                : "\(c.focusEffects.border.title), \(c.focusEffects.borderStyle.title)"),
+            Setting("Focus color", c.focusEffects.color.title),
+            Setting("Dim other windows", c.focusEffects.dimming.title + (c.focusEffects.dimming != .off && c.focusEffects.dimsBriefly ? ", briefly" : "")),
+            Setting("Dim other displays", onOff(c.focusEffects.dimsOtherDisplays)),
             Setting("Window motion", c.windowMotion.title),
             Setting("Adaptive gap", "\(number(c.bentoInnerGap)) pt"),
             Setting("Adaptive new window side", c.bentoNewWindowSide.rawValue.capitalized),

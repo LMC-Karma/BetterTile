@@ -34,11 +34,11 @@ import Testing
             }
         }
         for _ in 0..<2 {
-            try await waitForSettingsUI("the expanded bar", in: host, timeout: .seconds(3)) {
+            try await waitForSettingsUI("the expanded bar", in: host) {
                 panel.frame == expanded && button("Collapse Desktop Bar") != nil
             }
             #expect(AXProbe.press(try #require(button("Collapse Desktop Bar"))))
-            try await waitForSettingsUI("the folded bar", in: host, timeout: .seconds(3)) {
+            try await waitForSettingsUI("the folded bar", in: host) {
                 panel.frame.width == 60 && button("Expand Desktop Bar") != nil
             }
             #expect(runtime.switching.barFolded)

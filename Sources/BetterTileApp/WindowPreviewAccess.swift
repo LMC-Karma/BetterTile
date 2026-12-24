@@ -158,7 +158,7 @@ struct WindowPreviewControls: View {
 
     private var reason: String {
         let scope = access.includeOtherDesktops ? " It covers other desktops when you include their windows." : ""
-        return "Screen Recording shows window pictures on current desktops.\(scope) They stay in memory while you browse. "
+        return "Screen Recording shows window pictures on current desktops.\(scope) They stay in memory only while you switch or browse. "
             + "BetterTile saves no pictures and records no audio or video. Glide uses the same access for "
             + "moving windows, wallpaper and visible app content in the motion area. "
             + "Choose Instant in Window Layout to turn Glide off."

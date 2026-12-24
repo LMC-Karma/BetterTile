@@ -38,7 +38,7 @@ final class MotionLog: WindowMotion {
 }
 
 @MainActor
-private func motionModel(peers: Int = 0, system: FakeAppWindowSystem = .init())
+func motionModel(peers: Int = 0, system: FakeAppWindowSystem = .init())
     -> (FakeAppWindowSystem, BetterTileModel, MotionLog) {
     _ = NSApplication.shared
     for index in 0..<peers {
@@ -116,7 +116,8 @@ private func wheelTarget(_ system: FakeAppWindowSystem) -> LayoutWheelTarget {
     model.showFocusHalo(on: system.windows[0].id, reason: .windowSwitcher)
     try #require(!halo.shown.isEmpty)
     let previous = halo.cancelCount
-    log.beforePictures = { #expect(halo.cancelCount > previous) }
+    // The picture takes the halo over. A gap would look like a flicker.
+    log.beforePictures = { #expect(halo.cancelCount == previous) }
 
     // The focused window takes the other half, so its peer moves too.
     model.perform(before[0].minX > system.mainDisplay.visibleFrame.minX ? .leftHalf : .rightHalf)

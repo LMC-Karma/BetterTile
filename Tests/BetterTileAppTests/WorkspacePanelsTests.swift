@@ -567,14 +567,22 @@ struct WorkspacePanelsTests {
         runtime.makeOptionShortcut = { notify in WindowSwitcherShortcut(input: input, onEvent: notify) }
         runtime.chooseShortcut(.option)
         try #require(input.receive != nil)
+        let access = WindowPreviewAccess(preflight: { true })
+        access.enable()
+        var pictures: WindowThumbnails?
+        runtime.makeThumbnails = { _, _, _ in
+            pictures = WindowThumbnails(access: access, targets: [:], verify: { _, _ in true })
+            return pictures
+        }
         input.modifiers = []
         input.tab()
+        #expect(pictures?.closed == false)
         // A slow inventory can put the reveal ahead of the next modifier poll.
         await system.advance(by: .milliseconds(100))
         #expect(fixture.presented.isEmpty)
         input.tick?()
         #expect(system.raiseRequests.map(\.0) == [next.id])
-        #expect(fixture.presented.isEmpty)
+        #expect(fixture.presented.isEmpty && pictures?.closed == true)
     }
 
     enum PickerPath: CaseIterable { case held, menu, escape }

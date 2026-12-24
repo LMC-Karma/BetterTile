@@ -2,13 +2,18 @@ import Foundation
 
 /// The look and timing of the Focus halo, in logical points and seconds.
 ///
-/// An immediate rim stays visible during travel. Both the rim and the
-/// softer gradient fade on the same timeline after the first quarter second.
+/// The rim comes in quickly and stays visible during travel. Both the rim and
+/// the softer gradient fade on the same timeline after the first quarter second.
 public enum FocusHaloAppearance {
     /// The whole halo, from the first frame to the last.
     public static let duration = 0.82
     /// The opacity at the strongest point.
     public static let peakOpacity = 0.60
+    /// How long the halo takes to reach full strength. A halo that starts or
+    /// ends within one frame looks like a flicker.
+    public static let riseTime = 0.1
+    /// How long a halo that ends before its time takes to go.
+    public static let leaveTime = 0.12
     /// When the fade starts, as a fraction of `duration`.
     public static let fadeStart = 0.255 / duration
     public static let strokeWidth = 1.5
@@ -45,11 +50,16 @@ public enum FocusHaloAppearance {
 
     /// The gradient's colours, once around the window from the top:
     /// blue, toward cyan, blue, toward indigo, blue.
-    public static var colors: [Color] {
-        let blue = color(hue: baseHue, saturation: 1, lightness: 0.58)
-        let cyan = color(hue: baseHue - hueShift, saturation: 1, lightness: 0.58 + hueShift / 300)
-        let indigo = color(hue: baseHue + hueShift, saturation: 0.95, lightness: 0.62)
-        return [blue, cyan, blue, indigo, blue]
+    public static var colors: [Color] { colors(hue: baseHue) }
+
+    /// The same sweep around another hue.
+    /// - Parameter saturation: 0 for gray, 1 for a full color.
+    public static func colors(hue: Double, saturation: Double = 1) -> [Color] {
+        func turned(_ degrees: Double) -> Double { (hue + degrees + 360).truncatingRemainder(dividingBy: 360) }
+        let base = color(hue: turned(0), saturation: saturation, lightness: 0.58)
+        let before = color(hue: turned(-hueShift), saturation: saturation, lightness: 0.58 + hueShift / 300)
+        let after = color(hue: turned(hueShift), saturation: 0.95 * saturation, lightness: 0.62)
+        return [base, before, base, after, base]
     }
 
     /// Where each of `colors` sits around the window, from 0 to 1.

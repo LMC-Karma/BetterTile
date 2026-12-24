@@ -540,6 +540,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         // Restore the validated anchor before the revealed strip overlaps that window.
         if ordering, panel.level == .normal, view.collapsed, !collapsed, let anchor = paneAnchors[id] {
             orderPanel(panel, .above, anchor)
+            onBarReveal?()
         }
         view.setAutoHideCollapsed(collapsed,
                                   at: now, animated: animated && ordering && !spaceChangeSuspended && !dividerIsDragging() && !pane.tabs.isEmpty)
@@ -1144,6 +1145,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         return menu
     }
 
+    /// A hidden tab bar came back directly above its window.
+    public var onBarReveal: (() -> Void)?
     public var onChooserVisibilityChange: (() -> Void)?
     public var hasLayoutGallery: Bool { gallery != nil }
 

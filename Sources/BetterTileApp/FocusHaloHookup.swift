@@ -5,11 +5,12 @@ import BetterTileMacOS
 @MainActor
 protocol FocusHaloPresenting: AnyObject {
     var showsInScreenRecordings: Bool { get set }
+    var color: FocusEffectColor { get set }
     var playingTarget: FocusHaloTarget? { get }
     func show(_ target: FocusHaloTarget, elapsed: Double)
     /// A moving picture carries the halo first. `show` continues it.
     func prepare(_ target: FocusHaloTarget)
-    func cancel()
+    func cancel(atOnce: Bool)
 }
 
 extension FocusHaloController: FocusHaloPresenting {}
@@ -30,8 +31,10 @@ final class FocusHaloHookup {
         var isWindowGestureActive: () -> Bool
         /// The WindowServer number of a window, when it is on screen.
         var windowNumber: (WindowSnapshot) -> Int?
-        var highlight: ((WindowSnapshot, Int, @escaping @MainActor () -> Void) -> SpringMotionEngine.FocusHaloPlacement)?
+        var highlight: ((WindowSnapshot, Int, @escaping @MainActor (_ confirmsFocus: Bool) -> Void) -> SpringMotionEngine.FocusHaloPlacement)?
         var cancelMovingHalo: (() -> Void)?
+        /// A halo started, on the real window or on a moving picture.
+        var played: (() -> Void)?
     }
 
     private(set) var policy: FocusHaloPolicy
@@ -71,10 +74,9 @@ final class FocusHaloHookup {
 
     // MARK: Actions
 
-    /// A keyboard shortcut or a Layout Wheel command started.
+    /// A keyboard shortcut or a Layout Wheel command started. A halo that
+    /// plays goes on until the action has its own.
     func actionBegan(_ reason: FocusHaloReason, windowID: WindowID? = nil) {
-        generation &+= 1
-        if movingUntil != nil { cancel() }
         policy.actionBegan(reason, windowID: windowID, now: environment.now())
     }
 
@@ -142,12 +144,15 @@ final class FocusHaloHookup {
 
     /// A drag, a resize or a Glide started. An ordinary placement does not
     /// end the halo: the controller keeps it on the window.
-    func cancel() {
+    /// - Parameter atOnce: The window closes or leaves its place, so nothing
+    ///   may fade out there.
+    func cancel(atOnce: Bool = false) {
         generation &+= 1
         target = nil
-        if movingUntil != nil { environment.cancelMovingHalo?() }
+        // A picture can also have taken the halo of a resting window.
+        environment.cancelMovingHalo?()
         movingUntil = nil
-        presenter.cancel()
+        presenter.cancel(atOnce: atOnce)
     }
 
     func windowBecameUnavailable(_ id: WindowID?) {
@@ -155,7 +160,7 @@ final class FocusHaloHookup {
             policy.windowBecameUnavailable(id)
             guard id == target else { return }
         }
-        cancel()
+        cancel(atOnce: true)
     }
 
     // MARK: Playing
@@ -170,19 +175,24 @@ final class FocusHaloHookup {
                       stillRequested: @escaping @MainActor () -> Bool = { true }) {
         guard case let .show(windowID, _) = decision, let window = focused,
               window.id == windowID, let number = environment.windowNumber(window), stillRequested() else { return }
-        if movingUntil != nil { cancel() }
         generation &+= 1
         target = windowID
         let expected = generation
         let owner = window.processIdentifier
         let start = environment.now()
-        let placement = environment.highlight?(window, number) { [weak self] in
+        let placement = environment.highlight?(window, number) { [weak self] confirmsFocus in
             guard let self, self.generation == expected, self.movingUntil != nil else { return }
             self.movingUntil = nil
             let time = start.duration(to: self.environment.now()).components
             let elapsed = Double(time.seconds) + Double(time.attoseconds) * 1e-18
             guard elapsed >= 0, elapsed < FocusHaloAppearance.duration, self.policy.mode != .off,
-                  !self.environment.isWindowGestureActive(), let current = self.environment.focusedWindow(),
+                  !self.environment.isWindowGestureActive() else { return }
+            guard confirmsFocus else {
+                // The picture showed this halo until now. A focus change ends
+                // it as before.
+                return self.present(window, number: number, elapsed: elapsed, stillRequested: stillRequested)
+            }
+            guard let current = self.environment.focusedWindow(),
                   current.id == windowID, current.processIdentifier == owner,
                   current.isEligible, self.environment.hasKeyboardFocus(current),
                   self.environment.windowNumber(current) == number, stillRequested() else { return }
@@ -191,10 +201,14 @@ final class FocusHaloHookup {
         switch placement ?? .stationary {
         case .moving:
             movingUntil = start.advanced(by: .seconds(FocusHaloAppearance.duration))
-            presenter.cancel()
+            presenter.cancel(atOnce: false)
             presenter.prepare(haloTarget(window, number: number))
+            environment.played?()
         case .stationary:
+            environment.cancelMovingHalo?()
+            movingUntil = nil
             present(window, number: number, elapsed: 0, stillRequested: stillRequested)
+            environment.played?()
         case .stale:
             cancel()
         }

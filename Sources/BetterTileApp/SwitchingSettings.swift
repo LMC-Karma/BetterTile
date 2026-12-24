@@ -45,11 +45,23 @@ enum SwitchingSize: String, CaseIterable {
 }
 
 enum DesktopBarPlacement: String, CaseIterable {
-    case dock, left, right
+    /// `dock` is right of the Dock and keeps its stored name.
+    case beforeDock, dock, left, right
+
+    var title: String {
+        switch self {
+        case .beforeDock: "Left of Dock"
+        case .dock: "Right of Dock"
+        case .left: "Left Edge"
+        case .right: "Right Edge"
+        }
+    }
+    var isBesideDock: Bool { edge == nil }
+    var dockEnd: DockCompanionPlacement.Anchor { self == .beforeDock ? .beforeDock : .afterDock }
 
     var edge: DockCompanionPlacement.Edge? {
         switch self {
-        case .dock: nil
+        case .beforeDock, .dock: nil
         case .left: .left
         case .right: .right
         }
@@ -103,7 +115,7 @@ enum SwitcherDisplay: String, CaseIterable {
     var barDisplay = DesktopBarDisplay.main
     var stayVisible = false
     var barFinish = DesktopBarFinish.clear
-    var followsDockSize: Bool { barPlacement == .dock && matchDockSize }
+    var followsDockSize: Bool { barPlacement.isBesideDock && matchDockSize }
     var customThickness: Double? { followsDockSize ? nil : barSize.barThickness }
     var remote = true
     var dock = false
@@ -462,15 +474,14 @@ struct SwitchingSettings: View {
                 Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: { runtime.setDesktopBarEnabled($0) }))
                     .labelsHidden().toggleStyle(.switch)
             }
-            SettingsRow("Placement") {
+            SettingsRow("Placement", caption: options.barPlacement.isBesideDock ? Self.placementCaption : nil, controlAlignment: .top) {
                 Picker("Placement", selection: Binding(get: { options.barPlacement }, set: { runtime.setBarPlacement($0) })) {
-                    Text("Beside Dock").tag(DesktopBarPlacement.dock)
-                    Text("Left Edge").tag(DesktopBarPlacement.left)
-                    Text("Right Edge").tag(DesktopBarPlacement.right)
+                    ForEach(DesktopBarPlacement.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .settingsSegmented()
+                .help("Beside a vertical Dock, left is above it and right is below it.")
             }
-            if options.barPlacement != .dock {
+            if !options.barPlacement.isBesideDock {
                 SettingsRow("Display") {
                     Picker("Display", selection: Binding(get: { options.barDisplay }, set: { runtime.setBarDisplay($0) })) {
                         Text("Main display").tag(DesktopBarDisplay.main)
@@ -512,7 +523,7 @@ struct SwitchingSettings: View {
                 }
                 .settingsSegmented()
             }
-            if options.barPlacement == .dock {
+            if options.barPlacement.isBesideDock {
                 SettingsRow("Match Dock size", caption: "Follow the Dock size. Two rows can be taller.") {
                     Toggle("Match Dock size", isOn: Binding(get: { options.matchDockSize }, set: { runtime.setMatchDockSize($0) }))
                         .labelsHidden().toggleStyle(.switch)
@@ -523,7 +534,7 @@ struct SwitchingSettings: View {
                     .labelsHidden().toggleStyle(.switch)
             }
         } footer: {
-            if options.barPlacement == .dock {
+            if options.barPlacement.isBesideDock {
                 tips("If the Dock fills the edge, click the side button for the list or Control-click for grid.")
             }
         }
@@ -574,6 +585,8 @@ struct SwitchingSettings: View {
 
     static let barSampleCaption = "In the sample, point to a desktop to preview it, click to switch, or open the list or grid. "
         + "Its windows are invented. Nothing changes on your Mac."
+
+    static let placementCaption = "Uses the other side when only that has room."
 
     static let chevronCaption = "Click the chevron to fold the bar. The current desktop number stays visible when available."
 
@@ -737,7 +750,8 @@ enum SwitchingSamples {
             DesktopBarItem(desktop: .init(displayID: .init(rawValue: "sample"), spaceID: .init(rawValue: UInt64(index + 1))),
                            number: index + 1, name: titles.indices.contains(index) ? titles[index] : nil,
                            current: index == selected, mode: nil, screen: screen,
-                           frames: arrangements.indices.contains(index) ? arrangements[index] : [])
+                           frames: arrangements.indices.contains(index) ? arrangements[index] : [],
+                           vacancy: arrangements.indices.contains(index) ? nil : .empty)
         }
     }
 
@@ -767,7 +781,7 @@ enum SwitchingSamples {
           placement: DesktopBarPlacement = .dock, overflow: DesktopBarOverflow = .pages) {
         guard [3, 7, 18].contains(count) else { return nil }
         let sampleDock = count == 3 ? SwitchingSamples.dock : BTRect(x: 232, y: 744, width: 736, height: 56)
-        dock = placement == .dock ? sampleDock : nil
+        dock = placement.isBesideDock ? sampleDock : nil
         let placements = (0..<count).compactMap { index -> DockCompanionPlacement? in
             if let edge = placement.edge {
                 let frame = BTRect(x: 0, y: 0, width: 600, height: 422)
@@ -777,7 +791,7 @@ enum SwitchingSamples {
             }
             return DockCompanionPlacement(dock: sampleDock, edge: .bottom, display: SwitchingSamples.display,
                 desktopCount: count, style: style, namedIndex: index < 3 ? index : nil,
-                customThickness: thickness, showsChevron: showsChevron, overflow: overflow)
+                customThickness: thickness, showsChevron: showsChevron, preferred: placement.dockEnd, overflow: overflow)
         }
         guard placements.count == count else { return nil }
         var rects: [BTRect] = []
@@ -1462,7 +1476,7 @@ struct DesktopBarStage: View {
             }
         }
         .padding(.horizontal, 7)
-        .frame(width: frame.width, height: frame.height, alignment: .trailing)
+        .frame(width: frame.width, height: frame.height, alignment: scene.placements[selected].anchor == .beforeDock ? .leading : .trailing)
         .clipped()
         .sampleDockGlass(appearance, thickness: frame.height)
         .offset(x: frame.minX, y: frame.minY)
@@ -1606,8 +1620,8 @@ struct SwitchingGuide: View {
                             switcher(runtime)
                         }
                         HStack(spacing: 8) {
-                            choice("List", symbol: "list.bullet", selected: style == .list) { setStyle(.list) }
                             choice("Grid", symbol: "square.grid.2x2", selected: style == .grid) { setStyle(.grid) }
+                            choice("List", symbol: "list.bullet", selected: style == .list) { setStyle(.list) }
                         }
                         .accessibilityElement(children: .contain).accessibilityLabel("Window Switcher view")
                         Text("Hold Shift to go back. Type to search, then press Return. Esc cancels. Hover to close (×) or minimize (−).")

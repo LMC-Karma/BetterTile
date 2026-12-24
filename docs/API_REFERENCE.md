@@ -121,7 +121,7 @@ These names ship in release builds. Each call is a public Apple API.
 | `AppleInterfaceStyle` and the distributed notification `AppleInterfaceThemeChangedNotification` ([source](../Sources/BetterTileMacOS/LayoutWheelLiquidAdapter.swift), [source](../Sources/BetterTileMacOS/LayoutWheelLiquidPreview.swift)) | The Layout Wheel follows the system light or dark appearance, even when BetterTile's Settings override the app appearance. | Read and observe only. The notification only triggers a redraw. | A missing value means light. Public appearance and color notifications also refresh the wheel. |
 | Mission Control identifiers `mc`, `mc.display`, `mc.spaces`, `mc.spaces.list`, `mc.spaces.add` ([source](../Sources/BetterTileMacOS/MissionControlNavigation.swift)) | **Add a Desktop…** and **Create Desktop for…** create a desktop after confirmation. | **Writes.** BetterTile opens `/System/Applications/Mission Control.app`, sends `AXPress` to Add once, then presses the new desktop's button once. It inspects only `com.apple.WindowManager` and `com.apple.dock`, each a single process under `/System/Library/CoreServices/`. It needs the Space observation, a frame match for the display, an enabled button, Accessibility access, Secure Input off and an unchanged topology before each press. It never uses a localized title or a screen coordinate. | It checks up to 45 times at 70 ms intervals. A changed or missing tree cancels the operation. A press that times out counts as sent and is never repeated, so a desktop can still appear. BetterTile never removes a desktop. |
 | `x-apple.systempreferences:` pane IDs `com.apple.preference.security?Privacy_Accessibility`, `?Privacy_ScreenCapture` and `com.apple.Desktop-Settings.extension` ([source](../Sources/BetterTileApp/SetupAssistantView.swift), [source](../Sources/BetterTileApp/WindowPreviewAccess.swift)) | Open the System Settings pane that a permission or Dock setting needs. | Opens System Settings only. | If Setup cannot open the Desktop & Dock pane, it opens System Settings. The other buttons have no fallback. |
-| Command-Tab session event tap ([source](../Sources/BetterTileMacOS/CommandTabShortcut.swift)) | The optional Command-Tab replacement consumes the shortcut before the system switcher sees it. | Public `CGEvent.tapCreate` at the head of the session. Apple does not document that this order suppresses the system switcher. | When macOS disables the tap, BetterTile cancels the open gesture and enables the tap again once. If that fails, Command-Tab returns to macOS. |
+| Command-Tab session event tap ([source](../Sources/BetterTileMacOS/CommandTabShortcut.swift)) | The optional Command-Tab replacement consumes the shortcut before the system switcher sees it. | Public `CGEvent.tapCreate` at the head of the session. Apple does not document that this order suppresses the system switcher. | When macOS disables the tap, BetterTile cancels the open gesture and enables the tap again. A check every 5 seconds finds a tap that stopped without a callback. If enabling fails, Command-Tab returns to macOS and BetterTile starts a new tap after 250 ms, with longer delays up to 30 seconds. A tap without Accessibility trust closes. |
 
 ### Other system conventions
 
@@ -207,7 +207,12 @@ compatibility guarantee for those inputs.
   `CGWindowListCreateDescriptionFromArray` for selected numbers. While a
   [Focus halo](../Sources/BetterTileMacOS/FocusHaloController.swift) plays,
   a public `NSView.displayLink` reads the bounds and on-screen state of that
-  one window up to 60 times a second. No read runs without a halo.
+  one window up to 60 times a second. No read runs without a halo. The
+  [Focus border](../Sources/BetterTileMacOS/FocusFrameController.swift) uses
+  the same read after a possible move, until its window rests for 0.4 seconds.
+  When the focus moves, or the focused window can have been raised, during a
+  Glide, it also asks with
+  `.optionOnScreenAboveWindow` which windows are above the picture.
   [The ID array](../Sources/BetterTileMacOS/WindowObservationSupport.swift)
   uses `CFArrayCreate` with raw window IDs. The
   [stack reader](../Sources/BetterTileMacOS/WindowStackReading.swift)
@@ -283,6 +288,8 @@ compatibility guarantee for those inputs.
     linked resizing fall back together to AppKit monitors.
     `NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`
     keeps presses on BetterTile controls out of native window gestures.
+    The optional Focus border also listens, and starts the tap on its own when
+    both gesture features are off.
   - Optional [Middle Click](../Sources/BetterTileMacOS/LayoutWheelMiddleClickMonitor.swift)
     uses `.defaultTap` for other-button events. It suppresses button 2
     through release only when the press matches the selected plain or
@@ -317,10 +324,16 @@ audio stream. BetterTile rechecks permission and discards late results.
 - [Window Previews](../Sources/BetterTileMacOS/WindowThumbnailProvider.swift)
   use `SCShareableContent.excludingDesktopWindows` and filter by window number,
   PID, bundle, layer and visibility. Only verified targets with both
-  other-desktop options enabled widen enumeration. For each window,
-  `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration` and
-  `SCScreenshotManager.captureImage` produce a still up to 360 × 220 pixels.
-  A batch takes at most 12 windows, two at a time. Dock previews can crop
+  other-desktop options enabled widen enumeration. For a window
+  alone, `SCContentFilter(desktopIndependentWindow:)`, `SCStreamConfiguration`
+  and `SCScreenshotManager.captureImage` produce a still up to 360 × 220 pixels.
+  Windows on one display that do not overlap share one still through
+  `SCContentFilter(display:including:)`, which names only those windows, and
+  `SCStreamConfiguration.sourceRect`. It has at most 2560 × 1600 pixels.
+  `CGWindowListCreateDescriptionFromArray` then confirms that no window moved.
+  BetterTile cuts the still into stills up to 360 × 220 pixels and drops it.
+  If a window moved, or a cut is empty, each window gets its own still. A batch has at most 12 windows
+  and three captures at a time. Dock previews can crop
   a verified title bar using the title element and close button geometry.
   Missing access or failed validation leaves the icon.
 - [Glide](../Sources/BetterTileMacOS/WindowPictures.swift) looks up
@@ -353,7 +366,8 @@ audio stream. BetterTile rechecks permission and discards late results.
   `collectionBehavior`, `ignoresMouseEvents`, window levels and
   `order(_:relativeTo:)` for previews, dividers, the
   [Tabbed curtain and strips](../Sources/BetterTileMacOS/TabbedOverlayController.swift),
-  [Focus halo](../Sources/BetterTileMacOS/FocusHaloController.swift) and
+  [Focus halo](../Sources/BetterTileMacOS/FocusHaloController.swift), the
+  [Focus border and dimming](../Sources/BetterTileMacOS/FocusFrameController.swift) and
   [Result pills](../Sources/BetterTileMacOS/ResultPillController.swift).
   [OverlayCapturePolicy](../Sources/BetterTileMacOS/OverlayCapturePolicy.swift)
   requests `NSWindow.sharingType` of `.none` or `.readOnly`. Glide always

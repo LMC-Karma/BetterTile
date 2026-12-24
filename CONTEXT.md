@@ -221,6 +221,14 @@ The animation setting for a snap or another discrete layout change.
 **Glide** moves a picture while the real window goes to its final frame.
 It needs approval to include the visible background in the snap area.
 
+## Focus effects
+
+What marks the window you work in: the **Focus halo**, the **Focus border**
+and **Dim other windows**. Each has its own setting, and one switch turns all
+of them off. The halo is brief. The border stays on the window with keyboard
+focus in any app that has a Dock icon. The dimming stays with it, or lasts
+about a second and a half.
+
 ## Focus halo
 
 A brief outline around the window that received focus. The default shows
@@ -229,6 +237,19 @@ shortcut, the Layout Wheel, a menu command, the Repair Layout icon, a
 title-bar double click, or Saved Layout Apply. A drag shows no halo, because
 the pointer already marks the window. The halo can also follow every focus
 change or stay off.
+
+## Focus border
+
+A steady line around the focused window: thin, medium or thick, and solid,
+gradient or glowing. It sits outside the window and moves inside where a
+screen edge, the menu bar or the Dock would hide it. A drag hides it until
+the window rests. A Glide carries it along.
+
+## Dim other windows
+
+A darker desktop behind the focused window. **Keep dimmed** sets how long it
+stays: **Always**, or **Briefly**. Brief dimming comes with each Focus halo.
+With the halo off, it comes with each focus change.
 
 ## Result pill
 

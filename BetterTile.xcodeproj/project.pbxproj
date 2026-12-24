@@ -49,7 +49,8 @@
 		5A0A0000000000000000B002 /* GeneralSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F002 /* GeneralSettings.swift */; };
 		5A0A0000000000000000B003 /* WindowLayoutSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F003 /* WindowLayoutSettings.swift */; };
 		C0C0FA100000000000000B01 /* FocusHaloHookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0FA100000000000000F01 /* FocusHaloHookup.swift */; };
-		C0C0FA100000000000000B02 /* FocusHaloSettingsRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0FA100000000000000F02 /* FocusHaloSettingsRow.swift */; };
+		C0C0FA100000000000000BF1 /* FocusFrameHookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0FA100000000000000FF1 /* FocusFrameHookup.swift */; };
+		C0C0FA100000000000000B02 /* FocusEffectsSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C0FA100000000000000F02 /* FocusEffectsSettings.swift */; };
 		E6E000000000000000000001 /* WindowMotionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6E000000000000000000002 /* WindowMotionSettings.swift */; };
 		5A0A0000000000000000B004 /* MenuBarSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F004 /* MenuBarSettings.swift */; };
 		5A0A0000000000000000B007 /* MenuBarIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F007 /* MenuBarIcon.swift */; };
@@ -171,7 +172,8 @@
 		5A0A0000000000000000F002 /* GeneralSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettings.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F003 /* WindowLayoutSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayoutSettings.swift; sourceTree = "<group>"; };
 		C0C0FA100000000000000F01 /* FocusHaloHookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusHaloHookup.swift; sourceTree = "<group>"; };
-		C0C0FA100000000000000F02 /* FocusHaloSettingsRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusHaloSettingsRow.swift; sourceTree = "<group>"; };
+		C0C0FA100000000000000FF1 /* FocusFrameHookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusFrameHookup.swift; sourceTree = "<group>"; };
+		C0C0FA100000000000000F02 /* FocusEffectsSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusEffectsSettings.swift; sourceTree = "<group>"; };
 		E6E000000000000000000002 /* WindowMotionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowMotionSettings.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F004 /* MenuBarSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarSettings.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F007 /* MenuBarIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIcon.swift; sourceTree = "<group>"; };
@@ -283,7 +285,8 @@
 				5A0A0000000000000000F002 /* GeneralSettings.swift */,
 				5A0A0000000000000000F003 /* WindowLayoutSettings.swift */,
 				C0C0FA100000000000000F01 /* FocusHaloHookup.swift */,
-				C0C0FA100000000000000F02 /* FocusHaloSettingsRow.swift */,
+				C0C0FA100000000000000FF1 /* FocusFrameHookup.swift */,
+				C0C0FA100000000000000F02 /* FocusEffectsSettings.swift */,
 				E6E000000000000000000002 /* WindowMotionSettings.swift */,
 				A2F000000000000000000002 /* ShortcutsSettings.swift */,
 				5A0A0000000000000000F004 /* MenuBarSettings.swift */,
@@ -496,7 +499,8 @@
 				5A0A0000000000000000B002 /* GeneralSettings.swift in Sources */,
 				5A0A0000000000000000B003 /* WindowLayoutSettings.swift in Sources */,
 				C0C0FA100000000000000B01 /* FocusHaloHookup.swift in Sources */,
-				C0C0FA100000000000000B02 /* FocusHaloSettingsRow.swift in Sources */,
+				C0C0FA100000000000000BF1 /* FocusFrameHookup.swift in Sources */,
+				C0C0FA100000000000000B02 /* FocusEffectsSettings.swift in Sources */,
 				E6E000000000000000000001 /* WindowMotionSettings.swift in Sources */,
 				A2F000000000000000000001 /* ShortcutsSettings.swift in Sources */,
 				5A0A0000000000000000B004 /* MenuBarSettings.swift in Sources */,

@@ -528,12 +528,13 @@ private final class FakeWindows {
         let engine = engine(real: real)
         snap(engine, real, [(first, floating, left)])
         var shown = false
-        let deferred = engine.highlight(first, number: 1, owner: 123) {
+        let deferred = engine.highlight(first, number: 1, owner: 123) { confirmsFocus in
             shown = true
+            #expect(confirmsFocus)
             #expect(!engine.isAnimating && engine.panelsForTesting.isEmpty)
         }
         #expect(deferred == .moving)
-        #expect(engine.highlight(second, number: 1, owner: 123) { Issue.record("Unrelated window") } == .stationary)
+        #expect(engine.highlight(second, number: 1, owner: 123) { _ in Issue.record("Unrelated window") } == .stationary)
         #expect(!shown)
         switch event {
         case "interrupted": engine.finish()
@@ -546,9 +547,13 @@ private final class FakeWindows {
         default: break
         }
         runToEnd(engine)
-        #expect(shown == (event == "landed"))
+        #expect(shown == (event == "landed" || event == "retargeted"))
         #expect(!engine.isAnimating && engine.panelsForTesting.isEmpty)
         #expect(real.moveCount == (event == "retargeted" ? 2 : 1))
+    }
+
+    private static func local(_ rect: BTRect, in region: BTRect) -> CGRect {
+        CGRect(x: rect.minX - region.minX, y: rect.minY - region.minY, width: rect.size.width, height: rect.size.height)
     }
 
     /// The clock, the soft hand-over and the release of every picture.
