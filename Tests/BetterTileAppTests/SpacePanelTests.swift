@@ -153,7 +153,7 @@ func spacePanelKeepsExactPanelsAndCorrectsChangedMembership(omitDisplay: Bool) a
     f.switchTo(f.a)
     #expect(f.model.presentedTabbedState(on: f.system.mainDisplay.id)?.windowIDs.count == 1)
     try await f.settle()
-    try #require(await waitFor { first.state.windowIDs == Set(f.system.windows.map(\.id)) })
+    try #require(await f.system.waitFor { first.state.windowIDs == Set(f.system.windows.map(\.id)) })
     #expect(f.overlays.count == 1)
     #expect(first.acceptsTabDrags)
     #expect(firstPanels.allSatisfy { $0.focusRequests == 0 })
@@ -181,7 +181,7 @@ func spacePanelKeepsExactPanelsAndCorrectsChangedMembership(omitDisplay: Bool) a
     f.system.offscreenWindowIDs = [aWindow.id]
     f.system.focusedID = bWindow.id
     f.model.setActiveMode(.tabbed)
-    try #require(await waitFor { f.overlays.count == 2 && !f.model.hasPendingTabbedPlacement })
+    try #require(await f.system.waitFor { f.overlays.count == 2 && !f.model.hasPendingTabbedPlacement })
     let second = try #require(f.overlays[1].value)
     #expect(first !== second)
     let writes = f.system.frameWriteCounts
@@ -278,7 +278,7 @@ func spacePanelOffSpaceLifecycleUpdatesBeforeArrival(kind: WindowSystemEvent.Kin
     try await f.enter()
     let weak = try #require(f.overlays.first)
     f.model.setActiveMode(.manual)
-    try #require(await waitFor { f.model.activeLayoutMode == .manual && !f.model.hasPendingTabbedPlacement })
+    try #require(await f.system.waitFor { f.model.activeLayoutMode == .manual && !f.model.hasPendingTabbedPlacement })
     #expect(f.panels.allSatisfy { !$0.isVisible })
     #expect(weak.value == nil)
 }
@@ -400,7 +400,7 @@ func spacePanelPresentationResetsWithoutOrderingOnDeparture(presentation: Tabbed
     let first = try #require(f.overlays.first?.value)
     f.system.focusedID = peerWindow.id
     f.model.setActiveMode(.tabbed)
-    try #require(await waitFor { f.model.presentedTabbedState(on: peer.id)?.windowIDs == [peerWindow.id]
+    try #require(await f.system.waitFor { f.model.presentedTabbedState(on: peer.id)?.windowIDs == [peerWindow.id]
         && !f.model.hasPendingTabbedPlacement })
     let second = try #require(f.overlays.last?.value)
     #expect(first !== second)
@@ -417,7 +417,7 @@ func spacePanelPresentationResetsWithoutOrderingOnDeparture(presentation: Tabbed
     let chooser = second.makeLayoutGallery()
     chooser.content.select(.grid)
     chooser.content.apply()
-    try #require(await waitFor { f.model.presentedTabbedState(on: peer.id)?.panes.count == 4
+    try #require(await f.system.waitFor { f.model.presentedTabbedState(on: peer.id)?.panes.count == 4
         && !f.model.hasPendingTabbedPlacement })
     #expect(f.model.presentedTabbedState(on: f.system.mainDisplay.id) == nil)
     f.system.desktopObservation?.currentSpaceByDisplay[f.system.mainDisplay.id] = f.a
@@ -437,7 +437,7 @@ func spacePanelPresentationResetsWithoutOrderingOnDeparture(presentation: Tabbed
     let weak = try #require(f.overlays.first)
     f.model.shutdown()
     #expect(weak.value == nil)
-    try #require(await waitFor { f.panels.isEmpty })
+    try #require(await f.system.waitFor { f.panels.isEmpty })
 }
 
 @Test(.appTestApplication) @MainActor func spacePanelBackgroundSweepDoesNotHideDepartedSession() async throws {
@@ -492,7 +492,7 @@ func spacePanelPresentationResetsWithoutOrderingOnDeparture(presentation: Tabbed
     let chooser = fallback.makeLayoutGallery()
     chooser.content.select(.grid)
     chooser.content.apply()
-    try #require(await waitFor { f.model.activeTabbedState?.panes.count == 4 && !f.model.hasPendingTabbedPlacement })
+    try #require(await f.system.waitFor { f.model.activeTabbedState?.panes.count == 4 && !f.model.hasPendingTabbedPlacement })
     let pane = try #require(fallback.state.panes.last?.id)
     fallback.onIntent?(.activate(pane))
     #expect(f.model.activeTabbedState?.activePaneID == pane)
@@ -553,7 +553,7 @@ func spacePanelLifecycleImmediatelyBeforeDeparture(kind: WindowSystemEvent.Kind)
     }
     defer { f.system.onWindowNumbers = nil }
     f.model.setActiveMode(.tabbed)
-    try #require(await waitFor { switched && !f.model.hasPendingTabbedPlacement })
+    try #require(await f.system.waitFor { switched && !f.model.hasPendingTabbedPlacement })
     #expect(!f.panels.contains { $0.firstOrderedSpace == f.b },
             "A's retained panels must not be first ordered on B after pre-order reads")
     f.model.beginActiveSpaceStabilization()

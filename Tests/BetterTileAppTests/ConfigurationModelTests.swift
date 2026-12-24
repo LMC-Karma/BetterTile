@@ -16,7 +16,8 @@ private func temporaryConfigurationStore() throws -> ConfigurationStore {
     let store = ConfigurationStore(fileURL: directory.appending(path: "configuration.json"))
     let original = Data("{\n  \"schemaVersion\": 999, \"futurePreference\": \"keep-me\"\n}\n".utf8)
     try original.write(to: store.fileURL)
-    let model = makeOffscreenModel(store: store, system: FakeAppWindowSystem(), startRuntime: false)
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    let model = makeOffscreenModel(store: store, system: system, startRuntime: false)
     defer { model.shutdown() }
     #expect(model.configurationLoadError as? ConfigurationError == .unsupportedFutureVersion(999))
     let explanation = try #require(model.configurationSaveBlockedReason)
@@ -29,7 +30,7 @@ private func temporaryConfigurationStore() throws -> ConfigurationStore {
     #expect(model.configurationSaveBlockedReason == explanation)
     model.statusMessage = nil
     #expect(model.configurationSaveBlockedReason == explanation)
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     #expect(try Data(contentsOf: store.fileURL) == original)
     model.flushConfiguration()
     #expect(try Data(contentsOf: store.fileURL) == original)
@@ -146,11 +147,12 @@ private func temporaryConfigurationStore() throws -> ConfigurationStore {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = ConfigurationStore(fileURL: directory.appending(path: "nested/configuration.json"))
-    let model = makeOffscreenModel(store: store, system: FakeAppWindowSystem(), startRuntime: false)
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    let model = makeOffscreenModel(store: store, system: system, startRuntime: false)
     defer { model.shutdown() }
     #expect(model.configurationLoadError == nil)
     #expect(model.configurationSaveBlockedReason == nil)
     model.updateConfiguration { $0.menuBarActions = [.rightHalf] }
-    let saved = await waitFor { (try? store.load().menuBarActions) == [.rightHalf] }
+    let saved = await system.waitFor { (try? store.load().menuBarActions) == [.rightHalf] }
     #expect(saved, "The delayed configuration save did not complete.")
 }

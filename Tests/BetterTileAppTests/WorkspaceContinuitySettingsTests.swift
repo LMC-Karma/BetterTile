@@ -8,6 +8,105 @@ import Testing
 
 @MainActor @Suite(.appTestApplication)
 struct WorkspaceContinuitySettingsTests {
+    @Test(arguments: WorkspaceDefaultMode.allCases)
+    func savedModePersistsIndependentlyOfTheAppAndLayout(_ choice: WorkspaceDefaultMode) throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        _ = try display(f)
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        let defaults = MemoryDefaults()
+        let runtime = WorkspaceRuntime(model: f.model, defaults: defaults, store: WorkspaceStore(url: url))
+        let global = f.model.configuration.defaultLayoutMode
+        let draft = try #require(runtime.continuitySettings(on: f.other.id))
+        let editor = WorkspaceSettingsEditor()
+        editor.open(draft)
+        draft.name = "Notes"
+        draft.defaultFile = f.url.lastPathComponent
+        draft.keep = true
+        draft.defaultMode = choice
+        editor.save(in: runtime)
+        let saved = try #require(editor.draft)
+        #expect(saved.defaultMode == choice && !saved.hasChanges)
+        #expect(saved.defaultFile == f.url.lastPathComponent)
+        let loaded = WorkspaceStore(url: url).load()
+        #expect(loaded.count == 1 && loaded[0].defaultMode == choice)
+        #expect(loaded.first?.checkpoint == nil)
+        let restarted = WorkspaceRuntime(model: f.model, defaults: defaults, store: WorkspaceStore(url: url))
+        let id = try #require(saved.entry?.id)
+        let observed = try #require(f.system.desktopObservation)
+        #expect(f.model.startingMode(on: f.other.id, observation: observed) == global)
+        let rebound = restarted.bindings.rebind(id, to: draft.desktop, observation: observed)
+        try #require(rebound)
+        #expect(f.model.startingMode(on: f.other.id, observation: observed) == choice.mode)
+        #expect(f.model.startingMode(on: f.system.mainDisplay.id, observation: observed) == global)
+        #expect(f.model.startingMode(on: f.other.id, observation: nil) == global)
+        var fullScreen = observed
+        fullScreen.fullscreenSpaceIDs = [draft.desktop.spaceID]
+        #expect(f.model.startingMode(on: f.other.id, observation: fullScreen) == global)
+        let editing = try #require(restarted.continuitySettings(on: f.other.id))
+        editing.defaultMode = nil
+        #expect(editing.hasChanges)
+        editor.open(editing)
+        editor.save(in: restarted)
+        #expect(editor.saved && editor.draft?.defaultMode == nil)
+        #expect(editor.draft?.defaultFile == f.url.lastPathComponent)
+        #expect(f.model.configuration.defaultLayoutMode == global)
+        #expect(f.model.savedLayoutApplier?.lastRun == nil)
+        #expect(f.system.frameWriteCounts.isEmpty && f.system.raiseRequests.isEmpty)
+    }
+
+    @Test func editRemoteWorkspaceWithoutSwitchingOrCapturingTheVisibleDesktop() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        _ = try display(f)
+        let display = f.other.id
+        let remote = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[display]?.insert(remote)
+        f.system.desktopObservation?.desktopOrder[display]?.append(remote)
+        let runtime = WorkspaceRuntime(model: f.model)
+        let first = try #require(runtime.continuitySettings(on: display))
+        #expect(first.desktops.map(\.current) == [true, false])
+        let draft = try #require(runtime.continuitySettings(on: display, selecting: remote, in: first.navigation))
+        #expect(!draft.isHere && draft.desktopTitle == "Desktop 2")
+        let editor = WorkspaceSettingsEditor()
+        draft.name = "Reading"
+        draft.defaultMode = .tabbed
+        draft.follow = true
+        editor.open(draft)
+        editor.save(in: runtime)
+        #expect(editor.error != nil && runtime.bindings.catalog.entries.isEmpty)
+        draft.follow = false
+        editor.save(in: runtime)
+        let saved = try #require(editor.draft)
+        #expect(editor.saved && !saved.hasChanges && !saved.isHere)
+        #expect(saved.desktop == draft.desktop && saved.defaultMode == .tabbed)
+        #expect(runtime.bindings.entry(for: first.desktop) == nil)
+        for action: WorkspaceRuntime.WorkspaceAction in [.applyLayout, .useMode] {
+            #expect(runtime.perform(action, for: saved) != nil)
+        }
+        #expect(f.model.workspaceDesktop(on: display)?.0 == first.desktop)
+        #expect(f.system.applicationActivations.isEmpty && f.system.frameWriteCounts.isEmpty)
+        f.system.desktopObservation?.currentSpaceByDisplay[display] = remote
+        f.model.beginActiveSpaceStabilization()
+        #expect(f.model.activeMode(for: display) == .tabbed)
+    }
+
+    @Test func mapReorderingCannotTransferAnEditedNameToADifferentDesktop() throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        _ = try display(f)
+        let other = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id]?.insert(other)
+        f.system.desktopObservation?.desktopOrder[f.other.id]?.append(other)
+        let runtime = WorkspaceRuntime(model: f.model)
+        let draft = try #require(runtime.continuitySettings(on: f.other.id, selecting: other))
+        draft.defaultMode = .adaptive
+        f.system.desktopObservation?.desktopOrder[f.other.id]?.reverse()
+        #expect(runtime.continuitySettings(on: f.other.id, selecting: other, in: draft.navigation) == nil)
+        #expect(runtime.saveContinuity(draft, name: "Work", defaultFile: nil) != nil)
+        #expect(runtime.bindings.catalog.entries.isEmpty)
+        #expect(f.system.raiseRequests.isEmpty)
+    }
 
     private func display(_ f: SavedLayoutActionFixture) throws -> UUID {
         let id = UUID()
@@ -158,9 +257,16 @@ struct WorkspaceContinuitySettingsTests {
         #expect(stored.checkpoint?.slots.count == 1)
         let restarted = WorkspaceRuntime(model: f.model, defaults: defaults, store: WorkspaceStore(url: url))
         let id = WorkspaceID(rawValue: stored.id)
-        let observation = try #require(f.system.desktopObservation)
-        let rebound = restarted.bindings.rebind(id, to: draft.desktop, observation: observation)
-        try #require(rebound)
+        let available = try #require(restarted.continuitySettings(on: f.other.id))
+        let entry = try #require(restarted.unpairedWorkspaces.first)
+        #expect(available.entry == nil && entry.id == id)
+        available.name = "Unsaved"
+        #expect(!restarted.reconnect(entry, to: available))
+        available.name = ""
+        try #require(restarted.reconnect(entry, to: available))
+        #expect(restarted.unpairedWorkspaces.isEmpty)
+        #expect(!restarted.reconnect(entry, to: available))
+        #expect(f.system.frameWriteCounts.isEmpty && f.system.applicationActivations.isEmpty)
         let paused = try #require(restarted.continuitySettings(on: f.other.id))
         #expect(paused.paused)
         try FileManager.default.removeItem(at: f.url)

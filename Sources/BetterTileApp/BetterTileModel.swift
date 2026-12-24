@@ -17,12 +17,20 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
     func isKnownApplicationHidden(_ processIdentifier: Int32) -> Bool
     /// Known windows of the applications that the last complete sweep did not read.
     var unreadableApplicationWindowIDs: Set<WindowID> { get }
+    var unreadVisibleApplicationBundles: [String] { get }
     func visibleWindows(recoveringApplicationPIDs: inout Set<Int32>) throws -> [WindowSnapshot]
     func cachedVisibleWindows(refreshing ids: Set<WindowID>) throws -> [WindowSnapshot]?
     func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot]
+    func restoreVisibleWindows() throws -> [WindowSnapshot]
     var pickerVisitSpaces: [WindowID: NativeSpaceID] { get }
+    var unresolvedPickerSpaces: [WindowID: NativeSpaceID] { get }
+    var unlocatedPickerBundles: Set<String> { get }
+    var omittedPickerProcesses: Set<Int32> { get }
+    func hasWorkspaceSheet(in bundle: String) -> Bool
+    func desktopForActivation(of pid: Int32, onScreen: Set<WindowID>, offScreen: Set<WindowID>) -> NativeDesktopObservation?
     func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation
     var pickerBindingRevision: UInt64 { get }
+    func restoreBindingIsCurrent(_ id: WindowID, asOf revision: UInt64, visit: Bool) -> Bool
     func withPickerWindow(_ id: WindowID, asOf revision: UInt64, remote: Bool,
                           _ perform: (WindowSnapshot) -> Bool) -> Bool
     func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation?
@@ -55,8 +63,21 @@ extension AccessibilityWindowSystem: BetterTileWindowSystem {}
 
 extension BetterTileWindowSystem {
     var pickerVisitSpaces: [WindowID: NativeSpaceID] { [:] }
+    var unresolvedPickerSpaces: [WindowID: NativeSpaceID] { [:] }
+    var unlocatedPickerBundles: Set<String> { [] }
+    var omittedPickerProcesses: Set<Int32> { [] }
+    func hasWorkspaceSheet(in bundle: String) -> Bool { false }
+    func desktopForActivation(of pid: Int32, onScreen: Set<WindowID>, offScreen: Set<WindowID>) -> NativeDesktopObservation? {
+        guard let live = refreshNativeDesktopObservation(),
+              let hits = (self as? any WindowStackReading)?.windowServerPresence(for: onScreen.union(offScreen)),
+              hits.count == onScreen.count + offScreen.count, hits.allSatisfy({ id, hit in
+                  hit.processIdentifier == pid && (hit.isOnScreen ? onScreen : offScreen).contains(id)
+              }) else { return nil }
+        return live
+    }
     func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation { desktop }
     func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot] { try visibleWindows() }
+    func restoreVisibleWindows() throws -> [WindowSnapshot] { try visibleWindows() }
     func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation? { nativeDesktopObservation() }
 }
 
@@ -93,6 +114,7 @@ extension BetterTileWindowSystem {
     var unreadOnScreenWindowIDs: Set<WindowID> { [] }
     func displayArrangement() -> DisplayArrangement { DisplayArrangement(displays()) }
     var unreadableApplicationWindowIDs: Set<WindowID> { [] }
+    var unreadVisibleApplicationBundles: [String] { [] }
     func restoreEnhancedUserInterfaceBeforeQuit() {}
 }
 
@@ -184,6 +206,7 @@ final class BetterTileModel {
     #endif
 
     private let coordinator: WindowCoordinator
+
     /// Chooses Spring or Instant for each placement. Set once in `init`.
     @ObservationIgnored private var windowMotionRouter: WindowMotionRouter?
     private var springMotion: SpringMotionEngine? { windowMotionRouter?.spring as? SpringMotionEngine }
@@ -648,7 +671,20 @@ final class BetterTileModel {
     /// that application's previous main window key instead; for a short
     /// time such a focus change is corrected rather than treated as a
     /// selection.
-    private var tabbedIntendedFocus: (windowID: WindowID, until: BetterTileClock.Instant)?
+    private struct IntendedTabFocus {
+        let windowID: WindowID
+        let until: BetterTileClock.Instant
+        var pick: WorkspaceVisitCheck.TabSelection?
+        var confirmed = false
+        var correctionSent = false
+    }
+    private var tabbedIntendedFocus: IntendedTabFocus?
+    static let unconfirmedPickerFocus = "Couldn’t confirm keyboard focus. Select the window before typing."
+    private static let unconfirmedFocusTitle = "Couldn’t confirm keyboard focus"
+    /// The window that the focus warning names, and the window that macOS
+    /// reported then. The warning ends when focus moves away from that state.
+    private var focusWarning: (window: WindowID, reported: WindowID?)?
+    @ObservationIgnored private var focusWarningTask: Task<Void, Never>?
     /// Tabbed reads a window-edge resize only after the user lets go, so it
     /// never fights the drag. Tests replace this.
     var primaryButtonIsPressed: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
@@ -767,6 +803,8 @@ final class BetterTileModel {
     private var configurationNeedsSave = false
     private(set) var isShortcutCaptureActive = false
     @ObservationIgnored weak var workspaceRuntime: WorkspaceRuntime?
+    @ObservationIgnored weak var pendingWorkspaceVisit: WorkspaceVisitCheck?
+    @ObservationIgnored private weak var pendingDesktopArrival: WorkspaceVisitCheck?
     @ObservationIgnored var workspaceInterrupted: ((Bool) -> Void)?
     @ObservationIgnored var workspaceGeometryChanged: ((WindowID) -> Void)?
     @ObservationIgnored var workspaceResumed: (() -> Void)?
@@ -813,6 +851,7 @@ final class BetterTileModel {
         gestureEvents: SharedGestureEventMonitor? = nil,
         clock: BetterTileClock = .live,
         uptime: (@MainActor () -> TimeInterval)? = nil,
+        prepareWorkspaces: @MainActor (BetterTileModel) -> Void = { _ in },
         layoutWheelFactory: (BetterTileConfiguration) -> LayoutWheelController = { LayoutWheelController(configuration: $0) }
     ) {
         self.store = store
@@ -1111,7 +1150,15 @@ final class BetterTileModel {
             titleBarDoubleClick.start()
             linkedResize.start()
             layoutWheel.start()
-            refreshPermission()
+            refreshPermission(recoverWindows: false)
+        } else {
+            hasAccessibilityPermission = system.requestAccessibilityPermission(prompt: false)
+        }
+        // Resolve saved positions before the first active session can apply
+        // the app-wide mode. Shortcut and Dock observers start separately.
+        prepareWorkspaces(self)
+        workspaceRuntime?.resumeBindings()
+        if startRuntime {
             installWorkspaceTriggers()
             system.startDisplayReconfigurationMonitoring { [weak self] flags in
                 self?.handleDisplayReconfiguration(flags)
@@ -1123,8 +1170,6 @@ final class BetterTileModel {
                 guard !Task.isCancelled else { return }
                 self?.applyDockPolicy()
             }
-        } else {
-            hasAccessibilityPermission = system.requestAccessibilityPermission(prompt: false)
         }
     }
 
@@ -1142,6 +1187,38 @@ final class BetterTileModel {
 
     func activeMode(for displayID: DisplayID) -> LayoutMode? {
         sessionStore.session(for: displayID)?.mode
+    }
+
+    /// A workspace supplies the initial mode only. An existing session,
+    /// including a Saved Layout or an explicit mode change, keeps its state.
+    func startingMode(on display: DisplayID, observation: NativeDesktopObservation?) -> LayoutMode {
+        guard let runtime = workspaceRuntime, let observation,
+              let space = observation.currentSpace(on: display), space.rawValue > 0,
+              observation.knownSpacesByDisplay[display]?.contains(space) == true,
+              observation.allowsAutomaticLayout(on: display),
+              let entry = runtime.bindings.entry(for: .init(displayID: display, spaceID: space))
+        else { return configuration.defaultLayoutMode }
+        return entry.defaultMode?.mode ?? configuration.defaultLayoutMode
+    }
+
+    /// Reuse the normal mode transition and its Tabbed exit/restore rules.
+    /// Saving an override alone must leave an open arrangement intact.
+    func useWorkspaceDefault(on desktop: SavedLayoutDesktop) -> Bool {
+        let display = desktop.displayID
+        guard workspaceAvailable, !isTabbedBusy(on: display),
+              let (current, observation) = workspaceDesktop(on: display), current == desktop,
+              workspaceRuntime?.bindings.entry(for: desktop) != nil else { return false }
+        let mode = startingMode(on: display, observation: observation).availableMode
+        if sessionStore.session(for: display)?.nativeSpaceID != desktop.spaceID {
+            refreshActiveWindows(force: false)
+        }
+        let focused = try? system.focusedWindow()
+        guard sessionStore.session(for: display)?.nativeSpaceID == desktop.spaceID,
+              workspaceDesktop(on: display)?.0 == desktop else { return false }
+        if activeMode(for: display) != mode {
+            setMode(mode, on: display, focusedWindowID: focused?.displayID == display ? focused?.id : nil)
+        }
+        return true
     }
 
     /// Copy Diagnostics reads display geometry, modes and window counts here.
@@ -1196,8 +1273,12 @@ final class BetterTileModel {
         guard mode != previous else { return }
         // Sessions must exist before they are compared with the old default.
         refreshActiveWindows(force: false)
-        let displayIDs = system.displays().map(\.id).filter {
-            (activeMode(for: $0)?.availableMode ?? previous) == previous
+        let displayIDs = system.displays().map(\.id).filter { display in
+            if let space = sessionStore.session(for: display)?.nativeSpaceID,
+               workspaceRuntime?.bindings.entry(for: .init(displayID: display, spaceID: space))?.defaultMode != nil {
+                return false
+            }
+            return (activeMode(for: display)?.availableMode ?? previous) == previous
         }
         updateConfiguration { $0.defaultLayoutMode = mode }
         guard configuration.defaultLayoutMode == mode else { return }
@@ -2272,7 +2353,7 @@ final class BetterTileModel {
                 displayID: display.id,
                 windowIDs: Set(displayWindows.map(\.id)),
                 focusedWindowID: repairWindowID,
-                defaultMode: configuration.defaultLayoutMode,
+                defaultMode: startingMode(on: display.id, observation: nativeObservation),
                 reuseActiveWhenUnmatched: true,
                 commitObservation: false,
                 nativeSpaceID: nativeObservation?.currentSpace(on: display.id),
@@ -3487,6 +3568,7 @@ final class BetterTileModel {
         savedLayoutActions.stop()
         displayTriggerRuntime?.stop()
         displayChangeHoldTask?.cancel()
+        focusWarningTask?.cancel()
         savedLayoutApplier?.stop()
         cancelPaneApplicationRequest()
         for id in Array(completedRequestFocus.keys) { releaseCompletedRequestFocus(id) }
@@ -3697,6 +3779,7 @@ final class BetterTileModel {
         notificationTokens.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isShutDown else { return }
+                self.workspaceRuntime?.dockMayResize()
                 self.scheduleDisplayRefresh()
             }
         })
@@ -4116,6 +4199,7 @@ final class BetterTileModel {
         /// The display frame when `frames` and `written` were recorded.
         var reference: BTRect?
         var participants: [WindowID: Int32]
+        let restoreRevision: UInt64?
     }
     private var displayHoldRecoveries: [DisplayID: DisplayHoldRecovery] = [:]
     /// Display frames from the last refresh outside a hold. A gesture's
@@ -4390,6 +4474,9 @@ final class BetterTileModel {
         let deferred = displayChangeDeferredMinimizedWindows.intersection(confirmedMinimizedWindowIDs)
         for id in deferred { sessionStore.removeMinimizedTabbedWindow(id) }
         displayChangeDeferredMinimizedWindows.removeAll()
+        // Restore a returning display's saved mode before creating its first
+        // session. Shortcut and Dock observation still resume after recovery.
+        workspaceRuntime?.resumeBindings()
         let closed = confirmedGoneWindowIDs
         let minimized = confirmedMinimizedWindowIDs
         refreshActiveWindows(force: true, windows: windows, desktopTransition: true)
@@ -4413,12 +4500,13 @@ final class BetterTileModel {
     }
 
     private func retainDisplayHoldRecovery(owner: LayoutSession, frames: [WindowID: BTRect],
-                                           written: [WindowID: [BTRect]], reference: BTRect?) {
+                                           written: [WindowID: [BTRect]], reference: BTRect?,
+                                           restoreRevision: UInt64? = nil) {
         let participants = Dictionary(uniqueKeysWithValues: observedRuleWindows.filter {
             frames[$0.id] != nil
         }.map { ($0.id, $0.processIdentifier) })
         displayHoldRecoveries[owner.displayID] = DisplayHoldRecovery(owner: owner, frames: frames, written: written,
-            reference: reference, participants: participants)
+            reference: reference, participants: participants, restoreRevision: restoreRevision)
         tabbedCommittedLayouts.removeValue(forKey: owner.id)
     }
 
@@ -4471,13 +4559,17 @@ final class BetterTileModel {
         let recoveries = displayHoldRecoveries
         displayHoldRecoveries.removeAll()
         for (displayID, recovery) in recoveries {
+            let bindingsIntact = { @MainActor in
+                guard let revision = recovery.restoreRevision else { return true }
+                return self.workspaceBindingsAreCurrent(Set(recovery.frames.keys), asOf: revision)
+            }
             guard !isHoldingDisplayChange,
                   var owner = sessionStore.session(for: displayID), owner.id == recovery.owner.id,
                   owner.mode == recovery.owner.mode, owner.bentoState == recovery.owner.bentoState,
                   owner.tabbedState == recovery.owner.tabbedState, !owner.automaticWritesSuspended,
                   displayHoldDesktopIsCurrent(owner),
                   let display = system.display(id: displayID),
-                  let observed = try? observeVisibleWindows() else { continue }
+                  let observed = try? observeVisibleWindows(), bindingsIntact() else { continue }
             let windows = (system.nativeDesktopObservation()?.windowsOnCurrentSpaces(observed) ?? observed)
                 .filter { $0.displayID == displayID && $0.isEligible && !$0.isFloating }
             let currentIDs = Set(windows.map(\.id))
@@ -4514,7 +4606,7 @@ final class BetterTileModel {
             let valid = { @MainActor in
                 !self.isShutDown && self.displayChangeHold.token == token && !self.isHoldingDisplayChange
                     && self.sessionStore.isCurrent(owner.id, revision: revision, on: displayID)
-                    && self.displayHoldDesktopIsCurrent(owner)
+                    && self.displayHoldDesktopIsCurrent(owner) && bindingsIntact()
             }
             // Every window can keep a newer frame; then nothing needs writing.
             let outcome: WindowMutationOutcome = placements.isEmpty ? .applied : coordinator.applyPlacements(placements,
@@ -4581,6 +4673,9 @@ final class BetterTileModel {
 
     func beginActiveSpaceStabilization() {
         settingsForeground.changingSpace()
+        if pendingWorkspaceVisit != nil || pendingDesktopArrival != nil {
+            WorkspaceVisitCheck.trace("SpaceChangeObserved", pending: pendingWorkspaceVisit ?? pendingDesktopArrival)
+        }
         stopWindowVisuals()
         workspaceInterrupted?(false)
         desktopArrivalTask?.cancel()
@@ -4644,6 +4739,8 @@ final class BetterTileModel {
                 guard let sampled = try? self.observeVisibleWindows() else {
                     self.isStabilizingSpace = false
                     self.settingsForeground.clear()
+                    self.pendingWorkspaceVisit?.wake()
+                    self.pendingDesktopArrival?.wake()
                     self.allTabbedOverlays.forEach { $0.hide() }
                     self.schedulePendingWindowEvents()
                     self.dragSnap.resumeAfterDesktopChange()
@@ -4662,6 +4759,11 @@ final class BetterTileModel {
             self.suppressSpaceFrameEventsUntil = clock.now.advanced(by: .milliseconds(300))
             self.isStabilizingSpace = false
             self.settingsForeground.settled()
+            if self.pendingWorkspaceVisit != nil || self.pendingDesktopArrival != nil {
+                WorkspaceVisitCheck.trace("SpaceSettled", pending: self.pendingWorkspaceVisit ?? self.pendingDesktopArrival)
+                self.pendingWorkspaceVisit?.wake()
+                self.pendingDesktopArrival?.wake()
+            }
             self.refreshActiveWindows(force: true, windows: latestWindows, desktopTransition: true)
             self.savedLayoutInventoryRevision &+= 1
             let returned = Set(latestWindows.filter {
@@ -4755,7 +4857,7 @@ final class BetterTileModel {
             sessionStore.select(
                 displayID: displayID,
                 nativeSpaceID: nativeSpaceID,
-                defaultMode: configuration.defaultLayoutMode
+                defaultMode: startingMode(on: displayID, observation: observation)
             )
         }
         nativeFullscreenDisplayIDs = Set(observation.currentSpaceByDisplay.compactMap {
@@ -4764,6 +4866,7 @@ final class BetterTileModel {
     }
 
     func handleApplicationActivation(fromManagedApplication: Bool = true) {
+        pendingWorkspaceVisit?.wake()
         // Dismissal starts the fade. BetterTile can remain active after it
         // ends, so only a different foreground owner replaces this choice.
         if menuForeground != nil,
@@ -5034,7 +5137,7 @@ final class BetterTileModel {
     /// A recovery generation guards writes; it does not mean this read will
     /// reconcile arrivals. Frame-only and presentation reads still need to
     /// queue a topology pass when they release a hold.
-    private func observeVisibleWindows(reconcilesRecovery: Bool = false) throws -> [WindowSnapshot] {
+    private func observeVisibleWindows(reconcilesRecovery: Bool = false, forRestore: Bool = false) throws -> [WindowSnapshot] {
         // Classification and placement can record the same inventory twice.
         // A missing owner can hide even if the visible windows stay the same.
         checkMenuVisibilityOnObservation = menuForeground != nil
@@ -5078,9 +5181,9 @@ final class BetterTileModel {
                 schedulePendingWindowEvents()
             }
         }
-        guard var eligible = applicationRecoveryProbePIDs else {
+        guard !forRestore, var eligible = applicationRecoveryProbePIDs else {
             defer { scheduleUnresponsiveApplicationRecovery() }
-            observed = try system.visibleWindows()
+            observed = try forRestore ? system.restoreVisibleWindows() : system.visibleWindows()
             #if DEBUG
             arrivalReadSucceeded = true
             #endif
@@ -5141,7 +5244,7 @@ final class BetterTileModel {
                 focusedWindowID: selectedStore.session(for: displayID)?.focusedWindowID.flatMap {
                     observedIDs.contains($0) ? $0 : nil
                 },
-                defaultMode: configuration.defaultLayoutMode,
+                defaultMode: startingMode(on: displayID, observation: observation),
                 reuseActiveWhenUnmatched: false,
                 commitObservation: false,
                 nativeSpaceID: observation?.currentSpace(on: displayID)
@@ -5277,6 +5380,7 @@ final class BetterTileModel {
         switch event.kind {
         case .created, .destroyed, .minimized, .restored, .focused:
             savedLayoutInventoryRevision &+= 1
+            pendingWorkspaceVisit?.wake(process: event.kind == .focused ? nil : event.processIdentifier)
         case .moved, .resized:
             if let id = event.windowID { workspaceGeometryChanged?(id) }
         }
@@ -5471,6 +5575,7 @@ final class BetterTileModel {
             if let focused = current, focused.processIdentifier == event.processIdentifier,
                event.windowID == nil || event.windowID == focused.id {
                 focusHalo.focusChanged(to: focused)
+                endFocusWarning(focused)
             }
             handleTabbedFocus()
             layoutWheel.handleFocusedWindowChanged()
@@ -7743,7 +7848,7 @@ final class BetterTileModel {
                 displayID: display.id,
                 windowIDs: Set(displayWindows.map(\.id)),
                 focusedWindowID: focused?.displayID == display.id ? focused?.id : nil,
-                defaultMode: configuration.defaultLayoutMode,
+                defaultMode: startingMode(on: display.id, observation: nativeObservation),
                 reuseActiveWhenUnmatched: !desktopTransition,
                 commitObservation: false,
                 nativeSpaceID: nativeObservation?.currentSpace(on: display.id),
@@ -9233,7 +9338,7 @@ extension BetterTileModel {
         expectedSpaceID: NativeSpaceID? = nil, restorationFrames: [WindowID: BTRect] = [:],
         arrivals: Set<WindowID> = [], appliedFeedback: ResultPillFeedback? = nil, rejection: String? = nil,
         reportsFailure: Bool = true, focusedBeforePlacement: WindowID? = nil,
-        startsImmediately: Bool = false,
+        startsImmediately: Bool = false, tabVisit: WorkspaceVisitCheck.TabSelection? = nil,
         allowingRaise: @escaping @MainActor () -> Bool = { true },
         validating additionalValidation: @escaping @MainActor () -> Bool = { true }
     ) {
@@ -9430,7 +9535,7 @@ extension BetterTileModel {
         catch {
             let reason = error.localizedDescription
             guard let rollbackFrames else {
-                if let earlyRaise { undoEarlyTabRaise(earlyRaise) }
+                if let earlyRaise, tabVisit?.allowsRaise() != false { undoEarlyTabRaise(earlyRaise) }
                 // No placement starts, so no placement end drops the
                 // pressed tab's highlight.
                 if let focus { tabbedOverlays[display.id]?.dropPressedSelection(of: focus) }
@@ -9522,6 +9627,7 @@ extension BetterTileModel {
         let requestFocusEpoch = menuPanelFocusEpoch
         transferProvisionalTabbedFloat(provisionalSourceID, sessionID: original.id, displayID: display.id, to: taskID)
         let placement = Self.startTabbedPlacement(immediately: startsNow) { @MainActor [weak self] in
+            defer { tabVisit?.check.wake() }
             guard let self else { return }
             defer { self.completeDisplayHoldTabbedHandoff(taskID, on: display.id) }
             #if DEBUG
@@ -9804,9 +9910,10 @@ extension BetterTileModel {
             if outcome.isApplied {
                 // Correct a later focus change only when the placement never
                 // saw the selected tab focused; after that, it is the user's.
-                if selectionOnly, let focus {
+                if selectionOnly, let focus, tabVisit == nil {
                     let confirmed = ((try? self.system.focusedWindow()) ?? nil)?.id == focus
-                    self.tabbedIntendedFocus = confirmed ? nil : (focus, self.tabbedClock.now.advanced(by: .seconds(1)))
+                    self.tabbedIntendedFocus = confirmed ? nil : IntendedTabFocus(
+                        windowID: focus, until: self.tabbedClock.now.advanced(by: .seconds(1)))
                 }
                 var proposed = original
                 if let snapAction, BentoDropPlanner.partitionActions.contains(snapAction) { proposed.endFollowing() }
@@ -9831,6 +9938,10 @@ extension BetterTileModel {
                     : placedFrames
                 proposed.resumeAutomaticWrites()
                 if let committed = self.sessionStore.commit(proposed, replacing: original.revision) {
+                    if let tabVisit, let focus, tabVisit.check.selectingTab == focus,
+                       committed.tabbedState?.selectedWindowIDs.contains(focus) == true {
+                        tabVisit.check.tabCommit = (committed.id, committed.revision)
+                    }
                     if committed.tabbedState?.windowIDs.contains(where: { $0 == provisionalSourceID }) == true {
                         self.publishProvisionalTabbedFloat(provisionalSourceID, sessionID: original.id, displayID: display.id)
                     }
@@ -9930,7 +10041,9 @@ extension BetterTileModel {
                     // A rejection before any write has nothing to roll back;
                     // the early raise is undone here. After a rollback focus
                     // is already back and is not activated again.
-                    if let earlyRaise { self.undoEarlyTabRaise(earlyRaise, afterPlacement: true) }
+                    if let earlyRaise, tabVisit?.allowsRaise() != false {
+                        self.undoEarlyTabRaise(earlyRaise, afterPlacement: true)
+                    }
                     // A complete rollback raised the previous selections.
                     // Put their curtains below them again as well.
                     self.showTabbed(session: restored, display: display, windows: windows)
@@ -10062,7 +10175,8 @@ extension BetterTileModel {
     /// - Parameter raisesEarly: A press or command raises a selected tab
     ///   before the placement. A selection that follows a focus change the
     ///   user made does not: that window is already in front.
-    private func handleTabbed(_ intent: TabbedUIIntent, on displayID: DisplayID, raisesEarly: Bool = true) {
+    private func handleTabbed(_ intent: TabbedUIIntent, on displayID: DisplayID, raisesEarly: Bool = true,
+                              tabVisit: WorkspaceVisitCheck.TabSelection? = nil) {
         if raisesEarly { releaseDisplayChangeHoldForUserAction(on: displayID) }
         // A manual destination supersedes the request. Observing focus on another
         // pane only changes selection; the captured destination still owns the arrival.
@@ -10073,6 +10187,7 @@ extension BetterTileModel {
               var state = session.tabbedState else { return }
         if raisesEarly { sessionStore.endRestorationOpportunity(on: displayID) }
         if isTabbedBusy(on: displayID) {
+            guard tabVisit == nil else { return }
             tabbedQueuedIntents[displayID, default: []].append(.ui(intent))
             tabbedOverlays[displayID]?.yieldPressSelection()
             return
@@ -10081,12 +10196,14 @@ extension BetterTileModel {
         // measured. Measure it now, while it is still behind its pane's
         // selected tab, so its placement can grow the pane at once.
         if case let .select(id) = intent, state.hiddenWindowIDs.contains(id) {
+            guard tabVisit?.allowsRaise() != false else { return }
             let original = (try? system.windowSnapshots(ids: [id]))?.first.map { Placement(windowID: id, frame: $0.frame) }
             if case let .degraded(reason) = coordinator.probeMinimumSizes(for: [id]) {
                 // Put the window back now: a selection that does not fit
                 // writes no frames, so it cannot be left to the placement.
                 Self.bentoLog.error("\(reason, privacy: .private)")
-                if let original, !coordinator.applyPlacements([original], recordHistory: false).isApplied {
+                if let original, tabVisit?.bindingIsCurrent() != false,
+                   !coordinator.applyPlacements([original], recordHistory: false).isApplied {
                     statusMessage = reason
                     presentActionResult(succeeded: false, error: reason, displayID: displayID)
                 }
@@ -10098,8 +10215,12 @@ extension BetterTileModel {
         var earlyRaise: TabbedEarlyRaise?
         if raisesEarly, case let .select(id) = intent,
            let pane = state.panes.first(where: { $0.tabs.contains(id) && $0.selected != id }) {
+            guard tabVisit?.allowsRaise() != false else { return }
             tabbedFocusSuppressedUntil = tabbedClock.now.advanced(by: .milliseconds(300))
-            tabbedIntendedFocus = (id, tabbedClock.now.advanced(by: .seconds(1)))
+            // A local picker can arm a correction only after its own
+            // placement commits. A remote visit confirms focus separately.
+            tabbedIntendedFocus = tabVisit == nil ? IntendedTabFocus(
+                windowID: id, until: tabbedClock.now.advanced(by: .seconds(1))) : nil
             if coordinator.focusTabbedWindow(id).isApplied {
                 earlyRaise = TabbedEarlyRaise(raised: id, previousSelected: pane.selected, previousFocus: state.activeWindowID)
             }
@@ -10107,7 +10228,7 @@ extension BetterTileModel {
         var handedOff = false
         defer {
             if !handedOff {
-                if let earlyRaise { undoEarlyTabRaise(earlyRaise) }
+                if let earlyRaise, tabVisit?.allowsRaise() != false { undoEarlyTabRaise(earlyRaise) }
                 if case let .select(id) = intent { tabbedOverlays[displayID]?.dropPressedSelection(of: id) }
             }
         }
@@ -10214,7 +10335,9 @@ extension BetterTileModel {
                          rememberUndo: undo, consumeUndo: consumeUndo, selectionOnly: selectionOnly,
                          earlyRaise: earlyRaise,
                          restorationFrames: restorationFrames, appliedFeedback: appliedFeedback,
-                         allowingRaise: { raisesEarly || self.allowsAutomaticTabbedRaise() })
+                         tabVisit: tabVisit, allowingRaise: {
+                             tabVisit?.allowsRaise() ?? (raisesEarly || self.allowsAutomaticTabbedRaise())
+                         }, validating: { tabVisit?.bindingIsCurrent() ?? true })
     }
 
     /// Prepares automatic floats for Repair Tabbed. A proven minimum stays.
@@ -10636,14 +10759,81 @@ extension BetterTileModel {
         }
     }
 
+    /// Say that the chosen window is in place, but may not receive typing.
+    /// A local pick passes its request. Its focus often arrives within the
+    /// correction window, so the Result pill waits for that window to end.
+    func warnUnconfirmedFocus(on window: WindowID, display: DisplayID, pick: WorkspaceVisitCheck.TabSelection? = nil,
+                              until deadline: BetterTileClock.Instant? = nil) {
+        statusMessage = Self.unconfirmedPickerFocus
+        focusWarning = (window, ((try? system.focusedWindow()) ?? nil)?.id)
+        guard let pick, let deadline else { showFocusWarning(on: display); return }
+        focusWarningTask?.cancel()
+        focusWarningTask = Task { @MainActor [weak self, clock = tabbedClock] in
+            do { try await clock.sleep(until: deadline) } catch { return }
+            guard let self, focusWarning?.window == window, statusMessage == Self.unconfirmedPickerFocus,
+                  pick.requested() else { return }
+            showFocusWarning(on: display)
+        }
+    }
+
+    private func showFocusWarning(on display: DisplayID) {
+        presentActionResult(succeeded: false, feedback: .layoutResult(title: Self.unconfirmedFocusTitle,
+            detail: "Select the window before typing.", kind: .warning, actions: []), displayID: display)
+    }
+
+    /// A repeated event for the window that already had focus proves nothing.
+    /// Verified focus on the chosen window, or focus on a different one, does.
+    private func endFocusWarning(_ focused: WindowSnapshot) {
+        guard let warning = focusWarning else { return }
+        if focused.id == warning.window {
+            guard workspaceHasFocus(focused.id, process: focused.processIdentifier, reported: focused) else { return }
+        } else if focused.id == warning.reported { return }
+        clearFocusWarning()
+    }
+
+    private func clearFocusWarning() {
+        focusWarning = nil
+        focusWarningTask?.cancel()
+        if statusMessage == Self.unconfirmedPickerFocus { statusMessage = nil }
+        if lastActionFeedback?.message == Self.unconfirmedFocusTitle { resultPill?.hide() }
+    }
+
+    private func confirmLocalPickerFocus(_ id: WindowID, pick: WorkspaceVisitCheck.TabSelection,
+                                         highlight: Bool = true) {
+        clearFocusWarning()
+        guard highlight else { return }
+        showFocusHalo(on: id, reason: .windowSwitcher, stillRequested: pick.allowsRaise)
+    }
+
     /// Activating an application makes its main window key. When that is
     /// another tab of the application the user just selected, focus returns
     /// to the selected tab once instead of changing the selection.
     private func correctStolenTabbedFocus(_ focused: WindowSnapshot) -> Bool {
         guard let intended = tabbedIntendedFocus else { return false }
-        // Once the selected tab has had focus, a later focus change is the
-        // user's own choice. Expiry ends the correction too.
-        guard intended.until > tabbedClock.now, focused.id != intended.windowID else { tabbedIntendedFocus = nil; return false }
+        // A direct selection ends at the first confirmed focus. The picker
+        // also knows whether input since release superseded its request.
+        guard intended.until > tabbedClock.now, intended.pick?.requested() != false else {
+            tabbedIntendedFocus = nil
+            return false
+        }
+        if focused.id == intended.windowID {
+            guard let pick = intended.pick else { tabbedIntendedFocus = nil; return false }
+            // Native focus can arrive after the placement finished. Retire
+            // its warning and highlight the confirmed target only once.
+            if !intended.confirmed || intended.correctionSent,
+               let space = sessionStore.session(for: focused.displayID)?.nativeSpaceID,
+               committedTabSelection(pick.check, id: focused.id, on: focused.displayID, space: space),
+               workspaceHasFocus(focused.id, process: focused.processIdentifier, reported: focused),
+               pick.allowsRaise(), intended.until > tabbedClock.now {
+                if intended.correctionSent {
+                    tabbedIntendedFocus = nil
+                } else {
+                    tabbedIntendedFocus?.confirmed = true
+                }
+                confirmLocalPickerFocus(focused.id, pick: pick, highlight: !intended.confirmed)
+            }
+            return false
+        }
         guard isFrontmost(focused),
               let session = sessionStore.session(for: focused.displayID), session.mode == .tabbed,
               let state = session.tabbedState, state.selectedWindowIDs.contains(intended.windowID),
@@ -10657,11 +10847,44 @@ extension BetterTileModel {
             return false
         }
         tabbedIntendedFocus = nil
+        if let pick = intended.pick {
+            guard let space = session.nativeSpaceID,
+                  committedTabSelection(pick.check, id: intended.windowID, on: focused.displayID, space: space),
+                  state.panes.contains(where: { $0.selected == intended.windowID && $0.tabs.contains(focused.id) }),
+                  isFrontmost(focused) else { return false }
+            if intended.correctionSent {
+                // A repeated sibling notification can precede confirmation.
+                // Keep waiting without reselecting the sibling or raising again.
+                guard pick.allowsRaise(), intended.until > tabbedClock.now else { return false }
+                tabbedIntendedFocus = intended
+                return true
+            }
+        }
         Self.tabbedLog.debug("focus correction: \(focused.id.rawValue, privacy: .public) took focus from selected tab \(intended.windowID.rawValue, privacy: .public)")
         tabbedFocusSuppressedUntil = tabbedClock.now.advanced(by: .milliseconds(300))
-        guard allowsAutomaticTabbedRaise(), coordinator.focusTabbedWindow(intended.windowID).isApplied else {
+        guard allowsAutomaticTabbedRaise(), intended.pick?.allowsRaise() != false, intended.until > tabbedClock.now,
+              coordinator.focusTabbedWindow(intended.windowID).isApplied else {
             tabbedFocusSuppressedUntil = nil
             return false
+        }
+        if let pick = intended.pick {
+            let confirmed = workspaceHasFocus(intended.windowID, process: target.processIdentifier)
+            // Stacking repair can raise windows too. Leave it to the next
+            // focus event if the user took over or focus is still in transit.
+            guard pick.allowsRaise() else { return true }
+            guard confirmed else {
+                warnUnconfirmedFocus(on: intended.windowID, display: focused.displayID, pick: pick, until: intended.until)
+                if tabbedIntendedFocus == nil, intended.until > tabbedClock.now {
+                    var pending = intended
+                    pending.correctionSent = true
+                    tabbedIntendedFocus = pending
+                }
+                return true
+            }
+            confirmLocalPickerFocus(intended.windowID, pick: pick, highlight: !intended.confirmed)
+            // The highlight looks up the window again. Input during that
+            // lookup ends the pick, so this repair must not raise for it.
+            guard pick.allowsRaise() else { return true }
         }
         repairTabbedStacking()
         return true
@@ -11746,7 +11969,7 @@ extension BetterTileModel {
                 sessionStore.session(for: display.id)?.followed.map { (display.id, $0) }
             }), sessionOwners: Dictionary(uniqueKeysWithValues: displays.compactMap { display in
                 sessionStore.session(for: display.id).map { (display.id, $0) }
-            }), stackingOrder: order)
+            }), stackingOrder: order, workspaceBindingRevision: workspaceBindingRevision)
     }
 
     /// A menu/shortcut target is refreshed on events and on the click, never while rendering.
@@ -11780,7 +12003,7 @@ extension BetterTileModel {
     }
 
     @discardableResult func applySavedLayoutAction(_ file: String, on expected: SavedLayoutDesktop? = nil,
-                                                reviewed: SavedLayoutReview? = nil) -> Bool {
+                                                reviewed: SavedLayoutReview? = nil, selectedInSettings: Bool = false) -> Bool {
         invalidateMenuPanelFocusReplay()
         guard let applier = savedLayoutApplier, !applier.isBusy else {
             statusMessage = "Another layout is applying. Try again when it finishes."
@@ -11790,9 +12013,11 @@ extension BetterTileModel {
             guard workspaceAvailable, reviewed.desktop == expected,
                   reviewed.generation == spaceStabilizationGeneration else { return false }
         }
-        // A confirmed Dock preview names its own display. Other commands keep
-        // their existing focused-display requirement.
-        guard let display = reviewed?.desktop.displayID ?? actionDisplayID(requiringUserAction: true),
+        // A confirmed Dock preview or an explicit workspace selection names
+        // its own display. Menu actions still need a focused display.
+        let selected = selectedInSettings && workspaceAvailable ? expected?.displayID : nil
+        guard !selectedInSettings || selected != nil,
+              let display = reviewed?.desktop.displayID ?? selected ?? actionDisplayID(requiringUserAction: true),
               system.connectedDisplayIDs().contains(display) else {
             statusMessage = "Focus an app window to apply a layout."
             savedLayoutActions.message = statusMessage; return false
@@ -11910,6 +12135,9 @@ extension BetterTileModel {
                 guard let self else { return false }
                 return await self.commitSavedLayout(plan, desktop: desktop, snapshot: snapshot, isCurrent: isCurrent)
             })
+        applier.workspaceBindingsAreCurrent = { [weak self] ids, revision in
+            self?.workspaceBindingsAreCurrent(ids, asOf: revision) == true
+        }
         applier.appGroupsStore = appGroupsStore
         // A retired desktop can return on reconnect. Keep its Undo and
         // remembered slots until the store forgets that desktop.
@@ -12088,13 +12316,21 @@ extension BetterTileModel {
         }
         let requestedFrames = Dictionary(placements.filter { localParticipants[$0.windowID] != nil }
             .map { ($0.windowID, [$0.frame]) }) { first, _ in first }
+        // Cancellation can revoke permission to continue while recovery is
+        // still necessary. Neither path may write through a rebound handle.
+        let restoreRevision = snapshot.reviewedWorkspaceIDs == nil ? nil : snapshot.workspaceBindingRevision
+        let bindingsIntact = { @MainActor in
+            guard let restoreRevision else { return true }
+            return self.workspaceBindingsAreCurrent(ids, asOf: restoreRevision)
+        }
         let handOffToDisplayRefresh = { @MainActor in
-            guard self.displayChangeHold.token != displayToken, !restorationWriteFailed,
+            guard self.displayChangeHold.token != displayToken, !restorationWriteFailed, bindingsIntact(),
                   rollbackFailureGenerations.allSatisfy({ self.coordinator.rollbackWriteFailureGeneration(for: $0.key) == $0.value }),
                   self.sessionStore.isCurrent(sessionID, revision: recoveryOwner.revision, on: desktop.displayID),
                   !recoveryOwner.automaticWritesSuspended else { return false }
             self.retainDisplayHoldRecovery(owner: recoveryOwner,
-                frames: localParticipants.mapValues(\.frame), written: requestedFrames, reference: display.frame)
+                frames: localParticipants.mapValues(\.frame), written: requestedFrames, reference: display.frame,
+                restoreRevision: restoreRevision)
             self.savedLayoutApplier?.precommitRefusal = .displayChanged
             if !self.isHoldingDisplayChange { self.recoverAfterDisplayChange() }
             return true
@@ -12114,7 +12350,8 @@ extension BetterTileModel {
                   self.system.workArea(for: desktop.displayID) == display.visibleFrame,
                   let observation,
                   observation.currentSpace(on: desktop.displayID) == desktop.spaceID,
-                  observation.allowsAutomaticLayout(on: desktop.displayID), participants.count == ids.count else { return false }
+                  observation.allowsAutomaticLayout(on: desktop.displayID), participants.count == ids.count,
+                  bindingsIntact() else { return false }
             // Participant snapshots may carry an older native classification.
             // Reclassify only these windows with the observation taken after their reads.
             let coherent = observation.windowsOnCurrentSpaces(visible.filter { ids.contains($0.id) })
@@ -12151,7 +12388,24 @@ extension BetterTileModel {
             guard transactionIsAvailable(), !self.isShutDown, self.hasAccessibilityPermission, !self.isStabilizingSpace,
                   let visible = try? readParticipants(),
                   isCurrent(), let observation = self.system.nativeDesktopObservation() else { return false }
+            // Restore requires positive membership on every forward check.
+            // Recovery uses ownerIsCurrent and its independent frame guard.
+            if let reviewed = snapshot.reviewedWorkspaceIDs {
+                guard reviewed == ids,
+                      reviewed.allSatisfy({ observation.windowMembership[$0] == [desktop.spaceID] }) else { return false }
+            }
             return ownerMatchesObservation(visible, observation)
+        }
+        let reviewedOccupantsMatch = { @MainActor (visible: [WindowSnapshot]) in
+            guard let reviewed = snapshot.reviewedWorkspaceIDs else { return true }
+            guard reviewed == ids, self.workspaceReadIsComplete, isCurrent(),
+                  let observation = self.system.nativeDesktopObservation(),
+                  reviewed.allSatisfy({ observation.windowMembership[$0] == [desktop.spaceID] }),
+                  ownerMatchesObservation(visible, observation) else { return false }
+            let eligible = observation.windowsOnCurrentSpaces(visible).filter {
+                $0.displayID == desktop.displayID && self.isWorkspaceLayoutWindow($0)
+            }
+            return Set(eligible.map(\.id)) == reviewed
         }
         guard session.nativeSpaceID == desktop.spaceID, valid() else { return false }
         let displayDestinations = snapshot.requestedTransfers.mapValues { $0.destination.displayID }
@@ -12211,7 +12465,11 @@ extension BetterTileModel {
         }
         // Compare only before this transaction's first write. Settlement must accept
         // the transaction's own new frames, and a refusal must preserve the older Undo.
-        guard let beforeWrite = try? observeVisibleWindows() else { return false }
+        guard let beforeWrite = try? observeVisibleWindows(forRestore: snapshot.reviewedWorkspaceIDs != nil) else { return false }
+        guard reviewedOccupantsMatch(beforeWrite) else {
+            savedLayoutApplier?.precommitRefusal = .bindingChanged
+            return false
+        }
         if participants.values.contains(where: { participant in
             beforeWrite.first(where: { $0.id == participant.id })?.frame.approximatelyEquals(participant.frame, tolerance: 2) != true
         }) {
@@ -12228,7 +12486,10 @@ extension BetterTileModel {
                 displayDestinations: displayDestinations, rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
                 onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) }, isCurrent: valid)
         case .bento, .manual:
-            outcome = placements.isEmpty ? .applied : coordinator.withWindowMotion(.savedLayoutApply) {
+            // A reviewed Restore and its Undo pin occupants and original
+            // frames. No picture capture can run between that read and the write.
+            let motion: WindowMotionKind? = snapshot.reviewedWorkspaceIDs == nil ? .savedLayoutApply : nil
+            outcome = placements.isEmpty ? .applied : coordinator.withWindowMotion(motion) {
                 coordinator.applyPlacements(placements, recordHistory: false, displayDestinations: displayDestinations,
                     rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
                     onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) },
@@ -12301,6 +12562,16 @@ extension BetterTileModel {
         // Include placement, settlement and session-preparation reads in the input turn.
         // The proposal is still local; cancellation can restore the original session's frames.
         guard await savedLayoutInputCheckpoint() else { recover(); return false }
+        // A targeted read can verify the original windows but miss a new
+        // sibling. Re-read all occupants after the final suspension point.
+        if snapshot.reviewedWorkspaceIDs != nil {
+            guard let final = try? observeVisibleWindows(forRestore: true), reviewedOccupantsMatch(final) else {
+                savedLayoutApplier?.recordFailure(.modelFinalValidation)
+                savedLayoutApplier?.precommitRefusal = .bindingChanged
+                recover()
+                return false
+            }
+        }
         guard valid() else {
             savedLayoutApplier?.recordFailure(.modelFinalValidation)
             recover(); return false
@@ -12333,6 +12604,15 @@ struct WorkspaceObservation {
     let generation: Int
     let target: SavedLayoutDesktop?
     let bindingRevision: UInt64
+    var unresolvedPickerSpaces: [WindowID: NativeSpaceID] = [:]
+    var incompleteActivationProcesses: Set<Int32> = []
+
+    /// Whole-app activation needs evidence for every sibling, including
+    /// ordinary windows the app or the desktop lookup left out of the list.
+    func canActivate(_ row: WindowInventory.Row, forDesktopOnly: Bool = false) -> Bool {
+        !incompleteActivationProcesses.contains(row.processIdentifier)
+            && inventory.canActivateApplication(for: row.id, among: windows, forDesktopOnly: forDesktopOnly)
+    }
 
     /// A capture query can supply a picture for a verified picker row, but
     /// can never add a row. Offscreen without known membership stays private.
@@ -12359,10 +12639,15 @@ struct WorkspaceObservation {
 }
 
 extension BetterTileModel {
-    var workspaceAvailable: Bool {
-        !isShutDown && hasAccessibilityPermission && !defersWindowEventWork && !isShortcutCaptureActive
+    private var workspaceSessionAvailable: Bool {
+        !isShutDown && hasAccessibilityPermission && !isWindowGestureActive
+            && !isHoldingDisplayChange && !isShortcutCaptureActive
             && displayChangeWorkspaceIsActive && !displayChangeScreenWasLocked && savedLayoutApplier?.isBusy != true
     }
+
+    var workspaceAvailable: Bool { workspaceSessionAvailable && !isStabilizingSpace }
+
+    var workspaceGeneration: Int { spaceStabilizationGeneration }
 
     func isWorkspaceCurrent(_ generation: Int) -> Bool {
         workspaceAvailable && spaceStabilizationGeneration == generation
@@ -12370,9 +12655,41 @@ extension BetterTileModel {
 
     func workspaceDisplays() -> [DisplaySnapshot] { workspaceAvailable ? system.displays() : [] }
 
+    /// The display that owns the key window. A new app opens its window there.
+    func workspaceLaunchDisplay() -> DisplayID? {
+        guard workspaceAvailable, let tabs = system as? any TabbedWindowSystem,
+              let pid = tabs.frontmostProcessIdentifier else { return nil }
+        let id: DisplayID
+        if pid == getpid() {
+            guard NSApp.isActive, let window = NSApp.keyWindow, window.isVisible, !window.isMiniaturized,
+                  let number = window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            else { return nil }
+            id = DisplayID(rawValue: number.stringValue)
+        } else {
+            guard let window = try? system.focusedWindow(), window.processIdentifier == pid,
+                  !window.isHidden, !window.isMinimized, case .confirmed = tabs.applicationFocus(of: window),
+                  !tabs.isTransientPopup(window),
+                  let desktop = system.nativeDesktopObservation(),
+                  let current = desktop.currentSpace(on: window.displayID),
+                  desktop.windowMembership[window.id] == [current],
+                  let hit = (system as? any WindowStackReading)?.windowServerPresence(for: [window.id])?[window.id],
+                  hit.isOnScreen, hit.processIdentifier == pid else { return nil }
+            id = window.displayID
+        }
+        guard workspaceDisplays().contains(where: { $0.id == id }), tabs.frontmostProcessIdentifier == pid
+        else { return nil }
+        return id
+    }
+
+    /// A launch may wait for desktop stabilization and arriving windows.
+    /// An active gesture, focus change or layout operation takes priority.
+    var canAwaitWorkspaceWindows: Bool {
+        workspaceSessionAvailable && bentoStateBeforeFocus.isEmpty && focusRestores.isEmpty
+            && tabbedTasks.isEmpty
+    }
+
     var canRememberWorkspaceChanges: Bool {
-        workspaceAvailable && bentoStateBeforeFocus.isEmpty && focusRestores.isEmpty
-            && tabbedTasks.isEmpty && settlementTasks.isEmpty && pendingWindowArrivals.isEmpty
+        canAwaitWorkspaceWindows && !isStabilizingSpace && settlementTasks.isEmpty && pendingWindowArrivals.isEmpty
     }
 
     /// The Desktop Bar needs only the order and current desktop during placement.
@@ -12381,19 +12698,67 @@ extension BetterTileModel {
         workspaceAvailable ? system.navigationTopology(displays: displays) : nil
     }
 
+    /// The order while a desktop change settles, to draw only. Actions wait
+    /// for `workspaceAvailable`.
+    func settlingDesktopTopology() -> NativeDesktopObservation? {
+        guard workspaceSessionAvailable, isStabilizingSpace else { return nil }
+        return system.navigationTopology(displays: system.displays())
+    }
+
     func desktopBarSessions(on display: DisplayID) -> [LayoutSession] {
         sessionStore.allSessions(for: display)
     }
 
-    func workspaceTopology() -> NativeDesktopObservation? {
-        workspaceAvailable ? system.refreshNativeDesktopObservation() : nil
+    /// Change only session state. An empty desktop has no frame to write.
+    func restoreEmptyWorkspace(_ desktop: SavedLayoutDesktop, mode: LayoutMode, current: NativeSpaceID,
+                               verifiedElsewhere: Set<WindowID>) -> Bool {
+        guard canRememberWorkspaceChanges, !isTabbedBusy(on: desktop.displayID) else { return false }
+        return sessionStore.restoreEmptyMode(mode.availableMode, on: desktop, current: current,
+                                             verifiedElsewhere: verifiedElsewhere)
     }
 
-    func prepareWorkspaceDesktops(_ plan: WorkspacePreparation) async -> [NativeSpaceID]? {
-        let generation = spaceStabilizationGeneration
-        return await coordinator.prepareDesktops(plan) {
-            self.workspaceAvailable && self.spaceStabilizationGeneration == generation
+    var workspaceBindingRevision: UInt64 { system.pickerBindingRevision }
+
+    func isWorkspaceLayoutWindow(_ window: WindowSnapshot) -> Bool {
+        window.isEligible && !window.isFloating && rule(for: window).allowsBentoParticipation
+            && !reservesPaneOwnerWindow(window)
+    }
+
+    var unreadWorkspaceApplication: String? {
+        func managed(_ bundle: String) -> Bool {
+            bundle.isEmpty || configuration.applicationRules.rule(for: bundle).allowsBentoParticipation
         }
+        return system.unreadVisibleApplicationBundles.first(where: managed)
+            ?? system.unlocatedPickerBundles.first(where: managed)
+    }
+
+    /// Called only after an incomplete read has stopped Save or Restore.
+    func workspaceReadAdvice() -> String {
+        guard let bundle = unreadWorkspaceApplication, !bundle.isEmpty else {
+            return "An app didn’t report all of its windows. Let the windows settle and try again."
+        }
+        let name = savedLayoutApplier?.application(bundle)?.name ?? bundle
+        if system.hasWorkspaceSheet(in: bundle) {
+            return "Close the dialog in \(name) and try again."
+        }
+        if system.unlocatedPickerBundles.contains(bundle) {
+            return "BetterTile couldn’t verify which desktop contains a window from \(name). Check its windows and try again."
+        }
+        return "\(name) didn’t report all of its windows. Check the app and try again."
+    }
+
+    var workspaceReadIsComplete: Bool {
+        system.unreadOnScreenWindowIDs.isEmpty && system.unreadableApplicationWindowIDs.isEmpty
+            && unreadWorkspaceApplication == nil
+    }
+
+    func workspaceBindingsAreCurrent(_ ids: Set<WindowID>, asOf revision: UInt64,
+                                     visits: Set<WindowID> = []) -> Bool {
+        ids.allSatisfy { system.restoreBindingIsCurrent($0, asOf: revision, visit: visits.contains($0)) }
+    }
+
+    func workspaceTopology() -> NativeDesktopObservation? {
+        workspaceAvailable ? system.refreshNativeDesktopObservation() : nil
     }
 
     func navigationOrigin(on display: DisplayID) -> (SavedLayoutDesktop, DesktopNavigation)? {
@@ -12402,30 +12767,188 @@ extension BetterTileModel {
         return (.init(displayID: display, spaceID: proof.current), proof)
     }
 
-    func navigateWorkspace(
-        from origin: SavedLayoutDesktop, to target: NativeSpaceID?,
-        started: TimeInterval = ProcessInfo.processInfo.systemUptime
-    ) async -> (SavedLayoutDesktop, NativeDesktopObservation)? {
+    struct WorkspaceArrival {
+        let desktop: SavedLayoutDesktop
+        let observation: NativeDesktopObservation
+        let generation: Int
+        let inputSince: TimeInterval
+    }
+
+    /// Creation is intentionally separate. A failed visit can never turn
+    /// into an Add action or open the overview.
+    func createWorkspaceDesktop(from origin: SavedLayoutDesktop, started: TimeInterval) async -> WorkspaceArrival? {
         let generation = spaceStabilizationGeneration
-        guard let arrived = await coordinator.navigateDesktop(from: origin, to: target, allowed: {
-            self.workspaceAvailable && self.spaceStabilizationGeneration == generation
-                && WindowCoordinator.noWorkspaceInput(since: started)
+        guard let created = await coordinator.createDesktop(from: origin, allowed: {
+            self.isWorkspaceCurrent(generation) && WindowCoordinator.noWorkspaceInput(since: started)
         }) else { return nil }
-        // Mission Control can publish its new current Space before the
-        // notification arrives. Do not bind or focus until settlement.
-        for _ in 0..<40 {
-            guard !Task.isCancelled, !isShutDown, hasAccessibilityPermission,
-                  !isHoldingDisplayChange, spaceStabilizationGeneration <= generation + 1 else { return nil }
+        return await settledArrival(.init(displayID: origin.displayID, spaceID: created),
+                                    after: generation, since: started, route: nil)
+    }
+
+    /// An activation request or a changed WindowServer ID alone is insufficient.
+    /// The desktop needs its own notification and settlement.
+    private func settledArrival(_ target: SavedLayoutDesktop, after generation: Int,
+                                since started: TimeInterval, route: DesktopRoute?,
+                                inputIsQuiet: @MainActor (TimeInterval) -> Bool = WindowCoordinator.noWorkspaceInput(since:)) async -> WorkspaceArrival? {
+        let check = WorkspaceVisitCheck()
+        pendingDesktopArrival = check
+        let deadline = clock.now + .milliseconds(2_200)
+        while clock.now < deadline, pendingDesktopArrival === check {
+            guard !Task.isCancelled, !isShutDown, hasAccessibilityPermission, !isHoldingDisplayChange,
+                  spaceStabilizationGeneration <= generation + 1 else { return nil }
+            if route != nil, !inputIsQuiet(started) { return nil }
             if spaceStabilizationGeneration == generation + 1 && !isStabilizingSpace {
                 guard workspaceAvailable, let observation = system.refreshNativeDesktopObservation(),
-                      observation.currentSpace(on: origin.displayID) == arrived,
-                      observation.allowsAutomaticLayout(on: origin.displayID) else { return nil }
-                rememberUserActionDisplay(origin.displayID)
-                return (.init(displayID: origin.displayID, spaceID: arrived), observation)
+                      observation.currentSpace(on: target.displayID) == target.spaceID,
+                      route?.agrees(with: observation, at: target.spaceID) ?? observation.allowsAutomaticLayout(on: target.displayID)
+                else { return nil }
+                rememberUserActionDisplay(target.displayID)
+                return WorkspaceArrival(desktop: target, observation: observation,
+                                        generation: generation + 1, inputSince: started)
             }
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
+            await check.wait(until: min(deadline, clock.now + .milliseconds(40)), clock: clock)
         }
         return nil
+    }
+
+    typealias WindowChoice = (id: WindowID, source: WorkspaceObservation)
+
+    /// A logical row can survive an AX element changing its WindowServer
+    /// number. Only a first visit may promote a reserved number once.
+    private func pickerBindingMatches(_ row: WindowInventory.Row, in source: WorkspaceObservation) -> Bool {
+        system.restoreBindingIsCurrent(row.id, asOf: source.bindingRevision, visit: row.requiresVisit)
+    }
+
+    /// A provisional row authorizes travel only. Never issue an AX window
+    /// action until the same owner, number and desktop have been observed.
+    private func travelInventory(_ route: DesktopRoute, choice: WindowChoice?) -> WorkspaceObservation? {
+        let expected = choice.flatMap { selection in selection.source.inventory.rows.first { $0.id == selection.id } }
+        guard choice == nil || expected != nil, !coordinator.popupHasFocus(),
+              let fresh = observeWorkspace(app: expected?.bundleIdentifier),
+              let observation = fresh.desktop, route.agrees(with: observation, at: route.origin.spaceID)
+        else { return nil }
+        if let expected, let choice {
+            guard let row = fresh.inventory.rows.first(where: { $0.id == expected.id }),
+                  row.bundleIdentifier == expected.bundleIdentifier, row.processIdentifier == expected.processIdentifier,
+                  row.location == .remote, !row.isFullScreen, !row.isHidden, !row.isMinimized,
+                  row.displayID == route.origin.displayID, row.spaces == [route.destination],
+                  expected.spaces == row.spaces, expected.displayID == row.displayID,
+                  let hit = (system as? any WindowStackReading)?.windowServerPresence(for: [row.id])?[row.id],
+                  !hit.isOnScreen, hit.processIdentifier == row.processIdentifier,
+                  pickerBindingMatches(expected, in: choice.source),
+                  choice.source.generation == fresh.generation,
+                  fresh.frontmostPID == choice.source.frontmostPID || fresh.frontmostPID == row.processIdentifier,
+                  case .visitAndRecheck = choice.source.inventory.resolve(row.id, in: fresh.inventory) else { return nil }
+        }
+        return fresh
+    }
+
+    private enum VisitActivation { case sent, declined, stale }
+
+    /// Process activation can expose a sibling. Validate the whole decision
+    /// inside both activation attempts, after resolving the running copy.
+    private func activateForVisit(_ row: WindowInventory.Row, in fresh: WorkspaceObservation,
+                                  presented: WorkspaceObservation?, focusedWindow: WindowSnapshot? = nil,
+                                  allowed: () -> Bool) -> VisitActivation {
+        let pid = row.processIdentifier
+        let original = presented ?? fresh
+        guard let bundle = row.bundleIdentifier, !bundle.isEmpty,
+              let selected = original.inventory.rows.first(where: { $0.id == row.id }),
+              let before = fresh.desktop, let foreground = fresh.frontmostPID,
+              let tabs = system as? any TabbedWindowSystem,
+              !fresh.incompleteActivationProcesses.contains(pid) else { return .stale }
+        let siblings = fresh.inventory.rows.filter { $0.processIdentifier == pid }
+        // The picker excludes minimized windows. Keep a minimized sibling
+        // as evidence only for the pinned, focused-window fallback. It
+        // belongs to a desktop but must be off screen in WindowServer.
+        let minimized = fresh.windows.filter { $0.processIdentifier == pid && $0.isMinimized }
+        let onScreen = Set(siblings.lazy.filter { $0.location == .visible }.map(\.id))
+        let offScreen = Set(siblings.lazy.filter { $0.location == .remote }.map(\.id)).union(minimized.map(\.id))
+        guard row.location == .remote, offScreen.contains(row.id), minimized.allSatisfy({ sibling in
+            guard focusedWindow != nil, sibling.bundleIdentifier == bundle, !sibling.isHidden, !sibling.isFullScreen,
+                  let current = before.currentSpace(on: sibling.displayID) else { return false }
+            return before.windowMembership[sibling.id] == [current]
+        }), siblings.allSatisfy({
+            $0.bundleIdentifier == bundle && $0.spaces.count == 1 && $0.location != .unknown
+        }), fresh.windows.allSatisfy({
+            $0.processIdentifier != pid || onScreen.contains($0.id) || offScreen.contains($0.id)
+        }) else { return .stale }
+
+        var stale = false
+        WorkspaceVisitCheck.trace("RequestActivation")
+        let result = coordinator.activateApplication(bundleIdentifier: bundle, processIdentifier: pid) {
+            guard !stale, !Task.isCancelled, allowed(), !coordinator.popupHasFocus(),
+                  focusedWindow.map({ tabs.applicationFocus(of: $0) == .confirmed }) ?? true,
+                  let live = system.desktopForActivation(of: pid, onScreen: onScreen, offScreen: offScreen),
+                  live.currentSpaceByDisplay == before.currentSpaceByDisplay,
+                  live.knownSpacesByDisplay == before.knownSpacesByDisplay,
+                  live.fullscreenSpaceIDs == before.fullscreenSpaceIDs, live.desktopOrder == before.desktopOrder,
+                  tabs.frontmostProcessIdentifier == foreground, isWorkspaceCurrent(fresh.generation),
+                  siblings.allSatisfy({ live.windowMembership[$0.id] == $0.spaces && pickerBindingMatches($0, in: fresh) }),
+                  minimized.allSatisfy({
+                      live.windowMembership[$0.id] == before.windowMembership[$0.id] &&
+                          system.restoreBindingIsCurrent($0.id, asOf: fresh.bindingRevision, visit: false)
+                  }),
+                  pickerBindingMatches(selected, in: original), !Task.isCancelled, allowed()
+            else { stale = true; return false }
+            return true
+        }
+        if stale { return .stale }
+        WorkspaceVisitCheck.trace(result == .unavailable ? "ActivationDeclined" : "ActivationSent")
+        return result == .unavailable ? .declined : .sent
+    }
+
+    /// Accept one known destination for the entire app or its exact
+    /// focused window. Never try a speculative raise
+    /// to change the app's preferred window on another desktop.
+    func requestDesktopActivation(_ route: DesktopRoute, choice: WindowChoice? = nil,
+                                  allowed: () -> Bool = { true }) -> Bool {
+        guard let fresh = travelInventory(route, choice: choice),
+              fresh.frontmostPID != nil, !Task.isCancelled, allowed() else { return false }
+        let candidates = fresh.inventory.rows.filter { row in
+            row.displayID == route.origin.displayID && row.spaces == [route.destination]
+                && row.location == .remote && !row.isFullScreen && !row.isHidden && !row.isMinimized
+                && !row.isHiddenTab && (choice == nil || choice?.id == row.id)
+        }
+        if let candidate = candidates.first(where: { fresh.canActivate($0, forDesktopOnly: true) }) {
+            invalidateMenuPanelFocusReplay()
+            return activateForVisit(candidate, in: fresh, presented: choice?.source, allowed: allowed) == .sent
+        }
+        // With windows on several desktops, macOS picks one of them.
+        guard let target = candidates.first(where: {
+            $0.canCloseOrMinimize && !fresh.incompleteActivationProcesses.contains($0.processIdentifier)
+        }) else { return false }
+        let id = target.id
+        // travelInventory already checked the original binding. A visit-only
+        // reservation may now have its first AX handle. Pin that fresh handle
+        // and check both revisions again before activation.
+        return system.withPickerWindow(id, asOf: fresh.bindingRevision, remote: true) { window in
+            guard let (row, _, decision) = verifiedWorkspaceTarget(id, from: fresh, actionWindow: window),
+                  case .visitAndRecheck(route.origin.displayID, route.destination) = decision,
+                  row.canCloseOrMinimize else { return false }
+            invalidateMenuPanelFocusReplay()
+            return activateForVisit(target, in: fresh, presented: choice?.source,
+                                    focusedWindow: window, allowed: allowed) == .sent
+        }
+    }
+
+    /// Show a desktop by activating an app with a window there. After an
+    /// activation that did not arrive, there is no second request.
+    func navigateWorkspace(from origin: SavedLayoutDesktop, to target: NativeSpaceID,
+                           started: TimeInterval, choice: WindowChoice? = nil, afterActivation: Bool = false,
+                           inputIsQuiet: @MainActor (TimeInterval) -> Bool = WindowCoordinator.noWorkspaceInput(since:),
+                           authorized: () -> Bool = { true }) async -> WorkspaceArrival? {
+        guard !afterActivation, workspaceAvailable, let topology = workspaceTopology(),
+              let route = DesktopRoute(from: origin, to: target, observation: topology) else { return nil }
+        let generation = spaceStabilizationGeneration
+        func allowed() -> Bool {
+            !Task.isCancelled && authorized() && isWorkspaceCurrent(generation) && inputIsQuiet(started)
+        }
+        guard allowed(), requestDesktopActivation(route, choice: choice, allowed: allowed),
+              let arrival = await settledArrival(.init(displayID: origin.displayID, spaceID: target), after: generation,
+                                                 since: started, route: route, inputIsQuiet: inputIsQuiet),
+              authorized() else { return nil }
+        return arrival
     }
 
     func workspaceDesktop(on requested: DisplayID? = nil) -> (SavedLayoutDesktop, NativeDesktopObservation)? {
@@ -12544,13 +13067,15 @@ extension BetterTileModel {
                       desktop.knownSpacesByDisplay[window.displayID]?.contains(space) == true,
                       includeRemote || current == space else { continue }
                 if window.isFullScreen || desktop.fullscreenSpaceIDs.contains(space) {
-                    result.append(.fullScreen(window))
+                    guard !window.isMinimized, desktop.fullscreenSpaceIDs.contains(space),
+                          hit.isOnScreen == (space == current) else { continue }
+                    result.append(.fullScreen(window, space: space, source: source))
                 } else if window.isMinimized, !hit.isOnScreen, canRememberWorkspaceChanges {
                     let owner = SavedLayoutDesktop(displayID: window.displayID, spaceID: space)
                     if current == space {
-                        result.append(.minimized(window, owner))
+                        result.append(.minimized(window, owner, asOf: source.bindingRevision))
                     } else if let proof = DesktopNavigation(desktop, display: window.displayID), proof.order.contains(space) {
-                        result.append(.minimized(window, owner, visit: proof))
+                        result.append(.minimized(window, owner, asOf: source.bindingRevision, visit: proof))
                     }
                 }
             }
@@ -12564,18 +13089,85 @@ extension BetterTileModel {
         return result
     }
 
+    /// Pin the original AX reference for a single focus request and verify arrival without retrying it.
+    private func visitFullScreenWindow(_ window: WindowSnapshot, space: NativeSpaceID,
+                                       source: WorkspaceObservation, stillRequested: () -> Bool) async -> Bool {
+        let display = window.displayID
+        guard let before = source.desktop, let foreground = source.frontmostPID,
+              let origin = before.currentSpace(on: display), let order = before.desktopOrder[display],
+              let spaces = before.knownSpacesByDisplay[display], order.count == spaces.count, Set(order) == spaces,
+              spaces.contains(origin), spaces.contains(space), !spaces.contains(where: { $0.rawValue == 0 }),
+              before.currentSpaceByDisplay.count == before.knownSpacesByDisplay.count,
+              before.currentSpaceByDisplay.allSatisfy({ before.knownSpacesByDisplay[$0.key]?.contains($0.value) == true }),
+              before.knownSpacesByDisplay.allSatisfy({ $0.key == display || spaces.isDisjoint(with: $0.value) }),
+              before.fullscreenSpaceIDs.contains(space), before.windowMembership[window.id] == [space],
+              let tabs = system as? any TabbedWindowSystem, let server = system as? any WindowStackReading,
+              stillRequested(), !coordinator.popupHasFocus() else { return false }
+        let remote = origin != space
+        let arrival = source.generation + (remote ? 1 : 0)
+        func check(arrived: Bool) -> Bool {
+            var active = before.currentSpaceByDisplay
+            if arrived { active[display] = space }
+            return system.withPickerWindow(window.id, asOf: source.bindingRevision, remote: remote && !arrived) { live in
+                // The coordinator brings the application forward after asking
+                // for focus. Refuse if its own focused window could be a sibling.
+                guard live.id == window.id, live.processIdentifier == window.processIdentifier,
+                      live.bundleIdentifier == window.bundleIdentifier, live.displayID == display,
+                      live.isFullScreen == window.isFullScreen, !live.isHidden, !live.isMinimized,
+                      rule(for: live).allowsDirectPlacement, !system.isApplicationUnresponsive(for: live.id),
+                      !tabs.isTransientPopup(live), tabs.applicationFocus(of: live) == .confirmed,
+                      let desktop = system.refreshNativeDesktopObservation(),
+                      desktop.currentSpaceByDisplay == active, desktop.knownSpacesByDisplay == before.knownSpacesByDisplay,
+                      desktop.fullscreenSpaceIDs == before.fullscreenSpaceIDs, desktop.desktopOrder == before.desktopOrder,
+                      desktop.windowMembership[live.id] == [space],
+                      let hit = server.windowServerPresence(for: [live.id])?[live.id],
+                      hit.processIdentifier == live.processIdentifier, hit.isOnScreen == (arrived || !remote),
+                      tabs.frontmostProcessIdentifier == (arrived ? live.processIdentifier : foreground),
+                      isWorkspaceCurrent(arrived ? arrival : source.generation), !Task.isCancelled, stillRequested()
+                else { return false }
+                if arrived || (!remote && foreground == live.processIdentifier) { return true }
+                invalidateMenuPanelFocusReplay()
+                return coordinator.focusWindow(live.id).isApplied
+            }
+        }
+        guard check(arrived: false) else { return false }
+        for _ in 0..<55 {
+            guard !Task.isCancelled, stillRequested(), !isShutDown, hasAccessibilityPermission,
+                  !isHoldingDisplayChange, spaceStabilizationGeneration <= arrival else { return false }
+            if isWorkspaceCurrent(arrival), tabs.frontmostProcessIdentifier == window.processIdentifier {
+                guard check(arrived: true) else { return false }
+                recordWorkspaceFocus(window.id)
+                rememberUserActionDisplay(display)
+                return true
+            }
+            do { try await clock.sleep(for: .milliseconds(40)) } catch { return false }
+        }
+        return false
+    }
+
     /// A minimized window cannot be visited by activating its app. Confirm
     /// that the desktop order and exact window survived the user's choice.
     func restoreVisitOrigin(_ choice: OtherWindow, generation: Int) -> SavedLayoutDesktop? {
-        guard case let .minimized(expected, target, proof?) = choice, isWorkspaceCurrent(generation),
+        guard case let .minimized(expected, target, revision, proof?) = choice, isWorkspaceCurrent(generation),
               !coordinator.popupHasFocus(), let fresh = observeWorkspace(app: expected.bundleIdentifier), fresh.generation == generation,
               otherWindows(from: fresh, app: expected.bundleIdentifier, running: { [] }).contains(where: { candidate in
-                  guard case let .minimized(live, owner, current?) = candidate else { return false }
+                  guard case let .minimized(live, owner, _, current?) = candidate else { return false }
                   return current == proof && owner == target && live.id == expected.id
                       && live.processIdentifier == expected.processIdentifier
                       && live.bundleIdentifier == expected.bundleIdentifier
-              }) else { return nil }
+              }), system.restoreBindingIsCurrent(expected.id, asOf: revision, visit: false) else { return nil }
         return .init(displayID: proof.display, spaceID: proof.current)
+    }
+
+    /// Keep the original card's binding even if the arrival read has
+    /// learned newer identities for unrelated windows.
+    func minimizedAfterVisit(_ choice: OtherWindow, arrival: WorkspaceArrival) -> OtherWindow? {
+        guard case let .minimized(window, target, revision, .some) = choice,
+              arrival.desktop == target, isWorkspaceCurrent(arrival.generation),
+              let arrived = observeWorkspace(includeRemote: false), arrived.generation == arrival.generation,
+              arrived.windows.contains(where: { $0.id == window.id && $0.isMinimized }),
+              system.restoreBindingIsCurrent(window.id, asOf: revision, visit: false) else { return nil }
+        return .minimized(window, target, asOf: revision)
     }
 
     /// A second check immediately before the write binds a minimized window
@@ -12585,30 +13177,40 @@ extension BetterTileModel {
                             focusIfRequested: (@MainActor () -> Bool)? = nil) async -> Bool {
         guard isWorkspaceCurrent(generation), !Task.isCancelled else { return false }
         switch choice {
-        case .fullScreen: return false
+        case let .fullScreen(window, space, source):
+            guard generation == source.generation, let focusIfRequested else { return false }
+            return await visitFullScreenWindow(window, space: space, source: source, stillRequested: focusIfRequested)
         case let .hidden(application):
             return await coordinator.showHiddenApplication(application) {
                 self.isWorkspaceCurrent(generation)
                     && self.configuration.applicationRules.rule(for: application.bundleIdentifier).allowsDirectPlacement
             }
-        case let .minimized(window, owner, visit):
+        case let .minimized(window, owner, revision, visit):
+            // An AX element can be rebound to another native window of
+            // the same process between the card, the visit and the raise.
+            func stillBound() -> Bool {
+                system.restoreBindingIsCurrent(window.id, asOf: revision, visit: false)
+            }
             guard visit == nil, canRememberWorkspaceChanges, rule(for: window).allowsDirectPlacement,
-                  owner.displayID == window.displayID else { return false }
+                  owner.displayID == window.displayID, stillBound() else { return false }
             let foreground = focusIfRequested == nil ? nil : (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier
-            let restored = coordinator.restoreMinimizedWindow(window) {
-                guard !self.system.hiddenApplicationWindowIDs.contains(window.id),
-                      let observation = self.system.refreshNativeDesktopObservation(),
-                      observation.currentSpace(on: owner.displayID) == owner.spaceID,
-                      self.system.desktopForRestoring([window.id], in: observation).windowMembership[window.id] == [owner.spaceID],
-                      observation.allowsAutomaticLayout(on: owner.displayID),
-                      let hit = (self.system as? any WindowStackReading)?.windowServerPresence(for: [window.id])?[window.id],
-                      hit.processIdentifier == window.processIdentifier, !hit.isOnScreen else { return false }
-                return self.canRememberWorkspaceChanges && self.isWorkspaceCurrent(generation)
-                    && !Task.isCancelled && focusIfRequested?() != false
+            let restored = system.withPickerWindow(window.id, asOf: revision, remote: false) { live in
+                coordinator.restoreMinimizedWindow(window, live: live) {
+                    guard !self.system.hiddenApplicationWindowIDs.contains(window.id),
+                          let observation = self.system.refreshNativeDesktopObservation(),
+                          observation.currentSpace(on: owner.displayID) == owner.spaceID,
+                          self.system.desktopForRestoring([window.id], in: observation).windowMembership[window.id] == [owner.spaceID],
+                          observation.allowsAutomaticLayout(on: owner.displayID),
+                          let hit = (self.system as? any WindowStackReading)?.windowServerPresence(for: [window.id])?[window.id],
+                          hit.processIdentifier == window.processIdentifier, !hit.isOnScreen else { return false }
+                    return self.canRememberWorkspaceChanges && self.isWorkspaceCurrent(generation)
+                        && !Task.isCancelled && focusIfRequested?() != false && stillBound()
+                }
             }
             if restored, let focusIfRequested, let foreground {
-                await focusAfterRestore(window, on: owner, generation: generation, foreground: foreground,
-                                        stillRequested: focusIfRequested)
+                await focusAfterRestore(window, on: owner, generation: generation, foreground: foreground) {
+                    focusIfRequested() && stillBound()
+                }
             }
             return restored
         }
@@ -12618,7 +13220,8 @@ extension BetterTileModel {
     /// to appear, then use the same checks as any other window selection.
     /// The window menu only asks to restore and never schedules a raise.
     private func focusAfterRestore(_ window: WindowSnapshot, on owner: SavedLayoutDesktop,
-                                   generation: Int, foreground: Int32, stillRequested: () -> Bool) async {
+                                   generation: Int, foreground: Int32,
+                                   stillRequested: @escaping @MainActor () -> Bool) async {
         guard let server = system as? any WindowStackReading else { return }
         var previous: BTRect?
         for _ in 0..<12 {
@@ -12633,21 +13236,32 @@ extension BetterTileModel {
                   hit.processIdentifier == window.processIdentifier else { return }
             guard hit.isOnScreen else { continue }
             guard let current = observeWorkspace(includeRemote: false, app: window.bundleIdentifier),
-                  current.generation == generation, current.focusedID != window.id,
+                  current.generation == generation,
                   current.frontmostPID == foreground || current.frontmostPID == window.processIdentifier,
                   current.desktop?.currentSpace(on: owner.displayID) == owner.spaceID,
                   let row = current.inventory.rows.first(where: { $0.id == window.id }),
                   row.displayID == owner.displayID, row.spaces == [owner.spaceID], row.location == .visible,
                   row.processIdentifier == window.processIdentifier, row.bundleIdentifier == window.bundleIdentifier,
                   !row.isHiddenTab, !row.isFullScreen else { return }
-            focusWorkspaceWindow(window.id, from: current) {
-                !Task.isCancelled && canRememberWorkspaceChanges && stillRequested()
+            if current.focusedID == window.id {
+                if current.frontmostPID == window.processIdentifier && stillRequested() {
+                    showFocusHalo(on: window.id, reason: .windowSwitcher, stillRequested: stillRequested)
+                }
+            } else {
+                focusWorkspaceWindow(window.id, from: current) {
+                    !Task.isCancelled && self.canRememberWorkspaceChanges && stillRequested()
+                }
             }
             return
         }
     }
 
     func observeWorkspace(includeRemote: Bool = true, app: String? = nil) -> WorkspaceObservation? {
+        guard workspaceAvailable else { return nil }
+        // Focus can establish a previously unknown AX identity. Resolve it
+        // before pinning the picker revision so that it cannot invalidate a
+        // first-visit card in the observation we are still constructing.
+        let reported = try? system.focusedWindow()
         guard workspaceAvailable, let windows = try? system.pickerWindows(includeRemote: includeRemote, app: app),
               workspaceAvailable else { return nil }
         let bindingRevision = system.pickerBindingRevision
@@ -12660,11 +13274,15 @@ extension BetterTileModel {
         }
         let visits = includeRemote ? system.pickerVisitSpaces : [:]
         for (id, space) in visits { desktop?.windowMembership[id] = [space] }
-        let reported = try? system.focusedWindow()
-        // Accessibility can fall back to the previous window while our own
-        // Settings window is in front. Keep that window available to switch to.
+        // An application with no windows here can still report the main
+        // window on another desktop as focused. It must remain selectable.
         let frontmost = (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier
-        let focused = reported?.processIdentifier == frontmost ? reported : nil
+        let focused = reported.flatMap { window -> WindowSnapshot? in
+            guard window.processIdentifier == frontmost, !window.isHidden, !window.isMinimized,
+                  visits[window.id] == nil else { return nil }
+            guard let desktop else { return window }
+            return desktop.windowsOnCurrentSpaces([window]).first
+        }
         if let focused { recordWorkspaceFocus(focused.id) }
         let rank = Dictionary(uniqueKeysWithValues: windowRecency.enumerated().map { ($1, $0) })
         let sorted = windows.sorted { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
@@ -12672,22 +13290,32 @@ extension BetterTileModel {
             desktop?.currentSpace(on: display).map { SavedLayoutDesktop(displayID: display, spaceID: $0) }
         }
         let inventory = workspaceInventory(sorted, desktop: desktop, visitOnlyIDs: Set(visits.keys))
+        var incomplete = includeRemote ? system.omittedPickerProcesses : []
+        if includeRemote {
+            let unread = system.unlocatedPickerBundles.union(system.unreadVisibleApplicationBundles)
+            if !unread.isEmpty {
+                for window in windows where unread.contains("") || unread.contains(window.bundleIdentifier ?? "") {
+                    incomplete.insert(window.processIdentifier)
+                }
+            }
+        }
         return WorkspaceObservation(inventory: inventory, windows: sorted, desktop: desktop,
                                     frontmostPID: frontmost, focusedID: focused?.id, generation: spaceStabilizationGeneration,
-                                    target: target, bindingRevision: bindingRevision)
+                                    target: target, bindingRevision: bindingRevision,
+                                    unresolvedPickerSpaces: includeRemote ? system.unresolvedPickerSpaces : [:],
+                                    incompleteActivationProcesses: incomplete)
     }
 
     enum WorkspaceVisit {
         case activated(WorkspaceObservation)
-        case navigate(from: SavedLayoutDesktop, to: NativeSpaceID)
+        case navigate(from: SavedLayoutDesktop, to: NativeSpaceID, afterActivation: Bool)
         case unavailable
     }
 
-    /// A single fresh sweep verifies the selection. An app with several
-    /// windows cannot identify the destination by activation, so use its
-    /// verified desktop and recheck the exact window after arrival.
+    /// Activation can choose a desktop when the whole app is there. It
+    /// cannot identify a sibling. Verify the exact window again on arrival.
     func requestWorkspaceVisit(_ id: WindowID, from source: WorkspaceObservation,
-                               afterActivation: Bool = false) -> WorkspaceVisit {
+                               afterActivation: Bool = false, stillRequested: () -> Bool = { true }) -> WorkspaceVisit {
         guard workspaceAvailable, spaceStabilizationGeneration == source.generation,
               let row = source.inventory.rows.first(where: { $0.id == id }), row.location == .remote,
               let bundle = row.bundleIdentifier, !row.isFullScreen, !coordinator.popupHasFocus(),
@@ -12697,13 +13325,19 @@ extension BetterTileModel {
               case let .visitAndRecheck(display, space) = source.inventory.resolve(id, in: fresh.inventory),
               let evidence = (system as? any WindowStackReading)?.windowServerPresence(for: [id])?[id],
               evidence.processIdentifier == row.processIdentifier, !evidence.isOnScreen,
-              workspaceAvailable, spaceStabilizationGeneration == source.generation
+              pickerBindingMatches(row, in: source), workspaceAvailable, spaceStabilizationGeneration == source.generation
         else { return .unavailable }
-        let hasSibling = fresh.windows.contains { $0.processIdentifier == row.processIdentifier && $0.id != id }
-        if !afterActivation, !hasSibling, !row.requiresVisit,
-           !fresh.inventory.rows.contains(where: { $0.id == id && $0.requiresVisit }),
-           coordinator.activateApplication(bundleIdentifier: bundle, processIdentifier: row.processIdentifier) != .unavailable {
-            return .activated(fresh)
+        guard !Task.isCancelled, stillRequested() else { return .unavailable }
+        settingsForeground.clear()
+        var attemptedActivation = afterActivation
+        if !afterActivation, !row.requiresVisit, fresh.canActivate(row) {
+            switch activateForVisit(row, in: fresh, presented: source, allowed: stillRequested) {
+            case .sent: return .activated(fresh)
+            case .stale: return .unavailable
+            case .declined:
+                attemptedActivation = true
+                guard !Task.isCancelled, stillRequested() else { return .unavailable }
+            }
         }
         guard let current = fresh.desktop, let proof = DesktopNavigation(current, display: display),
               proof.order.contains(space), proof.current != space else { return .unavailable }
@@ -12712,31 +13346,86 @@ extension BetterTileModel {
             // desktop and the same foreground app or the one we activated.
             guard let before = source.desktop, DesktopNavigation(before, display: display) == proof else { return .unavailable }
         }
-        return .navigate(from: .init(displayID: display, spaceID: proof.current), to: space)
+        return .navigate(from: .init(displayID: display, spaceID: proof.current), to: space,
+                         afterActivation: attemptedActivation)
     }
 
-    enum VisitStatus { case waiting, arrived, cancelled }
+    enum VisitStatus { case waiting, confirmingFocus, arrived, cancelled }
+
+    /// A provisional raise can be rolled back. Only the placement that
+    /// accepted this particular selection can confirm it.
+    private func committedTabSelection(_ check: WorkspaceVisitCheck, id: WindowID, on display: DisplayID,
+                                       space: NativeSpaceID) -> Bool {
+        guard check.selectingTab == id, let commit = check.tabCommit,
+              let current = sessionStore.session(for: display) else { return false }
+        return current.id == commit.session && current.revision == commit.revision && current.nativeSpaceID == space
+            && current.mode == .tabbed && !current.automaticWritesSuspended
+            && current.tabbedState?.selectedWindowIDs.contains(id) == true
+    }
 
     func verifyWorkspaceVisit(_ id: WindowID, from source: WorkspaceObservation, navigated: Bool = false,
-                              stillRequested: () -> Bool = { true }) -> VisitStatus {
+                              arrivalGeneration: Int? = nil, check: WorkspaceVisitCheck = .init(),
+                              stillRequested: @escaping @MainActor () -> Bool = { true }) -> VisitStatus {
+        let expected = arrivalGeneration ?? source.generation + 1
         guard !isShutDown, hasAccessibilityPermission, !isHoldingDisplayChange, !isWindowGestureActive,
-              spaceStabilizationGeneration <= source.generation + 1 else { return .cancelled }
-        if isStabilizingSpace || spaceStabilizationGeneration == source.generation { return .waiting }
-        guard let target = source.inventory.rows.first(where: { $0.id == id }), target.location == .remote,
-              let space = target.spaces.first, let arrived = observeWorkspace(includeRemote: false),
-              arrived.generation == source.generation + 1,
-              arrived.desktop?.currentSpace(on: target.displayID) == space else { return .cancelled }
+              expected > source.generation, spaceStabilizationGeneration <= expected else { return .cancelled }
+        if isStabilizingSpace || spaceStabilizationGeneration < expected { return .waiting }
+        guard workspaceAvailable, stillRequested(), let target = source.inventory.rows.first(where: { $0.id == id }),
+              target.location == .remote, let space = target.spaces.first else { return .cancelled }
+        if isTabbedBusy(on: target.displayID) {
+            return check.selectingTab == nil ? .waiting : .confirmingFocus
+        }
+        if check.selectingTab != nil, !committedTabSelection(check, id: id, on: target.displayID, space: space) {
+            return .cancelled
+        }
+        guard let arrived = observeWorkspace(includeRemote: false, app: target.bundleIdentifier),
+              arrived.generation == expected, arrived.desktop?.currentSpace(on: target.displayID) == space,
+              pickerBindingMatches(target, in: source) else { return .cancelled }
         // A Space can settle one observation before AXWindows includes the
         // requested document. Wait for it without selecting a sibling.
         guard let row = arrived.inventory.rows.first(where: { $0.id == id }) else { return .waiting }
         guard navigated || arrived.frontmostPID == row.processIdentifier else { return .cancelled }
+        WorkspaceVisitCheck.trace("TargetAvailable")
         switch source.inventory.resolve(id, in: arrived.inventory, afterVisit: true) {
         case .focus:
-            if arrived.focusedID == id { return .arrived }
-            guard navigated else { return .cancelled }
-            return focusWorkspaceWindow(id, from: arrived, stillRequested: stillRequested) ? .arrived : .cancelled
+            let reported = arrived.focusedID == id && arrived.frontmostPID == row.processIdentifier
+            let window = reported ? arrived.windows.first { $0.id == id } : nil
+            let focus = reported ? workspaceFocus(id, process: row.processIdentifier, reported: window) : .unknown
+            var focused = focus == .confirmed
+            // A main-window fallback can name the target when the app says
+            // no window has focus. Allow one request in that case. An
+            // unreadable focus, popup or sibling cannot authorize it.
+            if !reported || (window != nil && focus == .noWindow) {
+                if check.focusRequested { return .confirmingFocus }
+                guard navigated || source.canActivate(target) else { return .cancelled }
+                switch attemptWorkspaceFocus(id, from: arrived, confirmLocally: false,
+                                             unfocusedFallback: window, stillRequested: stillRequested) {
+                case .rejected: return .cancelled
+                case .inconclusive: break
+                case .requested:
+                    check.focusRequested = true
+                    focused = workspaceHasFocus(id, process: row.processIdentifier)
+                case .confirmed:
+                    focused = workspaceHasFocus(id, process: row.processIdentifier)
+                }
+            }
+            guard isWorkspaceCurrent(expected), pickerBindingMatches(target, in: source),
+                  stillRequested() else { return .cancelled }
+            guard focused else { return .confirmingFocus }
+            recordWorkspaceFocus(id)
+            WorkspaceVisitCheck.trace("KeyboardFocusConfirmed")
+            showFocusHalo(on: id, reason: .windowSwitcher, stillRequested: stillRequested)
+            return stillRequested() ? .arrived : .cancelled
         case .selectTab:
-            return focusWorkspaceWindow(id, from: arrived, stillRequested: stillRequested) ? .arrived : .cancelled
+            guard !check.focusRequested else { return .cancelled }
+            let selection = WorkspaceVisitCheck.TabSelection(check: check, bindingIsCurrent: { [weak self] in
+                guard let self, self.isWorkspaceCurrent(expected) else { return false }
+                return self.pickerBindingMatches(target, in: source) && self.pickerBindingMatches(row, in: arrived)
+            }, requested: stillRequested)
+            guard focusWorkspaceWindow(id, from: arrived, confirmLocally: false,
+                                       tabVisit: selection, stillRequested: stillRequested) else { return .cancelled }
+            check.focusRequested = true
+            return .confirmingFocus
         default: return .cancelled
         }
     }
@@ -12791,27 +13480,99 @@ extension BetterTileModel {
     }
 
     @discardableResult
-    func focusWorkspaceWindow(_ id: WindowID, from source: WorkspaceObservation,
-                              stillRequested: () -> Bool = { true }) -> Bool {
+    func focusWorkspaceWindow(_ id: WindowID, from source: WorkspaceObservation, confirmLocally: Bool = true,
+                              unfocusedFallback: WindowSnapshot? = nil,
+                              tabVisit: WorkspaceVisitCheck.TabSelection? = nil, localPick: Bool = false,
+                              stillRequested: @escaping @MainActor () -> Bool = { true }) -> Bool {
+        switch attemptWorkspaceFocus(id, from: source, confirmLocally: confirmLocally,
+                                     unfocusedFallback: unfocusedFallback, tabVisit: tabVisit,
+                                     localPick: localPick, stillRequested: stillRequested) {
+        case .confirmed, .requested: return true
+        case .inconclusive, .rejected: return false
+        }
+    }
+
+    /// A focus read can change while the target is being verified. Only a
+    /// dispatched request consumes the visit's single opportunity to raise.
+    private enum WorkspaceFocusAttempt { case confirmed, requested, inconclusive, rejected }
+
+    private func attemptWorkspaceFocus(
+        _ id: WindowID, from source: WorkspaceObservation, confirmLocally: Bool,
+        unfocusedFallback: WindowSnapshot? = nil, tabVisit: WorkspaceVisitCheck.TabSelection? = nil,
+        localPick: Bool = false, stillRequested: @escaping @MainActor () -> Bool
+    ) -> WorkspaceFocusAttempt {
         // Targeted AX reads can take long enough for a click or a new chord.
         guard let (row, desktop, decision) = verifiedWorkspaceTarget(id, from: source),
-              stillRequested() else { return false }
+              stillRequested(), pickerBindingMatches(row, in: source) else { return .rejected }
+        settingsForeground.clear()
         switch decision {
         case .selectTab:
             guard let session = sessionStore.session(for: row.displayID), !session.automaticWritesSuspended,
                   session.tabbedState?.hiddenWindowIDs.contains(id) == true,
                   let space = desktop?.currentSpace(on: row.displayID), session.nativeSpaceID == space,
-                  desktop?.windowMembership[id] == [space] else { return false }
+                  desktop?.windowMembership[id] == [space] else { return .rejected }
             invalidateMenuPanelFocusReplay()
-            handleTabbed(.select(id), on: row.displayID)
-            return true
+            guard confirmLocally || tabVisit != nil else { return .rejected }
+            // The short correction window needs only the original binding
+            // and input boundary. Release the rest of the picker inventory.
+            let selection = tabVisit ?? WorkspaceVisitCheck.TabSelection(check: .init(), bindingIsCurrent: {
+                [weak self, generation = source.generation, revision = source.bindingRevision, visit = row.requiresVisit] in
+                guard let self, self.isWorkspaceCurrent(generation) else { return false }
+                return self.system.restoreBindingIsCurrent(id, asOf: revision, visit: visit)
+            }, requested: stillRequested)
+            selection.check.selectingTab = id
+            handleTabbed(.select(id), on: row.displayID, tabVisit: selection)
+            if confirmLocally, let pending = tabbedTasks[row.displayID] {
+                Task { @MainActor [weak self] in
+                    await pending.value
+                    guard let self, !pending.isCancelled, selection.requested(),
+                          !self.isTabbedBusy(on: row.displayID),
+                          self.committedTabSelection(selection.check, id: id, on: row.displayID, space: space)
+                    else { return }
+                    let confirmed = self.workspaceHasFocus(id, process: row.processIdentifier)
+                    guard selection.allowsRaise() else { return }
+                    if localPick {
+                        let until = self.tabbedClock.now.advanced(by: .seconds(1))
+                        self.tabbedIntendedFocus = IntendedTabFocus(windowID: id, until: until,
+                                                                    pick: selection, confirmed: confirmed)
+                        if !confirmed {
+                            self.warnUnconfirmedFocus(on: id, display: row.displayID, pick: selection, until: until)
+                        }
+                    }
+                    if confirmed { self.confirmLocalPickerFocus(id, pick: selection) }
+                }
+            }
+            return .requested
         case .focus:
+            guard tabVisit == nil else { return .rejected }
+            if let unfocusedFallback {
+                let focus = workspaceFocus(id, process: row.processIdentifier, reported: unfocusedFallback)
+                guard stillRequested(), pickerBindingMatches(row, in: source), isWorkspaceCurrent(source.generation)
+                else { return .rejected }
+                switch focus {
+                case .confirmed: return .confirmed
+                case .unknown: return .inconclusive
+                case .otherWindow: return .rejected
+                case .noWindow: break
+                }
+            }
             invalidateMenuPanelFocusReplay()
-            guard coordinator.focusWindow(id).isApplied else { return false }
-            recordWorkspaceFocus(id)
-            return true
+            guard coordinator.focusWindow(id).isApplied else { return .rejected }
+            // A remote visit confirms focus once, against its original
+            // binding. Do not repeat those reads in this nested raise.
+            if !confirmLocally {
+                return pickerBindingMatches(row, in: source) && stillRequested() ? .requested : .rejected
+            }
+            let focused = workspaceHasFocus(id, process: row.processIdentifier)
+            guard pickerBindingMatches(row, in: source) else { return .rejected }
+            if focused, stillRequested() {
+                recordWorkspaceFocus(id)
+                WorkspaceVisitCheck.trace("KeyboardFocusConfirmed")
+                showFocusHalo(on: id, reason: .windowSwitcher, stillRequested: stillRequested)
+            }
+            return .requested
         case .visitAndRecheck, .manual, .cancel:
-            return false
+            return .rejected
         }
     }
 }

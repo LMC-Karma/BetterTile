@@ -100,7 +100,8 @@ features share the macOS Screen Recording grant. Each has its own opt-in.
   for Glide. **Instant** is the default and needs no picture. See
   [Window motion and focus](docs/SECURITY_DISCLOSURES.md#window-motion-and-focus).
 
-Neither feature requests access at launch.
+Neither feature requests access at launch. The Desktop Bar glass does
+not use Screen Recording.
 
 BetterTile also uses event taps for gestures, the optional Command-Tab
 replacement and the optional Layout Wheel middle click. It never calls the API that asks for Input

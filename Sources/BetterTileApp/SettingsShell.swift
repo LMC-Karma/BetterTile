@@ -29,7 +29,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         .windowLayout, .workspaces, .savedLayouts, .shortcuts, .snapZones, .menuBar, .layoutWheel,
     ]
 
-    static let switchingDestinations: [Self] = [.windowSwitcher, .windowPreviews, .desktopBar]
+    static let switchingDestinations: [Self] = [.windowPreviews, .windowSwitcher, .desktopBar]
 
     var icon: SidebarGlyph.Icon {
         switch self {
@@ -74,10 +74,10 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .layoutWheel: "A radial menu for placing the focused window."
         case .applicationRules: "Choose apps BetterTile leaves alone, in whole or in part."
         case .savedLayouts: "Bring your apps back into place."
-        case .workspaces: "Name a desktop and choose what to remember."
+        case .workspaces: "Save and restore your desktops, apps and window positions."
         case .windowSwitcher: "Switch between individual windows, even in the same app."
-        case .windowPreviews: "See an app’s windows when you hover over it in the Dock."
-        case .desktopBar: "See and switch desktops beside the Dock."
+        case .windowPreviews: "Choose window pictures and what appears when you point to a Dock app."
+        case .desktopBar: "Switch desktops beside the Dock or at a screen edge."
         }
     }
 
@@ -122,13 +122,13 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .savedLayouts:
             "saved layout canvas desktop display app slot geometry pane group tab import export json file reload rename delete use as default"
         case .workspaces:
-            "desktop workspaces workspace continuity spaces mission control workspace name name this desktop default layout remember arrangement keep arrangement updated keep workspaces on this mac at sign-in sign in reconnect remind me do nothing login desktop number"
+            "desktop workspaces save current setup restore setup restore on launch ask to restore restore last restore automatically without asking automatic restore offer to restore forget setup workspace continuity spaces mission control workspace name name this desktop default layout remember arrangement keep arrangement updated keep workspaces on this mac at sign-in sign in reconnect remind me do nothing login desktop number manual adaptive tabbed default window mode restore workspace reopen apps window positions"
         case .windowSwitcher:
-            "switching & dock switch windows command-tab option-tab command tab option tab ⌘tab ⌥tab alt tab shortcut keyboard grid list view switcher size small medium large type to search include windows on other desktops hover close minimize"
+            "switching & dock switch windows command-tab option-tab command tab option tab ⌘tab ⌥tab alt tab shortcut keyboard grid list view switcher size small medium large type to search include windows on other desktops hover close minimize show on pointer display active window’s display active window main display preview size"
         case .windowPreviews:
-            "switching & dock pictures from other desktops thumbnails screen recording access enable window previews icons only dock hover side by side horizontal stacked vertical picture size small medium large labels regular compact"
+            "switching & dock pictures from other desktops thumbnails screen recording access enable window previews icons only dock hover side by side horizontal stacked vertical picture size small medium large labels regular compact preview size windows and pictures show windows on hover remote pictures"
         case .desktopBar:
-            "switching & dock show desktop bar dock companion dock widget match dock size bar size small medium large desktop style miniatures thumbnails numbers buttons appearance clear regular solid liquid glass dock hover"
+            "switching & dock show desktop bar placement beside dock left edge right edge display pointer stay visible overflow pages scroll dock companion dock widget show chevron collapse expand fold hide bar auto-hide match dock size bar size small medium large desktop style miniatures thumbnails numbers buttons appearance clear regular solid liquid glass dock hover try desktop bar preview size"
         }
     }
 

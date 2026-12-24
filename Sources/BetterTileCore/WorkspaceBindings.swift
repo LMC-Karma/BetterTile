@@ -24,15 +24,26 @@ public struct WorkspaceBindings: Sendable {
         catalog.set(entry)
     }
 
-    /// Name the current desktop or rename its workspace. An unbound name stays
-    /// reserved until the user pairs that workspace by ID or removes it.
+    public mutating func setDefaultMode(_ mode: WorkspaceDefaultMode?, for id: WorkspaceID) {
+        guard var entry = catalog.entries.first(where: { $0.id == id }) else { return }
+        entry.defaultMode = mode
+        catalog.set(entry)
+    }
+
+    /// Inactive desktops need the exact display map that the user selected
+    /// from. An ordinary command without a map still requires the current desktop.
     @discardableResult
     public mutating func assign(
-        name: String, to desktop: SavedLayoutDesktop, observation: NativeDesktopObservation
+        name: String, to desktop: SavedLayoutDesktop, observation: NativeDesktopObservation,
+        selection: DesktopNavigation? = nil
     ) -> WorkspaceID? {
         reconcile(observation)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, observation.isCurrentOrdinaryDesktop(desktop) else { return nil }
+        guard !name.isEmpty else { return nil }
+        if let selection {
+            guard selection == DesktopNavigation(observation, display: desktop.displayID),
+                  selection.order.contains(desktop.spaceID) else { return nil }
+        } else if !observation.isCurrentOrdinaryDesktop(desktop) { return nil }
 
         let existing = entry(for: desktop)
         guard !catalog.entries.contains(where: {
@@ -42,6 +53,7 @@ public struct WorkspaceBindings: Sendable {
 
         if var existing {
             existing.name = name
+            existing.usesDesktopNumber = false
             catalog.set(existing)
             return existing.id
         }
@@ -50,6 +62,34 @@ public struct WorkspaceBindings: Sendable {
         catalog.set(entry)
         desktops[entry.id] = desktop
         return entry.id
+    }
+
+    /// Empty names use the verified desktop number. The stored fallback
+    /// stays unique even when multiple displays each have a Desktop 1.
+    public mutating func assignWorkspace(
+        name: String, to desktop: SavedLayoutDesktop, observation: NativeDesktopObservation,
+        selection: DesktopNavigation?, displayNumber: Int
+    ) -> WorkspaceID? {
+        let numbered = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var stored = name
+        if numbered {
+            guard let index = selection?.order.firstIndex(of: desktop.spaceID) else { return nil }
+            let base = "Desktop \(index + 1)"
+            let current = entry(for: desktop)?.id
+            stored = base
+            var suffix = 1
+            while catalog.entries.contains(where: {
+                $0.id != current && $0.name.compare(stored, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            }) {
+                stored = "\(base) · Display \(displayNumber)" + (suffix == 1 ? "" : " (\(suffix))")
+                suffix += 1
+            }
+        }
+        guard let id = assign(name: stored, to: desktop, observation: observation, selection: selection),
+              var entry = entry(for: desktop) else { return nil }
+        entry.usesDesktopNumber = numbered
+        catalog.set(entry)
+        return id
     }
 
     /// Explicitly pair an unbound workspace with an unclaimed current desktop.
@@ -61,6 +101,27 @@ public struct WorkspaceBindings: Sendable {
         guard desktops[id] == nil, catalog.entries.contains(where: { $0.id == id }),
               observation.isCurrentOrdinaryDesktop(desktop), !isClaimed(desktop.spaceID) else { return false }
         desktops[id] = desktop
+        return true
+    }
+
+    /// A live binding, including an explicit relink, takes priority over
+    /// position. If a neighbor moved into a missing desktop’s slot, leave
+    /// the missing workspace unpaired and reconnect the other displays.
+    public mutating func connectExisting(_ positions: [WorkspaceID: WorkspaceReservation],
+                                         in map: WorkspaceSetupMap) -> Bool {
+        let available = Dictionary(uniqueKeysWithValues: map.items.map { ($0.slot, $0.desktop) })
+        guard Set(positions.values).count == positions.count else { return false }
+        var next = desktops
+        for (id, slot) in positions {
+            guard catalog.entries.contains(where: { $0.id == id && !$0.remindAtSignIn }) else { return false }
+            if let owner = next[id] {
+                guard map.items.contains(where: { $0.desktop == owner }) else { return false }
+                continue
+            }
+            guard let desktop = available[slot], !next.values.contains(desktop) else { continue }
+            next[id] = desktop
+        }
+        desktops = next
         return true
     }
 

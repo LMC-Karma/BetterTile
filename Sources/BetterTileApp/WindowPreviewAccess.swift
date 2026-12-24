@@ -69,6 +69,11 @@ import SwiftUI
     }
 
     func disable() {
+        // An earlier request can be the only record of current-desktop
+        // consent. Keep that limit before removing the request.
+        if requested, !includeOtherDesktops {
+            defaults?.set(false, forKey: Self.otherDesktopsKey)
+        }
         requested = false
         defaults?.removeObject(forKey: Self.key)
         clearPreviews()

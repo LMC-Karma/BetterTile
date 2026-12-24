@@ -9,17 +9,24 @@ import Foundation
 @MainActor final class WorkspaceStore {
     struct Record: Codable, Equatable {
         var id: UUID
-        var name: String
+        var name: String {
+            didSet { if name != oldValue { usesDesktopNumber = nil } }
+        }
         var defaultLayoutFile: String?
         var remindAtSignIn: Bool
         var checkpoint: SavedLayoutDocument?
         var reservation: WorkspaceReservation? = nil
         var followsChanges: Bool? = nil
+        var defaultMode: WorkspaceDefaultMode? = nil
+        /// Present even for empty desktops. It is the saved mode, which
+        /// can differ from a later change to the desktop's default.
+        var setupMode: WorkspaceDefaultMode? = nil
+        var usesDesktopNumber: Bool? = nil
 
-        // Keep the version 1 file readable by earlier builds. Only a
-        // separate reservation can authorize linking or adding a desktop.
+        // Old records omit defaultMode. A mode never authorizes linking a
+        // desktop, opening apps or applying an arrangement.
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case id, name, defaultLayoutFile, checkpoint, reservation, followsChanges
+            case id, name, defaultLayoutFile, checkpoint, reservation, followsChanges, defaultMode, setupMode, usesDesktopNumber
             case remindAtSignIn = "prepareAtLogin"
         }
     }
@@ -54,6 +61,20 @@ import Foundation
             problem = "BetterTile couldn’t read the workspaces file. Fix or move the file, then reload."
             return []
         }
+    }
+
+    /// Forget Setup leaves a validated, empty versioned document. An initial
+    /// save can replace that document, never an unseen set of workspaces.
+    func recognizeEmptyStore() {
+        guard !loadFailed, baseline == nil, let data = try? read(),
+              (try? Self.decode(data).isEmpty) == true else { return }
+        baseline = data
+    }
+
+    /// Do not authorize a restore from a file that changed since display.
+    func isCurrent() -> Bool {
+        guard !loadFailed else { return false }
+        do { return try read() == baseline } catch { return false }
     }
 
     @discardableResult func save(_ records: [Record]) -> Bool {
@@ -125,6 +146,10 @@ import Foundation
                   record.name.rangeOfCharacter(from: .controlCharacters) == nil,
                   record.defaultLayoutFile.map(DisplayTriggerDocument.isValidLayoutFile) ?? true else { throw invalid }
 
+            if let mode = record.setupMode {
+                guard record.reservation != nil, record.followsChanges != true, !record.remindAtSignIn,
+                      record.checkpoint.map({ $0.mode == mode.mode }) ?? true else { throw invalid }
+            }
             guard let capture = record.checkpoint else { continue }
             // A capture has generated role IDs and one app per role. Edited layouts
             // can also carry free-form IDs, names and App Group references.

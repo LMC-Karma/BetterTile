@@ -189,6 +189,8 @@ struct SavedLayoutApplySnapshot {
     /// A transient session hold forbids forward and recovery writes alike.
     var sessionIsAvailable: @MainActor () -> Bool = { true }
     var isAutomatic = false
+    var reviewedWorkspaceIDs: Set<WindowID>?
+    var workspaceBindingRevision: UInt64 = 0
 
     var frontRanks: [WindowID: Int] {
         var ranks: [WindowID: Int] = [:]
@@ -227,6 +229,7 @@ struct SavedLayoutReview {
     let document: SavedLayoutDocument
     let plan: SavedLayoutApplyPlan
     let transfers: [WindowID: SavedLayoutRequestedTransfer]
+    var workspaceIDs: Set<WindowID>?
 
     func matches(_ proposed: SavedLayoutApplyPlan,
                  transfers proposedTransfers: [WindowID: SavedLayoutRequestedTransfer]) -> Bool {
@@ -428,6 +431,8 @@ private struct SavedLayoutUndoStructure: Equatable {
     var placementSnapshot: () throws -> SavedLayoutApplySnapshot
     var destinationSnapshot: () throws -> SavedLayoutApplySnapshot
     var commit: @MainActor (SavedLayoutApplyPlan, SavedLayoutDesktop, SavedLayoutApplySnapshot, @escaping () -> Bool) async -> Bool
+    /// Undo availability reads only the in-memory identity registry.
+    var workspaceBindingsAreCurrent: (Set<WindowID>, UInt64) -> Bool = { _, _ in false }
     var currentDisplayID: () -> DisplayID? = { nil }
     var didFinish: () -> Void = {}
     /// A display absence must not drop a desktop the model still owns,
@@ -533,6 +538,7 @@ private struct SavedLayoutUndoStructure: Equatable {
         let frames: [WindowID: BTRect]
         let session: SavedLayoutSession
         let processes: [WindowID: Int32]
+        let workspace: (ids: Set<WindowID>, revision: UInt64)?
         let transfers: [WindowID: SavedLayoutRequestedTransfer]
         var committedSessions: [SavedLayoutDesktop: SavedLayoutUndoStructure]
         let plannedSessions: [SavedLayoutDesktop: SavedLayoutUndoStructure]
@@ -653,14 +659,19 @@ private struct SavedLayoutUndoStructure: Equatable {
         }
     }
 
+    private func undoBindingsAreCurrent(_ undo: UndoRecord) -> Bool {
+        guard let workspace = undo.workspace else { return true }
+        return workspaceBindingsAreCurrent(workspace.ids, workspace.revision)
+    }
+
     private func undoSessionChanged(_ undo: UndoRecord) -> Bool {
-        expiredUndoIDs.contains(undo.id) || undo.committedSessions.contains { desktop, expected in
+        expiredUndoIDs.contains(undo.id) || !undoBindingsAreCurrent(undo) || undo.committedSessions.contains { desktop, expected in
             undoSessionCache[desktop].map { $0 != expected } == true
         }
     }
 
     private func undoRefusal(_ undo: UndoRecord) -> String? {
-        if expiredUndoIDs.contains(undo.id) { return Self.undoExpired }
+        if expiredUndoIDs.contains(undo.id) || !undoBindingsAreCurrent(undo) { return Self.undoExpired }
         for (desktop, expected) in undo.committedSessions {
             guard undoDesktops[desktop.displayID] == desktop.spaceID else {
                 return "Go to the desktop of the last Apply before choosing Undo."
@@ -681,6 +692,10 @@ private struct SavedLayoutUndoStructure: Equatable {
                 undo.committedSessions[desktop] = .init(latest.sessions[desktop.displayID] ?? .manual)
             }
         } else { undo.committedSessions = undo.plannedSessions }
+        if !undoBindingsAreCurrent(undo) {
+            expiredUndoIDs.insert(id)
+            runCheckpoint = false
+        }
         undo.pending = false
         undos[display] = undo
         if didCommit {
@@ -1034,10 +1049,29 @@ private struct SavedLayoutUndoStructure: Equatable {
                      checked: SavedLayoutCaptureSelection.defaultChecked(session: session, windows: windows))
     }
 
+    /// Restore owns every eligible position. A normal layout can add extra
+    /// windows to a Tabbed pane or import a window from another display.
+    /// Neither is authorized by a Restore review.
+    func restoreReview(_ document: SavedLayoutDocument, on desktop: SavedLayoutDesktop,
+                       choices: [String: WindowID], in state: SavedLayoutApplySnapshot) -> SavedLayoutReview? {
+        let ids = Set(choices.values)
+        guard ids.count == choices.count, Set(choices.keys) == Set(document.slots.map(\.id)),
+              let setup = try? captureSetup(displayID: desktop.displayID, requiring: desktop, from: state),
+              setup.omitted == 0, Set(setup.windows.map(\.id)) == ids,
+              let prepared = try? existingPlan(document, in: state, on: desktop, workArea: setup.workArea,
+                                               explicit: choices, requiringExplicitChoices: true),
+              prepared.transfers.isEmpty, prepared.plan.assignments == choices, prepared.plan.emptySlots.isEmpty,
+              prepared.plan.extras.isEmpty, prepared.plan.placements.allSatisfy({ ids.contains($0.windowID) })
+        else { return nil }
+        return .init(desktop: desktop, generation: state.generation, document: document,
+                     plan: prepared.plan, transfers: [:], workspaceIDs: ids)
+    }
+
     func start(_ document: SavedLayoutDocument, displayID: DisplayID? = nil,
                choices: [String: WindowID] = [:],
                positions: SavedLayoutPositionContext? = nil, requiring owner: SavedLayoutDesktop? = nil,
-               reviewed: SavedLayoutReview? = nil, onSuccess: (@MainActor () -> Void)? = nil) {
+               reviewed: SavedLayoutReview? = nil, validating: @escaping @MainActor () -> Bool = { true },
+               onSuccess: (@MainActor () -> Void)? = nil) {
         guard !isApplying else { message = Self.applyingBusy; return }
         isStarting = true
         startPending = true
@@ -1046,7 +1080,8 @@ private struct SavedLayoutUndoStructure: Equatable {
             startPending = false
             guard !Task.isCancelled else { return }
             handingOffStart = true
-            let result = await apply(document, displayID: displayID, choices: choices, positions: positions, requiring: owner, reviewed: reviewed)
+            let result = await apply(document, displayID: displayID, choices: choices, positions: positions,
+                                     requiring: owner, reviewed: reviewed, validating: validating)
             if !Task.isCancelled, result.issues.isEmpty, result.unplaced == 0,
                result.placedSlots == Set(document.slots.map(\.id)) {
                 onSuccess?()
@@ -1190,6 +1225,7 @@ private struct SavedLayoutUndoStructure: Equatable {
         transaction.sessionIsAvailable = sessionIsAvailable
         transaction.isAutomatic = automatic
         transaction.requestedTransfers = prepared.transfers
+        transaction.reviewedWorkspaceIDs = reviewed?.workspaceIDs
         if document.keepForNewWindows, hasFollowedPane(document), let layoutFileID {
             transaction.followingIntent = .start(layoutFileID: layoutFileID, document: document,
                                                 expandedPreferences: expandedPreferences(document))
@@ -1203,6 +1239,12 @@ private struct SavedLayoutUndoStructure: Equatable {
             return self?.current(token, desktop: desktop, generation: state.generation) == true
         }
         _ = try validateDestination(token, desktop: desktop, generation: state.generation)
+        if let ids = transaction.reviewedWorkspaceIDs {
+            guard validating(), Set(eligible(state, on: desktop).map(\.id)) == ids,
+                  ids.allSatisfy({ state.observation.windowMembership[$0] == [desktop.spaceID] }) else {
+                throw SavedLayoutFileError(message: "The workspace windows changed. Try Restore again.")
+            }
+        }
         var result = SavedLayoutApplyResult()
         result.issues = SavedLayoutPlanPresentation.preferenceIssues(document: document,
             groups: appGroupsStore?.document ?? .init(), resolvedBundleIDs: appGroupsStore?.resolvedBundleIDs ?? [:])
@@ -1274,6 +1316,7 @@ private struct SavedLayoutUndoStructure: Equatable {
             let record = UndoRecord(id: UUID(), desktop: desktop, document: document, fileID: layoutFileID,
                 layoutURL: lastLayoutURL, frames: baseline, session: state.sessions[desktop.displayID] ?? .manual,
                 processes: Dictionary(uniqueKeysWithValues: participants.map { ($0.id, $0.processIdentifier) }),
+                workspace: state.reviewedWorkspaceIDs.map { ($0, state.workspaceBindingRevision) },
                 transfers: state.requestedTransfers, committedSessions: before, plannedSessions: planned)
             checkpoint = record.id
             undos[desktop.displayID] = record
@@ -1294,6 +1337,10 @@ private struct SavedLayoutUndoStructure: Equatable {
                 } } ?? false
                 if rolledBack {
                     undos[desktop.displayID] = previousUndo; undoOrder = previousOrder; runCheckpoint = previousCheckpoint
+                }
+                if !rolledBack, !undoBindingsAreCurrent(record) {
+                    result.issues.append(.init(.other, "The workspace windows changed. Check the layout before trying Restore again."))
+                    return false
                 }
                 if let reason = precommitRefusal {
                     switch reason {
@@ -1498,6 +1545,11 @@ private struct SavedLayoutUndoStructure: Equatable {
             var state = try snapshot()
             updateUndoDesktops(state.observation, displays: state.displays, sessions: state.sessions)
             if let reason = undoRefusal(undo) { throw SavedLayoutFileError(message: reason) }
+            // Undo must keep the original bindings through placement and recovery.
+            if let workspace = undo.workspace {
+                state.reviewedWorkspaceIDs = workspace.ids
+                state.workspaceBindingRevision = workspace.revision
+            }
             state.requestedTransfers = undo.transfers.mapValues(\.reversed)
             state.followingIntent = .end
             guard state.observation.currentSpace(on: undo.desktop.displayID) == undo.desktop.spaceID,
@@ -1532,6 +1584,7 @@ private struct SavedLayoutUndoStructure: Equatable {
             // Hidden Tabbed windows are best effort in the shared transaction. Exact Undo
             // promises every recorded frame, so verify all of them with a fresh inventory.
             let restored = try snapshot()
+            guard undoBindingsAreCurrent(undo) else { throw SavedLayoutFileError(message: Self.undoExpired) }
             let unrestored = undo.frames.keys.sorted().filter { id in
                 restored.windows.first(where: { $0.id == id })?.frame.approximatelyEquals(undo.frames[id]!, tolerance: 2) != true
             }

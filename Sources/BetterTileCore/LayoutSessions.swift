@@ -601,6 +601,43 @@ public struct LayoutSessionStore: Sendable {
         return committed
     }
 
+    /// An explicit setup restore can set an empty Space's mode before its
+    /// first window arrives. Never select a neighbouring Space or discard
+    /// the retained members of a hidden, minimized or suspended session.
+    public mutating func restoreEmptyMode(_ mode: LayoutMode, on desktop: SavedLayoutDesktop,
+                                          current: NativeSpaceID, verifiedElsewhere: Set<WindowID> = []) -> Bool {
+        let display = desktop.displayID
+        let active = session(for: display)
+        guard current.rawValue > 0, desktop.spaceID.rawValue > 0,
+              active?.nativeSpaceID == nil || active?.nativeSpaceID == current else { return false }
+        let matches = allSessions(for: display).filter { $0.nativeSpaceID == desktop.spaceID }
+        guard matches.count <= 1 else { return false }
+        var session: LayoutSession
+        if let existing = matches.first {
+            session = existing
+        } else if desktop.spaceID == current, let active {
+            session = active
+            session.nativeSpaceID = current
+        } else {
+            session = LayoutSession(displayID: display, nativeSpaceID: desktop.spaceID, mode: mode)
+        }
+        guard Self.retainedWindowIDs(in: session).isEmpty, !session.automaticWritesSuspended,
+              session.automaticallyFloatingWindowIDs.isEmpty else { return false }
+        // An app may report its focused window on the desktop we just left.
+        // Only positive evidence from that desktop can retire a stale focus.
+        if let focused = session.focusedWindowID {
+            guard verifiedElsewhere.contains(focused) else { return false }
+            session.focusedWindowID = nil
+        }
+        session.mode = mode
+        session.advanceRevision()
+        storedSessions[display, default: [:]][session.id] = session
+        awaitingFirstObservation.remove(session.id)
+        restorationPending.remove(session.id)
+        if desktop.spaceID == current { activeSessionIDs[display] = session.id }
+        return true
+    }
+
     /// Even choosing the existing default mode is an explicit user decision.
     public mutating func endRestorationOpportunity(on displayID: DisplayID) {
         if let id = activeSessionIDs[displayID] {

@@ -14,7 +14,7 @@ import Testing
     /// Two windows on the current Space and one small window on another. Switching to a
     /// one-window Manual desktop must leave its window alone.
     private func twoSpaces() -> (FakeAppWindowSystem, WindowSnapshot) {
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay.id
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: "peer"), processIdentifier: 43,
             frame: BTRect(x: 100, y: 100, width: 400, height: 300), displayID: display))
@@ -35,7 +35,7 @@ import Testing
         system.windows = windows
         model.beginActiveSpaceStabilization()
         try #require(model.isStabilizingSpace)
-        try #require(await waitFor { !model.isStabilizingSpace }, "The stabilization sweep ran")
+        try #require(await system.waitFor { !model.isStabilizingSpace }, "The stabilization sweep ran")
     }
 
     @Test(arguments: ["manual", "tabbed"])
@@ -47,7 +47,7 @@ import Testing
         #expect(model.configuration.singleWindowPlacement == .maximize)
         if firstSpaceMode == "tabbed" {
             model.setActiveMode(.tabbed)
-            try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 && !model.hasPendingTabbedPlacement })
+            try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 && !model.hasPendingTabbedPlacement })
         }
         try await switchToSecond(system, showing: [lone], model: model)
         #expect(model.activeLayoutMode == .manual)
@@ -67,17 +67,17 @@ import Testing
     }
 
     @Test func repairInManualStillPlacesALoneWindowAndStaysManual() async throws {
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         system.windows[0].frame = small
         let id = system.windows[0].id
         let model = makeModel(system: system)
         defer { model.shutdown() }
         model.updateConfiguration { $0.singleWindowPlacement = .leftHalf }
         model.beginActiveSpaceStabilization()
-        try #require(await waitFor { !model.isStabilizingSpace })
+        try #require(await system.waitFor { !model.isStabilizingSpace })
         #expect(system.frameWriteCounts[id, default: 0] == 0)
         model.repairCurrentLayout()
-        #expect(await waitFor { system.windows[0].frame == BTRect(x: 0, y: 0, width: 500, height: 800) },
+        #expect(await system.waitFor { system.windows[0].frame == BTRect(x: 0, y: 0, width: 500, height: 800) },
                 "Repair places the lone window on request")
         #expect(model.activeLayoutMode == .manual, "Repair keeps a one-window desktop Manual")
     }

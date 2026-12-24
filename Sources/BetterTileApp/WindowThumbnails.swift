@@ -22,7 +22,8 @@ import SwiftUI
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var visible: [WindowID: Int] = [:]
-    @ObservationIgnored private var waiting = Set<WindowID>()
+    @ObservationIgnored private var waiting: [WindowID] = []
+    @ObservationIgnored private var retries: [WindowID] = []
     @ObservationIgnored private var generation = 0
     private var closed = false
 
@@ -48,11 +49,12 @@ import SwiftUI
             // past the edge cannot invalidate a still-visible snapshot.
             generation += 1
             visible[id] = generation
-            waiting.insert(id)
+            waiting.append(id)
             schedule()
         } else {
             guard visible.removeValue(forKey: id) != nil else { return }
-            waiting.remove(id)
+            waiting.removeAll { $0 == id }
+            retries.removeAll { $0 == id }
             if images[id] != nil { images.removeValue(forKey: id) }
             if visible.isEmpty {
                 pending?.cancel()
@@ -71,8 +73,10 @@ import SwiftUI
         for id in remote { show(id, visible: false) }
     }
 
+    private var hasWork: Bool { !waiting.isEmpty || !retries.isEmpty }
+
     private func schedule() {
-        guard pending == nil, !waiting.isEmpty else { return }
+        guard pending == nil, hasWork else { return }
         pending = Task { [weak self] in
             defer {
                 // A cancelled system request can finish after the list refills.
@@ -86,7 +90,7 @@ import SwiftUI
     }
 
     private func load() async {
-        guard !Task.isCancelled, !waiting.isEmpty else { return }
+        guard !Task.isCancelled, hasWork else { return }
         let granted = await access.refreshForCapture()
         guard !Task.isCancelled, !closed else { return }
         guard granted else { close(); return }
@@ -101,12 +105,18 @@ import SwiftUI
                 }
             }
         }
-        while !Task.isCancelled, !waiting.isEmpty {
-            // Consume each appearance once, even if its window is unavailable.
+        // Drain fresh requests in appearance order. Use a separate pass
+        // after the normal scheduling delay for any missing remote pictures.
+        let retrying = waiting.isEmpty
+        while !Task.isCancelled {
+            if retrying && !waiting.isEmpty { return }
+            let ids = Array((retrying ? retries : waiting).prefix(WindowThumbnailProvider.batchLimit))
+            guard !ids.isEmpty else { return }
+            if retrying { retries.removeFirst(ids.count) }
+            else { waiting.removeFirst(ids.count) }
             var batch: [Target] = []
             var requests: [Target: (id: WindowID, token: Int)] = [:]
-            for id in waiting.sorted().prefix(WindowThumbnailProvider.batchLimit) {
-                waiting.remove(id)
+            for id in ids {
                 guard hasTarget(id), let token = visible[id], let target = targets[id],
                       requests[target] == nil, verify(id, target) else { continue }
                 batch.append(target)
@@ -143,11 +153,21 @@ import SwiftUI
                 // A narrower scope cancels a mixed batch. Only unfinished
                 // rows that are still on screen need a new request.
                 for row in requests.values where visible[row.id] == row.token && images[row.id] == nil {
-                    waiting.insert(row.id)
+                    waiting.append(row.id)
                 }
                 return
             }
             guard await access.refreshForCapture() else { return }
+            if !retrying {
+                // A cold remote window may be missing from the first capture.
+                // Retire its callback before scheduling one more verified attempt.
+                for (target, row) in requests where target.otherDesktop != nil
+                    && visible[row.id] == row.token && images[row.id] == nil {
+                    generation += 1
+                    visible[row.id] = generation
+                    retries.append(row.id)
+                }
+            }
         }
     }
 
@@ -163,6 +183,7 @@ import SwiftUI
         watchdog = nil
         visible.removeAll()
         waiting.removeAll()
+        retries.removeAll()
         images.removeAll()
     }
 }

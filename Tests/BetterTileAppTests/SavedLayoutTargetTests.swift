@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test func modelUsesFocusedManagedDisplayAndApplierSharesFallback() throws {
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         system.availableDisplays = [b, a]
         system.windows[0].displayID = b.id
         system.windows[0].frame = b.frame
@@ -85,7 +85,7 @@ import Testing
     let b = DisplayID(rawValue: "focused-b")
     let space = NativeSpaceID(rawValue: 1)
     f.runtime.owner = .init(document: f.document, desktop: .init(displayID: a, spaceID: space))
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.availableDisplays = [a, b].map { id in
         .init(id: id, frame: .init(x: id == a ? 0 : 1000, y: 0, width: 1000, height: 800),
             visibleFrame: .init(x: id == a ? 0 : 1000, y: 0, width: 1000, height: 800), isMain: id == a)

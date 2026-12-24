@@ -31,6 +31,16 @@ public enum ApplicationActivationResult: String, Sendable {
 @MainActor public protocol ApplicationActivating: AnyObject {
     /// A nil process identifier is accepted only when one copy is running.
     func activateApplication(bundleIdentifier: String, processIdentifier: Int32?) -> ApplicationActivationResult
+    func activateApplication(bundleIdentifier: String, processIdentifier: Int32?,
+                             validating isCurrent: @MainActor () -> Bool) -> ApplicationActivationResult
+}
+
+extension ApplicationActivating {
+    public func activateApplication(bundleIdentifier: String, processIdentifier: Int32?,
+                                    validating isCurrent: @MainActor () -> Bool) -> ApplicationActivationResult {
+        guard isCurrent() else { return .unavailable }
+        return activateApplication(bundleIdentifier: bundleIdentifier, processIdentifier: processIdentifier)
+    }
 }
 
 /// The window under a point in top-left logical coordinates.
@@ -42,6 +52,12 @@ extension WindowCoordinator: ApplicationActivating {
     public func activateApplication(bundleIdentifier: String, processIdentifier: Int32?) -> ApplicationActivationResult {
         system.activateApplication(bundleIdentifier: bundleIdentifier,
             processIdentifier: processIdentifier)
+    }
+
+    public func activateApplication(bundleIdentifier: String, processIdentifier: Int32?,
+                                    validating isCurrent: @MainActor () -> Bool) -> ApplicationActivationResult {
+        system.activateApplication(bundleIdentifier: bundleIdentifier, processIdentifier: processIdentifier,
+                                   validating: isCurrent)
     }
 }
 

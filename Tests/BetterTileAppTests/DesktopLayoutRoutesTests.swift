@@ -57,13 +57,15 @@ struct DesktopLayoutRoutesTests {
     @Test func aVisibleDestinationFocusesOnlyItsOriginalMemberAndNeverRearranges() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
-        let runtime = WorkspaceRuntime(model: f.model)
+        let runtime = WorkspaceRuntime(model: f.model, secureInputEnabled: { false })
         let target = try #require(f.model.workspaceDesktop(on: f.other.id)?.0)
         var second = f.system.windows[0]
         second.id = .init(rawValue: "42:1:9")
         f.system.desktopObservation?.windowMembership[second.id] = [target.spaceID]
         f.system.windows.append(second)
         let source = try #require(f.model.observeWorkspace())
+        let protected = WorkspaceRuntime(model: f.model, secureInputEnabled: { true })
+        #expect(!protected.focusVisibleDesktop(target, from: source, members: [second.id]))
         #expect(!runtime.focusVisibleDesktop(target, from: source, members: []))
         #expect(runtime.focusVisibleDesktop(target, from: source, members: [second.id]))
         f.system.windows.removeLast()

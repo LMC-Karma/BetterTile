@@ -61,3 +61,4 @@ struct CopyDiagnosticsTests {
     }
 
 }
+

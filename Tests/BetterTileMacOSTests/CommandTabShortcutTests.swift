@@ -12,13 +12,25 @@ struct CommandTabShortcutTests {
         var canInstall = true
         var taps: [CommandTabTap] = []
         var events: [CommandTabShortcut.Event] = []
+        /// `releaseInputSince` as each callback saw it.
+        var since: [TimeInterval?] = []
+        /// Synthetic uptime in nanoseconds. No test reads the real clock.
+        let clock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+        weak var shortcut: CommandTabShortcut?
 
         @MainActor func makeShortcut() -> CommandTabShortcut {
-            CommandTabShortcut(onEvent: { self.events.append($0) }, isTrusted: { self.trusted }) { tap in
+            let shortcut = CommandTabShortcut(onEvent: {
+                self.events.append($0)
+                self.since.append(self.shortcut?.releaseInputSince)
+            }, isTrusted: { self.trusted }, install: { tap in
                 self.taps.append(tap)
                 return self.canInstall
-            }
+            }, uptime: { [clock] in clock.withLock { $0 } })
+            self.shortcut = shortcut
+            return shortcut
         }
+
+        func setClock(_ nanoseconds: UInt64) { clock.withLock { $0 = nanoseconds } }
     }
 
     // Deliver all previously enqueued events without sleeping or posting input.
@@ -118,8 +130,8 @@ struct CommandTabShortcutTests {
         #expect(fixture.events == [.step(reverse: false)])
     }
 
-    @Test(arguments: [Int64(kVK_ANSI_F), Int64(kVK_ANSI_Y)])
-    func findHandsOffToTheEditorBeforeAppKitReceivesTheKey(_ code: Int64) async throws {
+    @Test(arguments: [kVK_ANSI_F, kVK_ANSI_Y, kVK_ANSI_Keypad1])
+    func typingHandsOffToTheEditorBeforeAppKitReceivesTheKey(_ code: Int) async throws {
         let fixture = Fixture()
         let shortcut = fixture.makeShortcut()
         defer { shortcut.stop() }
@@ -129,7 +141,8 @@ struct CommandTabShortcutTests {
         #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
         await drain()
         shortcut.beginBrowsing()
-        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: code))
+        let flags: CGEventFlags = code == kVK_ANSI_Keypad1 ? [.maskCommand, .maskNumericPad] : .maskCommand
+        #expect(!tap.consume(.keyDown, flags: flags, keyCode: Int64(code)))
         #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
         await drain()
         #expect(fixture.events == [.step(reverse: false), .keyEquivalent])
@@ -217,6 +230,43 @@ struct CommandTabShortcutTests {
         #expect(fixture.events.isEmpty)
         await drain()
         #expect(fixture.events == [.step(reverse: false), .step(reverse: true), .step(reverse: false), .release])
+    }
+
+    @Test(arguments: [false, true])
+    func releasingCommandFirstKeepsOnlyCapturedRepeatsAndKeyUps(escaped: Bool) async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        try #require(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        if escaped {
+            #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: tab))
+            #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: escape))
+        }
+        let held = escaped ? escape : tab
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        #expect(tap.consume(.keyDown, flags: .maskShift, keyCode: held, repeating: true))
+        #expect(!tap.consume(.keyDown, flags: [], keyCode: Int64(kVK_ANSI_A), repeating: true))
+        #expect(!tap.consume(.keyUp, flags: [], keyCode: Int64(kVK_ANSI_A)))
+        #expect(tap.consume(.keyUp, flags: [], keyCode: held))
+        #expect(!tap.consume(.keyDown, flags: [], keyCode: held))
+        #expect(!tap.consume(.keyUp, flags: [], keyCode: held))
+        await drain()
+        #expect(fixture.events == [.step(reverse: false), escaped ? .cancel : .release])
+    }
+
+    @Test func aMissedTabUpCannotClaimTheNextAppsTabOrItsRepeats() throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        try #require(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        #expect(!tap.consume(.keyDown, flags: [], keyCode: tab))
+        #expect(!tap.consume(.keyDown, flags: [], keyCode: tab, repeating: true))
+        #expect(!tap.consume(.keyUp, flags: [], keyCode: tab))
     }
 
     @Test func escapeIsReservedOnlyDuringASwitchAndOtherShortcutsPassThrough() async throws {
@@ -348,4 +398,30 @@ extension CommandTabShortcutTests {
         await drain()
         #expect(fixture.events == [.step(reverse: false), .release])
     }
+}
+
+/// A release reaches the main actor late. Its input boundary must stay at
+/// the release itself, so the app can see typing and clicks after it.
+extension CommandTabShortcutTests {
+    private static let second: UInt64 = 1_000_000_000
+
+    @Test func releaseKeepsItsOwnEventTimeAfterASlowMainActor() async throws {
+        let fixture = Fixture()
+        let shortcut = fixture.makeShortcut()
+        defer { shortcut.stop() }
+        try #require(shortcut.start())
+        let tap = try #require(fixture.taps.last)
+        fixture.setClock(5 * Self.second)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: tab, timestamp: 4 * Self.second))
+        // The tap receives the release 10 ms after it happened.
+        let released = 5 * Self.second - 10_000_000
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0, timestamp: released))
+        // Inventory or dispatch holds the main actor well past the age limit.
+        fixture.setClock(9 * Self.second)
+        await drain()
+        #expect(fixture.events == [.step(reverse: false), .release])
+        #expect(fixture.since == [nil, TimeInterval(released) / 1e9])
+        #expect(shortcut.releaseInputSince == nil)
+    }
+
 }

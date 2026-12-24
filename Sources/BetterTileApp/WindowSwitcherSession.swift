@@ -70,7 +70,7 @@ final class WindowSwitcherSession {
     private var rows: [WindowSwitcherRow]
     var windowCount: Int { rows.count }
     private let focusedID: WindowID?
-    private var onFinish: ((WindowID?) -> Void)?
+    private var onFinish: ((WindowID?, TimeInterval?) -> Void)?
 
     private(set) var results: [WindowSwitcherRow]
     private(set) var selection: Selection?
@@ -79,8 +79,13 @@ final class WindowSwitcherSession {
     private(set) var isBrowsing = false
     var isFinished: Bool { onFinish == nil }
 
+    convenience init(rows: [WindowSwitcherRow], focusedID: WindowID?, direction: Direction = .forward,
+                     onFinish: @escaping (WindowID?) -> Void) {
+        self.init(rows: rows, focusedID: focusedID, direction: direction) { id, _ in onFinish(id) }
+    }
+
     init(rows: [WindowSwitcherRow], focusedID: WindowID?, direction: Direction = .forward,
-         onFinish: @escaping (WindowID?) -> Void) {
+         onFinish: @escaping (WindowID?, TimeInterval?) -> Void) {
         let rows = Self.unique(rows)
         self.rows = rows
         self.results = rows
@@ -173,19 +178,21 @@ final class WindowSwitcherSession {
         return true
     }
 
-    func commit() { finish(selectedID) }
+    /// A held shortcut carries the release time through panel teardown.
+    /// A click or Return starts a new request at the point of selection.
+    func commit(since: TimeInterval? = nil) { finish(selectedID, since: since) }
     func choose(_ id: WindowID) { finish(id) }
     func cancel() { finish(nil) }
 
-    private func finish(_ id: WindowID?) {
+    private func finish(_ id: WindowID?, since: TimeInterval? = nil) {
         guard let onFinish else { return }
         self.onFinish = nil
         isBrowsing = false
         guard let id, id != focusedID, results.contains(where: { $0.id == id }) else {
-            onFinish(nil)
+            onFinish(nil, nil)
             return
         }
-        onFinish(id)
+        onFinish(id, since)
     }
 
     private func filterRows() {

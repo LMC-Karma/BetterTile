@@ -133,9 +133,9 @@ private extension View {
         }
     }
 
-    /// Several layout passes with the run loop turning between them, so `.task` and geometry work land.
+    /// Several layout passes with the run loop turning between them, so geometry work lands.
     func settle() {
-        turnNativeRunLoop(layout: view)
+        turnNativeRunLoop(each: 0.01, layout: view)
     }
 
     func render() throws -> NSBitmapImageRep {

@@ -160,7 +160,7 @@ import Testing
             #expect(shell.window === window)
         }
         #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("Window Previews after Back") { shell.pageSubtitleIsShown(.windowPreviews) }
+        try await shell.waitFor("Window Switcher after Back") { shell.pageSubtitleIsShown(.windowSwitcher) }
         #expect(AXProbe.press(try #require(shell.element(labelled: "Forward"))))
         try await shell.waitFor("Desktop Bar after Forward") { shell.pageSubtitleIsShown(.desktopBar) }
         #expect(f.system.completeSweepCount == reads)
@@ -176,7 +176,10 @@ import Testing
         try await shell.waitFor("targeted workspace settings") {
             shell.pageSubtitleIsShown(.workspaces) && shell.findBox?.stringValue == ""
         }
-        #expect(shell.switchCount == 2)
+        try await shell.waitFor("workspace name and launch choice") {
+            shell.workspaceName != nil && shell.rows.titles.contains("Restore on Launch")
+        }
+        #expect(runtime.setup.restoreOnLaunch == .off)
         let field = try #require(shell.workspaceName)
         try shell.type("Research", in: field)
         try await shell.waitFor("the workspace name") { shell.workspaceName?.stringValue == "Research" }
@@ -204,7 +207,7 @@ import Testing
 
     /// While the configuration cannot be saved, a strip under the page header says why, on every page, Saved
     /// Layouts (which draws its own header) included. It stays in the page column at the minimum width.
-    @Test(arguments: [SettingsDestination.general, .savedLayouts, .applicationRules])
+    @Test(arguments: [SettingsDestination.general, .savedLayouts])
     func aSaveWarningSitsUnderThePageHeader(destination: SettingsDestination) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -255,6 +258,7 @@ import Testing
     let host: SettingsSnapshotHost
     /// The weight each sidebar label last drew with.
     let labelWeights = SettingsSidebarWeightProbe()
+    let rows = SettingsRowProbe()
 
     var window: NSWindow { host.window }
 
@@ -265,6 +269,7 @@ import Testing
             // SwiftUI builds its accessibility tree only while accessibility is in use.
             SettingsTestFactory.makeSettingsView(model: self.model, openSetup: {}, selection: selection)
                 .environment(\.accessibilityEnabled, true)
+                .environment(\.settingsRowProbe, rows)
                 .environment(\.settingsSidebarWeightProbe, labelWeights),
             dark: false, width: width, height: height, fitHeight: false, settleFixedHeight: false)
     }

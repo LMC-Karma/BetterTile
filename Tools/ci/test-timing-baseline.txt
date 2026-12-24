@@ -1,15 +1,5 @@
 # File	Pattern	Count (unannotated calls; quarantine counts invalid disabled traits)
-Tests/BetterTileAppTests/BentoBalanceModelTests.swift	Task.sleep	2
-Tests/BetterTileAppTests/ConfigurationModelTests.swift	Task.sleep	1
-Tests/BetterTileAppTests/DockSpaceModelTests.swift	Task.sleep	2
-Tests/BetterTileAppTests/LayoutWheelModelTests.swift	Task.sleep	58
 Tests/BetterTileAppTests/LayoutWheelModelTests.swift	systemUptime	1
-Tests/BetterTileAppTests/TabbedArrivalModelTests.swift	Task.sleep	19
-Tests/BetterTileAppTests/TabbedModelTests.swift	Task.sleep	35
-Tests/BetterTileAppTests/TabbedPaneSizeTests.swift	Task.sleep	7
-Tests/BetterTileAppTests/TabbedSnapModelTests.swift	Task.sleep	8
-Tests/BetterTileAppTests/TabbedSteppedModelTests.swift	Task.sleep	16
-Tests/BetterTileAppTests/TabbedWorkAreaModelTests.swift	Task.sleep	4
 Tests/BetterTileMacOSTests/DividerLensTests.swift	Task.sleep	1
 Tests/BetterTileMacOSTests/DragSnapControllerTests.swift	ContinuousClock	2
 Tests/BetterTileMacOSTests/DragSnapControllerTests.swift	Task.sleep	2

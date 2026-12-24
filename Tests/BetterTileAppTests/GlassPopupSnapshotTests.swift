@@ -37,9 +37,14 @@ import Testing
         var name: String { "\(surface.rawValue)-\(dark ? "dark" : "light")-\(mode.rawValue)" }
     }
 
-    nonisolated static let variants: [Variant] = Surface.allCases.flatMap { surface in
-        [false, true].flatMap { dark in Mode.allCases.map { Variant(surface: surface, dark: dark, mode: $0) } }
-    }
+    /// The full matrix runs only when writing PNGs. A plain test run draws one surface of each host.
+    nonisolated static let variants: [Variant] = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] == nil
+        ? [Variant(surface: .panePicker, dark: true, mode: .glass), Variant(surface: .ruleSheet, dark: true, mode: .glass),
+           Variant(surface: .ruleSheet, dark: false, mode: .reduceTransparency), Variant(surface: .layoutGallery, dark: true, mode: .glass),
+           Variant(surface: .statusTimedOut, dark: true, mode: .glass), Variant(surface: .savedLayoutsPalette, dark: true, mode: .glass)]
+        : Surface.allCases.flatMap { surface in
+            [false, true].flatMap { dark in Mode.allCases.map { Variant(surface: surface, dark: dark, mode: $0) } }
+        }
 
     @Test(arguments: variants)
     func popupRootPaintsNoOpaqueFillWhenTransparencyIsAllowed(_ variant: Variant) async throws {

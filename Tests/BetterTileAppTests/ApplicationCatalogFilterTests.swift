@@ -49,11 +49,14 @@ struct ApplicationCatalogFilterTests {
             ("xpc", ["CFBundlePackageType": "XPC!"], true),
             ("application", ["CFBundlePackageType": "APPL"], true),
         ]
-        for (name, metadata, _) in cases {
+        for (name, metadata, isListed) in cases {
+            #expect(ApplicationCatalog.isListed(metadata) == isListed, "\(name)")
+        }
+        // The scan uses that rule.
+        for (name, metadata, _) in cases where ["normal", "agent-bool", "background-string", "xpc"].contains(name) {
             try fixture.application("\(name).app", identifier: "test.\(name)", metadata: metadata)
         }
-        let listed = ApplicationCatalog.enumerate(directories: [fixture.root])
-        #expect(Set(listed.map(\.id)) == Set(cases.filter { $0.2 }.map { "test.\($0.0)" }))
+        #expect(Set(ApplicationCatalog.enumerate(directories: [fixture.root]).map(\.id)) == ["test.normal", "test.xpc"])
     }
 
     @Test func appCatalogSkipsHelperPathsAndKeepsUtilities() throws {

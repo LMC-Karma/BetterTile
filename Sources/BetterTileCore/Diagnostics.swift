@@ -65,6 +65,13 @@ public struct DiagnosticsResultLog: Equatable, Sendable {
         "Layout applied", "Layout restored", "Nothing to repair", "Pane added", "Pane removed", "Pane restored",
         "Existing panes adopted", "Adaptive arranged", "Adaptive panes repaired", "Adaptive panes retiled",
         "Shortcut layout repaired", "Stored Adaptive layout repaired", "Manual mode on",
+        // Window Switcher and Desktop Workspaces.
+        "Apps opened", "Apps reopened", "Desktop added", "Desktops reconnected", "Restore skipped",
+        "Some workspaces have no desktop", "Couldn’t reconnect your desktops", "Couldn’t switch desktops",
+        "Couldn’t confirm a new desktop", "Couldn’t confirm the reopened app", "Couldn’t confirm keyboard focus",
+        "Couldn’t restore this window or app", "No window could be focused", "No matching window could be focused",
+        "That window is no longer available", "The window or desktop changed", "The desktop changed",
+        "The desktops changed", "The desktop or layout changed",
         // Failures with fixed titles.
         "Couldn’t enter Tabbed", "Stopped waiting for a click",
         // Focus mode warnings when a peer window does not come back.

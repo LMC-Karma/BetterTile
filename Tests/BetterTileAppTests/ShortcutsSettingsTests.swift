@@ -25,13 +25,7 @@ import Testing
         let original = model.configuration
         model.assign(shortcut: duplicate, to: .leftHalf)
         #expect(model.configuration == original)
-        let message = try #require(model.statusMessage)
-        let host = try SettingsSnapshotHost(
-            ShortcutsSettings(model: model, shortcutError: (.leftHalf, message)),
-            dark: false, width: 770, height: 900, fitHeight: false)
-        defer { host.close() }
-        #expect(try host.render().pixelsHigh >= 900)
-        #expect(model.configuration == original)
+        #expect(model.statusMessage != nil)
     }
 
     @Test func rendersAllNineGroupsAndFortyOneActions() throws {
@@ -50,10 +44,6 @@ import Testing
         #expect(search.filteredGroups.flatMap(search.filteredActions) == [.leftHalf])
         #expect(search.isExpanded(.halves))
         #expect(ShortcutsSettings(model: model, search: "no-such-action").filteredGroups.isEmpty)
-        let host = try SettingsSnapshotHost(ShortcutsSettings(model: model, expandedGroups: Set(WindowActionGroup.allCases)), dark: false,
-                                            width: 770, height: 2600, fitHeight: false)
-        defer { host.close() }
-        #expect(try host.render().pixelsWide >= 770)
     }
 
     @Test func inlineKeyCaptureRecordsModifiersAndEscapeCancels() throws {

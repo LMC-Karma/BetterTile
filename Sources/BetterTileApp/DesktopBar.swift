@@ -12,7 +12,7 @@ struct DesktopBarItem: Identifiable, Equatable {
     let desktop: SavedLayoutDesktop
     let number: Int
     let name: String?
-    let current: Bool
+    var current: Bool
     let mode: LayoutMode?
     let screen: BTRect
     var frames: [BTRect]
@@ -23,11 +23,29 @@ struct DesktopBarItem: Identifiable, Equatable {
 
 struct DesktopBarSnapshot: Equatable {
     let navigation: DesktopNavigation
-    let items: [DesktopBarItem]
+    private(set) var items: [DesktopBarItem]
+
+    /// The same bar with another number lit, to draw while a desktop change
+    /// is still under way. `navigation` keeps the last confirmed state. Nil
+    /// when nothing changes, or when a name needs another size of bar.
+    func arriving(at space: NativeSpaceID) -> DesktopBarSnapshot? {
+        guard let target = items.firstIndex(where: { $0.desktop.spaceID == space }),
+              let last = items.firstIndex(where: \.current), target != last,
+              items[target].name == nil, items[last].name == nil else { return nil }
+        var next = self
+        next.items[last].current = false
+        next.items[target].current = true
+        return next
+    }
 
     init?(display: DisplaySnapshot, observation: NativeDesktopObservation, bindings: WorkspaceBindings,
           sessions: [LayoutSession], thumbnails: Bool) {
-        guard let navigation = DesktopNavigation(observation, display: display.id) else { return nil }
+        // Another display can report an active Space before its list arrives.
+        // Never number that Space on two displays during a transfer.
+        guard let navigation = DesktopNavigation(observation, display: display.id),
+              observation.currentSpaceByDisplay.allSatisfy({
+                  $0.key == display.id || !navigation.missionControlOrder.contains($0.value)
+              }) else { return nil }
         self.navigation = navigation
         items = navigation.order.enumerated().map { index, space in
             let desktop = SavedLayoutDesktop(displayID: display.id, spaceID: space)
@@ -43,8 +61,9 @@ struct DesktopBarSnapshot: Equatable {
                     return frame.intersection(display.frame)
                 }.sorted { ($0.minY, $0.minX, $0.area) < ($1.minY, $1.minX, $1.area) }
             }
-            return DesktopBarItem(desktop: desktop, number: index + 1, name: bindings.entry(for: desktop)?.name,
-                                  current: space == navigation.current, mode: session?.mode,
+            let entry = bindings.entry(for: desktop)
+            return DesktopBarItem(desktop: desktop, number: index + 1, name: entry?.customName,
+                                  current: space == navigation.current, mode: session?.mode ?? entry?.defaultMode?.mode,
                                   screen: display.frame, frames: frames)
         }
     }
@@ -65,90 +84,259 @@ struct DesktopBar: View {
     let visit: (NativeSpaceID) -> Void
     let open: (Bool) -> Void
 
+    var navigation: DesktopBarNavigation?
+    var requestKeyboard: (() -> Bool)?
+    var finishKeyboard: (() -> Void)?
+    @FocusState private var keyboard: Bool
+
     var body: some View {
         let metrics = placement.bar
         let horizontal = placement.edge == .bottom
-        if metrics.cellLengths.isEmpty || metrics.cellLengths.count != items.count {
+        if metrics.cellLengths.isEmpty || metrics.count != items.count {
             DockCompanionControl(placement: placement, open: open)
+                .foldingPiece(at: placement.toolsCenter)
         } else {
             let axis = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-            let lines = horizontal ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
-            let cells = Array(items.enumerated())
+            let divider = min(metrics.wraps ? 24 : 36, max(16, (metrics.thickness * 0.44).rounded()))
             axis {
-                lines {
-                    line(cells.prefix(metrics.cellsPerLine), along: axis)
-                    if metrics.wraps {
-                        line(cells.dropFirst(metrics.cellsPerLine), along: axis)
+                strip(horizontal: horizontal)
+                if metrics.overflows, let navigation {
+                    let across = horizontal ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                    across {
+                        arrow(navigation, forward: false, horizontal: horizontal)
+                        arrow(navigation, forward: true, horizontal: horizontal)
                     }
+                    .frame(width: horizontal ? metrics.navigationLength : nil,
+                           height: horizontal ? nil : metrics.navigationLength)
+                    .foldingPiece(at: center(along: metrics.stripLength + metrics.navigationLength / 2))
                 }
                 Rectangle().fill(.primary.opacity(0.22))
-                    .frame(width: horizontal ? 1 : 20, height: horizontal ? 20 : 1)
+                    .frame(width: horizontal ? 1 : divider, height: horizontal ? divider : 1)
                     .frame(width: horizontal ? DesktopBarMetrics.separator : nil,
                            height: horizontal ? nil : DesktopBarMetrics.separator)
+                    .foldingPiece(at: center(along: metrics.stripLength + metrics.navigationLength + DesktopBarMetrics.separator / 2))
                     .accessibilityHidden(true)
                 DockCompanionControl(placement: placement, open: open)
                     .frame(width: horizontal ? metrics.toolsLength : nil,
                            height: horizontal ? nil : metrics.toolsLength)
+                    .foldingPiece(at: placement.toolsCenter)
             }
             .padding(horizontal ? .horizontal : .vertical, DesktopBarMetrics.inset)
             .padding(horizontal ? .vertical : .horizontal, metrics.crossInset)
         }
     }
 
-    private func line(_ cells: ArraySlice<(offset: Int, element: DesktopBarItem)>, along axis: AnyLayout) -> some View {
-        axis {
-            ForEach(cells, id: \.element.id) { index, item in
-                cell(item, length: placement.bar.cellLengths[index])
-                    .accessibilityLabel(item.label)
-                    .accessibilityHint(item.current ? "Current desktop" : "Switch to this desktop")
-                    .accessibilityAddTraits(item.current ? .isSelected : [])
+    /// A point past the leading inset, in screen coordinates.
+    private func center(along: Double, across: Double? = nil) -> BTPoint {
+        let body = placement.barContent
+        let along = DesktopBarMetrics.inset + along
+        let across = across.map { placement.bar.crossInset + $0 } ?? placement.bar.thickness / 2
+        return placement.edge == .bottom ? BTPoint(x: body.minX + along, y: body.minY + across)
+            : BTPoint(x: body.minX + across, y: body.minY + along)
+    }
+
+    private func strip(horizontal: Bool) -> some View {
+        let metrics = placement.bar
+        let viewport = navigation?.viewport ?? DesktopBarViewport(metrics)
+        let hovered = navigation?.hovered
+        let depth = metrics.thickness - 2 * metrics.crossInset
+        return ZStack(alignment: .topLeading) {
+            ForEach(viewport.cells) { slot in
+                if items.indices.contains(slot.id) {
+                    let item = items[slot.id]
+                    let focused = keyboard && navigation?.selected == slot.id && slot.complete
+                    cell(item, length: slot.length, focused: focused, stripHover: metrics.overflows ? hovered == slot.id : nil)
+                        .overlay {
+                            if focused {
+                                RoundedRectangle(cornerRadius: 7).strokeBorder(.primary, lineWidth: 1.5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .accessibilityLabel(item.label)
+                        .accessibilityHint(item.current ? "Current desktop" : "Switch to this desktop")
+                        .accessibilityAddTraits(item.current ? .isSelected : [])
+                        .accessibilityHidden(!slot.complete)
+                        .allowsHitTesting(slot.complete)
+                        .foldingPiece(at: center(along: slot.along + slot.length / 2, across: slot.across + metrics.lineThickness / 2),
+                                      replaced: item.current && slot.complete, fills: metrics.style == .thumbnails)
+                        .offset(x: horizontal ? slot.along : slot.across, y: horizontal ? slot.across : slot.along)
+                        .id(item.id)
+                }
             }
+        }
+        .frame(width: horizontal ? metrics.stripLength : depth,
+               height: horizontal ? depth : metrics.stripLength, alignment: .topLeading)
+        // Only a scrolling strip shows part of a cell. Elsewhere, let a cell
+        // cross this edge as the bar folds.
+        .clipShape(Rectangle().inset(by: metrics.overflows && metrics.overflow == .scroll ? 0 : -24))
+        .overlay {
+            if metrics.overflows, let navigation {
+                DesktopBarStripInput(navigation: navigation) { index in
+                    guard items.indices.contains(index) else { return }
+                    finishKeyboard?()
+                    visit(items[index].id)
+                }
+                .accessibilityHidden(true)
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point): navigation.pointer = point
+                    case .ended: navigation.pointer = nil
+                    }
+                }
+                .onDisappear { navigation.pointer = nil }
+            }
+        }
+        .focusable(metrics.overflows)
+        .focusEffectDisabled()
+        .focused($keyboard)
+        .onChange(of: keyboard) { _, focused in
+            // SwiftUI can focus the first focusable view when a hover panel
+            // appears, even while another app has the keyboard.
+            if !focused { navigation?.endKeyboard() }
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .pageUp, .pageDown,
+                           .escape, .return]) { press in
+            guard let navigation, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            switch press.key {
+            case .escape: keyboard = false; finishKeyboard?()
+            case .return:
+                guard let index = navigation.selected, items.indices.contains(index),
+                      navigation.viewport.cells.contains(where: { $0.id == index && $0.complete }) else { return .ignored }
+                keyboard = false
+                finishKeyboard?()
+                visit(items[index].id)
+            default: navigation.move(press.key)
+            }
+            return .handled
         }
     }
 
-    private func cell(_ item: DesktopBarItem, length: Double) -> some View {
+    private func arrow(_ navigation: DesktopBarNavigation, forward: Bool, horizontal: Bool) -> some View {
+        let view = navigation.viewport
+        let enabled = forward ? view.canGoForward : view.canGoBack
+        let name = horizontal ? (forward ? "right" : "left") : (forward ? "down" : "up")
+        let title = (forward ? "Next " : "Previous ") + (view.mode == .pages ? "page" : "desktops")
+        let range = view.cells.filter(\.complete)
+        let position = view.mode == .pages
+            ? "Page \(Int(view.position) + 1) of \(view.last + 1)"
+            : "Desktops \((range.first?.id ?? 0) + 1) to \((range.last?.id ?? 0) + 1) of \(view.metrics.count)"
+        return Button {
+            let accepts = requestKeyboard?() ?? true
+            navigation.step(forward, usingKeyboard: accepts)
+            keyboard = accepts
+        } label: {
+            Image(systemName: "chevron." + name).font(.callout.weight(.semibold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(DockButtonStyle.tool(in: view.metrics))
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.38)
+        .accessibilityLabel(title)
+        .accessibilityValue(position)
+        .help(title + ". " + position + ". Use the arrow keys to browse and Return to switch.")
+    }
+
+    /// Keep the number centered in the hit region while the Dock grows.
+    /// Two wrapped rows share the thickness but never share a highlight.
+    nonisolated static func numberHighlight(length: Double, lineThickness: Double, horizontal: Bool) -> CGSize {
+        // Only the named current desktop needs a wider background.
+        let side = min(length - 4, lineThickness - 2, max(24, (lineThickness * 0.56).rounded()), 32)
+        let along = length > 44 ? length - 4 : max(20, side)
+        let across = length > 44 ? min(lineThickness - 2, 36) : side
+        return CGSize(width: horizontal ? along : across, height: horizontal ? across : along)
+    }
+
+    private func cell(_ item: DesktopBarItem, length: Double, focused: Bool, stripHover: Bool?) -> some View {
         let metrics = placement.bar
         let miniature = metrics.style == .thumbnails
         let horizontal = placement.edge == .bottom
-        let width = horizontal ? length : metrics.lineThickness
-        let height = horizontal ? metrics.lineThickness : length
-        let along = length - 4
-        let maximum = miniature ? 36 : min(36, along)
-        let across = min(metrics.lineThickness - 2, maximum, max(24, (metrics.lineThickness * 0.78).rounded()))
-        let radius = min(along, across) * (miniature ? 0.28 : 0.5)
-        let size = CGSize(width: horizontal ? along : across, height: horizontal ? across : along)
+        let cell = DesktopBarCell(metrics: metrics, horizontal: horizontal, length: length)
         return Button { visit(item.id) } label: {
-            HStack(spacing: 5) {
-                if miniature {
-                    DesktopDiagram(screen: item.screen, frames: item.frames, small: true)
-                        .frame(width: min(46, width - 8), height: min(32, height - 6))
-                        .overlay(alignment: item.frames.isEmpty ? .center : .bottomTrailing) {
-                            Text(String(item.number))
-                                .font(.system(size: item.frames.isEmpty ? 12 : 10, weight: .bold, design: .rounded))
-                                .lineLimit(1).minimumScaleFactor(0.75)
-                                .padding(.horizontal, item.frames.isEmpty ? 0 : 3)
-                                .background {
-                                    if !item.frames.isEmpty {
-                                        Capsule().fill(item.current ? Color.accentColor : Color(nsColor: .windowBackgroundColor))
-                                    }
+            DesktopBarCellLabel(item: item, cell: cell)
+                .frame(width: horizontal ? length : metrics.lineThickness, height: horizontal ? metrics.lineThickness : length)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(DockButtonStyle(radius: cell.radius, highlightSize: cell.highlight, current: item.current || (focused && !miniature),
+                                     desktop: miniature, stripHover: stripHover))
+    }
+}
+
+/// The highlight and type size of one desktop. The fold starts from the
+/// same values, so the number leaves its cell without a jump.
+struct DesktopBarCell {
+    let metrics: DesktopBarMetrics
+    let horizontal: Bool
+    let length: Double
+    /// The middle of the cell in screen coordinates.
+    var center = BTPoint(x: 0, y: 0)
+
+    var miniature: Bool { metrics.style == .thumbnails }
+
+    var highlight: CGSize {
+        guard miniature else {
+            return DesktopBar.numberHighlight(length: length, lineThickness: metrics.lineThickness, horizontal: horizontal)
+        }
+        let along = length - 4
+        let across = min(metrics.lineThickness - 2, 36, max(24, (metrics.lineThickness * 0.78).rounded()))
+        return CGSize(width: horizontal ? along : across, height: horizontal ? across : along)
+    }
+
+    var radius: Double { min(highlight.width, highlight.height) * (miniature ? 0.28 : 0.36) }
+
+    var fontSize: Double {
+        max(12, min(metrics.wraps ? 15 : 19, (highlight.width * 0.61).rounded(), (highlight.height * 0.63).rounded()))
+    }
+
+    func showsOnlyNumber(_ item: DesktopBarItem) -> Bool {
+        !miniature && !(item.current && metrics.showsName && item.name != nil)
+    }
+}
+
+struct DesktopBarCellLabel: View {
+    let item: DesktopBarItem
+    let cell: DesktopBarCell
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let metrics = cell.metrics
+        let miniature = cell.miniature
+        let size = cell.highlight
+        let width = cell.horizontal ? cell.length : metrics.lineThickness
+        let height = cell.horizontal ? metrics.lineThickness : cell.length
+        HStack(spacing: 5) {
+            if miniature {
+                DesktopDiagram(screen: item.screen, frames: item.frames, small: true, inBar: true)
+                    .frame(width: min(46, width - 8), height: min(32, height - 6))
+                    .overlay(alignment: item.frames.isEmpty ? .center : .bottomTrailing) {
+                        Text(String(item.number))
+                            .font(.system(size: item.frames.isEmpty ? 12 : 10, weight: .bold, design: .rounded))
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .padding(.horizontal, item.frames.isEmpty ? 0 : 3)
+                            .foregroundStyle(item.frames.isEmpty ? AnyShapeStyle(.foreground) : AnyShapeStyle(Color.white))
+                            .background {
+                                if !item.frames.isEmpty {
+                                    Capsule().fill(item.current ? Color(nsColor: PickerText.selectionBackgroundColor)
+                                                   : Color(white: 0.15))
                                 }
-                        }
-                } else {
-                    Text("\(item.number)").font(.system(size: min(16, max(12, across * 0.52)), weight: .semibold, design: .rounded))
-                        .lineLimit(1).minimumScaleFactor(0.85)
-                    if item.current && metrics.showsName, let name = item.name {
-                        Text(name).font(SettingsFont.control.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                            }
                     }
+            } else {
+                Text(String(item.number))
+                    .font(.system(size: cell.fontSize, weight: item.current ? .bold : .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .shadow(color: scheme == .dark && contrast != .increased && !reduceTransparency
+                        ? .black.opacity(0.4) : .clear, radius: 1, y: 0.8)
+                    .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+                if item.current && metrics.showsName, let name = item.name {
+                    Text(name).font(SettingsFont.control.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 }
             }
-            .padding(.horizontal, miniature || metrics.wraps || length < 34 ? 2 : horizontal ? 5 : 1)
-            .frame(width: size.width, height: size.height)
-            .foregroundStyle(item.current ? Color.white : .primary)
-            .frame(width: width, height: height)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(DockButtonStyle(radius: radius, highlightSize: size, current: item.current))
+        .padding(.horizontal, miniature ? 2 : item.current && metrics.showsName ? 6 : 1)
+        .frame(width: size.width, height: size.height)
     }
 }
 
@@ -156,6 +344,7 @@ struct DesktopDiagram: View {
     let screen: BTRect
     let frames: [BTRect]
     var small = false
+    var inBar = false
     var icons: [NSImage?] = []
     var labels: [String] = []
     var vacancies: [BTRect] = []
@@ -166,11 +355,13 @@ struct DesktopDiagram: View {
         GeometryReader { proxy in
             if let map = DesktopPreviewGeometry(display: screen, canvas: .init(width: proxy.size.width, height: proxy.size.height)) {
                 let background = map.displayFrame
-                RoundedRectangle(cornerRadius: small ? 4 : 10)
-                    .fill(.primary.opacity(0.09))
-                    .overlay(RoundedRectangle(cornerRadius: small ? 4 : 10).strokeBorder(.primary.opacity(0.26)))
-                    .frame(width: background.size.width, height: background.size.height)
-                    .position(x: background.midX, y: background.midY)
+                if !inBar {
+                    RoundedRectangle(cornerRadius: small ? 4 : 10)
+                        .fill(.primary.opacity(0.09))
+                        .overlay(RoundedRectangle(cornerRadius: small ? 4 : 10).strokeBorder(.primary.opacity(0.26)))
+                        .frame(width: background.size.width, height: background.size.height)
+                        .position(x: background.midX, y: background.midY)
+                }
                 ForEach(vacancies.indices, id: \.self) { index in
                     if let rect = map.frame(for: vacancies[index]) {
                         RoundedRectangle(cornerRadius: 6)
@@ -196,7 +387,7 @@ struct DesktopDiagram: View {
         let height = max(1, frame.size.height - (small ? 1.5 : 3))
         let side = min(width, height)
         return ZStack {
-            shape.fill(.primary.opacity(small ? 0.60 : 0.16))
+            shape.fill(.primary.opacity(inBar ? 0.12 : small ? 0.60 : 0.16))
             if !small, side >= 12 {
                 if let thumbnails, windowIDs.indices.contains(index), let image = thumbnails.images[windowIDs[index]] {
                     Image(nsImage: image).resizable().scaledToFill()
@@ -251,7 +442,7 @@ struct DesktopPreviewCard: View {
             }
             .padding(14)
             .frame(height: Self.height)
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: DetachedSearchGeometry.radius, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.label + (item.current ? ", current desktop" : ", switch to desktop"))

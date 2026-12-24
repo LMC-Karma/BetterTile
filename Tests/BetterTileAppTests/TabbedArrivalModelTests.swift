@@ -9,7 +9,7 @@ import Testing
 /// names the window by its title, though Peer belongs to the same app.
 @Test(.appTestApplication) @MainActor func aNewWindowThatFitsNoPaneFloatsOnScreenAndSaysSo() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(
         id: peer, processIdentifier: 900_011, bundleIdentifier: "com.apple.finder", title: "Peer",
@@ -19,11 +19,11 @@ import Testing
     defer { model.shutdown() }
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 })
     let right = try #require(model.activeTabbedState?.panes[1].id)
     model.performTabbed(.move(peer, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == peer })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == peer })
+    await system.advance(by: .milliseconds(300))
 
     let big = WindowID(rawValue: "big")
     var window = WindowSnapshot(
@@ -34,11 +34,11 @@ import Testing
     system.windows.append(window)
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: big, processIdentifier: 900_012))
 
-    #expect(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(big) == true })
+    #expect(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(big) == true })
     #expect(model.activeTabbedState?.windowIDs.contains(big) == false)
     #expect(model.lastActionFeedback?.message == "Big is floating")
     #expect(model.lastActionFeedback?.detail == "It doesn’t fit in any pane.")
-    let placed = await waitFor {
+    let placed = await system.waitFor {
         let frame = system.windows.first { $0.id == big }?.frame
         return frame.map { PlacementBounds.isContained($0, in: system.mainDisplay.visibleFrame) } == true
     }
@@ -53,7 +53,7 @@ import Testing
 /// reporting the refused size.
 @Test(.appTestApplication) @MainActor func aNewWindowThatRefusesItsPaneIsAdoptedAgainAndFloats() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(
         id: peer, processIdentifier: 900_021, title: "Peer",
@@ -63,12 +63,12 @@ import Testing
     defer { model.shutdown() }
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 })
     let right = try #require(model.activeTabbedState?.panes[1].id)
     model.performTabbed(.move(peer, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == peer })
+    try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == peer })
     model.performTabbed(.select(system.windows[0].id))
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
 
     let big = WindowID(rawValue: "big")
     system.windows.append(WindowSnapshot(
@@ -84,7 +84,7 @@ import Testing
 
     let feedback = model.lastActionFeedback
     var shown: [String] = []
-    #expect(await waitFor(timeout: .seconds(3)) {
+    #expect(await system.waitFor(timeout: .seconds(3)) {
         if model.lastActionFeedback != feedback, let message = model.lastActionFeedback?.message,
            shown.last != message { shown.append(message) }
         return model.activeTabbedState?.automaticallyFloatingWindowIDs == [big]
@@ -93,7 +93,7 @@ import Testing
     #expect(shown == ["Big is floating"], "\(shown)")
     #expect(model.activeTabbedState?.windowIDs.contains(big) == false)
     #expect(model.statusMessage == nil)
-    #expect(await waitFor {
+    #expect(await system.waitFor {
         system.windows.first { $0.id == big }.map { PlacementBounds.isContained($0.frame, in: system.mainDisplay.visibleFrame) } == true
     })
 
@@ -112,7 +112,7 @@ import Testing
 /// BetterTile does not keep adopting it.
 @Test(.appTestApplication) @MainActor func aNewWindowThatRefusesAgainIsReportedNotAdoptedForever() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(
         id: peer, processIdentifier: 900_041, title: "Peer",
@@ -122,12 +122,12 @@ import Testing
     defer { model.shutdown() }
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 })
     let right = try #require(model.activeTabbedState?.panes[1].id)
     model.performTabbed(.move(peer, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == peer })
+    try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == peer })
     model.performTabbed(.select(system.windows[0].id))
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
 
     let stubborn = WindowID(rawValue: "stubborn")
     system.windows.append(WindowSnapshot(
@@ -138,9 +138,9 @@ import Testing
     system.enforcedMinimumWidths[stubborn] = 960
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: stubborn, processIdentifier: 900_042))
 
-    #expect(await waitFor(timeout: .seconds(3)) { model.lastActionFeedback?.message == "Window refused this size" })
+    #expect(await system.waitFor(timeout: .seconds(3)) { model.lastActionFeedback?.message == "Window refused this size" })
     let writes = system.frameWriteCounts[stubborn, default: 0]
-    try await Task.sleep(for: .milliseconds(800))
+    await system.advance(by: .milliseconds(800))
     #expect(system.frameWriteCounts[stubborn, default: 0] == writes)
     #expect(model.activeTabbedState?.windowIDs.contains(stubborn) != true)
 }
@@ -149,12 +149,12 @@ import Testing
 @MainActor
 private func onePaneFixture() async throws -> (FakeAppWindowSystem, BetterTileModel) {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     model.configuration.defaultTabbedPreset = .single
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 1 })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 1 })
+    await system.advance(by: .milliseconds(300))
     return (system, model)
 }
 
@@ -184,25 +184,25 @@ private func addFalselyMeasuredWindow(_ name: String, pid: Int32, to system: Fak
     system.windows.append(WindowSnapshot(id: user, processIdentifier: 930_001, title: "User",
                                          frame: BTRect(x: 50, y: 50, width: 400, height: 300), displayID: system.mainDisplay.id))
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: user, processIdentifier: 930_001))
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.contains(user) == true })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.contains(user) == true })
+    await system.advance(by: .milliseconds(300))
     model.performTabbed(.float(user))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(user) == true })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(user) == true })
+    await system.advance(by: .milliseconds(300))
     let tall = addFalselyMeasuredWindow("tall", pid: 930_002, to: system)
-    try #require(await waitFor { model.activeTabbedState?.automaticallyFloatingWindowIDs == [tall] })
-    try #require(await waitFor { model.lastActionFeedback?.message.hasSuffix("is floating") == true })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.automaticallyFloatingWindowIDs == [tall] })
+    try #require(await system.waitFor { model.lastActionFeedback?.message.hasSuffix("is floating") == true })
+    await system.advance(by: .milliseconds(300))
     // The application now reports a smaller minimum.
     let index = try #require(system.windows.firstIndex { $0.id == tall })
     system.windows[index].constraints = WindowConstraints()
 
     model.performTabbed(.repair)
 
-    #expect(await waitFor { model.activeTabbedState?.windowIDs.contains(tall) == true })
+    #expect(await system.waitFor { model.activeTabbedState?.windowIDs.contains(tall) == true })
     #expect(model.activeTabbedState?.floatingWindowIDs == [user])
     #expect(model.activeTabbedState?.automaticallyFloatingWindowIDs.isEmpty == true)
-    #expect(await waitFor { model.lastActionFeedback?.message == "1 window returned to a pane" })
+    #expect(await system.waitFor { model.lastActionFeedback?.message == "1 window returned to a pane" })
 }
 
 /// An automatic float is checked again once, a moment after its placement
@@ -245,7 +245,7 @@ func anAutomaticFloatIsCheckedAgainOnce(held: Bool) async throws {
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func selectingALargeHiddenTabGrowsItsPaneOrKeepsTheSelection(impossible: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(id: peer, processIdentifier: 930_401, title: "Peer",
         frame: BTRect(x: 500, y: 0, width: 500, height: 800), displayID: system.mainDisplay.id))
@@ -253,13 +253,13 @@ func selectingALargeHiddenTabGrowsItsPaneOrKeepsTheSelection(impossible: Bool) a
     defer { model.shutdown() }
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 })
     let right = try #require(model.activeTabbedState?.panes[1].id)
     model.performTabbed(.move(peer, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == peer })
+    try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == peer })
     let first = system.windows[0].id
     model.performTabbed(.select(first))
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     let wide = WindowID(rawValue: "wide")
     var window = WindowSnapshot(id: wide, processIdentifier: 930_402, title: "Wide",
         frame: BTRect(x: 100, y: 100, width: 700, height: 500), displayID: system.mainDisplay.id)
@@ -268,12 +268,12 @@ func selectingALargeHiddenTabGrowsItsPaneOrKeepsTheSelection(impossible: Bool) a
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: wide, processIdentifier: 930_402))
     // It fits the active pane once the divider moves, so it arrives
     // selected; showing the other tab again hides it.
-    try #require(await waitFor { model.activeTabbedState?.panes[0].selected == wide })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.panes[0].selected == wide })
+    await system.advance(by: .milliseconds(300))
     model.performTabbed(.select(first))
-    try #require(await waitFor { model.activeTabbedState?.hiddenWindowIDs.contains(wide) == true })
+    try #require(await system.waitFor { model.activeTabbedState?.hiddenWindowIDs.contains(wide) == true })
     #expect(model.activeTabbedState?.pane(containing: wide)?.id == model.activeTabbedState?.panes[0].id)
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     if impossible {
         for index in system.windows.indices where system.windows[index].id != wide {
             system.windows[index].constraints.minimumSize = BTSize(width: 400, height: 80)
@@ -283,11 +283,11 @@ func selectingALargeHiddenTabGrowsItsPaneOrKeepsTheSelection(impossible: Bool) a
     model.performTabbed(.select(wide))
 
     if impossible {
-        #expect(await waitFor { model.lastActionFeedback?.message.hasSuffix("doesn’t fit here") == true },
+        #expect(await system.waitFor { model.lastActionFeedback?.message.hasSuffix("doesn’t fit here") == true },
                 "\(model.lastActionFeedback as Any)")
         #expect(model.activeTabbedState?.panes[0].selected == first)
     } else {
-        #expect(await waitFor { model.activeTabbedState?.panes[0].selected == wide })
+        #expect(await system.waitFor { model.activeTabbedState?.panes[0].selected == wide })
         let frames = try #require(model.activeTabbedState?.frames(in: system.mainDisplay.visibleFrame))
         #expect((frames[model.activeTabbedState!.panes[0].id]?.size.width ?? 0) >= 700)
         let shown = [wide, peer].compactMap { id in system.windows.first { $0.id == id }?.frame }
@@ -310,17 +310,17 @@ func selectingALargeHiddenTabGrowsItsPaneOrKeepsTheSelection(impossible: Bool) a
     system.windows.append(window)
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: seeded, processIdentifier: 930_501))
     let content = TabbedLayoutState.contentFrame(system.mainDisplay.visibleFrame)
-    #expect(await waitFor { model.activeTabbedState?.activeWindowID == seeded })
-    #expect(await waitFor { system.windows.first { $0.id == seeded }?.frame == content })
-    try await Task.sleep(for: .milliseconds(300))
+    #expect(await system.waitFor { model.activeTabbedState?.activeWindowID == seeded })
+    #expect(await system.waitFor { system.windows.first { $0.id == seeded }?.frame == content })
+    await system.advance(by: .milliseconds(300))
 
     model.performTabbed(.select(first))
-    try #require(await waitFor { model.activeTabbedState?.hiddenWindowIDs.contains(seeded) == true })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.hiddenWindowIDs.contains(seeded) == true })
+    await system.advance(by: .milliseconds(300))
     model.performTabbed(.select(seeded))
 
-    #expect(await waitFor { model.activeTabbedState?.activeWindowID == seeded }, "\(model.lastActionFeedback as Any)")
-    #expect(await waitFor { system.windows.first { $0.id == seeded }?.frame == content })
+    #expect(await system.waitFor { model.activeTabbedState?.activeWindowID == seeded }, "\(model.lastActionFeedback as Any)")
+    #expect(await system.waitFor { system.windows.first { $0.id == seeded }?.frame == content })
 }
 
 /// Leaving Tabbed for Bento hands Tabbed's automatic floats to Bento as its
@@ -330,16 +330,16 @@ func selectingALargeHiddenTabGrowsItsPaneOrKeepsTheSelection(impossible: Bool) a
     defer { model.shutdown() }
     model.tabbedAutomaticFloatRetryDelay = .seconds(60)
     let tall = addFalselyMeasuredWindow("tall", pid: 930_701, to: system)
-    try #require(await waitFor { model.activeTabbedState?.automaticallyFloatingWindowIDs == [tall] })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.automaticallyFloatingWindowIDs == [tall] })
+    await system.advance(by: .milliseconds(300))
 
     model.setActiveMode(.bento)
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     // The next desktop sweep offers Bento's own floats a pane.
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: tall, processIdentifier: 930_701))
 
     // Bento tiles it beside the other window, at least as tall as its minimum.
-    #expect(await waitFor {
+    #expect(await system.waitFor {
         guard let frame = system.windows.first(where: { $0.id == tall })?.frame,
               let other = system.windows.first(where: { $0.id != tall })?.frame else { return false }
         return frame.origin != BTPoint(x: 100, y: 5) && frame.size.height >= 790
@@ -368,26 +368,26 @@ private func addWideWindow(_ name: String, pid: Int32, to system: FakeAppWindowS
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func changingToOnePaneReturnsAnAutomaticFloatAndKeepsUserFloats(floatIsFocused: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     // The one later check must not be what brings it in.
     model.tabbedAutomaticFloatRetryDelay = .seconds(60)
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 1 })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 1 })
     let user = WindowID(rawValue: "user")
     system.windows.append(WindowSnapshot(id: user, processIdentifier: 931_001, title: "User",
                                          frame: BTRect(x: 50, y: 50, width: 400, height: 300), displayID: system.mainDisplay.id))
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: user, processIdentifier: 931_001))
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.contains(user) == true })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.contains(user) == true })
+    await system.advance(by: .milliseconds(300))
     model.performTabbed(.float(user))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(user) == true })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(user) == true })
+    await system.advance(by: .milliseconds(300))
     let wide = addWideWindow("wide", pid: 931_002, to: system)
-    try #require(await waitFor { model.activeTabbedState?.automaticallyFloatingWindowIDs == [wide] })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.automaticallyFloatingWindowIDs == [wide] })
+    await system.advance(by: .milliseconds(300))
 
     let shown = system.windows[0].id
     if floatIsFocused {
@@ -397,17 +397,17 @@ func changingToOnePaneReturnsAnAutomaticFloatAndKeepsUserFloats(floatIsFocused: 
 
     model.performTabbed(.preset(.single))
 
-    #expect(await waitFor { model.activeTabbedState?.pane(containing: wide) != nil },
+    #expect(await system.waitFor { model.activeTabbedState?.pane(containing: wide) != nil },
             "\(model.activeTabbedState?.panes.map(\.tabs) as Any)")
     #expect(model.activeTabbedState?.floatingWindowIDs == [user])
     if !floatIsFocused {
-        try await Task.sleep(for: .milliseconds(300))
+        await system.advance(by: .milliseconds(300))
         #expect(model.activeTabbedState?.panes.first?.selected == shown)
         #expect(system.focusedID == shown)
     } else {
         #expect(model.activeTabbedState?.panes.first?.selected == wide)
         let content = TabbedLayoutState.contentFrame(system.mainDisplay.visibleFrame)
-        #expect(await waitFor { system.windows.first { $0.id == wide }?.frame == content })
+        #expect(await system.waitFor { system.windows.first { $0.id == wide }?.frame == content })
     }
 }
 

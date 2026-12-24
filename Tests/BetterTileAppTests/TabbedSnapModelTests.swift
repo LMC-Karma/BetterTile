@@ -7,7 +7,7 @@ import Testing
 @MainActor
 private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeAppWindowSystem, BetterTileModel) {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for (index, name) in ["hidden", "right"].enumerated() {
         var window = system.windows[0]
         window.id = WindowID(rawValue: name)
@@ -18,14 +18,14 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     let model = makeModel(system: system)
     model.configuration.defaultTabbedPreset = preset
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 3 })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 3 })
     if preset == .columns {
         let right = try #require(model.activeTabbedState?.panes[1].id)
         model.performTabbed(.move(system.windows[2].id, pane: right, index: nil))
-        try #require(await waitFor { model.activeTabbedState?.panes[1].selected == system.windows[2].id })
+        try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == system.windows[2].id })
     }
     model.performTabbed(.select(system.windows[0].id))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == system.windows[0].id })
+    try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == system.windows[0].id })
     return (system, model)
 }
 
@@ -45,7 +45,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     #expect(model.activeTabbedState == before)
     model.performLayoutWheel(.windowAction(.rightHalf), for: target)
     let bounds = system.mainDisplay.visibleFrame
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         model.activeTabbedState?.logicalFrames(in: bounds)[before.panes[0].id]
             == WindowAction.rightHalf.partition?.frame(in: bounds)
     })
@@ -92,7 +92,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     defer { model.shutdown() }
     let id = system.windows[0].id
     model.performTabbed(.float(id))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
     let before = try #require(model.activeTabbedState)
     system.focusedID = id
     let expected = try #require(StandardActionEngine().targetFrame(for: action, window: system.windows[0], display: system.mainDisplay))
@@ -116,7 +116,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
         else { system.windows[0].constraints.minimumSize.width = 600 }
     }
     model.perform(height ? .topHalf : .rightHalf)
-    try #require(await waitFor { model.statusMessage != nil })
+    try #require(await system.waitFor { model.statusMessage != nil })
     #expect(model.activeTabbedState == before)
     #expect(system.windows.map(\.frame) == frames)
     if learned {
@@ -136,12 +136,12 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     if failure == "ignored" { system.ignoredFrameWriteWindowIDs.insert(id) }
     else { system.failingNextRaiseWindowID = id }
     model.perform(.rightHalf)
-    try #require(await waitFor { model.statusMessage != nil })
+    try #require(await system.waitFor { model.statusMessage != nil })
     #expect(model.activeTabbedState == before)
     #expect(system.windows.map(\.frame) == frames)
     system.ignoredFrameWriteWindowIDs = []
     model.performTabbed(.undo)
-    #expect(await waitFor { model.activeTabbedState?.panes[1].tabs.isEmpty == true })
+    #expect(await system.waitFor { model.activeTabbedState?.panes[1].tabs.isEmpty == true })
 }
 
 /// Single Pane needs an empty pane for the remainder. Four Panes reflows its
@@ -154,7 +154,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     let source = try #require(before.pane(containing: id))
     let bounds = system.mainDisplay.visibleFrame
     model.perform(.rightHalf)
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         model.activeTabbedState?.logicalFrames(in: bounds)[source.id] == WindowAction.rightHalf.partition?.frame(in: bounds)
     })
     let after = try #require(model.activeTabbedState)
@@ -162,7 +162,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     #expect(Set(before.panes.map(\.id)).isSubset(of: Set(after.panes.map(\.id))))
     #expect(after.panes.first { $0.id == source.id }?.tabs == source.tabs)
     model.performTabbed(.undo)
-    #expect(await waitFor { model.activeTabbedState == before })
+    #expect(await system.waitFor { model.activeTabbedState == before })
 }
 
 @Test(.appTestApplication, arguments: [false, true])
@@ -171,7 +171,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     defer { model.shutdown() }
     let id = system.windows[0].id
     model.performTabbed(.float(id))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
     let before = try #require(model.activeTabbedState)
     let frame = BTRect(x: 75, y: 110, width: 620, height: 470)
     system.windows[0].frame = frame
@@ -181,9 +181,9 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
         try #require(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: id,
             outcome: .snap(action: .rightHalf, frame: BTRect(x: 0, y: 0, width: 900, height: 700)), sourceFrame: frame))
     } else { model.perform(.rightHalf) }
-    try #require(await waitFor { model.activeTabbedState?.paneID(containing: id) != nil })
+    try #require(await system.waitFor { model.activeTabbedState?.paneID(containing: id) != nil })
     model.performTabbed(.undo)
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
     #expect(model.activeTabbedState == before)
     #expect(system.windows[0].frame == frame)
 }
@@ -197,7 +197,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     model.performLayoutWheel(.windowAction(.leftThird), for: target)
     system.focusedID = system.windows[1].id
     let expected = WindowAction.leftThird.partition!.frame(in: system.mainDisplay.visibleFrame)
-    #expect(await waitFor {
+    #expect(await system.waitFor {
         guard let state = model.activeTabbedState, let pane = state.paneID(containing: id) else { return false }
         return state.logicalFrames(in: system.mainDisplay.visibleFrame)[pane]?.approximatelyEquals(expected, tolerance: 0.001) == true
     })
@@ -237,10 +237,10 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     try #require(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: id,
         outcome: .snap(action: action, frame: BTRect(x: 0, y: 0, width: 900, height: 700))))
     if outcome == "success" {
-        try #require(await waitFor { model.activeTabbedState?.panes[1].selected == id })
+        try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == id })
         model.performTabbed(.undo)
-        try #require(await waitFor { model.activeTabbedState == before })
-    } else { try #require(await waitFor { model.statusMessage != nil }) }
+        try #require(await system.waitFor { model.activeTabbedState == before })
+    } else { try #require(await system.waitFor { model.statusMessage != nil }) }
     #expect(model.activeTabbedState == before)
     #expect(system.windows.map(\.frame) == frames)
 }
@@ -253,7 +253,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     system.failedVisibleWindowSweeps = [system.completeSweepCount + 2] // Begin succeeds; release observation fails.
     try #require(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: id,
         outcome: .snap(action: .rightHalf, frame: BTRect(x: 0, y: 0, width: 900, height: 700))))
-    try #require(await waitFor { model.statusMessage != nil })
+    try #require(await system.waitFor { model.statusMessage != nil })
     #expect(model.activeTabbedState == before)
     #expect(system.windows.map(\.frame) == frames)
 }
@@ -273,7 +273,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
         outcome: .snap(action: .rightHalf, frame: system.mainDisplay.visibleFrame)))
     system.desktopObservation?.currentSpaceByDisplay[display] = second
     let writes = system.frameWriteCounts, frames = system.windows.map(\.frame)
-    try await Task.sleep(for: .milliseconds(250))
+    await system.advance(by: .milliseconds(250))
     #expect(system.frameWriteCounts == writes)
     #expect(system.windows.map(\.frame) == frames)
 }
@@ -285,7 +285,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     let id = system.windows[0].id
     if failure == "floating-frame" {
         model.performTabbed(.float(id))
-        try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
+        try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
         system.windows[0].frame = BTRect(x: 70, y: 110, width: 620, height: 470)
     }
     let before = try #require(model.activeTabbedState), frame = system.windows[0].frame
@@ -307,11 +307,11 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
         #expect(model.activeTabbedState == before, "\(model.statusMessage ?? "nil") \(String(describing: model.lastActionFeedback))")
         return
     }
-    try #require(await waitFor { model.statusMessage?.contains("restore") == true })
+    try #require(await system.waitFor { model.statusMessage?.contains("restore") == true })
     #expect(model.activeTabbedState == before)
     let writes = system.frameWriteCounts
     system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: id, processIdentifier: system.windows[0].processIdentifier))
-    try await Task.sleep(for: .milliseconds(250))
+    await system.advance(by: .milliseconds(250))
     #expect(system.frameWriteCounts == writes) // Degraded recovery stopped ambient writes.
 }
 
@@ -331,7 +331,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     let writes = system.frameWriteCounts, frames = system.windows.map(\.frame)
     try #require(model.completeBentoDrag(displayID: display, sourceID: id,
         outcome: .snap(action: .rightHalf, frame: system.mainDisplay.visibleFrame)))
-    try await Task.sleep(for: .milliseconds(250))
+    await system.advance(by: .milliseconds(250))
     #expect(system.frameWriteCounts == writes)
     #expect(system.windows.map(\.frame) == frames)
 }
@@ -345,7 +345,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     for action in [WindowAction.leftHalf, .leftThird, .leftTwoThirds] {
         model.perform(.leftHalf)
         let expected = action.partition!.frame(in: system.mainDisplay.visibleFrame)
-        try #require(await waitFor {
+        try #require(await system.waitFor {
             guard let state = model.activeTabbedState, let pane = state.paneID(containing: id) else { return false }
             return state.logicalFrames(in: system.mainDisplay.visibleFrame)[pane]?.approximatelyEquals(expected, tolerance: 0.001) == true
         })
@@ -361,7 +361,7 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
     defer { model.shutdown() }
     let id = system.windows[0].id
     model.performTabbed(.float(id))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
     let before = try #require(model.activeTabbedState), frame = system.windows[0].frame
     system.focusedID = id
     if rule == "sticky" { system.windows[0].isFloating = true }
@@ -375,14 +375,14 @@ private func snapFixture(preset: TabbedPreset = .columns) async throws -> (FakeA
 @Test(.appTestApplication, arguments: [LayoutMode.manual, .bento, .tabbed], [false, true]) @MainActor
 func spaceStabilizationDelaysOnlyTabbedWindowActions(mode: LayoutMode, wheel: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.configuration.bentoInnerGap = 0
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(mode)
     if mode == .tabbed {
-        try #require(await waitFor { model.activeTabbedState?.windowIDs == [system.windows[0].id] })
+        try #require(await system.waitFor { model.activeTabbedState?.windowIDs == [system.windows[0].id] })
     }
     let captured = try #require(model.captureLayoutWheelTarget())
     func act(_ action: WindowAction) {
@@ -403,11 +403,11 @@ func spaceStabilizationDelaysOnlyTabbedWindowActions(mode: LayoutMode, wheel: Bo
         #expect(model.statusMessage?.contains("Space switch") == true)
         #expect(model.captureLayoutWheelTarget() == nil)
 
-        try #require(await waitFor { !model.isStabilizingSpace })
+        try #require(await system.waitFor { !model.isStabilizingSpace })
         #expect(model.captureLayoutWheelTarget() != nil)
         let resumedWrites = system.frameWriteCounts
         act(.rightHalf)
-        #expect(await waitFor {
+        #expect(await system.waitFor {
             guard let state = model.activeTabbedState,
                   let pane = state.paneID(containing: system.windows[0].id) else { return false }
             return state.logicalFrames(in: system.mainDisplay.visibleFrame)[pane] == target
@@ -420,7 +420,7 @@ func spaceStabilizationDelaysOnlyTabbedWindowActions(mode: LayoutMode, wheel: Bo
         #expect(system.frameWriteCounts != writes)
         #expect(model.lastActionFeedback?.kind == .success)
         #expect(model.captureLayoutWheelTarget() != nil)
-        try #require(await waitFor { !model.isStabilizingSpace })
+        try #require(await system.waitFor { !model.isStabilizingSpace })
         #expect(system.windows[0].frame == target)
     }
     #expect(model.statusMessage == nil)
@@ -442,19 +442,19 @@ func spaceStabilizationDelaysOnlyTabbedWindowActions(mode: LayoutMode, wheel: Bo
     system.frameApplicationDelays[id] = .milliseconds(60)
     let writesBefore = system.frameWriteCounts[id, default: 0]
     model.performTabbed(.preset(.rows))
-    try #require(await waitFor { system.frameWriteCounts[id, default: 0] > writesBefore })
+    try #require(await system.waitFor { system.frameWriteCounts[id, default: 0] > writesBefore })
     model.performLayoutWheel(.windowAction(.leftThird), for: target)
     try #require(model.beginBentoDrag(displayID: display, sourceID: id))
     let writesAtCapture = system.frameWriteCounts
-    try await Task.sleep(for: .milliseconds(180)) // The old apply ends while the native gesture is still held.
+    await system.advance(by: .milliseconds(180)) // The old apply ends while the native gesture is still held.
     #expect(system.frameWriteCounts == writesAtCapture)
     #expect(model.activeTabbedState?.floatingWindowIDs.contains(id) == true)
     model.finishBentoDrag(displayID: display, sourceID: id,
         outcome: .snap(action: .rightHalf, frame: system.mainDisplay.visibleFrame))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == id })
+    try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == id })
     #expect(model.activeTabbedState?.panes.count == 2)
     model.performTabbed(.undo)
-    #expect(await waitFor { model.activeTabbedState == before })
+    #expect(await system.waitFor { model.activeTabbedState == before })
 }
 
 /// The dragged window's center can cross to the neighbouring display while
@@ -481,7 +481,7 @@ func tabbedDropAfterTheSourceCenterCrossedIsNotDegraded(entry: String) async thr
     system.windows[index].displayID = second
     model.finishBentoDrag(displayID: main, sourceID: source,
         outcome: entry == "snap" ? .snap(action: .rightHalf, frame: frame) : .swap(targetWindowID: right))
-    #expect(await waitFor(timeout: .seconds(2)) {
+    #expect(await system.waitFor(timeout: .seconds(2)) {
         model.activeTabbedState?.panes.first { $0.id == destination }?.selected == source
     })
     #expect(model.statusMessage == nil, "\(model.statusMessage ?? "")")
@@ -515,7 +515,7 @@ func tabbedCenterDropIsFittedByItsPreview(fits: Bool) async throws {
         }
         #expect(reason.hasSuffix(" is too wide for this pane"), "\(reason)")
         model.finishBentoDrag(displayID: main, sourceID: source, end: .failed(reason: reason))
-        #expect(await waitFor(timeout: .seconds(2)) { model.activeTabbedState == before })
+        #expect(await system.waitFor(timeout: .seconds(2)) { model.activeTabbedState == before })
         #expect(system.windows.map(\.frame) == frames)
         return
     }
@@ -525,7 +525,7 @@ func tabbedCenterDropIsFittedByItsPreview(fits: Bool) async throws {
     let fittedFrames = fitted.logicalFrames(in: bounds)
     #expect((fittedFrames[destination]?.size.width ?? 0) >= sourceMinimumWidth)
     model.finishBentoDrag(displayID: main, sourceID: source, end: .commit(plan))
-    #expect(await waitFor(timeout: .seconds(2)) {
+    #expect(await system.waitFor(timeout: .seconds(2)) {
         model.activeTabbedState?.panes.first { $0.id == destination }?.selected == source
     })
     #expect(model.activeTabbedState?.logicalFrames(in: bounds) == fittedFrames)
@@ -552,7 +552,7 @@ func tabbedCenterDropIsFittedByItsPreview(fits: Bool) async throws {
     system.windows[0].frame.origin.x += 140
     model.finishBentoDrag(displayID: main, sourceID: source, end: .commit(plan))
     #expect(model.statusMessage?.hasPrefix("The layout changed during the drag.") == true, "\(model.statusMessage ?? "nil")")
-    #expect(await waitFor(timeout: .seconds(3)) {
+    #expect(await system.waitFor(timeout: .seconds(3)) {
         guard let state = model.activeTabbedState,
               let placed = try? state.placements(in: shrunk, windows: system.windows)
                 .first(where: { $0.windowID == source })?.frame else { return false }
@@ -566,10 +566,10 @@ func tabbedCenterDropIsFittedByItsPreview(fits: Bool) async throws {
 // MARK: - Dropping a window into a pane as a tab
 
 /// Floats `id` and waits for its float placement to settle.
-@MainActor private func float(_ id: WindowID, in model: BetterTileModel) async throws {
+@MainActor private func float(_ id: WindowID, in model: BetterTileModel, on system: FakeAppWindowSystem) async throws {
     model.performTabbed(.float(id))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
-    try await Task.sleep(for: .milliseconds(200))
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
+    await system.advance(by: .milliseconds(200))
 }
 
 /// A floating window dropped on a pane's center becomes its selected tab.
@@ -578,21 +578,21 @@ func tabbedCenterDropIsFittedByItsPreview(fits: Bool) async throws {
     let (system, model) = try await snapFixture()
     defer { model.shutdown() }
     let source = system.windows[0].id, right = system.windows[2].id, main = system.mainDisplay.id
-    try await float(source, in: model)
+    try await float(source, in: model, on: system)
     let floated = try #require(model.activeTabbedState)
     let floatFrame = system.windows[0].frame
     let destination = floated.panes[1].id
     try #require(model.beginBentoDrag(displayID: main, sourceID: source, sourceFrame: floatFrame))
     system.windows[0].frame.origin.x += 140
     model.finishBentoDrag(displayID: main, sourceID: source, outcome: .swap(targetWindowID: right))
-    #expect(await waitFor(timeout: .seconds(2)) {
+    #expect(await system.waitFor(timeout: .seconds(2)) {
         model.activeTabbedState?.panes.first { $0.id == destination }?.selected == source
     })
     #expect(model.activeTabbedState?.floatingWindowIDs.contains(source) == false)
     #expect(model.statusMessage == nil, "\(model.statusMessage ?? "")")
     model.performTabbed(.undo)
-    #expect(await waitFor(timeout: .seconds(2)) { model.activeTabbedState == floated })
-    #expect(await waitFor(timeout: .seconds(2)) { system.windows[0].frame.approximatelyEquals(floatFrame, tolerance: 1) },
+    #expect(await system.waitFor(timeout: .seconds(2)) { model.activeTabbedState == floated })
+    #expect(await system.waitFor(timeout: .seconds(2)) { system.windows[0].frame.approximatelyEquals(floatFrame, tolerance: 1) },
             "\(system.windows[0].frame)")
 }
 
@@ -605,7 +605,7 @@ func aFloatingWindowTooLargeForThePaneIsInvalid(tooWide: Bool) async throws {
     defer { model.shutdown() }
     let source = system.windows[0].id, main = system.mainDisplay.id
     let bounds = system.mainDisplay.visibleFrame
-    try await float(source, in: model)
+    try await float(source, in: model, on: system)
     let floated = try #require(model.activeTabbedState)
     let destination = floated.panes[1].id
     if tooWide {
@@ -623,8 +623,8 @@ func aFloatingWindowTooLargeForThePaneIsInvalid(tooWide: Bool) async throws {
     let dropped = system.windows[0].frame
     let writes = system.frameWriteCounts[source, default: 0]
     model.finishBentoDrag(displayID: main, sourceID: source, end: .failed(reason: reason))
-    #expect(await waitFor(timeout: .seconds(2)) { model.statusMessage == reason })
-    try await Task.sleep(for: .milliseconds(200))
+    #expect(await system.waitFor(timeout: .seconds(2)) { model.statusMessage == reason })
+    await system.advance(by: .milliseconds(200))
     #expect(model.activeTabbedState == floated)
     #expect(system.windows[0].frame == dropped)
     #expect(system.frameWriteCounts[source, default: 0] == writes)
@@ -637,7 +637,7 @@ func aTabStripDropInsertsTheWindowAtItsIndex(index: Int, floating: Bool) async t
     let (system, model) = try await snapFixture()
     defer { model.shutdown() }
     let source = system.windows[2].id, main = system.mainDisplay.id
-    if floating { try await float(source, in: model) }
+    if floating { try await float(source, in: model, on: system) }
     let before = try #require(model.activeTabbedState)
     let destination = before.panes[0]
     #expect(destination.tabs.count == 2)
@@ -645,13 +645,13 @@ func aTabStripDropInsertsTheWindowAtItsIndex(index: Int, floating: Bool) async t
     model.finishBentoDrag(displayID: main, sourceID: source, outcome: .tab(paneID: destination.id, index: index))
     var expected = destination.tabs
     expected.insert(source, at: index)
-    #expect(await waitFor(timeout: .seconds(2)) {
+    #expect(await system.waitFor(timeout: .seconds(2)) {
         let pane = model.activeTabbedState?.panes.first { $0.id == destination.id }
         return pane?.tabs == expected && pane?.selected == source
     })
     #expect(model.activeTabbedState?.floatingWindowIDs.isEmpty == true)
     model.performTabbed(.undo)
-    #expect(await waitFor(timeout: .seconds(2)) { model.activeTabbedState == before })
+    #expect(await system.waitFor(timeout: .seconds(2)) { model.activeTabbedState == before })
 }
 
 /// An empty pane is a drop target: the window becomes its tab.
@@ -659,13 +659,13 @@ func aTabStripDropInsertsTheWindowAtItsIndex(index: Int, floating: Bool) async t
     let (system, model) = try await snapFixture()
     defer { model.shutdown() }
     let right = system.windows[2].id, source = system.windows[0].id, main = system.mainDisplay.id
-    try await float(right, in: model)
+    try await float(right, in: model, on: system)
     let empty = try #require(model.activeTabbedState?.panes[1])
     #expect(empty.tabs.isEmpty)
-    try await float(source, in: model)
+    try await float(source, in: model, on: system)
     try #require(model.beginBentoDrag(displayID: main, sourceID: source, sourceFrame: system.windows[0].frame))
     model.finishBentoDrag(displayID: main, sourceID: source, outcome: .tab(paneID: empty.id, index: nil))
-    #expect(await waitFor(timeout: .seconds(2)) {
+    #expect(await system.waitFor(timeout: .seconds(2)) {
         model.activeTabbedState?.panes.first { $0.id == empty.id }?.selected == source
     })
     #expect(model.activeTabbedState?.floatingWindowIDs == [right])
@@ -679,14 +679,14 @@ func aFloatingWindowReleasedWithoutADropStaysWhereItWasDropped(invalid: Bool) as
     let (system, model) = try await snapFixture()
     defer { model.shutdown() }
     let source = system.windows[0].id, main = system.mainDisplay.id
-    try await float(source, in: model)
+    try await float(source, in: model, on: system)
     let floated = try #require(model.activeTabbedState)
     try #require(model.beginBentoDrag(displayID: main, sourceID: source, sourceFrame: system.windows[0].frame))
     system.windows[0].frame.origin.x += 140
     let dropped = system.windows[0].frame
     let writes = system.frameWriteCounts[source, default: 0]
     model.finishBentoDrag(displayID: main, sourceID: source, end: invalid ? .failed(reason: "No pane") : .restore)
-    try await Task.sleep(for: .milliseconds(200))
+    await system.advance(by: .milliseconds(200))
     #expect(model.activeTabbedState == floated)
     #expect(system.windows[0].frame == dropped)
     #expect(system.frameWriteCounts[source, default: 0] == writes)
@@ -698,9 +698,9 @@ func aFloatingWindowReleasedWithoutADropStaysWhereItWasDropped(invalid: Bool) as
     let (system, model) = try await snapFixture()
     defer { model.shutdown() }
     let source = system.windows[0].id, right = system.windows[2].id, main = system.mainDisplay.id
-    try await float(right, in: model)
+    try await float(right, in: model, on: system)
     let empty = try #require(model.activeTabbedState?.panes[1])
-    try await float(source, in: model)
+    try await float(source, in: model, on: system)
     let floated = try #require(model.activeTabbedState)
     let start = system.windows[0].frame
     try #require(model.beginBentoDrag(displayID: main, sourceID: source, sourceFrame: start))
@@ -712,8 +712,8 @@ func aFloatingWindowReleasedWithoutADropStaysWhereItWasDropped(invalid: Bool) as
     }
     system.failedFrameWriteNumbers[source] = [system.frameWriteCounts[source, default: 0] + 1]
     model.finishBentoDrag(displayID: main, sourceID: source, end: .commit(plan))
-    #expect(await waitFor(timeout: .seconds(2)) { model.statusMessage != nil })
-    try await Task.sleep(for: .milliseconds(200))
+    #expect(await system.waitFor(timeout: .seconds(2)) { model.statusMessage != nil })
+    await system.advance(by: .milliseconds(200))
     #expect(system.windows[0].frame == dropped, "\(system.windows[0].frame)")
     #expect(model.activeTabbedState == floated)
 }

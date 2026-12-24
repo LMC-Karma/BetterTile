@@ -8,7 +8,7 @@ import Testing
                                           nativeSpaceID: NativeSpaceID? = nil)
     async throws -> (FakeAppWindowSystem, BetterTileModel) {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     if count > 1 {
         for index in 1..<count {
             var window = system.windows[0]
@@ -27,11 +27,11 @@ import Testing
     let model = makeModel(system: system)
     model.configuration.defaultTabbedPreset = preset
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == count })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == count })
     model.performTabbed(.select(system.windows[0].id))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == system.windows[0].id })
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    await model.tabbedFocusTask?.value
+    try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == system.windows[0].id })
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
+    await system.join(model.tabbedFocusTask)
     return (system, model)
 }
 
@@ -44,7 +44,7 @@ func tabCommandsUseExistingSelectionAndMoveRoutes(action: WindowAction, wheel: B
     let source = before.panes[0].id, destination = before.panes[1].id
     if action == .moveTabLeft {
         model.performTabbed(.select(b))
-        try #require(await waitFor { model.activeTabbedState?.activeWindowID == b && system.focusedID == b })
+        try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == b && system.focusedID == b })
     }
     let selected = action == .moveTabLeft ? b : a
     let target = try #require(model.captureLayoutWheelTarget())
@@ -65,7 +65,7 @@ func tabCommandsUseExistingSelectionAndMoveRoutes(action: WindowAction, wheel: B
     case .previousTab: c
     default: selected
     }
-    try #require(await waitFor(timeout: .seconds(2)) {
+    try #require(await system.waitFor(timeout: .seconds(2)) {
         guard let state = model.activeTabbedState else { return false }
         switch action {
         case .moveTabLeft: return state.panes[0].tabs == [b, a, c]
@@ -74,14 +74,14 @@ func tabCommandsUseExistingSelectionAndMoveRoutes(action: WindowAction, wheel: B
         default: return state.activeWindowID == expected
         }
     })
-    #expect(await waitFor { system.focusedID == expected })
+    #expect(await system.waitFor { system.focusedID == expected })
     #expect(model.activeTabbedState?.activeWindowID == expected)
     #expect(system.raiseRequests.contains { $0.0 == expected })
     if action == .moveTabToNextPane || action == .moveTabToPreviousPane {
         #expect(model.activeTabbedState?.panes[1].selected == a)
         #expect(model.activeTabbedState?.panes[0].tabs == [b, c])
         model.performTabbed(.undo)
-        #expect(await waitFor { model.activeTabbedState?.paneID(containing: a) == source })
+        #expect(await system.waitFor { model.activeTabbedState?.paneID(containing: a) == source })
     }
     #expect(model.statusMessage == nil)
 }
@@ -93,8 +93,8 @@ func tabNavigationWrapsAndRepeatedCommandsUseCommittedSelection(action: WindowAc
     let a = system.windows[0].id
     for _ in 0..<3 { model.perform(action) }
     let first = action == .nextTab ? system.windows[1].id : system.windows[2].id
-    try #require(await waitFor(timeout: .seconds(2)) { system.focusRequests.contains(first) })
-    try #require(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.activeWindowID == a && system.focusedID == a })
+    try #require(await system.waitFor(timeout: .seconds(2)) { system.focusRequests.contains(first) })
+    try #require(await system.waitFor(timeout: .seconds(2)) { model.activeTabbedState?.activeWindowID == a && system.focusedID == a })
     #expect(Set(system.focusRequests).isSuperset(of: system.windows.map(\.id)))
 }
 
@@ -106,7 +106,7 @@ func tabPaneCommandsFollowMenuOrderAndKeepEmptyPanes(action: WindowAction) async
     let a = system.windows[0].id
     let destination = before.panes[action == .moveTabToNextPane ? 1 : 3].id
     model.perform(action)
-    try #require(await waitFor { model.activeTabbedState?.paneID(containing: a) == destination })
+    try #require(await system.waitFor { model.activeTabbedState?.paneID(containing: a) == destination })
     #expect(model.activeTabbedState?.panes.map(\.id) == before.panes.map(\.id))
     #expect(model.activeTabbedState?.panes[0].tabs.isEmpty == true)
     #expect(model.activeTabbedState?.pane(containing: a)?.selected == a)
@@ -120,14 +120,14 @@ func failedTabPaneCommandRollsBackMembershipAndFrames(action: WindowAction, occu
         let c = system.windows[2].id, a = system.windows[0].id
         let right = try #require(model.activeTabbedState?.panes[1].id)
         model.performTabbed(.move(c, pane: right, index: nil))
-        try #require(await waitFor { model.activeTabbedState?.paneID(containing: c) == right })
+        try #require(await system.waitFor { model.activeTabbedState?.paneID(containing: c) == right })
         model.performTabbed(.select(a))
-        try #require(await waitFor { model.activeTabbedState?.activeWindowID == a && system.focusedID == a })
+        try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == a && system.focusedID == a })
     }
     let before = model.activeTabbedState, frames = system.windows.map(\.frame)
     system.ignoredFrameWriteWindowIDs.insert(system.windows[0].id)
     model.perform(action)
-    try #require(await waitFor(timeout: .seconds(2)) { model.statusMessage != nil })
+    try #require(await system.waitFor(timeout: .seconds(2)) { model.statusMessage != nil })
     #expect(model.activeTabbedState == before)
     #expect(system.windows.map(\.frame) == frames)
     #expect(model.lastActionFeedback?.kind == .failure)
@@ -136,7 +136,7 @@ func failedTabPaneCommandRollsBackMembershipAndFrames(action: WindowAction, occu
 @Test(.appTestApplication, arguments: WindowAction.tabCommands, [LayoutMode.manual, .bento]) @MainActor
 func tabCommandsReportUnavailableOutsideTabbed(action: WindowAction, mode: LayoutMode) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(mode)
@@ -161,16 +161,16 @@ func wheelTabCommandKeepsItsCapturedPaneAfterFocusChanges(action: WindowAction) 
     let a = system.windows[0].id, b = system.windows[1].id, c = system.windows[2].id
     let right = try #require(model.activeTabbedState?.panes[1].id)
     model.performTabbed(.move(c, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.paneID(containing: c) == right })
+    try #require(await system.waitFor { model.activeTabbedState?.paneID(containing: c) == right })
     let source = action == .moveTabLeft ? b : a
     model.performTabbed(.select(source))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == source && system.focusedID == source })
+    try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == source && system.focusedID == source })
     let target = try #require(model.captureLayoutWheelTarget())
     model.performTabbed(.select(c))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == c && system.focusedID == c })
+    try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == c && system.focusedID == c })
     model.performLayoutWheel(.windowAction(action), for: target)
     let expected = action == .nextTab || action == .previousTab ? b : source
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == expected && system.focusedID == expected })
+    try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == expected && system.focusedID == expected })
     if action == .moveTabToNextPane || action == .moveTabToPreviousPane {
         #expect(model.activeTabbedState?.panes[1].tabs == [c, a])
         #expect(model.activeTabbedState?.panes[1].selected == a)
@@ -191,7 +191,7 @@ func tabCommandsRejectAChangedNativeSpace(action: WindowAction) async throws {
     for wheel in [false, true] {
         if wheel { model.performLayoutWheel(.windowAction(action), for: target) }
         else { model.perform(action) }
-        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
         #expect(model.activeTabbedState == before)
         #expect(system.frameWriteCounts == writes)
     }
@@ -222,8 +222,8 @@ func tabNavigationRejectsDepartedDestinationBeforeRaising(action: WindowAction, 
     let focuses = system.focusRequests.count, probes = system.probeRequests.count
     if scenario.wheel { model.performLayoutWheel(.windowAction(action), for: target) }
     else { model.perform(action) }
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    await model.tabbedFocusTask?.value
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
+    await system.join(model.tabbedFocusTask)
     #expect(model.activeTabbedState == before)
     #expect(system.frameWriteCounts == writes)
     #expect(system.completeSweepCount == scans)
@@ -250,8 +250,8 @@ func tabCommandsRejectNewlyFloatingSourceBeforeReconciliation(action: WindowActi
     let focuses = system.focusRequests.count
     if scenario.wheel { model.performLayoutWheel(.windowAction(action), for: target) }
     else { model.perform(action) }
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    await model.tabbedFocusTask?.value
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
+    await system.join(model.tabbedFocusTask)
     #expect(model.lastActionFeedback?.kind == .failure)
     #expect(model.lastActionFeedback?.message == "Focus a tab to use tab commands.")
     #expect(model.activeTabbedState == before)

@@ -37,6 +37,13 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
     var applicationActivations: [Int32] = []
     var activationResult = ApplicationActivationResult.accessibility
     var onApplicationActivation: ((Int32) -> Void)?
+    var beforeActivationCheck: (() -> Void)?
+    func activateApplication(bundleIdentifier: String, processIdentifier: Int32?,
+                             validating isCurrent: @MainActor () -> Bool) -> ApplicationActivationResult {
+        beforeActivationCheck?()
+        guard isCurrent() else { return .unavailable }
+        return activateApplication(bundleIdentifier: bundleIdentifier, processIdentifier: processIdentifier)
+    }
     /// Running copies that own no listed window, such as a second copy of the source app.
     var additionalProcesses: [String: Set<Int32>] = [:]
     var onNewWindowPreflight: (() -> Void)?
@@ -311,11 +318,12 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
     func isTransientPopup(_ window: WindowSnapshot) -> Bool { transientPopupIDs.contains(window.id) }
     /// Simulates Finder's desktop: the application's focus is on no window.
     var focusedWindowIsDesktop = false
+    var applicationFocusedID: WindowID?
     func applicationFocus(of window: WindowSnapshot) -> ApplicationFocusMatch {
         if focusedWindowIsUnknown { return .unknown }
         if focusedWindowIsDesktop { return .noWindow }
         guard !focusedWindowIsFallback else { return .otherWindow(isTransientPopup: true) }
-        return window.id == (windows.first { $0.id == focusedID } ?? windows.first)?.id
+        return window.id == (applicationFocusedID ?? (windows.first { $0.id == focusedID } ?? windows.first)?.id)
             ? .confirmed : .otherWindow(isTransientPopup: false)
     }
     func raiseWindow(_ id: WindowID, activate: Bool) throws {
@@ -467,6 +475,22 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
     private(set) var remotePickerReads: [WindowID] = []
     var pickerBindingRevision: UInt64 = 0
     var pickerVisitSpaces: [WindowID: NativeSpaceID] = [:]
+    var unreadVisibleApplicationBundles: [String] = []
+    var unlocatedPickerBundles: Set<String> = []
+    var omittedPickerProcesses: Set<Int32> = []
+    var workspaceSheetBundle: String?
+    func hasWorkspaceSheet(in bundle: String) -> Bool { workspaceSheetBundle == bundle }
+    /// Simulate an ordinary WindowServer row with no AX window. Only
+    /// Restore's checked sweep looks for this difference during placement.
+    var omittedVisibleBundles: [String] = []
+    var restoreSweepCount = 0
+    func restoreVisibleWindows() throws -> [WindowSnapshot] {
+        restoreSweepCount += 1
+        let windows = try visibleWindows()
+        unreadVisibleApplicationBundles.append(contentsOf: omittedVisibleBundles)
+        return windows
+    }
+    var unresolvedPickerSpaces: [WindowID: NativeSpaceID] = [:]
     var minimizedMembership: [WindowID: Set<NativeSpaceID>] = [:]
     func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation {
         var supplemental = desktop
@@ -475,7 +499,13 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
         }
         return supplemental
     }
+    var unavailablePickerReferences: Set<WindowID> = []
     var pickerReboundAt: [WindowID: UInt64] = [:]
+    var pickerPromotedAt: [WindowID: UInt64] = [:]
+    func restoreBindingIsCurrent(_ id: WindowID, asOf revision: UInt64, visit: Bool) -> Bool {
+        let current = pickerReboundAt[id, default: 0]
+        return current <= revision || (visit && pickerPromotedAt[id] == current)
+    }
     var lastPickerScope: (includeRemote: Bool, app: String?)?
 
     func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot] {
@@ -485,7 +515,7 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
 
     func withPickerWindow(_ id: WindowID, asOf revision: UInt64, remote: Bool,
                           _ perform: (WindowSnapshot) -> Bool) -> Bool {
-        guard pickerReboundAt[id, default: 0] <= revision else { return false }
+        guard !unavailablePickerReferences.contains(id), pickerReboundAt[id, default: 0] <= revision else { return false }
         let window: WindowSnapshot?
         if remote {
             remotePickerReads.append(id)
@@ -861,7 +891,7 @@ func makeModel(system: FakeAppWindowSystem, gestureEvents: SharedGestureEventMon
 /// sweep tiles the new window once the switch settles.
 @Test(.appTestApplication) @MainActor func aWindowThatArrivesWithASpaceSwitchIsTiled() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let firstSpace = NativeSpaceID(rawValue: 1)
     let secondSpace = NativeSpaceID(rawValue: 2)
     let displayID = system.mainDisplay.id
@@ -877,15 +907,15 @@ func makeModel(system: FakeAppWindowSystem, gestureEvents: SharedGestureEventMon
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    await system.advance(by: .milliseconds(300))
     let tiled = system.windows
     model.installWorkspaceTriggers()
 
     system.desktopObservation?.currentSpaceByDisplay[displayID] = secondSpace
     system.windows = []
     NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-    try await Task.sleep(for: .milliseconds(200))
+    await system.advance(by: .milliseconds(200))
 
     // The user comes back with a window dragged onto this Space.
     let arrival = WindowSnapshot(id: WindowID(rawValue: "arrival"), processIdentifier: 44,
@@ -894,7 +924,7 @@ func makeModel(system: FakeAppWindowSystem, gestureEvents: SharedGestureEventMon
     system.desktopObservation?.currentSpaceByDisplay[displayID] = firstSpace
     system.windows = tiled + [arrival]
     NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-    #expect(await waitFor(timeout: .seconds(2)) {
+    #expect(await system.waitFor(timeout: .seconds(2)) {
         system.windows.first { $0.id == arrival.id }?.frame != arrival.frame
             && Set(system.windows.map(\.frame)).count == 3
     })
@@ -972,7 +1002,7 @@ func returningToBentoSpaceWithPartialVisibilityDoesNotMoveItsWindows(extraIncomp
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func bentoPlacementContainsAnUnreportedApplicationMinimum(automaticArrival: Bool) async {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     if automaticArrival { model.setActiveMode(.bento) }
@@ -989,7 +1019,7 @@ func bentoPlacementContainsAnUnreportedApplicationMinimum(automaticArrival: Bool
         model.tileCurrentDisplay()
     }
 
-    let contained = await waitFor {
+    let contained = await system.waitFor {
         let frames = system.windows.map(\.frame)
         return frames.allSatisfy { PlacementBounds.isContained($0, in: system.mainDisplay.visibleFrame) }
             && frames[0].intersection(frames[1]) == nil
@@ -997,13 +1027,13 @@ func bentoPlacementContainsAnUnreportedApplicationMinimum(automaticArrival: Bool
     #expect(contained, "Bento must adapt to the app's minimum without leaving it past the display or its neighbor.")
     #expect(system.frameWriteCounts[peerID, default: 0] <= 2)
     let settledFrames = system.windows.map(\.frame)
-    try? await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     #expect(system.windows.map(\.frame) == settledFrames)
     #expect(system.frameWriteCounts[peerID, default: 0] <= 2)
 }
 
 @Test(.appTestApplication) @MainActor func bentoRepairWaitsForADelayedAppWithoutLearningItsOldSize() async {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peerID = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(
         id: peerID, processIdentifier: 43,
@@ -1014,7 +1044,7 @@ func bentoPlacementContainsAnUnreportedApplicationMinimum(automaticArrival: Bool
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.tileCurrentDisplay()
-    let settled = await waitFor {
+    let settled = await system.waitFor {
         system.windows.map(\.frame).sorted { $0.minX < $1.minX } == [
             BTRect(x: 0, y: 0, width: 500, height: 800), BTRect(x: 501, y: 0, width: 499, height: 800),
         ]
@@ -1026,7 +1056,7 @@ func bentoPlacementContainsAnUnreportedApplicationMinimum(automaticArrival: Bool
 
 @Test(.appTestApplication, arguments: [true, false]) @MainActor
 func snappedBentoLayoutDoesNotResizeAgainAfterItLands(cachedSnapshotsAvailable: Bool) async {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.cachedSnapshotsAvailable = cachedSnapshotsAvailable
     system.windows.append(WindowSnapshot(
         id: WindowID(rawValue: "peer"), processIdentifier: 43,
@@ -1041,7 +1071,7 @@ func snappedBentoLayoutDoesNotResizeAgainAfterItLands(cachedSnapshotsAvailable: 
     let landedFrames = system.windows.map(\.frame)
     let writes = system.frameWriteCounts
     let sweeps = system.completeSweepCount
-    try? await Task.sleep(for: .milliseconds(500))
+    await system.advance(by: .milliseconds(500))
     #expect(system.windows.map(\.frame) == landedFrames)
     #expect(system.frameWriteCounts == writes)
     if cachedSnapshotsAvailable {
@@ -1051,7 +1081,7 @@ func snappedBentoLayoutDoesNotResizeAgainAfterItLands(cachedSnapshotsAvailable: 
 
 @Test(.appTestApplication, arguments: [false, true], [false, true]) @MainActor
 func settledWorkAreaChangeDoesNotReapplyOnLaterSweeps(learnMinimum: Bool, delayed: Bool) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peerID = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(
         id: peerID, processIdentifier: 43,
@@ -1063,7 +1093,7 @@ func settledWorkAreaChangeDoesNotReapplyOnLaterSweeps(learnMinimum: Bool, delaye
         // Sampling can replace itself with one authoritative verification task.
         for _ in 0..<2 {
             guard let task = model.settlementTasks[system.mainDisplay.id] else { break }
-            await task.value
+            await system.joinSettlement(task, on: model)
         }
         try #require(model.settlementTasks[system.mainDisplay.id] == nil)
     }
@@ -1081,7 +1111,7 @@ func settledWorkAreaChangeDoesNotReapplyOnLaterSweeps(learnMinimum: Bool, delaye
     let samples = system.cachedRefreshCount
     system.eventHandler?(refresh)
     let reflow = try #require(model.windowEventTask)
-    await reflow.value
+    await system.joinWindowEvent(on: model, task: reflow)
     try await finishSettlement()
     #expect(system.cachedRefreshCount >= samples + 2)
     #expect(system.windows[0].frame.intersection(system.windows[1].frame) == nil)
@@ -1097,7 +1127,7 @@ func settledWorkAreaChangeDoesNotReapplyOnLaterSweeps(learnMinimum: Bool, delaye
         let sweeps = system.completeSweepCount
         system.eventHandler?(refresh)
         let sweep = try #require(model.windowEventTask)
-        await sweep.value
+        await system.joinWindowEvent(on: model, task: sweep)
         try await finishSettlement()
         #expect(system.completeSweepCount > sweeps)
         #expect(system.frameWriteCounts == writes, "A settled work-area change must not apply the layout again.")
@@ -1107,7 +1137,7 @@ func settledWorkAreaChangeDoesNotReapplyOnLaterSweeps(learnMinimum: Bool, delaye
 }
 
 @Test(.appTestApplication) @MainActor func failedWorkAreaSettlementCanRetryOnALaterSweep() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peerID = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(
         id: peerID, processIdentifier: 43,
@@ -1116,13 +1146,13 @@ func settledWorkAreaChangeDoesNotReapplyOnLaterSweeps(learnMinimum: Bool, delaye
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.tileCurrentDisplay()
-    try #require(await waitFor { system.cachedRefreshCount >= 2 })
+    try #require(await system.waitFor { system.cachedRefreshCount >= 2 })
 
     let refresh = WindowSystemEvent(kind: .created, windowID: peerID, processIdentifier: 43)
     system.availableDisplays[0].visibleFrame.size.height = 700
     system.ignoredFrameWriteWindowIDs.insert(peerID)
     system.eventHandler?(refresh)
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         model.statusMessage == "One or more windows did not settle at the requested frame."
     })
     #expect(!PlacementBounds.isContained(system.windows[1].frame, in: system.availableDisplays[0].visibleFrame))
@@ -1132,14 +1162,14 @@ func settledWorkAreaChangeDoesNotReapplyOnLaterSweeps(learnMinimum: Bool, delaye
     system.ignoredFrameWriteWindowIDs.remove(peerID)
     let samples = system.cachedRefreshCount
     system.eventHandler?(refresh)
-    try #require(await waitFor { system.cachedRefreshCount >= samples + 2 })
+    try #require(await system.waitFor { system.cachedRefreshCount >= samples + 2 })
     #expect(system.windows.allSatisfy {
         PlacementBounds.isContained($0.frame, in: system.availableDisplays[0].visibleFrame)
     })
     let writes = system.frameWriteCounts
     let sweeps = system.completeSweepCount
     system.eventHandler?(refresh)
-    try #require(await waitFor { system.completeSweepCount > sweeps })
+    try #require(await system.waitFor { system.completeSweepCount > sweeps })
     #expect(system.frameWriteCounts == writes)
 }
 
@@ -1177,7 +1207,7 @@ func waitFor(
 }
 
 @Test(.appTestApplication) @MainActor func manualLayoutWheelPreviewIsPureAndMatchesCommit() {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     let captured = target(for: system)
@@ -1198,7 +1228,7 @@ func waitFor(
 }
 
 @Test(.appTestApplication) @MainActor func movingTheCapturedWindowToAnotherDisplayCancelsTheCommand() {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     let captured = target(for: system)
@@ -1222,7 +1252,7 @@ func waitFor(
 }
 
 @Test(.appTestApplication) @MainActor func ignoredApplicationFailsBeforeLayoutWheelMutation() {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     let captured = target(for: system)
@@ -1244,7 +1274,7 @@ func waitFor(
 }
 
 @Test(.appTestApplication) @MainActor func bentoLayoutWheelPreviewDoesNotCommitItsProposal() {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
@@ -1271,14 +1301,14 @@ func waitFor(
 /// later sweep does not repeat it. Restore ends it and returns the layout.
 @Test(.appTestApplication) @MainActor func bentoMaximizeEntersFocusModeAndRestoreReturnsTheLayout() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(id: peer, processIdentifier: 43, bundleIdentifier: "com.example.Peer",
         frame: BTRect(x: 0, y: 0, width: 200, height: 300), displayID: system.mainDisplay.id))
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
     let tiled = system.windows.map(\.frame)
     system.focusedID = system.windows[0].id
 
@@ -1286,20 +1316,20 @@ func waitFor(
     #expect(system.windows[0].frame == system.mainDisplay.visibleFrame)
     #expect(system.windows[1].isMinimized)
     #expect(model.lastActionFeedback?.message.hasPrefix("Focus mode · ") == true)
-    try await Task.sleep(for: .milliseconds(400)) // Later sweeps leave Focus mode alone.
+    await system.advance(by: .milliseconds(400)) // Later sweeps leave Focus mode alone.
     #expect(system.windows[1].isMinimized)
     #expect(system.windows[0].frame == system.mainDisplay.visibleFrame)
 
     model.perform(.restore)
     #expect(!system.windows[1].isMinimized)
-    #expect(await waitFor { system.windows.map(\.frame) == tiled })
+    #expect(await system.waitFor { system.windows.map(\.frame) == tiled })
 
     // Repair during Focus mode also brings the peers back.
     model.perform(.maximize)
     try #require(system.windows[1].isMinimized)
     model.tileCurrentDisplay()
     #expect(!system.windows[1].isMinimized)
-    #expect(await waitFor { system.windows.map(\.frame) == tiled })
+    #expect(await system.waitFor { system.windows.map(\.frame) == tiled })
 }
 
 @Test(.appTestApplication, .timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
@@ -1406,7 +1436,7 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
 /// must not cancel the first display's pending command.
 @Test(.appTestApplication) @MainActor func focusModeOnAnotherDisplayDoesNotCancelAPendingPartition() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let second = DisplaySnapshot(id: DisplayID(rawValue: "second"),
         frame: BTRect(x: 1000, y: 0, width: 1000, height: 800), visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800))
     system.availableDisplays.append(second)
@@ -1424,16 +1454,16 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
     model.updateConfiguration { $0.defaultLayoutMode = .bento }
     model.setActiveMode(.bento)
     let onSecond = { system.windows.filter { $0.displayID == second.id } }
-    try #require(await waitFor(timeout: .seconds(2)) {
+    try #require(await system.waitFor(timeout: .seconds(2)) {
         model.activeMode(for: second.id) == .bento && onSecond().allSatisfy { $0.frame.size.width < 1000 }
             && system.windows[0].frame.size.width < 1000
     }, "\(system.windows.map(\.frame))")
-    try await Task.sleep(for: .milliseconds(350))
+    await system.advance(by: .milliseconds(350))
     let focused = system.windows[0].id
     system.focusedID = focused
     model.perform(.maximize)
     try #require(system.windows.first { $0.id == peer }?.isMinimized == true)
-    try await Task.sleep(for: .milliseconds(350))
+    await system.advance(by: .milliseconds(350))
 
     // Right Half ends Focus mode and waits for the slow peer.
     system.slowRestoreIDs = [peer]
@@ -1446,7 +1476,7 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
     system.slowRestoreIDs = []
     try system.setMinimized(false, for: peer)
 
-    #expect(await waitFor(timeout: .seconds(2)) {
+    #expect(await system.waitFor(timeout: .seconds(2)) {
         let frame = system.windows[0].frame
         return frame.minX > 400 && frame.size.width < 600
     }, "\(system.windows.map(\.frame))")
@@ -1456,7 +1486,7 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
 /// Focus mode then lays out the remaining windows without its pane.
 @Test(.appTestApplication) @MainActor func endingFocusModeAfterAPeerClosedFillsTheDisplay() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for name in ["kept-peer", "closed-peer"] {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: 43,
             bundleIdentifier: "com.example.Peer", frame: BTRect(x: 0, y: 0, width: 200, height: 300),
@@ -1466,23 +1496,23 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.frameWriteCounts.count == system.windows.count })
-    try await Task.sleep(for: .milliseconds(350))
+    try #require(await system.waitFor { system.frameWriteCounts.count == system.windows.count })
+    await system.advance(by: .milliseconds(350))
     let focused = system.windows[0].id
     system.focusedID = focused
     model.perform(.maximize)
     try #require(system.windows.dropFirst().allSatisfy { $0.isMinimized })
-    try await Task.sleep(for: .milliseconds(350))
+    await system.advance(by: .milliseconds(350))
 
     let closed = WindowID(rawValue: "closed-peer")
     system.windows.removeAll { $0.id == closed }
     system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: closed, processIdentifier: 43))
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     let writesBefore = Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, system.requestedFrames[$0.id]?.count ?? 0) })
     system.focusedID = focused
     model.perform(.restore)
 
-    try #require(await waitFor(timeout: .seconds(3)) {
+    try #require(await system.waitFor(timeout: .seconds(3)) {
         system.windows.allSatisfy { !$0.isMinimized }
             && system.windows.allSatisfy { (system.requestedFrames[$0.id]?.count ?? 0) > writesBefore[$0.id]! }
     }, "\(system.windows.map(\.frame))")
@@ -1498,7 +1528,7 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
 /// not leave its area empty until a later sweep notices the window is gone.
 @Test(.appTestApplication) @MainActor func restoringAPeerAfterClosingTheFocusModeWindowFillsTheDisplay() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for name in ["dock-peer", "other-peer"] {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: 43,
             bundleIdentifier: "com.example.Peer", frame: BTRect(x: 0, y: 0, width: 200, height: 300),
@@ -1508,25 +1538,25 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.frameWriteCounts.count == system.windows.count })
-    try await Task.sleep(for: .milliseconds(350))
+    try #require(await system.waitFor { system.frameWriteCounts.count == system.windows.count })
+    await system.advance(by: .milliseconds(350))
     let focused = system.windows[0]
     system.focusedID = focused.id
     model.perform(.maximize)
     try #require(system.windows.dropFirst().allSatisfy { $0.isMinimized })
-    try await Task.sleep(for: .milliseconds(350))
+    await system.advance(by: .milliseconds(350))
 
     system.windows.removeFirst()
     system.focusedID = nil
     system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: focused.id,
                                           processIdentifier: focused.processIdentifier))
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     let peers = system.windows.map(\.id)
     let writesBefore = Dictionary(uniqueKeysWithValues: peers.map { ($0, system.requestedFrames[$0]?.count ?? 0) })
     system.focusedID = peers[0]
     try system.setMinimized(false, for: peers[0])
 
-    try #require(await waitFor(timeout: .seconds(3)) {
+    try #require(await system.waitFor(timeout: .seconds(3)) {
         system.windows.allSatisfy { !$0.isMinimized }
             && peers.allSatisfy { (system.requestedFrames[$0]?.count ?? 0) > writesBefore[$0]! }
     })
@@ -1542,7 +1572,7 @@ func repairDuringFocusModeReportsOnlyAfterThePeersReturn(restoredEventArrives: B
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func aFocusModeRestoreReturnsAvailablePeersAfterARestoreFailure(fromDock: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for name in ["dock-peer", "failed-peer"] {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: 43,
             bundleIdentifier: "com.example.Peer", frame: BTRect(x: 0, y: 0, width: 200, height: 300),
@@ -1552,13 +1582,13 @@ func aFocusModeRestoreReturnsAvailablePeersAfterARestoreFailure(fromDock: Bool) 
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.frameWriteCounts.count == system.windows.count })
-    try await Task.sleep(for: .milliseconds(350))
+    try #require(await system.waitFor { system.frameWriteCounts.count == system.windows.count })
+    await system.advance(by: .milliseconds(350))
     let tiled = system.windows.map(\.frame)
     system.focusedID = system.windows[0].id
     model.perform(.maximize)
     try #require(system.windows.dropFirst().allSatisfy { $0.isMinimized })
-    try await Task.sleep(for: .milliseconds(350))
+    await system.advance(by: .milliseconds(350))
     let dockPeer = system.windows[1].id
     let failedPeer = system.windows[2].id
     system.failedRestoreWindowIDs = [failedPeer]
@@ -1578,18 +1608,18 @@ func aFocusModeRestoreReturnsAvailablePeersAfterARestoreFailure(fromDock: Bool) 
         return area >= display.size.width * display.size.height * 0.98
             && BentoLayoutVerifier.overlappingWindowIDs(Dictionary(uniqueKeysWithValues: system.windows.prefix(2).map { ($0.id, $0.frame) })).isEmpty
     }
-    #expect(await waitFor(timeout: .seconds(3)) { fills() }, "\(system.windows.map(\.frame))")
+    #expect(await system.waitFor(timeout: .seconds(3)) { fills() }, "\(system.windows.map(\.frame))")
     #expect(!system.windows[1].isMinimized)
     #expect(system.windows[2].isMinimized)
     #expect(system.restoreRequests.filter { $0 == failedPeer }.count == 1)
     let writes = system.frameWriteCounts
-    try await Task.sleep(for: .milliseconds(350))
+    await system.advance(by: .milliseconds(350))
     #expect(system.frameWriteCounts == writes)
 
     // Restored later, it returns to its place in the original grid.
     system.failedRestoreWindowIDs = []
     try system.setMinimized(false, for: failedPeer)
-    #expect(await waitFor(timeout: .seconds(3)) { system.windows.map(\.frame) == tiled }, "\(system.windows.map(\.frame))")
+    #expect(await system.waitFor(timeout: .seconds(3)) { system.windows.map(\.frame) == tiled }, "\(system.windows.map(\.frame))")
 }
 
 /// A Layout Wheel half during Focus mode brings the covered windows back,
@@ -1597,7 +1627,7 @@ func aFocusModeRestoreReturnsAvailablePeersAfterARestoreFailure(fromDock: Bool) 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func aLayoutWheelHalfEndsFocusModeAndReturnsThePeers(focusChangesAfterCapture: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(id: peer, processIdentifier: 43, bundleIdentifier: "com.example.Peer",
         frame: BTRect(x: 0, y: 0, width: 200, height: 300), displayID: system.mainDisplay.id))
@@ -1605,7 +1635,7 @@ func aLayoutWheelHalfEndsFocusModeAndReturnsThePeers(focusChangesAfterCapture: B
     defer { model.shutdown() }
     model.configuration.bentoInnerGap = 0
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
     system.focusedID = system.windows[0].id
     model.perform(.maximize)
     try #require(system.windows[1].isMinimized)
@@ -1621,7 +1651,7 @@ func aLayoutWheelHalfEndsFocusModeAndReturnsThePeers(focusChangesAfterCapture: B
 
 @MainActor
 private func makeFocusPartitionContext(
-    peerCount: Int = 1, system: FakeAppWindowSystem = FakeAppWindowSystem()
+    peerCount: Int = 1, system: FakeAppWindowSystem = makeManualWindowSystem(drivingPolicyDeadlines: true)
 ) async throws -> (
     system: FakeAppWindowSystem, model: BetterTileModel, target: LayoutWheelTarget
 ) {
@@ -1663,7 +1693,7 @@ private func makeFocusPartitionContext(
     var observed = false
     system.onVisibleWindowSweep = { _ in observed = system.windows.first { $0.id == peer }?.isMinimized == true }
     defer { system.onVisibleWindowSweep = nil }
-    try #require(await waitFor { observed && clock.pendingSleepCount > 0 }) // real-time: observes executor registration while the fixture's policy clock stays frozen
+    try #require(await system.waitFor { observed && clock.pendingSleepCount > 0 }) // real-time: observes executor registration while the fixture's policy clock stays frozen
 }
 
 @MainActor private func drainFocusPartition(_ model: BetterTileModel, system: FakeAppWindowSystem) async {
@@ -1710,7 +1740,7 @@ func aFocusRestoreDeadlineUsesItsInjectedClock() async throws {
     model.perform(.leftHalf)
     var observedPendingRestore = false
     system.onVisibleWindowSweep = { _ in observedPendingRestore = system.windows[2].isMinimized }
-    try #require(await waitFor { observedPendingRestore && clock.pendingSleepCount > 0 }) // real-time: observes the executor's first retry registration without advancing policy time
+    try #require(await system.waitFor { observedPendingRestore && clock.pendingSleepCount > 0 }) // real-time: observes the executor's first retry registration without advancing policy time
     system.onVisibleWindowSweep = nil
     #expect(system.requestedFrames.isEmpty)
     clock.advance(by: .milliseconds(1500))
@@ -1769,7 +1799,7 @@ func aFocusPartitionWaitIsCancelledByNewerWork(fromWheel: Bool, interruption: St
     let feedback = model.lastActionFeedback
     system.slowRestoreIDs = []
     system.windows[1].isMinimized = false
-    try await Task.sleep(for: .milliseconds(1800))
+    await system.advance(by: .milliseconds(1800))
     #expect(system.frameWriteCounts == writes)
     #expect(system.windows[0].frame == system.mainDisplay.visibleFrame)
     #expect(model.lastActionFeedback == feedback)
@@ -1789,7 +1819,7 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
         system.desktopObservation?.currentSpaceByDisplay[captured.displayID] = NativeSpaceID(rawValue: 2)
         if change == "session" {
             system.eventHandler?(WindowSystemEvent(kind: .created, windowID: peer, processIdentifier: 43))
-            try #require(await waitFor {
+            try #require(await system.waitFor {
                 model.captureLayoutWheelTarget()?.desktopSessionID != captured.desktopSessionID
             })
         }
@@ -1800,9 +1830,9 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
     let peerIndex = try #require(system.windows.firstIndex { $0.id == peer })
     system.windows[peerIndex].isMinimized = false
     if change != "session" {
-        try #require(await waitFor { model.lastActionFeedback?.kind == .failure })
+        try #require(await system.waitFor { model.lastActionFeedback?.kind == .failure })
     }
-    try await Task.sleep(for: .milliseconds(200))
+    await system.advance(by: .milliseconds(200))
     #expect(system.requestedFrames.isEmpty)
 }
 
@@ -1839,20 +1869,20 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
 /// its own frame at once; a window that floats gets no other write.
 @Test(.appTestApplication) @MainActor func aFailedProbeRestorePutsTheArrivalBack() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    await system.advance(by: .milliseconds(300))
     let arrival = WindowID(rawValue: "arrival")
     let original = BTRect(x: 100, y: 100, width: 400, height: 300)
     system.windows.append(WindowSnapshot(id: arrival, processIdentifier: 81, bundleIdentifier: "com.example.Arrival",
         frame: original, displayID: system.mainDisplay.id))
     system.unrestoredProbeWindowIDs = [arrival]
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: arrival, processIdentifier: 81))
-    #expect(await waitFor { system.probeRequests.contains { $0.contains(arrival) } })
+    #expect(await system.waitFor { system.probeRequests.contains { $0.contains(arrival) } })
     #expect(system.requestedFrames[arrival]?.first == original)
 }
 
@@ -1860,7 +1890,7 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
 /// One Level wheel's default bottom sector never answers "Adaptive not active".
 @Test(.appTestApplication) @MainActor func layoutWheelRepairPlacesOneManualWindowAndKeepsManual() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     let captured = target(for: system)
@@ -1869,13 +1899,13 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
 
     model.performLayoutWheel(.repairBento, for: captured)
     #expect(model.lastActionFeedback?.message != "Adaptive not active")
-    #expect(await waitFor { system.windows[0].frame == system.mainDisplay.visibleFrame })
+    #expect(await system.waitFor { system.windows[0].frame == system.mainDisplay.visibleFrame })
     #expect(model.activeMode(for: captured.displayID) != .bento)
 }
 
 @Test(.appTestApplication) @MainActor func layoutWheelRepairArrangesSeveralManualWindowsInAdaptive() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows.append(WindowSnapshot(id: WindowID(rawValue: "repair-peer"), processIdentifier: 91,
         bundleIdentifier: "com.example.Peer", frame: BTRect(x: 50, y: 60, width: 300, height: 300),
         displayID: system.mainDisplay.id))
@@ -1884,24 +1914,24 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
     model.performLayoutWheel(.repairBento, for: target(for: system))
     #expect(model.lastActionFeedback?.message != "Adaptive not active")
     #expect(model.activeMode(for: system.mainDisplay.id) == .bento)
-    #expect(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    #expect(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
 }
 
 @Test(.appTestApplication) @MainActor func layoutWheelRepairRebuildsATabbedDesktop() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState != nil })
-    try #require(await waitFor { model.settlementTasks.isEmpty })
+    try #require(await system.waitFor { model.activeTabbedState != nil })
+    try #require(await system.waitFor { model.settlementTasks.isEmpty })
     let placed = system.windows[0].frame
     #expect(placed != BTRect(x: 200, y: 200, width: 600, height: 400))
     system.windows[0].frame = BTRect(x: 10, y: 10, width: 200, height: 150)
     let captured = try #require(model.captureLayoutWheelTarget())
     model.performLayoutWheel(.repairBento, for: captured)
     #expect(model.lastActionFeedback?.message != "Adaptive not active")
-    #expect(await waitFor { system.windows[0].frame == placed })
+    #expect(await system.waitFor { system.windows[0].frame == placed })
     #expect(model.activeMode(for: captured.displayID) == .tabbed)
 }
 
@@ -1974,7 +2004,7 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func shutdownRemovesApplicationNotificationObservers(queuedBeforeShutdown: Bool) async {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     model.installWorkspaceTriggers()
     if queuedBeforeShutdown {
@@ -1983,7 +2013,7 @@ func shutdownRemovesApplicationNotificationObservers(queuedBeforeShutdown: Bool)
     model.shutdown()
     let sweeps = system.completeSweepCount
     NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApplication.shared)
-    try? await Task.sleep(for: .milliseconds(30))
+    await system.advance(by: .milliseconds(30))
     #expect(system.completeSweepCount == sweeps)
     model.shutdown()
 }
@@ -2008,9 +2038,7 @@ func shutdownRemovesApplicationNotificationObservers(queuedBeforeShutdown: Bool)
     coordinator.beginDrag(at: 0, in: view)
     let info = MenuTestDraggingInfo(collection: view, point: CGPoint(x: 30, y: 190))
     _ = view.draggingUpdated(info)
-    try await Task.sleep(for: .milliseconds(20))
-    #expect(view.dragDisplayLink != nil)
-    #expect(view.visibleItems().contains { $0.view.alphaValue == 0 })
+    #expect(await waitFor { view.dragDisplayLink != nil && view.visibleItems().contains { $0.view.alphaValue == 0 } })
 
     var updated = content
     updated.actions = Array(actions.reversed())
@@ -2028,7 +2056,7 @@ func shutdownRemovesApplicationNotificationObservers(queuedBeforeShutdown: Bool)
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func shutdownIgnoresPendingWindowEvents(deliveredAfterShutdown: Bool) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     let callback = try #require(system.eventHandler)
     let event = WindowSystemEvent(kind: .created, windowID: system.windows[0].id, processIdentifier: 42)
@@ -2036,7 +2064,7 @@ func shutdownIgnoresPendingWindowEvents(deliveredAfterShutdown: Bool) async thro
     model.shutdown()
     let sweeps = system.completeSweepCount
     if deliveredAfterShutdown { callback(event) }
-    try await Task.sleep(for: WindowEventRetryBackoff.initialDelay + .milliseconds(100))
+    await system.advance(by: WindowEventRetryBackoff.initialDelay + .milliseconds(100))
     #expect(system.completeSweepCount == sweeps)
     #expect(system.frameWriteCounts.isEmpty)
 }
@@ -2086,8 +2114,7 @@ func shutdownIgnoresPendingWindowEvents(deliveredAfterShutdown: Bool) async thro
     let neighbor = try #require(view.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))).frame
     let info = MenuTestDraggingInfo(collection: view, point: CGPoint(x: neighbor.minX + 1, y: neighbor.midY))
     coordinator.beginDrag(at: 0, in: view)
-    try await Task.sleep(for: .milliseconds(20))
-    #expect(view.item(at: IndexPath(item: 0, section: 0))?.view.alphaValue == 0)
+    #expect(await waitFor { view.item(at: IndexPath(item: 0, section: 0))?.view.alphaValue == 0 })
     var proposed = NSIndexPath(forItem: 1, inSection: 0)
     var operation = NSCollectionView.DropOperation.before
     #expect(coordinator.collectionView(view, validateDrop: info, proposedIndexPath: &proposed, dropOperation: &operation) == .move)
@@ -2172,7 +2199,7 @@ private final class MenuTestDraggingSession: NSDraggingSession {
 }
 
 @Test(.appTestApplication) @MainActor func newWindowSideAppliesToFutureWindowsOnASingleWindowDesktop() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.configuration.defaultLayoutMode = .bento
@@ -2180,7 +2207,7 @@ private final class MenuTestDraggingSession: NSDraggingSession {
     let frames = system.windows.map(\.frame)
     let writes = system.frameWriteCounts
     model.updateConfiguration { $0.bentoNewWindowSide = .right }
-    try await Task.sleep(for: .milliseconds(150))
+    await system.advance(by: .milliseconds(150))
     #expect(system.windows.map(\.frame) == frames)
     #expect(system.frameWriteCounts == writes)
 
@@ -2191,20 +2218,20 @@ private final class MenuTestDraggingSession: NSDraggingSession {
         frame: BTRect(x: 100, y: 100, width: 600, height: 600), displayID: system.mainDisplay.id
     ), at: 0) // The newcomer is focused, as a newly opened app normally is.
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: newID, processIdentifier: 43))
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         let newFrame = system.windows.first { $0.id == newID }!.frame
         let oldFrame = system.windows.first { $0.id == oldID }!.frame
         return newFrame.minX >= oldFrame.maxX
     })
     let settled = system.windows.map(\.frame)
     model.updateConfiguration { $0.bentoNewWindowSide = .left }
-    try await Task.sleep(for: .milliseconds(250))
+    await system.advance(by: .milliseconds(250))
     #expect(system.windows.map(\.frame) == settled)
 }
 
 @Test(.appTestApplication, arguments: [false, true], [false, true]) @MainActor
 func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMinimizeSnapshot: Bool) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows.append(WindowSnapshot(
         id: WindowID(rawValue: "peer"), processIdentifier: 43,
         frame: BTRect(x: 0, y: 0, width: 500, height: 800), displayID: system.mainDisplay.id
@@ -2223,7 +2250,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
     model.configuration.singleWindowPlacement = .maximize
     model.tileCurrentDisplay()
     model.performLayoutWheel(.windowAction(.rightHalf), for: target(for: system))
-    try await Task.sleep(for: .milliseconds(500))
+    await system.advance(by: .milliseconds(500))
     let originalFrames = system.windows.map(\.frame)
     try #require(originalFrames[0].minX > originalFrames[1].minX)
 
@@ -2231,7 +2258,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
     if staleMinimizeSnapshot {
         let sweeps = system.completeSweepCount
         system.eventHandler?(WindowSystemEvent(kind: .minimized, windowID: restoredID, processIdentifier: 42))
-        try #require(await waitFor { system.completeSweepCount > sweeps })
+        try #require(await system.waitFor { system.completeSweepCount > sweeps })
     }
     system.windows[0].isMinimized = true
     system.desktopObservation?.windowMembership.removeValue(forKey: restoredID)
@@ -2239,17 +2266,17 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
         for _ in 0..<4 {
             let sweeps = system.completeSweepCount
             system.eventHandler?(WindowSystemEvent(kind: .created, windowID: system.windows[1].id, processIdentifier: 43))
-            try #require(await waitFor { system.completeSweepCount > sweeps })
+            try #require(await system.waitFor { system.completeSweepCount > sweeps })
         }
     } else {
         system.eventHandler?(WindowSystemEvent(kind: .minimized, windowID: restoredID, processIdentifier: 42))
     }
-    try #require(await waitFor { system.windows[1].frame.size.width == 1000 })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { system.windows[1].frame.size.width == 1000 })
+    await system.advance(by: .milliseconds(300))
     system.windows[0].isMinimized = false
     if nativeMembership { system.desktopObservation?.windowMembership[restoredID] = [NativeSpaceID(rawValue: 1)] }
     system.eventHandler?(WindowSystemEvent(kind: .restored, windowID: restoredID, processIdentifier: 42))
-    #expect(await waitFor(timeout: .seconds(3)) { system.windows.map(\.frame) == originalFrames },
+    #expect(await system.waitFor(timeout: .seconds(3)) { system.windows.map(\.frame) == originalFrames },
             "\(system.windows.map(\.frame))")
 }
 
@@ -2258,7 +2285,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
 /// for a size the application already refused once.
 @Test(.appTestApplication) @MainActor func newWindowOfAMeasuredApplicationStartsFromItsMeasurement() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     system.emitsFrameEvents = true
     let first = WindowID(rawValue: "brave-a"), second = WindowID(rawValue: "brave-b")
@@ -2269,7 +2296,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
     defer { model.shutdown() }
     model.setActiveMode(.bento)
     // The first write measures 520 and the layout is solved around it.
-    let entered = await waitFor {
+    let entered = await system.waitFor {
         system.windows[1].frame.size.width >= 520 && system.windows[0].frame.intersection(system.windows[1].frame) == nil
     }
     #expect(entered, "\(system.windows.map(\.frame))")
@@ -2279,7 +2306,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
     system.enforcedMinimumWidths[second] = 520
     #expect(try system.windowSnapshots(ids: [second]).first?.constraints.minimumSize.width == 520)
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: second, processIdentifier: 50))
-    try await Task.sleep(for: .milliseconds(900))
+    await system.advance(by: .milliseconds(900))
     #expect((system.requestedFrames[second] ?? []).allSatisfy { $0.size.width >= 520 })
 }
 
@@ -2288,21 +2315,21 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
 /// size it refuses. Entering Bento measures nothing.
 @Test(.appTestApplication) @MainActor func arrivingWindowIsMeasuredBeforeItsFirstPlacement() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     system.emitsFrameEvents = true
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     #expect(system.probeRequests.isEmpty)
     let arrival = WindowID(rawValue: "preview-a")
     system.windows.append(WindowSnapshot(id: arrival, processIdentifier: 60, bundleIdentifier: "com.apple.Preview",
         frame: BTRect(x: 100, y: 100, width: 700, height: 700), displayID: system.mainDisplay.id))
     system.enforcedMinimumHeights[arrival] = 600
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: arrival, processIdentifier: 60))
-    #expect(await waitFor { system.frameWriteCounts[arrival, default: 0] > 0 })
-    try await Task.sleep(for: .milliseconds(600))
+    #expect(await system.waitFor { system.frameWriteCounts[arrival, default: 0] > 0 })
+    await system.advance(by: .milliseconds(600))
     #expect(system.probeRequests.contains { $0.contains(arrival) })
     #expect((system.requestedFrames[arrival] ?? []).allSatisfy { $0.size.height >= 600 })
 }
@@ -2312,7 +2339,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
 /// minimum, and only then reports.
 @Test(.appTestApplication) @MainActor func repairVerifiesItsLayoutAndReplansAroundMeasuredMinimums() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     let brave = WindowID(rawValue: "brave"), other = WindowID(rawValue: "other")
     system.windows.append(WindowSnapshot(id: brave, processIdentifier: 50, bundleIdentifier: "com.brave.Browser",
@@ -2333,7 +2360,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
 
 /// Repair reports success only after it read every placed window back.
 @Test(.appTestApplication) @MainActor func repairDoesNotReportSuccessWithoutReadingEveryWindowBack() {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows.append(WindowSnapshot(id: WindowID(rawValue: "second"), processIdentifier: 43,
         frame: BTRect(x: 800, y: 200, width: 400, height: 400), displayID: system.mainDisplay.id))
     let model = makeModel(system: system)
@@ -2353,7 +2380,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
 /// tiles without a word.
 @Test(.appTestApplication) @MainActor func seventhBentoWindowIsAnnouncedWhenItFloats() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.availableDisplays = [DisplaySnapshot(id: system.mainDisplay.id,
         frame: BTRect(x: 0, y: 0, width: 1800, height: 1000), visibleFrame: BTRect(x: 0, y: 0, width: 1800, height: 1000),
         isMain: true)]
@@ -2364,13 +2391,13 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { Set(system.windows.map(\.frame)).count == 6 })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { Set(system.windows.map(\.frame)).count == 6 })
+    await system.advance(by: .milliseconds(300))
     let seventh = WindowID(rawValue: "seventh")
     system.windows.append(WindowSnapshot(id: seventh, processIdentifier: 90, title: "Report",
         frame: BTRect(x: 100, y: 100, width: 400, height: 300), displayID: system.mainDisplay.id))
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: seventh, processIdentifier: 90))
-    #expect(await waitFor { model.lastActionFeedback?.message == "Adaptive is full" })
+    #expect(await system.waitFor { model.lastActionFeedback?.message == "Adaptive is full" })
     #expect(model.lastActionFeedback?.detail?.contains("Report") == true)
 }
 
@@ -2380,7 +2407,7 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func silentlyClosedWindowLeavesItsPaneWithinASecond(nilFocusID: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for index in 1...2 {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: "doc\(index)"), processIdentifier: 70,
             frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
@@ -2388,13 +2415,13 @@ func silentlyClosedWindowLeavesItsPaneWithinASecond(nilFocusID: Bool) async thro
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { Set(system.windows.map(\.frame)).count == 3 })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { Set(system.windows.map(\.frame)).count == 3 })
+    await system.advance(by: .milliseconds(300))
     let closed = system.windows.removeLast()
     system.focusedID = system.windows[0].id
     system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nilFocusID ? nil : system.windows[0].id,
                                           processIdentifier: system.windows[0].processIdentifier))
-    let reflowed = await waitFor(timeout: .seconds(3)) {
+    let reflowed = await system.waitFor(timeout: .seconds(3)) {
         system.windows.allSatisfy { $0.frame.size.height == 800 } && Set(system.windows.map(\.frame)).count == 2
     }
     #expect(reflowed, "\(system.windows.map(\.frame)) after closing \(closed.id), sweeps \(system.completeSweepCount)")
@@ -2405,7 +2432,7 @@ func silentlyClosedWindowLeavesItsPaneWithinASecond(nilFocusID: Bool) async thro
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func unrelatedFocusAfterASilentCloseKeepsThePendingCheck(nilFocusID: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for index in 1...2 {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: "doc\(index)"), processIdentifier: 70,
             frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
@@ -2413,8 +2440,8 @@ func unrelatedFocusAfterASilentCloseKeepsThePendingCheck(nilFocusID: Bool) async
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { Set(system.windows.map(\.frame)).count == 3 })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { Set(system.windows.map(\.frame)).count == 3 })
+    await system.advance(by: .milliseconds(300))
     let closed = system.windows.removeLast()
     system.focusedID = system.windows[0].id
     system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nilFocusID ? nil : system.windows[0].id,
@@ -2423,7 +2450,7 @@ func unrelatedFocusAfterASilentCloseKeepsThePendingCheck(nilFocusID: Bool) async
     system.focusedID = WindowID(rawValue: "finder")
     system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nilFocusID ? nil : WindowID(rawValue: "finder"),
                                           processIdentifier: 99))
-    let reflowed = await waitFor(timeout: .seconds(3)) {
+    let reflowed = await system.waitFor(timeout: .seconds(3)) {
         system.windows.allSatisfy { $0.frame.size.height == 800 } && Set(system.windows.map(\.frame)).count == 2
     }
     #expect(reflowed, "\(system.windows.map(\.frame)) after closing \(closed.id), sweeps \(system.completeSweepCount)")
@@ -2434,7 +2461,7 @@ func unrelatedFocusAfterASilentCloseKeepsThePendingCheck(nilFocusID: Bool) async
 /// Bento layout, so the closed pane still leaves.
 @Test(.appTestApplication) @MainActor func silentlyClosedWindowOnAnotherDisplayLeavesItsPane() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let second = DisplaySnapshot(id: DisplayID(rawValue: "second"),
         frame: BTRect(x: 1000, y: 0, width: 1000, height: 800), visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800))
     system.availableDisplays.append(second)
@@ -2450,15 +2477,15 @@ func unrelatedFocusAfterASilentCloseKeepsThePendingCheck(nilFocusID: Bool) async
     model.updateConfiguration { $0.defaultLayoutMode = .bento }
     model.setActiveMode(.bento)
     let onSecond = { system.windows.filter { $0.displayID == second.id } }
-    try #require(await waitFor(timeout: .seconds(2)) {
+    try #require(await system.waitFor(timeout: .seconds(2)) {
         model.activeMode(for: second.id) == .bento && Set(onSecond().map(\.frame)).count == 2
             && onSecond().allSatisfy { $0.frame.size.width < 1000 }
     }, "\(system.windows.map(\.frame))")
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     system.windows.removeAll { $0.id == WindowID(rawValue: "doc2") }
     system.focusedID = sibling
     system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: 70))
-    let reflowed = await waitFor(timeout: .seconds(3)) {
+    let reflowed = await system.waitFor(timeout: .seconds(3)) {
         onSecond().first?.frame == second.visibleFrame
     }
     #expect(reflowed, "\(system.windows.map(\.frame)), sweeps \(system.completeSweepCount)")
@@ -2467,14 +2494,14 @@ func unrelatedFocusAfterASilentCloseKeepsThePendingCheck(nilFocusID: Bool) async
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func repeatedBentoFocusChecksPeersWithoutSweepingOrWriting(nilFocusID: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows.append(WindowSnapshot(id: WindowID(rawValue: "peer"), processIdentifier: 70,
         frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
+    await system.advance(by: .milliseconds(300))
     let sweeps = system.completeSweepCount
     let writes = system.frameWriteCounts
     let checks = system.cachedRefreshRequests.count
@@ -2485,9 +2512,9 @@ func repeatedBentoFocusChecksPeersWithoutSweepingOrWriting(nilFocusID: Bool) asy
                                                   processIdentifier: 42))
         }
         // Each burst coalesces into one check; wait for it under a loaded runner.
-        try #require(await waitFor(timeout: .seconds(2)) { system.cachedRefreshRequests.count >= checks + round })
+        try #require(await system.waitFor(timeout: .seconds(2)) { system.cachedRefreshRequests.count >= checks + round })
     }
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     #expect(Array(system.cachedRefreshRequests.dropFirst(checks)) == Array(repeating: expected, count: 3))
     #expect(system.completeSweepCount == sweeps)
     #expect(system.frameWriteCounts == writes)
@@ -2496,7 +2523,7 @@ func repeatedBentoFocusChecksPeersWithoutSweepingOrWriting(nilFocusID: Bool) asy
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(id: peer, processIdentifier: 70,
         frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
@@ -2511,44 +2538,44 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
+    await system.advance(by: .milliseconds(300))
     let sweeps = system.completeSweepCount
     let writes = system.frameWriteCounts
     system.offscreenWindowIDs.insert(peer)
     #expect(try system.windowSnapshots(ids: [peer]).count == 1)
     system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: 42))
-    try #require(await waitFor(timeout: .seconds(2)) { system.completeSweepCount > sweeps })
+    try #require(await system.waitFor(timeout: .seconds(2)) { system.completeSweepCount > sweeps })
     #expect(system.frameWriteCounts == writes)
     if nativeMembership {
-        try await Task.sleep(for: .milliseconds(1100))
+        await system.advance(by: .milliseconds(1100))
         #expect(system.frameWriteCounts == writes)
     }
     system.offscreenWindowIDs.remove(peer)
-    try await Task.sleep(for: .milliseconds(600))
+    await system.advance(by: .milliseconds(600))
     #expect(system.frameWriteCounts == writes)
 }
 
 @Test(.appTestApplication) @MainActor func bentoFocusCheckExcludesFocusCoveredPeers() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let peer = WindowID(rawValue: "peer")
     system.windows.append(WindowSnapshot(id: peer, processIdentifier: 70,
         frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
     system.focusedID = system.windows[0].id
     model.perform(.maximize)
     try #require(system.windows[1].isMinimized)
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     let sweeps = system.completeSweepCount
     let writes = system.frameWriteCounts
     let checks = system.cachedRefreshRequests.count
     system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: 42))
-    try #require(await waitFor(timeout: .seconds(2)) { system.cachedRefreshRequests.count > checks })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor(timeout: .seconds(2)) { system.cachedRefreshRequests.count > checks })
+    await system.advance(by: .milliseconds(300))
     #expect(Array(system.cachedRefreshRequests.dropFirst(checks)) == [Set([system.windows[0].id])])
     #expect(system.completeSweepCount == sweeps)
     #expect(system.frameWriteCounts == writes)
@@ -2560,7 +2587,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// observable layout already has no overlap; it is not a later second jump.
 @Test(.appTestApplication) @MainActor func measuredClampIsCorrectedInTheSamePlacement() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     system.emitsFrameEvents = true
     let wide = WindowID(rawValue: "wide")
@@ -2570,8 +2597,8 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    try await Task.sleep(for: .milliseconds(400))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    await system.advance(by: .milliseconds(400))
     let writes = system.frameWriteCounts.values.reduce(0, +)
     let arrival = WindowID(rawValue: "arrival")
     system.windows.append(WindowSnapshot(id: arrival, processIdentifier: 81, bundleIdentifier: "com.example.Arrival",
@@ -2582,7 +2609,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     system.focusedID = wide
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: arrival, processIdentifier: 81))
     var firstObservation: [WindowID: BTRect] = [:]
-    _ = await waitFor(timeout: .seconds(3)) {
+    _ = await system.waitFor(timeout: .seconds(3)) {
         guard system.frameWriteCounts.values.reduce(0, +) > writes else { return false }
         firstObservation = Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, $0.frame) })
         return true
@@ -2598,7 +2625,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// so automatic writes stop until the user repairs the layout.
 @Test(.appTestApplication) @MainActor func failedClampCorrectionWithAFailedRollbackIsNotASuccess() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     let wide = WindowID(rawValue: "wide")
     system.windows.append(WindowSnapshot(id: wide, processIdentifier: 80, bundleIdentifier: "com.example.Wide",
@@ -2606,8 +2633,8 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    try await Task.sleep(for: .milliseconds(400))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    await system.advance(by: .milliseconds(400))
     let arrival = WindowID(rawValue: "arrival")
     system.windows.append(WindowSnapshot(id: arrival, processIdentifier: 81, bundleIdentifier: "com.example.Arrival",
         frame: BTRect(x: 100, y: 100, width: 400, height: 300), displayID: system.mainDisplay.id))
@@ -2623,7 +2650,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     }
     system.focusedID = wide
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: arrival, processIdentifier: 81))
-    let suspended = await waitFor(timeout: .seconds(3)) {
+    let suspended = await system.waitFor(timeout: .seconds(3)) {
         model.statusMessage?.hasSuffix("Use Repair Layout to rebuild the layout.") == true
     }
     #expect(suspended, "\(String(describing: model.statusMessage)) \(system.requestedFrames.mapValues { $0.map { "\($0.minX),\($0.minY) \($0.size.width)x\($0.size.height)" } })")
@@ -2635,7 +2662,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// later.
 @Test(.appTestApplication) @MainActor func failedClampCorrectionWithACleanRollbackKeepsTheFirstPlacement() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     let wide = WindowID(rawValue: "wide")
     system.windows.append(WindowSnapshot(id: wide, processIdentifier: 80, bundleIdentifier: "com.example.Wide",
@@ -2643,8 +2670,8 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    try await Task.sleep(for: .milliseconds(400))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    await system.advance(by: .milliseconds(400))
     let arrival = WindowID(rawValue: "arrival")
     system.windows.append(WindowSnapshot(id: arrival, processIdentifier: 81, bundleIdentifier: "com.example.Arrival",
         frame: BTRect(x: 100, y: 100, width: 400, height: 300), displayID: system.mainDisplay.id))
@@ -2660,7 +2687,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     system.focusedID = wide
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: arrival, processIdentifier: 81))
     // Placement, correction, then the rollback to the first placement.
-    try #require(await waitFor(timeout: .seconds(3)) {
+    try #require(await system.waitFor(timeout: .seconds(3)) {
         (system.requestedFrames[arrival]?.count ?? 0) >= arrivalWrites + 3
     }, "\(system.requestedFrames.mapValues { $0.map { "\($0.minX),\($0.minY) \($0.size.width)x\($0.size.height)" } })")
     let requested = try #require(system.requestedFrames[arrival])
@@ -2668,7 +2695,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     #expect(requested[arrivalWrites + 1] != first)
     #expect(requested[arrivalWrites + 2] == first)
     let corrected = requested[arrivalWrites + 1]
-    #expect(await waitFor(timeout: .seconds(3)) { system.windows.first { $0.id == arrival }?.frame == corrected })
+    #expect(await system.waitFor(timeout: .seconds(3)) { system.windows.first { $0.id == arrival }?.frame == corrected })
     #expect(model.statusMessage?.contains("Use Repair") != true, "\(String(describing: model.statusMessage))")
 }
 
@@ -2676,7 +2703,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// Undo must still return that window to its frame from before the action.
 @Test(.appTestApplication) @MainActor func undoRestoresAWindowThatOnlyTheClampCorrectionMoved() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     for name in ["top", "bottom"] {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: name == "top" ? 80 : 81,
@@ -2686,8 +2713,8 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { Set(system.windows.map(\.frame)).count == 3 && model.settlementTasks.isEmpty })
-    try await Task.sleep(for: .milliseconds(400))
+    try #require(await system.waitFor { Set(system.windows.map(\.frame)).count == 3 && model.settlementTasks.isEmpty })
+    await system.advance(by: .milliseconds(400))
     let lead = try #require(system.windows.max { $0.frame.size.height < $1.frame.size.height })
     let before = lead.frame
     let narrow = try #require(system.windows.first { $0.id != lead.id })
@@ -2698,17 +2725,17 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     system.enforcedMinimumWidths[narrow.id] = narrow.frame.size.width + 150
     system.focusedID = lead.id
     model.tileCurrentDisplay()
-    try #require(await waitFor(timeout: .seconds(3)) {
+    try #require(await system.waitFor(timeout: .seconds(3)) {
         (system.windows.first { $0.id == lead.id }?.frame.size.width ?? 0) < before.size.width - 100
     }, "\(system.windows.map(\.frame))")
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
 
     // On an Adaptive desktop Restore keeps a tiled window in its pane, so
     // read the recorded history on a Manual one.
     model.setActiveMode(.manual)
     system.focusedID = lead.id
     model.perform(.restore)
-    #expect(await waitFor(timeout: .seconds(2)) { system.windows.first { $0.id == lead.id }?.frame == before },
+    #expect(await system.waitFor(timeout: .seconds(2)) { system.windows.first { $0.id == lead.id }?.frame == before },
             "\(system.windows.map(\.frame)) \(String(describing: model.statusMessage))")
 }
 
@@ -2717,7 +2744,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// its accepted width is not learned as a minimum.
 @Test(.appTestApplication) @MainActor func settlementAfterAClampCorrectionLearnsNoFalseMinimum() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     let wide = WindowID(rawValue: "wide")
     system.windows.append(WindowSnapshot(id: wide, processIdentifier: 80, bundleIdentifier: "com.example.Wide",
@@ -2725,8 +2752,8 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    try await Task.sleep(for: .milliseconds(400))
+    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
+    await system.advance(by: .milliseconds(400))
     let focused = system.windows[0].id
     system.enforcedMinimumWidths[focused] = 600
     let arrival = WindowID(rawValue: "arrival")
@@ -2734,8 +2761,8 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
         frame: BTRect(x: 100, y: 100, width: 800, height: 300), displayID: system.mainDisplay.id))
     system.focusedID = focused
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: arrival, processIdentifier: 81))
-    try #require(await waitFor { (system.windows.first { $0.id == focused }?.frame.size.width ?? 0) >= 599 })
-    try await Task.sleep(for: .milliseconds(1000))
+    try #require(await system.waitFor { (system.windows.first { $0.id == focused }?.frame.size.width ?? 0) >= 599 })
+    await system.advance(by: .milliseconds(1000))
     let learned = system.windows.first { $0.id == arrival }?.constraints.minimumSize.width ?? 0
     #expect(learned < 590, "arrival learned a minimum width of \(learned): \(system.windows.map(\.frame))")
 }
@@ -2745,7 +2772,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// the drag over it, and automatic writes stop.
 @Test(.appTestApplication) @MainActor func aDegradedDropCorrectionAsksForRepairAndStopsWrites() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     for (index, name) in ["swap-b", "swap-c"].enumerated() {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: Int32(43 + index),
@@ -2761,11 +2788,11 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     defer { model.shutdown() }
     model.setActiveMode(.bento)
     let visible = system.mainDisplay.visibleFrame
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         system.windows.contains { $0.frame.size.height > visible.size.height * 0.75 }
             && system.windows.filter { $0.frame.size.height < visible.size.height * 0.6 }.count == 2
     })
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     let tall = try #require(system.windows.first { $0.frame.size.height > visible.size.height * 0.75 })
     let short = try #require(system.windows.first { $0.frame.size.height < visible.size.height * 0.6 })
     system.enforcedMinimumHeights[tall.id] = visible.size.height * 0.7
@@ -2788,7 +2815,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     system.failedFrameWriteNumbers = [:]
     let writes = system.frameWriteCounts
     system.eventHandler?(WindowSystemEvent(kind: .moved, windowID: untouched, processIdentifier: 43))
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     #expect(system.frameWriteCounts == writes)
 }
 
@@ -2797,7 +2824,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// solved again before the drop returns, so no overlap waits for settlement.
 @Test(.appTestApplication) @MainActor func dragSwapSolvesAgainWhenTheMovedWindowRefusesItsPane() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     for (index, name) in ["swap-b", "swap-c"].enumerated() {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: Int32(43 + index),
@@ -2809,7 +2836,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     model.setActiveMode(.bento)
     let visible = system.mainDisplay.visibleFrame
     // Bento tiles the three windows: one full-height pane and two half-height ones.
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         system.windows.contains { $0.frame.size.height > visible.size.height * 0.75 }
             && system.windows.filter { $0.frame.size.height < visible.size.height * 0.6 }.count == 2
     })
@@ -2832,7 +2859,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// retries a rejected layout forever.
 @Test(.appTestApplication) @MainActor func fixedSizeWindowFloatsInsteadOfBlockingBento() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let fixed = WindowID(rawValue: "calculator")
     system.windows.append(WindowSnapshot(id: fixed, processIdentifier: 77, bundleIdentifier: "com.apple.calculator",
         frame: BTRect(x: 500, y: 500, width: 230, height: 408), displayID: system.mainDisplay.id,
@@ -2842,8 +2869,8 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     defer { model.shutdown() }
     model.setActiveMode(.bento)
     // The resizable window is placed; the fixed one keeps its frame.
-    #expect(await waitFor { system.frameWriteCounts[other, default: 0] > 0 })
-    try await Task.sleep(for: .milliseconds(300))
+    #expect(await system.waitFor { system.frameWriteCounts[other, default: 0] > 0 })
+    await system.advance(by: .milliseconds(300))
     #expect(system.frameWriteCounts[fixed, default: 0] == 0)
     #expect(system.windows.first { $0.id == fixed }?.frame == BTRect(x: 500, y: 500, width: 230, height: 408))
     #expect(model.statusMessage == nil)
@@ -2853,7 +2880,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 /// returns that window to its frame from before the drag.
 @Test(.appTestApplication) @MainActor func undoAfterADropCorrectionRestoresAWindowOnlyTheCorrectionMoved() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     for (index, name) in ["swap-b", "swap-c"].enumerated() {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: Int32(43 + index),
@@ -2864,11 +2891,11 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     defer { model.shutdown() }
     model.setActiveMode(.bento)
     let visible = system.mainDisplay.visibleFrame
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         system.windows.contains { $0.frame.size.height > visible.size.height * 0.75 }
             && system.windows.filter { $0.frame.size.height < visible.size.height * 0.6 }.count == 2
     })
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     let tall = try #require(system.windows.first { $0.frame.size.height > visible.size.height * 0.75 })
     let short = try #require(system.windows.first { $0.frame.size.height < visible.size.height * 0.6 })
     let other = try #require(system.windows.first { $0.id != tall.id && $0.id != short.id })
@@ -2877,14 +2904,14 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     try #require(model.beginBentoDrag(displayID: system.mainDisplay.id, sourceID: tall.id))
     model.finishBentoDrag(displayID: system.mainDisplay.id, sourceID: tall.id, outcome: .swap(targetWindowID: short.id))
     try #require(system.windows.first { $0.id == other.id }?.frame != before, "the correction moved the third window")
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
 
     // On an Adaptive desktop Restore keeps a tiled window in its pane, so
     // read the recorded history on a Manual one.
     model.setActiveMode(.manual)
     system.focusedID = other.id
     model.perform(.restore)
-    #expect(await waitFor(timeout: .seconds(2)) { system.windows.first { $0.id == other.id }?.frame == before },
+    #expect(await system.waitFor(timeout: .seconds(2)) { system.windows.first { $0.id == other.id }?.frame == before },
             "\(system.windows.map(\.frame)) \(String(describing: model.statusMessage))")
 }
 
@@ -2895,7 +2922,7 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
 @Test(.appTestApplication, arguments: ["swap", "shortcut", "divider", "edgeResize"]) @MainActor
 func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.emitsMinimizationEvents = true
     let (a, b, c, d) = (WindowID(rawValue: "a"), WindowID(rawValue: "b"), WindowID(rawValue: "c"), WindowID(rawValue: "d"))
     system.windows = [a, b, c, d].enumerated().map { index, id in
@@ -2916,16 +2943,16 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
         Dictionary(uniqueKeysWithValues: system.windows.filter { !$0.isMinimized }.map { ($0.id, $0.frame) })
     }
     func settle() async throws {
-        await model.windowEventTask?.value
-        try #require(await waitFor { model.settlementTasks.isEmpty })
-        try await Task.sleep(for: .milliseconds(300))
+        await system.joinWindowEvent(on: model)
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
+        await system.advance(by: .milliseconds(300))
     }
     model.setActiveMode(.bento)
-    try #require(await waitFor { tiled(4) }, "\(frames())")
+    try #require(await system.waitFor { tiled(4) }, "\(frames())")
     try await settle()
 
     try system.setMinimized(true, for: b)
-    try #require(await waitFor { tiled(3) }, "\(frames())")
+    try #require(await system.waitFor { tiled(3) }, "\(frames())")
     try await settle()
     let beforeChange = frames()
 
@@ -2966,16 +2993,16 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
         model.dividerResize.displayTick()
         model.dividerResize.end(at: release)
     }
-    try #require(await waitFor { tiled(3) && frames() != beforeChange }, "\(frames())")
+    try #require(await system.waitFor { tiled(3) && frames() != beforeChange }, "\(frames())")
     try await settle()
     let changed = frames()
 
     try system.setMinimized(true, for: c)
-    try #require(await waitFor { tiled(2) }, "\(frames())")
+    try #require(await system.waitFor { tiled(2) }, "\(frames())")
     try await settle()
     try system.setMinimized(false, for: c)
     #expect(!tiled(3), "The restored frame still overlaps its expanded neighbour before the event is delivered")
-    try #require(await waitFor { tiled(3) }, "\(frames())")
+    try #require(await system.waitFor { tiled(3) }, "\(frames())")
     try await settle()
     #expect(frames() == changed, "before the change: \(beforeChange)")
 }
@@ -2997,7 +3024,7 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
 /// The ungated enhanced-accessibility restore can wait out a hung
 /// application, so only shutdown makes it.
 @Test(.appTestApplication) @MainActor func shutdownMakesTheLastEnhancedAccessibilityRestore() {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     #expect(system.quitRestoreCount == 0)
     model.shutdown()
@@ -3011,7 +3038,7 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
 @Test(.appTestApplication, arguments: ["swap", "restore", "restore-fails"]) @MainActor
 func bentoDropLandsOnItsDisplayAfterTheSourceCenterCrossed(entry: String) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for (index, name) in ["swap-b", "swap-c"].enumerated() {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: Int32(43 + index),
             bundleIdentifier: "com.example.\(name)", frame: BTRect(x: 300 + Double(index) * 40, y: 300, width: 500, height: 400),
@@ -3021,11 +3048,11 @@ func bentoDropLandsOnItsDisplayAfterTheSourceCenterCrossed(entry: String) async 
     defer { model.shutdown() }
     model.setActiveMode(.bento)
     let visible = system.mainDisplay.visibleFrame
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         system.windows.contains { $0.frame.size.height > visible.size.height * 0.75 }
             && system.windows.filter { $0.frame.size.height < visible.size.height * 0.6 }.count == 2
     })
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     let second = DisplayID(rawValue: "second")
     system.availableDisplays.append(DisplaySnapshot(id: second,
         frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
@@ -3065,7 +3092,7 @@ func bentoDropLandsOnItsDisplayAfterTheSourceCenterCrossed(entry: String) async 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func bentoReleaseCommitsOnlyThePlanItsOverlayShowed(stale: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for (index, name) in ["swap-b", "swap-c"].enumerated() {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: Int32(43 + index),
             bundleIdentifier: "com.example.\(name)", frame: BTRect(x: 300 + Double(index) * 40, y: 300, width: 500, height: 400),
@@ -3075,11 +3102,11 @@ func bentoReleaseCommitsOnlyThePlanItsOverlayShowed(stale: Bool) async throws {
     defer { model.shutdown() }
     model.setActiveMode(.bento)
     let visible = system.mainDisplay.visibleFrame
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         system.windows.contains { $0.frame.size.height > visible.size.height * 0.75 }
             && system.windows.filter { $0.frame.size.height < visible.size.height * 0.6 }.count == 2
     })
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     let tall = try #require(system.windows.first { $0.frame.size.height > visible.size.height * 0.75 })
     let short = try #require(system.windows.first { $0.frame.size.height < visible.size.height * 0.6 })
     let main = system.mainDisplay.id
@@ -3112,7 +3139,7 @@ func bentoReleaseCommitsOnlyThePlanItsOverlayShowed(stale: Bool) async throws {
 /// Three windows tiled by Bento: one full-height pane and two half-height ones.
 @MainActor private func tiledBentoTrio() async throws -> (FakeAppWindowSystem, BetterTileModel, WindowSnapshot, WindowSnapshot) {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     for (index, name) in ["swap-b", "swap-c"].enumerated() {
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: name), processIdentifier: Int32(43 + index),
             bundleIdentifier: "com.example.\(name)", frame: BTRect(x: 300 + Double(index) * 40, y: 300, width: 500, height: 400),
@@ -3121,11 +3148,11 @@ func bentoReleaseCommitsOnlyThePlanItsOverlayShowed(stale: Bool) async throws {
     let model = makeModel(system: system)
     model.setActiveMode(.bento)
     let visible = system.mainDisplay.visibleFrame
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         system.windows.contains { $0.frame.size.height > visible.size.height * 0.75 }
             && system.windows.filter { $0.frame.size.height < visible.size.height * 0.6 }.count == 2
     })
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     let tall = try #require(system.windows.first { $0.frame.size.height > visible.size.height * 0.75 })
     let short = try #require(system.windows.first { $0.frame.size.height < visible.size.height * 0.6 })
     return (system, model, tall, short)
@@ -3168,7 +3195,7 @@ func aStaleBentoPlanWritesNothingButTheDraggedWindowsReturn(end: String) async t
         #expect(window.frame == frames[window.id])
     }
     // Settlement keeps the window in its slot.
-    try await Task.sleep(for: .milliseconds(600))
+    await system.advance(by: .milliseconds(600))
     #expect(system.windows[index].frame == slot)
 }
 
@@ -3234,7 +3261,7 @@ func aStaleBentoPlanWritesNothingButTheDraggedWindowsReturn(end: String) async t
 /// an overlap.
 @Test(.appTestApplication) @MainActor func bentoSettlementCorrectsAWindowAlreadyAtItsMinimum() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     let kept = system.windows[0].id
     system.enforcedMinimumWidths[kept] = 600
@@ -3244,7 +3271,7 @@ func aStaleBentoPlanWritesNothingButTheDraggedWindowsReturn(end: String) async t
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.bento)
-    let corrected = await waitFor(timeout: .seconds(3)) {
+    let corrected = await system.waitFor(timeout: .seconds(3)) {
         system.windows.count == 2
             && system.windows.first { $0.id == kept }?.constraints.minimumSize.width == 600
             && BentoLayoutVerifier.overlappingWindowIDs(
@@ -3257,7 +3284,7 @@ func aStaleBentoPlanWritesNothingButTheDraggedWindowsReturn(end: String) async t
 
 @Test(.appTestApplication) @MainActor func confirmedCloseRetiresRestoreBeforeSpaceStabilizationGuard() throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.manual)
@@ -3280,7 +3307,7 @@ func aStaleBentoPlanWritesNothingButTheDraggedWindowsReturn(end: String) async t
 @Test(.appTestApplication, arguments: ["minimized", "offscreen", "unreadable"]) @MainActor
 func temporaryWindowAbsenceKeepsRestoreDuringSpaceStabilization(reason: String) throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.setActiveMode(.manual)

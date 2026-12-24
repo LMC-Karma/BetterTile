@@ -15,7 +15,7 @@ import Testing
     let model = makeModel(system: system)
     model.configuration.defaultTabbedPreset = .single
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 5 && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 5 && !model.hasPendingTabbedPlacement })
     return model
 }
 
@@ -29,7 +29,7 @@ import Testing
 
 @Test(.appTestApplication, arguments: [TabbedPreset.columns, .grid], TabbedPresetGrouping.allCases) @MainActor
 func tabbedGalleryApplyRoutesGroupingAndOneUndo(preset: TabbedPreset, grouping: TabbedPresetGrouping) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await galleryModel(system)
     defer { model.shutdown() }
     let original = try #require(model.activeTabbedState)
@@ -41,7 +41,7 @@ func tabbedGalleryApplyRoutesGroupingAndOneUndo(preset: TabbedPreset, grouping: 
     chooser.content.select(preset)
     chooser.content.setGrouping(grouping)
     chooser.content.apply()
-    try #require(await waitFor { model.activeTabbedState?.panes.count == preset.paneCount && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState?.panes.count == preset.paneCount && !model.hasPendingTabbedPlacement })
     let applied = try #require(model.activeTabbedState)
     if grouping == .keepTabGroups {
         #expect(applied.panes[0].tabs == ordered)
@@ -53,7 +53,7 @@ func tabbedGalleryApplyRoutesGroupingAndOneUndo(preset: TabbedPreset, grouping: 
     }
     #expect(overlay.previewedGalleryState == nil)
     model.performTabbed(.undo)
-    try #require(await waitFor { model.activeTabbedState == original && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState == original && !model.hasPendingTabbedPlacement })
     #expect(system.windows.map(\.frame) == frames)
     let writes = system.frameWriteCounts
     model.performTabbed(.undo)
@@ -64,7 +64,7 @@ func tabbedGalleryApplyRoutesGroupingAndOneUndo(preset: TabbedPreset, grouping: 
 
 @Test(.appTestApplication, arguments: ["cancel", "escape", "outside", "hide", "busy"]) @MainActor
 func tabbedGalleryPreviewAndCancelWriteNothing(ending: String) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await galleryModel(system)
     defer { model.shutdown() }
     let original = try #require(model.activeTabbedState)
@@ -100,24 +100,24 @@ func tabbedGalleryPreviewAndCancelWriteNothing(ending: String) async throws {
 }
 
 @Test(.appTestApplication) @MainActor func tabbedGalleryRejectedDistributionPreservesStateAndUndo() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await galleryModel(system)
     defer { model.shutdown() }
     let original = try #require(model.activeTabbedState)
     model.performTabbed(.preset(.rows))
-    try #require(await waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
     let before = try #require(model.activeTabbedState)
     let frames = system.windows.map(\.frame)
     for index in system.windows.indices { system.windows[index].constraints.minimumSize.width = 800 }
     let writes = system.frameWriteCounts
     model.statusMessage = nil
     model.performTabbed(.preset(.columns, grouping: .distributeWindows))
-    try #require(await waitFor { model.statusMessage != nil && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.statusMessage != nil && !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState == before)
     #expect(system.windows.map(\.frame) == frames)
     #expect(system.frameWriteCounts == writes)
     model.performTabbed(.undo)
-    try #require(await waitFor { model.activeTabbedState == original && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState == original && !model.hasPendingTabbedPlacement })
 }
 
 /// The current shape cannot be applied again unchanged, but Distribute windows can re-spread windows over it.

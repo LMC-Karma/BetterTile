@@ -169,14 +169,24 @@ struct SavedLayoutMenuThumbnail: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        GeometryReader { proxy in picture(in: proxy.size) }
+            .padding(SavedLayoutMenuThumbnailMetrics.padding)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.stageRadius, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private func picture(in size: CGSize) -> some View {
         let cache = suppliedIcons ?? .shared
         let dark = colorScheme == .dark
-        // Only the icons the picture draws: first preferences of panes large enough for an icon.
-        let drawn = Set(SavedLayoutMenuThumbnailMetrics.iconPlacements(of: document, in: SavedLayoutMenuThumbnailMetrics.canvasSize)
-            .compactMap { placement -> String? in if case let .app(id) = placement.preference { id } else { nil } })
+        // Desktop cards are larger than menu rows. Resolve icons and draw
+        // their panes from the same measured canvas in both places.
+        let drawings = SavedLayoutMenuThumbnailMetrics.drawings(of: document, in: size)
+        let drawn = Set(drawings.compactMap { drawing -> String? in
+            if case let .app(id) = drawing.icon?.preference { id } else { nil }
+        })
         let appIcons = Dictionary(uniqueKeysWithValues: drawn.compactMap { id in cache.icon(for: id, dark: dark).map { (id, $0) } })
-        Canvas { context, size in
-            for (pane, placement) in SavedLayoutMenuThumbnailMetrics.drawings(of: document, in: size) {
+        return Canvas { context, _ in
+            for (pane, placement) in drawings {
                 context.fill(Path(roundedRect: pane.frame, cornerRadius: SavedLayoutMetrics.chipRadius),
                              with: .color(.secondary.opacity(0.45)))
                 guard let placement else { continue }
@@ -187,8 +197,5 @@ struct SavedLayoutMenuThumbnail: View {
                 if let icon { context.draw(Image(nsImage: icon).interpolation(.high), in: placement.rect) }
             }
         }
-        .padding(SavedLayoutMenuThumbnailMetrics.padding)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: SavedLayoutMetrics.stageRadius, style: .continuous))
-        .accessibilityHidden(true)
     }
 }

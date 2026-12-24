@@ -56,6 +56,7 @@ enum SettingsUIWaitOutcome: Equatable {
 }
 
 /// Drive layout until the observed UI condition holds, and return how the wait ended without recording anything.
+/// Most conditions hold after one or two layouts, so the first polls follow each other at once.
 /// The budget counts layout opportunities, one per 20 ms step: another main-actor test can stall this task without
 /// giving SwiftUI a chance to update. Each poll lays out and draws `view`, though, and on a loaded machine a poll can
 /// take far longer than its step. The wait therefore also ends once `timeout` has passed in wall time and it has had
@@ -76,7 +77,7 @@ enum SettingsUIWaitOutcome: Equatable {
         polls += 1
         if poll() { return .settled }
         if polls >= minimumSettingsUIPolls, wall.now >= deadline { break }
-        try? await BetterTileClock.live.sleep(for: step)
+        try? await BetterTileClock.live.sleep(for: polls <= minimumSettingsUIPolls ? .milliseconds(4) : step)
     }
     return poll() ? .settled : .exhausted(polls: polls + 1)
 }

@@ -5,7 +5,7 @@ import AppKit
 import BetterTileCore
 import Carbon.HIToolbox
 
-/// Press Add at most once per missing desktop. A timed-out press may still
+/// Press Add at most once per explicit creation. A timed-out press may still
 /// have succeeded. Never repeat it or attempt to remove a desktop.
 @MainActor
 struct MissionControlNavigation {
@@ -17,12 +17,13 @@ struct MissionControlNavigation {
     var pause: () async throws -> Void = { try await Task.sleep(for: .milliseconds(70)) }
 
     func run(from origin: NativeSpaceID, destination: NativeSpaceID?) async -> NativeSpaceID? {
-        guard !Task.isCancelled, let initial = snapshot(), initial.current == origin,
-              destination.map(initial.order.contains) ?? initial.canAdd else { return nil }
-        if destination == initial.current { return destination }
-        guard open() else { return nil }
+        guard !Task.isCancelled, let initial = snapshot(), initial.current == origin else { return nil }
+        // A normal selection must never open the overview, even when the
+        // direct route is unavailable. Only creation can press Add.
+        if let destination { return destination == origin ? origin : nil }
+        guard initial.canAdd, open() else { return nil }
         var expected = initial
-        var target = destination
+        var target: NativeSpaceID?
         var added = false
         var selected = false
         for _ in 0..<45 {
@@ -61,62 +62,14 @@ struct MissionControlNavigation {
         }
         return nil
     }
-    /// Prepare without touring the user's desktops. A press is never
-    /// retried, even when its reply times out. Re-select the original Space
-    /// only to dismiss Mission Control after the last verified addition.
-    func prepare(_ plan: WorkspacePreparation) async -> [NativeSpaceID]? {
-        var expected = plan.baseline
-        guard !Task.isCancelled, snapshot() == expected else { return nil }
-        if plan.missing.isEmpty { return [] }
-        guard open() else { return nil }
-        var result: [NativeSpaceID] = []
-        for index in plan.missing.indices {
-            var issued = false
-            for _ in 0..<45 {
-                do { try await pause() } catch { return nil }
-                guard !Task.isCancelled, let live = snapshot() else { return nil }
-                if issued {
-                    if live == expected { continue }
-                    guard let added = expected.addition(in: live), live.order.last == added else { return nil }
-                    result.append(added)
-                    expected = live
-                    issued = false
-                    break
-                }
-                guard live == expected, live.canAdd else { return nil }
-                switch press(.add, expected) {
-                case .cancelled: return nil
-                case .loading: continue
-                case .issued: issued = true
-                }
-            }
-            guard result.count == index + 1 else { return nil }
-        }
-        guard result.count == plan.missing.count, let index = expected.order.firstIndex(of: expected.current)
-        else { return nil }
-        for _ in 0..<20 {
-            do { try await pause() } catch { return nil }
-            guard !Task.isCancelled, snapshot() == expected else { return nil }
-            switch press(.desktop(index), expected) {
-            case .cancelled: return nil
-            case .loading: continue
-            case .issued: return result
-            }
-        }
-        return nil
-    }
-
 }
 
 extension WindowCoordinator {
-    /// nil destination requests one new ordinary desktop. Only call this
-    /// from an explicit desktop action. A nil result requires manual review.
-    public func navigateDesktop(
-        from origin: SavedLayoutDesktop, to destination: NativeSpaceID?,
-        allowed: @escaping @MainActor () -> Bool
-    ) async -> NativeSpaceID? {
+    /// Creation is the only interactive command that needs the overview.
+    public func createDesktop(from origin: SavedLayoutDesktop,
+                              allowed: @escaping @MainActor () -> Bool) async -> NativeSpaceID? {
         let operation = navigationOperation(on: origin.displayID, allowed: allowed)
-        return await operation?.run(from: origin.spaceID, destination: destination)
+        return await operation?.run(from: origin.spaceID, destination: nil)
     }
 
     /// Check elapsed idle time only. No keys, events or pointer locations are recorded.
@@ -124,16 +77,6 @@ extension WindowCoordinator {
         let elapsed = ProcessInfo.processInfo.systemUptime - started
         return !IsSecureEventInputEnabled() && [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
             .allSatisfy { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) > elapsed }
-    }
-
-    public func prepareDesktops(
-        _ plan: WorkspacePreparation, allowed: @escaping @MainActor () -> Bool
-    ) async -> [NativeSpaceID]? {
-        let started = ProcessInfo.processInfo.systemUptime
-        let operation = navigationOperation(on: plan.baseline.display) {
-            allowed() && Self.noWorkspaceInput(since: started)
-        }
-        return await operation?.prepare(plan)
     }
 
     private func navigationOperation(

@@ -5,7 +5,7 @@ import Testing
 @testable import BetterTileApp
 
 @Test(.appTestApplication) @MainActor func groupedWheelSettingsSwitchKeepsEveryCustomAssignment() {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.updateConfiguration {
@@ -25,7 +25,7 @@ import Testing
 @Test(.appTestApplication, arguments: [LayoutMode.manual, .bento, .tabbed]) @MainActor
 func groupedWheelModeUsesMenuBarModelFunction(_ mode: LayoutMode) async throws {
     _ = NSApplication.shared
-    let wheelSystem = FakeAppWindowSystem(), menuSystem = FakeAppWindowSystem()
+    let wheelSystem = makeManualWindowSystem(drivingPolicyDeadlines: true), menuSystem = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let wheel = makeModel(system: wheelSystem), menu = makeModel(system: menuSystem)
     defer { wheel.shutdown(); menu.shutdown() }
     let target = try #require(wheel.captureLayoutWheelTarget())
@@ -36,7 +36,8 @@ func groupedWheelModeUsesMenuBarModelFunction(_ mode: LayoutMode) async throws {
     #expect(wheel.activeMode(for: target.displayID) == menu.activeMode(for: target.displayID))
     #expect(wheel.activeMode(for: target.displayID) == mode)
     if mode == .tabbed {
-        try #require(await waitFor { wheel.activeTabbedState != nil && menu.activeTabbedState != nil })
+        try #require(await wheelSystem.waitFor { wheel.activeTabbedState != nil })
+        try #require(await menuSystem.waitFor { menu.activeTabbedState != nil })
         #expect(wheel.activeTabbedState?.panes.count == menu.activeTabbedState?.panes.count)
     }
 }
@@ -44,7 +45,7 @@ func groupedWheelModeUsesMenuBarModelFunction(_ mode: LayoutMode) async throws {
 @Test(.appTestApplication, arguments: TabbedPreset.allCases) @MainActor
 func groupedWheelChooseLayoutUsesGalleryIntentAndPreservesGroups(_ preset: TabbedPreset) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     var target = try #require(model.captureLayoutWheelTarget())
@@ -53,19 +54,19 @@ func groupedWheelChooseLayoutUsesGalleryIntentAndPreservesGroups(_ preset: Tabbe
     model.performLayoutWheel(.chooseLayout(preset), for: target)
     #expect(system.windows == before)
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState != nil })
+    try #require(await system.waitFor { model.activeTabbedState != nil })
     target = try #require(model.captureLayoutWheelTarget())
     #expect(model.previewLayoutWheel(.chooseLayout(preset), for: target) == .ready(placements: []))
     let groups = model.activeTabbedState?.panes.map(\.tabs)
     model.performLayoutWheel(.chooseLayout(preset), for: target)
-    try #require(await waitFor { model.activeTabbedState?.panes.count == preset.paneCount })
+    try #require(await system.waitFor { model.activeTabbedState?.panes.count == preset.paneCount })
     let state = try #require(model.activeTabbedState)
     #expect(state.panes.count == preset.paneCount)
     #expect(state.panes.flatMap(\.tabs).count == groups?.flatMap { $0 }.count)
 }
 
 @Test(.appTestApplication) @MainActor func groupedWheelDesktopActionsRevalidateCapturedModeAndWindow() throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
     defer { model.shutdown() }
     let target = try #require(model.captureLayoutWheelTarget())
@@ -80,7 +81,7 @@ func groupedWheelChooseLayoutUsesGalleryIntentAndPreservesGroups(_ preset: Tabbe
 
 @Test(.appTestApplication) @MainActor func groupedWheelEmptyDesktopHasARealDisplayTarget() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows = []
     let model = makeModel(system: system)
     defer { model.shutdown() }
@@ -92,24 +93,24 @@ func groupedWheelChooseLayoutUsesGalleryIntentAndPreservesGroups(_ preset: Tabbe
     #expect(model.previewLayoutWheel(.windowAction(.maximize), for: target) == .unavailable(reason: "No eligible focused window."))
     model.performLayoutWheel(.setMode(.tabbed), for: target)
     #expect(model.activeMode(for: target.displayID) == .tabbed)
-    try #require(await waitFor { model.activeTabbedState != nil })
+    try #require(await system.waitFor { model.activeTabbedState != nil })
     let tabbed = try #require(model.captureLayoutWheelTarget())
     model.performLayoutWheel(.chooseLayout(.grid), for: tabbed)
-    #expect(await waitFor { model.activeTabbedState?.panes.count == 4 })
+    #expect(await system.waitFor { model.activeTabbedState?.panes.count == 4 })
     #expect(system.frameWriteCounts.isEmpty)
 }
 
 @Test(.appTestApplication, arguments: [LayoutMode.manual, .tabbed], [false, true]) @MainActor
 func groupedWheelAdaptiveOnEmptyCapturedDesktopSucceeds(from mode: LayoutMode, focusChanges: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows = []
     let model = makeModel(system: system)
     defer { model.shutdown() }
     model.updateConfiguration { $0.layoutWheel.style = .grouped }
     if mode == .tabbed {
         model.setActiveMode(.tabbed)
-        try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
     }
     let target = try #require(model.captureLayoutWheelTarget())
     #expect(target.windowID == nil)
@@ -123,7 +124,7 @@ func groupedWheelAdaptiveOnEmptyCapturedDesktopSucceeds(from mode: LayoutMode, f
         system.focusedID = system.windows[0].id
     }
     model.performLayoutWheel(.setMode(.bento), for: target)
-    #expect(await waitFor { model.activeMode(for: target.displayID) == .bento })
+    #expect(await system.waitFor { model.activeMode(for: target.displayID) == .bento })
     #expect(model.statusMessage == nil)
     #expect(model.lastActionFeedback?.kind == .success)
     #expect(system.frameWriteCounts.isEmpty)
@@ -132,7 +133,7 @@ func groupedWheelAdaptiveOnEmptyCapturedDesktopSucceeds(from mode: LayoutMode, f
 @Test(.appTestApplication, arguments: [LayoutMode.manual, .tabbed]) @MainActor
 func groupedWheelAdaptiveUsesCapturedDisplayAfterFocusChanges(from mode: LayoutMode) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let other = DisplaySnapshot(id: DisplayID(rawValue: "other"),
         frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
         visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800), isMain: false)
@@ -144,14 +145,14 @@ func groupedWheelAdaptiveUsesCapturedDisplayAfterFocusChanges(from mode: LayoutM
     defer { model.shutdown() }
     if mode == .tabbed {
         model.setActiveMode(.tabbed)
-        try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
     }
     let target = try #require(model.captureLayoutWheelTarget())
     system.frameWriteCounts.removeAll()
     system.focusedID = system.windows[1].id
     let otherFrame = system.windows[1].frame
     model.performLayoutWheel(.setMode(.bento), for: target)
-    #expect(await waitFor { model.activeMode(for: target.displayID) == .bento })
+    #expect(await system.waitFor { model.activeMode(for: target.displayID) == .bento })
     #expect(model.activeMode(for: other.id) != .bento)
     #expect(system.windows[0].frame == system.mainDisplay.visibleFrame)
     #expect(system.frameWriteCounts[captured, default: 0] > 0)
@@ -165,7 +166,7 @@ func groupedWheelAdaptiveUsesCapturedDisplayAfterFocusChanges(from mode: LayoutM
 // in both styles. Neither path tests which one occurred in the live session.
 @Test(.appTestApplication, arguments: [LayoutWheelStyle.custom, .grouped], [false, true]) @MainActor
 func groupedWheelLiveTriageEmptyFocusAndReadFailure(style: LayoutWheelStyle, readFails: Bool) throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows = []
     system.frontmostOverride = Int32(ProcessInfo.processInfo.processIdentifier)
     system.focusedWindowReadFails = readFails
@@ -188,7 +189,7 @@ func groupedWheelLiveTriageEmptyFocusAndReadFailure(style: LayoutWheelStyle, rea
 /// wheel opens at. The controller supplies that point in top-left
 /// coordinates; the model never reads the live pointer.
 @Test(.appTestApplication) @MainActor func groupedWheelWithoutAWindowTargetsTheDisplayUnderTheWheelPointer() throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows = []
     // Far from any real screen, and left of and above the main display.
     let left = DisplaySnapshot(id: DisplayID(rawValue: "left"),

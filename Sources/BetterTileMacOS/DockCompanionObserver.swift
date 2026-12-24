@@ -4,6 +4,7 @@
 import AppKit
 @preconcurrency import ApplicationServices
 import BetterTileCore
+import QuartzCore
 
 /// One read of the Dock. No list or hovered item survives between samples.
 @MainActor
@@ -14,14 +15,15 @@ public final class DockCompanionObserver {
         /// Valid only for the hit on this sample. Magnification may move the tile.
         public let hoveredFrame: BTRect?
 
-        /// Only a previously observed Dock sliding out through its own edge.
-        public let isHiding: Bool
+        /// Partial and hidden frames are for visual tracking only.
+        public let slide: DockSlide?
+        public var isHiding: Bool { slide != nil }
 
-        public init(dock: BTRect, hoveredBundleID: String?, hoveredFrame: BTRect? = nil, isHiding: Bool = false) {
+        public init(dock: BTRect, hoveredBundleID: String?, hoveredFrame: BTRect? = nil, slide: DockSlide? = nil) {
             self.dock = dock
             self.hoveredBundleID = hoveredBundleID
             self.hoveredFrame = hoveredFrame
-            self.isHiding = isHiding
+            self.slide = slide
         }
     }
 
@@ -64,16 +66,63 @@ public final class DockCompanionObserver {
     }
 
     // Read one extra child to detect truncation. Never walk the Dock's tiles.
-    private static let childLimit = 4
-    private static let timeout: Float = 0.01
+    private nonisolated static let childLimit = 4
+    private nonisolated static let timeout: Float = 0.01
 
-    /// Both the pointer and the AX list frame use global top-left logical points.
-    public func sample(pointer: BTPoint?, screens: [NSScreen] = NSScreen.screens,
-                       tracking visibleDock: BTRect? = nil) -> Sample? {
+    /// Everything one read needs. The pointer, the screens and the AX list
+    /// frame use global top-left logical points.
+    /// With app hover off, track the hit tile's bounds without requesting its URL.
+    public struct Request: Equatable, Sendable {
+        public let pointer: BTPoint?
+        public let screens: [BTRect]
+        public let tracking: BTRect?
+        public let resolveApplication: Bool
+        public let followMotion: Bool
+
+        public init(pointer: BTPoint?, screens: [BTRect], tracking: BTRect? = nil,
+                    resolveApplication: Bool = true, followMotion: Bool = false) {
+            self.pointer = pointer
+            self.screens = screens
+            self.tracking = tracking
+            self.resolveApplication = resolveApplication
+            self.followMotion = followMotion
+        }
+    }
+
+    /// A sample and the moment the Dock reported its position, in seconds on
+    /// the display link's clock (`CACurrentMediaTime`).
+    public struct Reading: Sendable {
+        public let sample: Sample?
+        public let time: Double
+
+        public init(sample: Sample?, time: Double) {
+            self.sample = sample
+            self.time = time
+        }
+    }
+
+    /// A busy Dock can hold a read for several 10 ms timeouts. The reads run
+    /// on their own queue, so the main thread keeps drawing meanwhile.
+    private actor Reader {
+        private let queue = DispatchSerialQueue(label: "BetterTile.DockReader", qos: .userInteractive)
+        nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+        func read(_ request: Request) -> Reading { DockCompanionObserver.sample(request) }
+    }
+    private let reader = Reader()
+
+    public func read(_ request: Request) async -> Reading { await reader.read(request) }
+
+    private nonisolated static func sample(_ request: Request) -> Reading {
+        var time = CACurrentMediaTime()
+        let sample = sample(request) { time = $0 }
+        return Reading(sample: sample, time: time)
+    }
+
+    private nonisolated static func sample(_ request: Request, positioned: (Double) -> Void) -> Sample? {
         guard AXIsProcessTrusted() else { return nil }
         let docks = NSRunningApplication.runningApplications(withBundleIdentifier: DockSession.bundleIdentifier)
         guard docks.count == 1, let dock = docks.first, !dock.isTerminated, dock.isFinishedLaunching,
-              let main = screens.first?.frame else { return nil }
+              !request.screens.isEmpty else { return nil }
         let pid = dock.processIdentifier
         guard let start = DockSession.startTime(pid: pid) else { return nil }
         let app = AXUIElementCreateApplication(pid)
@@ -84,10 +133,17 @@ public final class DockCompanionObserver {
               ) == .success, let children = children as? [AXUIElement] else { return nil }
 
         return Self.read(
-            pointer: pointer,
-            screens: screens.map { CoordinateConverter.toTopLeft($0.frame, mainScreenFrame: main) },
-            children: children, tracking: visibleDock,
-            attributes: Self.attributes,
+            pointer: request.pointer, screens: request.screens, children: children,
+            tracking: request.tracking, resolveApplication: request.resolveApplication,
+            followMotion: request.followMotion,
+            attributes: { element, names in
+                let start = CACurrentMediaTime()
+                let values = Self.attributes(element, names)
+                // Only the children have a role without a parent. The Dock
+                // answered somewhere between the call and its return.
+                if names.count == 3 { positioned((start + CACurrentMediaTime()) / 2) }
+                return values
+            },
             hitTest: { point in
                 var hit: AXUIElement?
                 guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success
@@ -107,9 +163,10 @@ public final class DockCompanionObserver {
         )
     }
 
-    static func read<Element: AnyObject>(
+    nonisolated static func read<Element: AnyObject>(
         pointer: BTPoint?, screens: [BTRect], children: [Element],
-        tracking visibleDock: BTRect? = nil, attributes: (Element, [String]) -> [Any]?,
+        tracking visibleDock: BTRect? = nil, resolveApplication: Bool = true, followMotion: Bool = false,
+        attributes: (Element, [String]) -> [Any]?,
         hitTest: (BTPoint) -> Element?,
         bundleID: (URL) -> String?,
         isCurrent: () -> Bool
@@ -125,64 +182,53 @@ public final class DockCompanionObserver {
             list = (child, frame)
         }
         guard let list else { return nil }
-        if let visibleDock, isHiding(list.frame, from: visibleDock, on: screens) {
+        if visibleDock != list.frame, let slide = DockSlide(dock: list.frame, tracking: visibleDock, screens: screens),
+           followMotion || (!slide.fullyInside && visibleDock == slide.shown && isVisible(slide.shown, on: screens)) {
             guard isCurrent() else { return nil }
-            return Sample(dock: list.frame, hoveredBundleID: nil, isHiding: true)
+            return Sample(dock: list.frame, hoveredBundleID: nil, slide: slide)
         }
         guard isVisible(list.frame, on: screens) else { return nil }
 
-        var hovered: String?
+        // A magnified tile can extend beyond the list. Probe only near the
+        // list and require fresh, overlapping geometry for any outside hit.
+        let idle = Sample(dock: list.frame, hoveredBundleID: nil)
+        guard let pointer, list.frame.insetBy(dx: -128, dy: -128).contains(pointer) else {
+            return isCurrent() ? idle : nil
+        }
+        let inside = list.frame.contains(pointer)
+        guard let hit = hitTest(pointer) else { return !inside && isCurrent() ? idle : nil }
+        if CFEqual(hit, list.element) { return isCurrent() ? idle : nil }
+
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute, kAXPositionAttribute, kAXSizeAttribute]
+        guard let values = attributes(hit, names), values.count == names.count,
+              values[0] as? String == kAXDockItemRole, CFEqual(values[2] as AnyObject, list.element),
+              let subrole = values[1] as? String, !subrole.isEmpty else {
+            return !inside && isCurrent() ? idle : nil
+        }
+        // Crossing a separator clears the hover without flashing the bar.
+        if subrole == kAXSeparatorDockItemSubrole { return isCurrent() ? idle : nil }
+
         var tile: BTRect?
-        if let pointer, list.frame.contains(pointer) {
-            guard let hit = hitTest(pointer) else { return nil }
-            if !CFEqual(hit, list.element) {
-                guard let values = attributes(hit, [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute]),
-                      values.count == 3, values[0] as? String == kAXDockItemRole,
-                      CFEqual(values[2] as AnyObject, list.element) else { return nil }
-                guard let subrole = values[1] as? String, !subrole.isEmpty,
-                      subrole != kAXSeparatorDockItemSubrole else { return nil }
-                if subrole == kAXApplicationDockItemSubrole {
-                    // Geometry shares the existing URL read. Never enumerate the other Dock tiles.
-                    guard let item = attributes(hit, [kAXURLAttribute, kAXPositionAttribute, kAXSizeAttribute]),
-                          let url = item.first as? URL,
-                          url.isFileURL, (url.host ?? "").isEmpty, url.pathExtension.lowercased() == "app"
-                    else { return nil }
-                    hovered = bundleID(url)
-                    if hovered != nil, item.count == 3, let rect = frame(position: item[1], size: item[2]),
-                       !rect.isEmpty, rect.maxX.isFinite, rect.maxY.isFinite, rect.contains(pointer),
-                       rect.intersection(list.frame) != nil, screens.contains(where: { screen in
-                           screen.contains(rect.origin) && screen.contains(.init(x: rect.maxX, y: rect.maxY))
-                       }) {
-                        tile = rect
-                    }
-                }
-            }
+        if let rect = frame(position: values[3], size: values[4]),
+           !rect.isEmpty, rect.maxX.isFinite, rect.maxY.isFinite, rect.contains(pointer),
+           rect.intersection(list.frame) != nil, screens.contains(where: { screen in
+               screen.contains(rect.origin) && screen.contains(.init(x: rect.maxX, y: rect.maxY))
+           }) {
+            tile = rect
+        }
+        guard inside || tile != nil else { return isCurrent() ? idle : nil }
+        var hovered: String?
+        if resolveApplication && subrole == kAXApplicationDockItemSubrole {
+            guard let url = attributes(hit, [kAXURLAttribute])?.first as? URL,
+                  url.isFileURL, (url.host ?? "").isEmpty, url.pathExtension.lowercased() == "app"
+            else { return nil }
+            hovered = bundleID(url)
         }
         guard isCurrent() else { return nil }
         return Sample(dock: list.frame, hoveredBundleID: hovered, hoveredFrame: tile)
     }
 
-    // Keep a clicked drawer usable as the Dock auto-hides. A failed AX read,
-    // a changed display or a different list must still dismiss everything.
-    private static func isHiding(_ frame: BTRect, from previous: BTRect, on screens: [BTRect]) -> Bool {
-        guard frame.size == previous.size, frame != previous, isVisible(previous, on: screens) else { return false }
-        return screens.contains { screen in
-            guard screen.contains(previous.origin), screen.contains(.init(x: previous.maxX, y: previous.maxY)) else {
-                return false
-            }
-            if frame.size.width > frame.size.height {
-                return screen.maxY - previous.maxY <= 12 && frame.minX == previous.minX
-                    && frame.minY > previous.minY && frame.minY <= screen.maxY + 2
-            }
-            guard frame.minY == previous.minY else { return false }
-            if previous.minX - screen.minX <= 12 {
-                return frame.minX < previous.minX && frame.maxX >= screen.minX - 2
-            }
-            return screen.maxX - previous.maxX <= 12 && frame.minX > previous.minX && frame.minX <= screen.maxX + 2
-        }
-    }
-
-    private static func isVisible(_ frame: BTRect, on screens: [BTRect]) -> Bool {
+    private nonisolated static func isVisible(_ frame: BTRect, on screens: [BTRect]) -> Bool {
         guard frame.size.width >= 16, frame.size.height >= 16,
               frame.minX.isFinite, frame.minY.isFinite, frame.maxX.isFinite, frame.maxY.isFinite
         else { return false }
@@ -198,7 +244,7 @@ public final class DockCompanionObserver {
         }
     }
 
-    private static func attributes(_ element: AXUIElement, _ names: [String]) -> [Any]? {
+    private nonisolated static func attributes(_ element: AXUIElement, _ names: [String]) -> [Any]? {
         var values: CFArray?
         guard AXUIElementSetMessagingTimeout(element, timeout) == .success,
               AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &values) == .success
@@ -206,7 +252,7 @@ public final class DockCompanionObserver {
         return values as? [Any]
     }
 
-    private static func frame(position: Any, size: Any) -> BTRect? {
+    private nonisolated static func frame(position: Any, size: Any) -> BTRect? {
         var origin = CGPoint.zero
         var extent = CGSize.zero
         guard CFGetTypeID(position as CFTypeRef) == AXValueGetTypeID(),

@@ -196,17 +196,30 @@ Use a normal Debug build with test windows. These commands affect real apps.
   Tap to go back or hold to browse. Shift reverses direction. Release to
   select. Try List and Grid. Open the switcher under a parked pointer.
   Press Tab twice quickly while holding the modifier. Check that the picker
-  appears on the focused window's display and advances by window. Park the
-  pointer on a different display and confirm it does not steal the selection.
+  appears on the pointer's display and advances by window. Choose Active
+  Window and Main Display in turn. Confirm that a stationary pointer cannot
+  change selection. Check that a repeat after release or focus loss cannot
+  restart the picker.
   Move to another window and release to select it. Repeat with Tab after
   the pointer moves. Check that the search field has no caret
   at first. Navigate the grid with the arrows. Start typing with the
-  shortcut held. Verify the first character, then release the modifier.
-  The results should stay open. Check Return and Escape separately.
-  Check that Escape leaves focus unchanged. Check **Include windows on
-  other desktops** in the menu and keyboard pickers. Turn the shortcut off.
+  shortcut held. Type several characters. Backspace must delete just one.
+  Up and Down must change selection. With the modifier still down,
+  press Tab again. The selection must cycle within the results and keep
+  the query. Release the modifier. The results should stay open. Check
+  Return and Escape separately. With no search, quickly press Tab twice
+  while holding Option, then release Option. Expect one switch to the
+  second selection. Repeat the search from the menu. Hold the modifier
+  while cycling the results, then press Escape once. Check that the
+  switcher closes and leaves focus unchanged. With disposable windows,
+  hold Option and click Minimize. Press Option-Tab before releasing
+  Option. The first window must stay open and unminimized.
+  Check **Include windows on other desktops** in the menu and keyboard
+  pickers. Turn the shortcut off.
 - In List and Grid, try all three sizes. Use disposable documents. Hover
-  over a different window from the keyboard selection. Click the red ×.
+  over a different window from the keyboard selection. Check that Small
+  uses the top left of the picture without a pill. Check the desktop label
+  and the trailing controls on wider cards. Click the red ×.
   Check that only that window receives a close request. Repeat with the
   minus button. Verify that only the clicked window minimizes. Restore it
   from the ••• menu. Hold Option and verify each action waits for release.
@@ -225,14 +238,33 @@ Use a normal Debug build with test windows. These commands affect real apps.
   row, the gap between the Dock and bar, and the list and grid buttons.
   Compare both glass edges with **Match Dock size** on. Try a manual
   size, return to matching, then check the manual choice persists.
-  Compare Clear, Regular, Solid and Reduce Transparency. Try a thin Dock
+  Compare Clear, Regular, Solid and Reduce Transparency over a patterned
+  background in each appearance. Idle numbers have no fill or border.
+  Check hover before and after scrolling under a stationary pointer.
+  The current desktop keeps its rounded square. Test keyboard focus.
+  Try a thin Dock
   on each edge and a two-digit desktop number. When the Dock fills its edge,
   check the bar moves inward and leaves the Dock clickable. Grow the Dock
   into an open preview and verify that the preview dismisses.
-  Check hover on a desktop and a Dock app. A native Dock click must still
+- Enable **Show chevron**. Fold the bar and check the freed area passes
+  clicks through. Relaunch and expand the bar. Try both ends of a bottom,
+  left and right Dock, with Reduce Motion on and off. Click again during a
+  fold and check that it turns back from its current shape. Folding the sample
+  in Settings must leave the live bar alone. Disable the setting and
+  check that the full bar returns.
+- Start with the Dock hidden. Move the pointer to the edge, leave before
+  reveal, then repeat and stay. Reverse direction midway through a slide.
+  Compare the Dock list and the bar frame at the first movement, through
+  the slide and when both settle. Repeat with only the chevron visible.
+  Check for stray controls on other displays and clicks during motion.
+  Check that the display link stops at rest. Record the display refresh
+  rate and sample interval when measuring lag.
+- Check hover on a desktop and a Dock app. A native Dock click must still
   reach macOS. Confirm a disabled hover preference leaves desktop cards usable.
   Compare Side by Side and Stacked with one, two, seven and nineteen windows
-  of one app. Check both rows and the window range on each page. Minimize
+  of one app. Check the window range and every card in the scrolling
+  strip. Cross from a magnified icon to the last card. Test hover with
+  the bar turned off. Test geometry with app hover turned off. Minimize
   one window using the app's own button. Check that **Restore & Focus**
   appears beside open windows. Click it and verify that the selected
   window gets keyboard focus after the Dock animation. Repeat on another
@@ -246,7 +278,7 @@ Use a normal Debug build with test windows. These commands affect real apps.
   Compare a standard title bar, a custom toolbar
   and a window with a hidden title bar. Verify that the picture keeps
   content under a hidden title bar and preserves its proportions.
-  On the last page, click the last window and verify its identity. Repeat
+  Scroll to the last window, click it and verify its identity. Repeat
   with previews off, a side Dock, auto-hide and a crowded Dock.
 - Check **Settings → General** with and without Screen Recording
   permission. Clicking the status opens **Window Previews**. It must not
@@ -261,36 +293,70 @@ Use a normal Debug build with test windows. These commands affect real apps.
   again. Grant access, reopen if required, then scroll, filter and dismiss
   the list. Check that revoking access drops pictures. Test Debug and Release
   separately because macOS tracks their grants separately.
-- Choose **Name This Desktop…**. Choose a default layout and save.
+- Choose **Name This Desktop…**. Link a Saved Layout and save.
   Apply it once, visit another desktop and choose the layout in Desktop Bar.
   Verify **Go to Desktop** returns without moving windows. Verify **Apply
   Here…** shows a review before any changes. Cancel and check the old
   window positions. Repeat with two verified destinations.
-- Choose **Remember Arrangement**. Move a window and choose **Restore
-  Arrangement**. Quit a remembered app. Choose **Reopen Missing Apps…**
-  and review the list. After windows appear, restore again. A missing
-  or ambiguous match must not move a different window. **Forget
-  Arrangement** clears only the checkpoint.
-- Enable **Keep Workspaces on This Mac**. Choose **Remind Me** under **At sign-in** for
-  one workspace. Check that a normal restart skips login review. Use
-  **Use This Desktop for…** on the intended desktop before restoring. **Forget All Workspaces**
-  clears the catalog and keeps the Saved Layout library.
+- Use **Try Desktop Bar** and **Preview Size** on a narrow Settings page.
+  Check light and dark appearances, Reduce Motion and Reduce Transparency.
+  The sample actions must only change the sample. Open drawer search twice
+  quickly. Its close animation must restore the original frame and focus.
+  Confirm that Return can never apply a layout or create a desktop.
+- In a test profile with disposable apps, choose **Save Current Setup**
+  without naming any desktops. Include two displays, one empty desktop
+  and multiple windows of one app. Check counts, diagrams, mode and icons
+  on every desktop. Select a card without visiting its desktop. Give
+  two desktops different default modes and link one Saved Layout to both.
+  Check that Done leaves the saved positions intact. Apply uses the linked
+  mode. Restore uses the saved mode. Use Now uses the workspace default.
+- Move a window and quit two test apps. Choose **Restore Setup** once.
+  Check both displays. Delay one app's first window and verify Restore
+  waits on that desktop. A similar-window choice must use distinct
+  windows. Cancel it and verify no substitute receives a frame.
+  Interrupt between desktops. Check the partial result and original save.
+- Close the last window of a test app that stays running. Restore its
+  setup. Verify one background reopen request and the same process and
+  launch time. Repeat with a minimized window and with a second running
+  copy. Neither case should send an open request. Give the first display
+  an extra window. Verify that Restore names the conflict and completes
+  the unaffected display. Input or a failed move must stop both displays.
+- Interrupt a save, unplug a display and replace a window between samples.
+  Verify that an incomplete save never overwrites a complete one. Test
+  a valid save with a display absent. Reconnect it and check the retained
+  records. Empty just one previously populated desktop. Confirm that
+  saving asks before replacing it. Make a remote window unreadable and
+  check that Save verifies its desktop or keeps the old setup.
+- Remove a middle desktop in a test profile. Check that a surviving
+  workspace keeps its name as it moves down one position. Restore must
+  report the missing workspace and still handle the other display. Save
+  again and check that the freed position no longer blocks future saves.
+  Check both app exclusion rules across a save and an immediate restore.
+- Relaunch with a saved setup. Confirm the names reappear and no app opens.
+  Set **Restore on Launch** to Off, then Ask to Restore. Check both a
+  manual launch and sign-in. The offer waits for a stable display map.
+  Choose **Not Now**. Confirm no app opens, no window moves and no
+  desktop is added or visited. Wake the Mac and reopen Settings. Neither
+  should repeat the offer.
+- Choose **Restore Last** and cancel. Check the old choice. Confirm the
+  opt-in and move a saved window before quitting. Check a manual relaunch
+  and login. Verify the saved position, even if the window moved at quit.
+  Type while desktops settle. Check that restore stops. Decline opening
+  a missing app and reopening a windowless app. Neither should open.
+  Turn the choice Off.
+- Move a saved window to another desktop and choose **Restore Setup**. Verify
+  that Restore leaves it there and names the app.
+- Keep a missing position reserved and link the others.
+  **Forget Setup…** clears the catalog after confirmation. Verify that open windows and the Saved Layout library stay intact.
+  Relaunch and check that a new setup can be saved.
 - Import [the example](examples/WorkspaceSetup.json) in a test profile.
   Cancel first. Confirm once, then check that a repeat import refuses the
   duplicate names. Check both default layouts. Verify no apps opened.
-- Choose **Reconnect to Desktop 2** in Workspace Continuity. Check a normal launch
-  and a login launch. With the position present, verify no new desktop.
-  With the position missing, verify exactly one new desktop and the same
-  active desktop. Run **Reconnect Desktops Now** again. Check interruptions,
-  missing displays, reordered desktops and clearing the reservation.
-- Enable **Keep arrangement updated**. Resize, settle and quit a test
-  app. Check **Reopen & Restore** and interrupt it with a click on a second
-  run. A replaced window must not overwrite the remembered arrangement.
-- Open Window Switcher, Window Previews and Desktop Bar from Settings and
+- Open Window Previews, Window Switcher and Desktop Bar from Settings and
   **Desktop Workspaces → Switching & Dock**. Check that all three share the
   main Settings window and history. Try a search with no results, then open
   a page from the menu. The search should clear.
-- In Saved Layouts choose **Use as Default**. Verify the Workspaces page
+- In Saved Layouts choose **Link to Workspace…**. Verify the Workspaces page
   keeps the chosen desktop and file. Edit the name, leave the page, go
   back and choose **Revert**. Verify that no window moved or layout changed.
 - Open ••• without minimized windows or hidden apps. Check the three
@@ -302,11 +368,28 @@ Use a normal Debug build with test windows. These commands affect real apps.
   Contrast and the glass setting off.
 - Choose **Add a Desktop…**, select the second display, then cancel.
   No Space should change. Confirm once and check that exactly one new
-  desktop opens on that display. Visit an empty named desktop from the
-  Dock. After a relaunch, choose **Create Desktop for…** for an unpaired
+  desktop opens on that display. From another desktop, choose the empty one
+  in Desktop Bar. The desktop must not change. A Result pill must say to
+  switch to it manually. After a relaunch, choose **Create Desktop for…** for an unpaired
   workspace and verify its default remains available without applying it.
   With private observations disabled, check the manual Mission Control
   instructions. If interrupted, check the desktop count before retrying.
+  Check that each result shows a Result pill on the chosen display.
+
+### Check desktop visits and Restore
+
+Use disposable test windows and existing desktops. A visit activates an app
+that has a window on the destination. Check an app with all its windows on one
+desktop and an app with windows on two desktops. Confirm the selected window
+and the visible desktop. Type, click or scroll during a visit. BetterTile
+must not ask for focus afterwards. Visits must never move the pointer or open
+Mission Control.
+
+For Restore, start with an inactive destination on each display. Check each
+arrival and the return to both original desktops. Repeat with a missing app
+whose desktop is empty and not on screen. Restore must stop and ask you to
+switch. On two displays, test a missing app when its current desktop has focus
+and when it does not.
 
 For a live check use two desktops with different windows of the same app.
 Check quick release, reverse, Escape, an app quit during browsing and
@@ -334,6 +417,7 @@ landing shows no jump. Verify that windows that trade places do not leave
 a copy behind and that the overlay vanishes after landing or cancellation.
 Check Reduce Motion and a missing grant without requesting permission in
 an unattended test.
+Confirm that reviewed Restore and its Undo never wait for pictures.
 
 Compare live resize using the same display, fixture frames, gap and drag
 distance on both builds. Include an immediate drag and a delayed app.

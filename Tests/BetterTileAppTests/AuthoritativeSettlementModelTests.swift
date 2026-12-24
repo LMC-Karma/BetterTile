@@ -4,7 +4,7 @@ import Testing
 
 @Test(.appTestApplication, arguments: ["mode", "workArea", "desktop"]) @MainActor
 func authoritativeRepairRetryStopsWhenItsOwnerChanges(change: String) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.windows.append(WindowSnapshot(id: WindowID(rawValue: "peer"), processIdentifier: 43,
         frame: BTRect(x: 500, y: 0, width: 500, height: 800), displayID: system.mainDisplay.id))
     let model = makeModel(system: system)
@@ -18,7 +18,7 @@ func authoritativeRepairRetryStopsWhenItsOwnerChanges(change: String) async thro
     }
     model.tileCurrentDisplay()
     let sampling = try #require(model.settlementTasks[system.mainDisplay.id])
-    await sampling.value
+    await system.joinSettlement(sampling, on: model)
     let retry = try #require(model.settlementTasks[system.mainDisplay.id])
     let writes = system.frameWriteCounts
     switch change {
@@ -30,7 +30,7 @@ func authoritativeRepairRetryStopsWhenItsOwnerChanges(change: String) async thro
             currentSpaceByDisplay: [system.mainDisplay.id: space],
             knownSpacesByDisplay: [system.mainDisplay.id: [space]])
     }
-    await retry.value
+    await system.joinSettlement(retry, on: model)
     #expect(system.frameWriteCounts == writes)
 }
 
@@ -39,14 +39,14 @@ func authoritativeRepairRetryStopsWhenItsOwnerChanges(change: String) async thro
 ) async throws {
     for _ in 0..<3 {
         guard let task = model.settlementTasks[system.mainDisplay.id] else { break }
-        await task.value
+        await system.joinSettlement(task, on: model)
     }
     try #require(model.settlementTasks[system.mainDisplay.id] == nil)
 }
 
 @Test(.appTestApplication) @MainActor
 func authoritativeRepairWithFractionalBottomReadbackDoesNotDrift() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let displayID = system.mainDisplay.id
     let bounds = BTRect(x: 0, y: 30, width: 2560, height: 1332)
     system.availableDisplays = [DisplaySnapshot(

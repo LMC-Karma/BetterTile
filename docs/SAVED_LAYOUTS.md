@@ -6,61 +6,82 @@ can fill that pane. Applying a layout never opens an app.
 
 ## Desktop Workspaces
 
-A **Desktop Workspace** gives a macOS desktop a name, such as Writing.
-Use a **Saved Layout** on any desktop, even one without a name. Each workspace
-can point to one default layout. Several workspaces can share the same layout.
+**Save Current Setup** and **Restore Setup** cover all displays.
+Open **Settings → Workspaces** or the **Desktop Workspaces** menu.
+You can save without naming a desktop, choosing a mode or making a layout.
 
-A **remembered arrangement** keeps a workspace's own window positions.
-For example, Writing and Research can both use Two Columns. You can remember
-a wider editor in Writing without changing Two Columns or Research.
-Visiting Writing leaves its windows alone. **Restore Arrangement** returns
-to the wider editor. Applying Two Columns starts again from the template.
+1. Arrange your windows. Choose **Save Current Setup** once. BetterTile
+   saves the apps, positions and mode on each regular desktop, including
+   the mode on empty desktops. It can briefly visit a desktop to verify
+   windows there. A failed save keeps the previous setup.
+2. When you want that setup back, choose **Restore Setup**. One click
+   starts all available desktops. BetterTile reopens missing apps and
+   waits for their windows. You choose between similar windows. Each app
+   decides which documents to reopen.
+3. To replace the saved positions, choose **Save Current Setup** again.
+   Moving a divider or changing a default leaves the saved positions intact.
 
-### Start with one desktop
+### Restore on Launch
 
-1. Open **Settings → Workspaces**. If you use several displays, choose
-   the display with the desktop you want. Enter Writing, choose a default
-   layout if you want one, then click **Save Workspace**. Saving leaves
-   the windows in place. **Desktop Workspaces → Name This Desktop…**
-   in the menu bar opens the same page.
-2. In **Desktop Workspaces**, choose **Apply “Two Columns”** to arrange the
-   open windows. To change the default later, open **Workspaces** or
-   choose **Use as Default** in **Saved Layouts**. Review the selected
-   desktop and layout, then click **Save Workspace**.
-3. Move a divider. Choose **Remember Arrangement**. Use **Restore Arrangement**
-   whenever you want to return to those positions.
-4. On another desktop, repeat the first step for Research. To create a desktop
-   instead, choose **Add a Desktop…**, pick a display and confirm. Leave the
-   name blank to create an ordinary macOS desktop.
+In **Settings → Workspaces**, choose **Restore on Launch** after you
+save a setup. BetterTile keeps one setup on this Mac. Quitting leaves
+that save intact. You can still choose **Restore Setup** at any time.
+
+- **Off** leaves your windows in place. This is the default.
+- **Ask to Restore** shows the counts of saved displays, desktops and
+  windows. Choose **Restore** or **Not Now**.
+- **Restore Last** starts restoring the last **Save Current Setup** when
+  you open BetterTile. Choose **Turn On Restore Last** to confirm. It can
+  visit desktops and arrange open windows without an initial prompt.
+  Saving again replaces the setup it uses. If another action changes
+  the saved positions or modes, Workspaces tells you why Restore Last
+  turned off. Check the new setup before turning it on again.
+
+Both choices work at sign-in if you turn on **Launch at login** in General.
+BetterTile waits up to six seconds for windows and desktops to settle.
+If the wait expires, check the status and use **Restore Setup** when
+you are ready. Starting work during that wait skips the restore.
+Waking this Mac or reopening Settings does not repeat it. Both choices
+ask before opening missing apps or reopening a window.
+If a restore stops partway through, BetterTile asks before starting
+again. Choosing **Not Now** keeps that safeguard. A completed restore
+or a new **Save Current Setup** clears it.
+
+### Customize one desktop
+
+Select a display and a desktop card in **Workspaces**. Selecting a card
+keeps you on the current desktop. A saved card shows a diagram of the saved
+positions. Choose **Go to Desktop** to visit another desktop.
+
+| What you want | What to choose |
+| --- | --- |
+| Call a desktop Writing | Enter a **Workspace name**. Unnamed desktops can use their number. |
+| Start Writing in Adaptive and Design in Tabbed | Set **Default window mode** on each desktop. **App default** follows Window Layout. **Use Adaptive Now** switches the current desktop immediately. |
+| Use Two Columns on both desktops | Link the same **Saved Layout** on each desktop. **Apply Layout** arranges open windows using its mode. |
+| Return to your wider editor, mail windows and other desktops | Adjust the divider and choose **Save Current Setup**. **Restore Setup** uses the captured positions and modes. The Two Columns layout stays unchanged. |
+
+**Done** updates the selected workspace. Before the first setup save,
+these changes last until you quit. **Save Current Setup** includes pending
+edits and keeps them on this Mac. **Revert** discards unsaved edits.
+If a link to a desktop lasts only until you quit, the page says so.
+While a setup is saved, **Remove Workspace…** is unavailable for its
+desktops. **Forget Setup…** removes the whole setup.
+**Link to Workspace…** in Saved Layouts opens the same editor.
 
 ### Switch windows and desktops
 
-Open **Settings**. Under **Switching & Dock**, choose **Window Switcher**,
-**Window Previews** or **Desktop Bar**. The menu bar shortcuts in
+Open **Settings**. Under **Switching & Dock**, choose **Window Previews**,
+**Window Switcher** or **Desktop Bar**. The menu bar shortcuts in
 **Desktop Workspaces → Switching & Dock** open the same pages. Changes
-to these three pages take effect immediately.
+to these three pages take effect immediately. **Reset to Default** at the
+end of a page restores that page. It keeps your shortcut, window picture
+choices and workspaces.
 
-- **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
-  shortcut. Choose Command-Tab to replace the macOS app switcher.
-  Tap once to switch back. Each Tab selects one window, including other
-  windows of the same app. Hold Command or Option to browse. A second Tab
-  opens the picker immediately. Add Shift to go back. Move the pointer to highlight a
-  window. Release the key to switch to the highlighted window.
-  Grid is the starting view. Choose **List** for a vertical list of titles
-  and small previews. The picker centers on the focused window’s display.
-  If that display is unknown, it uses the pointer’s display. Both views start with a
-  window selected. Type to search by app, title or workspace, even while
-  holding the shortcut. Search stays open when you release the key.
-  Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
-  macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
-  You can also open **Desktop Workspaces → Window Switcher…** directly.
-  **Switcher size** changes both List and Grid. The switcher always shows
-  app names and icons. In Grid they sit below each picture.
-- **Window Previews**. For Dock previews, turn on **Desktop Bar** and
-  **Show windows on hover**. Choose **Side by Side** or **Stacked** for the
+- **Window Previews**. Turn on **Show windows on hover**. It works
+  even when Desktop Bar is off. Choose **Side by Side** or **Stacked** for the
   windows of one Dock app. Use **Picture size** to adjust the previews.
-  **Regular** shows the app icon, name and window title under each picture.
-  **Compact** hides the label when a picture is available. Windows without
+  The header names the app. **Regular** shows a title and desktop below
+  each picture. **Compact** keeps the desktop on the picture. Windows without
   a picture keep their icons and titles. These choices affect Dock previews only.
   Use app icons and titles, or choose **Enable Window Previews…** for
   still pictures. macOS asks for Screen Recording access. Check its status
@@ -70,21 +91,62 @@ to these three pages take effect immediately.
   clears them. If macOS asks you to reopen BetterTile, you can finish Setup
   first. Previews start when access takes effect. Choose **Use Icons Only** to
   cancel the request. You can manage the macOS permission in System Settings.
-- Turn on **Show Desktop Bar** to switch desktops by number. You can start
-  with no workspaces or Saved Layouts. Choose Numbers, Miniatures or Buttons.
-  **Match Dock size** follows the Dock as you resize it.
-  Turn it off to choose Small, Medium or Large. Choose Clear or Regular
-  for glass, or Solid for an opaque background. This choice also applies
-  to Dock previews. Your accessibility settings take priority. Hover over a desktop to see its windows. Click to visit it.
+- **Window Switcher**. Choose Option-Tab to keep the macOS Command-Tab
+  shortcut. Choose Command-Tab to replace the macOS app switcher.
+  Minimized, hidden and full-screen windows are under **•••**, not in the
+  Tab order. If another BetterTile shortcut uses the same keys, the page
+  shows **Shortcut paused** and the reason. The switcher returns when you
+  change that shortcut. Option-Tab does nothing while Secure Input is on,
+  for example in a password field.
+  Tap once to switch back. Each Tab selects one window, including other
+  windows of the same app. Hold Command or Option to browse. A second Tab
+  opens the picker immediately. Add Shift to go back. Move the pointer to highlight a
+  window. Release the key to switch to the highlighted window.
+  Grid is the starting view. Choose **List** for a vertical list of titles
+  and small previews. The switcher opens on the display under the pointer.
+  Use **Show on** to choose the active window's display or the main display.
+  Both views start with a
+  window selected. Type or click the magnifier to open a search field above
+  the results. Search by app, title or workspace, even while holding the
+  shortcut. Search stays open when you release the key.
+  Press Return to switch or Escape to cancel. **Off** returns the shortcut to macOS.
+  macOS handles Command-Tab while a workspace dialog is open or BetterTile is busy.
+  You can also open **Desktop Workspaces → Window Switcher…** directly.
+  **Switcher size** changes both List and Grid. The switcher always shows
+  app names and icons. In Grid they sit below each picture.
+- **Desktop Bar**. Turn on **Show Desktop Bar**. You can start without
+  workspaces or Saved Layouts. Choose Numbers, Miniatures or Buttons.
+  **Beside Dock** follows the Dock. Turn off **Match Dock size** to choose
+  Small, Medium or Large. For **Left Edge** and **Right Edge**, choose the
+  main display or the display under the pointer. Point at the middle of
+  that edge to reveal the bar, or turn on **Stay visible**.
+  Turn on **Show chevron** to fold the bar. The handle shows the current
+  desktop number when available. Click the chevron again to expand it.
+  BetterTile remembers the fold. When a second row fills up, choose
+  **Pages** to move a page at a time or **Scroll** to move gradually.
+  Use the arrows or scroll over the desktops. If only one drawer button
+  fits, click it for List or Control-click for Grid.
+  Choose Clear or Regular for glass, or Solid for an opaque background.
+  This choice also applies to Dock previews. Your accessibility settings
+  take priority. Hover over a desktop to see its windows. Click to visit it.
+  BetterTile can visit only a desktop with an open window. It cannot
+  switch to an empty desktop.
   Miniatures show the desktop number and window positions. They work
   without Screen Recording. Full-screen apps do not get a desktop number.
   Hover over a Dock app to see its windows. Click one to focus it. A
   minimized window has a **Restore & Focus** card. BetterTile waits for
   the window to finish opening before bringing it forward. Scroll
-  or use the arrows for more windows. The list and grid buttons beside the
-  Dock open all windows, desktops and Saved Layouts. A name replaces its
-  desktop number in the list. The grid keeps the number above the name.
-  Click **+** in the grid to review a new desktop before creating it.
+  or use the arrows for more windows. **List** and **Grid** open the same
+  drawer. Use **Windows** to focus a window, **Desktops** to visit or
+  manage a desktop and **Layouts** to apply a Saved Layout to the current
+  desktop. Switch views to keep your place. Each section keeps its own
+  query until you close search. Click **+** in the Desktops grid to
+  review a new desktop before creating it.
+
+Choose **Preview Size** to try a sample at its actual size. **Try Desktop
+Bar** shows an interactive sample. Try 3, 7 or 18 sample desktops.
+These examples use invented windows. They never switch desktops or
+change another app.
 
 Window Switcher and Desktop Bar share a window list. A ↗ marks a window
 on another desktop. Turn off **Include windows on other desktops** in
@@ -98,9 +160,21 @@ stay visible. macOS can omit the title until you visit a desktop. In
 that case, BetterTile can show a numbered window and its destination.
 Selecting it visits the desktop and checks the exact window again. If a
 desktop or window changes, reopen the picker to see the latest choices.
+A failed switch leaves a status message. BetterTile never opens the Mission
+Control overview to switch windows.
+
+BetterTile reaches another desktop by activating an app that has a window
+there. This has two limits:
+
+- An empty desktop has no app to activate. Use the macOS desktop shortcut or
+  a trackpad gesture.
+- An app with windows on several desktops can fail to bring the one you
+  chose. BetterTile then says that it could not verify the switch. Go to that
+  desktop with macOS.
 
 In the switcher and Dock previews, hover over a window to see **×** (close)
-and **−** (minimize). These buttons act on that one window, even on another
+and **−** (minimize). Small pictures show them in the top left. Larger
+ones keep them at the trailing edge. The buttons act on one window, even on another
 desktop when BetterTile can verify it. Close leaves any save prompt to the app.
 In the switcher, release Option to finish the action. In a Dock preview,
 release Option before clicking. The buttons are unavailable for hidden tabs,
@@ -110,11 +184,14 @@ Open **•••** in the switcher or a Dock preview for window actions and
 Settings. **Restore** in this menu brings back the named window without
 requesting focus. If the window is on another desktop, BetterTile visits it and checks
 the window again before restoring it. **Show** unhides the whole app.
-Choose **Open Mission Control** for a full-screen window. These actions
-stay out of quick switching. Hovering never restores a window.
+Selecting a verified full-screen window can focus it on its own Space.
+These actions stay out of quick switching. Hovering never restores a window.
 
 Choose the list or grid button beside the Dock for windows, workspaces and
-Saved Layouts. Long lists have shortcuts to each section. When space is tight,
+Saved Layouts. Click the magnifying glass to search those sections.
+Use the arrow keys and Return to focus a window. Click a desktop or
+layout to select it. Escape closes search. Long lists have shortcuts
+to each section. When space is tight,
 the bar can wrap or move inward from the Dock. If BetterTile cannot
 verify the desktop order, Settings explains why the numbers are missing.
 The style returns when the order is available. Control-click a single button
@@ -132,54 +209,54 @@ Confirm which apps will open. Each app decides which windows to reopen.
 Choose the layout again to review those windows. Apply Here never opens
 an app.
 
-### Workspace Continuity
+### What Restore Setup checks
 
-Open **Settings → Workspaces** or **Desktop Workspaces → Workspace
-Continuity…** on a named desktop. Choose **Save Workspace** to keep your
-changes. **Revert** reloads the current desktop.
-**Keep workspaces on this Mac** saves names, defaults and remembered positions
-for all workspaces. Otherwise they last until you quit. Window titles and
-pictures are never saved.
-
-Choose what happens **At sign-in**. Turn on **Launch at login** in General
-for reminders or reconnection.
-
-| Choice | When BetterTile starts at sign-in |
-| --- | --- |
-| Do Nothing | You link the workspace to a desktop when you need it. |
-| Remind Me | You see a reminder to choose a desktop. |
-| Reconnect to Desktop 2 | BetterTile links the workspace to the second desktop on the saved display, even if you changed the desktop order. |
-
-Reconnecting uses the display identifier and desktop number. If a desktop is
-missing, BetterTile can add one per missing workspace in Mission Control.
-It saves the actual position if there was a gap. **Reconnect Desktops Now**
-runs the same check on request. If creation stops, check Mission Control
-before retrying. Reconnecting leaves apps and windows in place.
-
-After a normal restart, go to the desktop you want and choose **Use This
-Desktop for “Writing”**. To add a new desktop, choose **Create Desktop for
-“Writing”…**. Shared or full-screen Spaces can require manual selection.
-
-### Resume work
-
-- **Keep arrangement updated** remembers the current windows and updates
-  their positions after you move or resize them. You can switch to another
-  display right away. Each workspace remembers its own changes.
-  Closing or replacing a window preserves the last remembered positions.
-  Choose **Remember Arrangement** to accept a different set of windows.
-  After a restart, choose **Remember Arrangement** or **Restore Arrangement**
-  to resume updates.
-- **Reopen Missing Apps…** lists installed apps that have quit. **Reopen
-  Apps** leaves placement to each app. **Reopen & Restore** waits for
-  matching windows on this desktop. Typing, clicking, scrolling or switching
-  desktops cancels the pending restore. Apps decide which documents reopen.
-  BetterTile skips running apps, including those on other Spaces.
-- **Restore Arrangement** lets you match ambiguous windows in one review.
-  Each diagram highlights the position you are choosing. A changed desktop
-  or missing match stops the restore. To return to the shared layout instead,
-  choose its **Apply** command.
-- **Forget Arrangement…** clears the remembered positions for one workspace.
-  **Forget All Workspaces…** leaves Saved Layout files and macOS desktops intact.
+- A setup uses the display and desktop position after you relaunch.
+  BetterTile links existing desktops quietly.
+  Restore reports a missing desktop and continues with
+  available desktops. Your next save updates the connected displays.
+  It keeps the names and defaults of removed desktops for reconnection.
+  It keeps the whole setup for any disconnected display.
+  Use **Create Desktop for…** to add a missing desktop. Only explicit
+  creation opens Mission Control. If you link a saved workspace to another
+  desktop on the same display, the next launch uses that desktop.
+- If **Restore Last** cannot start, a Result pill says why.
+- Saving includes eligible windows that BetterTile can identify on one
+  regular desktop. Hidden, minimized, full-screen and excluded windows
+  can be unavailable. If a window is shared or unverified, the save can
+  stop. A new window on a saved empty desktop stays in place. If BetterTile
+  names an app with an open dialog, finish or cancel the dialog in that
+  app and try again. If a save must visit other desktops, start from a
+  desktop with a window. A failed save leaves the previous setup intact.
+- Restore opens a missing app once. If the app is still running with no
+  windows, BetterTile can ask that same copy to reopen in the background.
+  The app chooses what to open. If several windows of one app are missing
+  across connected displays, open them on their saved desktops first. A hidden or
+  minimized window can prevent reopening. Earlier or changed saves
+  require review.
+- If BetterTile finds a conflict such as an extra window before starting
+  a display, it reports that display and continues with the others.
+  Cancelling or losing track of a move stops the whole restore.
+- Restore visits each saved desktop that has windows, then returns to the
+  desktop where you started. Each of these desktops needs an open window
+  that BetterTile can reach. Restore cannot switch to an empty desktop, not
+  even to open a missing app there. It stops and asks you to switch
+  yourself. Go to that desktop and choose **Restore Setup** again, or open
+  the missing app there first. If you start on an empty desktop, Restore
+  stays on the last desktop it restored, tells you, and continues with the
+  other displays. Restore never moves the pointer.
+- Before opening an app on an already visible desktop, Restore checks
+  which display has focus. If it asks, click a window on the indicated
+  display or open the missing app there, then choose **Restore Setup**.
+- Restore cannot move a window to another desktop. If a saved window is now
+  on a different desktop, Restore names the app and asks you to open the
+  window on its saved desktop. Move it there with macOS, then restore again.
+- Click **Cancel** to stop. A new click, scroll or keystroke can stop the
+  next step. Completed placements and reopened apps stay in place.
+  BetterTile reports partial progress and keeps the save.
+- **Forget Setup…** removes the setup, names, defaults and links from this
+  Mac after confirmation. Your apps, windows, macOS desktops and Saved
+  Layout files stay in place. The save contains no window titles or pictures.
 
 ### Write a setup file
 
@@ -198,8 +275,8 @@ names. Study uses Safari and Notes side by side. Library uses tabs.
    Choose a desktop number separately on each Mac.
 3. Choose **Desktop Workspaces → Import Workspace Setup…** and review the
    list before importing. Resolve any name conflicts in the file first.
-   Choose **Use This Desktop for…** or **Create Desktop for…**. Enable
-   **Keep Workspaces on This Mac** to retain the names after quitting.
+   Choose **Use This Desktop for…** or **Create Desktop for…**. Arrange
+   the windows, then choose **Save Current Setup** to keep them on this Mac.
 
 For more complex shapes, use the [Saved Layout format](#files-and-migration).
 BetterTile manages the local workspace file and never saves Space IDs.

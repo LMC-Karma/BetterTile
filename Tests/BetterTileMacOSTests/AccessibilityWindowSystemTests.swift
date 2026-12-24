@@ -269,6 +269,9 @@ private final class ReportedApplication: NSRunningApplication, @unchecked Sendab
     #expect(focus(.success, subrole: "AXDialog") == .otherWindow(isTransientPopup: false))
     // Finder's desktop is a scroll area; no window has focus.
     #expect(focus(.success, role: "AXScrollArea", subrole: nil) == .noWindow)
+    #expect(focus(.success, role: nil, subrole: nil) == .unknown)
+    #expect(focus(.success, role: nil, matches: true) == .unknown)
+    #expect(focus(.success, role: "AXUnknown", subrole: nil) == .unknown)
     #expect(focus(.noValue, role: nil, subrole: nil) == .noWindow)
     #expect(focus(.cannotComplete, role: nil, subrole: nil) == .unknown)
     #expect(focus(.attributeUnsupported, role: nil, subrole: nil) == .unknown)

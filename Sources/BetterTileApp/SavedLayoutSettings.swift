@@ -255,8 +255,10 @@ struct SavedLayoutSettings: View {
                         let file = editor.isDirty || editor.hasInvalidSource ? nil : editor.url?.lastPathComponent
                         SettingsGroup("Workspaces") {
                             SettingsRow("Current desktop on " + targetName,
-                                        caption: "Choose a default layout in Workspaces. You decide when to apply it.") {
-                                Button(file == nil ? "Workspaces" : "Use as Default") {
+                                        caption: file == nil
+                                            ? "Save a layout to link it to this desktop’s workspace."
+                                            : "Link this layout for later. You can apply it without changing the workspace’s default mode.") {
+                                Button(file == nil ? "Workspaces" : "Link to Workspace…") {
                                     guard let displayID else { return }
                                     runtime.showContinuity(on: displayID, suggestedFile: file, requiring: targetDesktop)
                                 }

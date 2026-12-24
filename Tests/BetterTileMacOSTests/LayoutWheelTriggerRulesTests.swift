@@ -1,4 +1,5 @@
 import AppKit
+import BetterTileTestSupport
 import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
@@ -25,6 +26,8 @@ import Testing
     var pointer = BTPoint(x: 800, y: 500)
     /// The modifier state read at the activation deadline; nil uses the last delivered sample.
     var currentFlags: UInt?
+    /// How often the controller read that state.
+    private(set) var flagReads = 0
     /// The Fn key's own key code. Other function-flag events come from arrow keys.
     static let functionKeyCode: UInt16 = 63
     static let rightArrowKeyCode: UInt16 = 124
@@ -49,7 +52,7 @@ import Testing
             }, addLocalMonitor: { [unowned self] mask, handler in
                 self.local[mask.rawValue] = handler
                 return NSObject()
-            }, removeMonitor: { _ in }, modifierFlagsProvider: { [unowned self] in currentFlags })
+            }, removeMonitor: { _ in }, modifierFlagsProvider: { [unowned self] in flagReads += 1; return currentFlags })
         controller.captureHandler = { _ in
             LayoutWheelTarget(windowID: .init(rawValue: "fixture"), displayID: .init(rawValue: "display"),
                               visibleFrame: .init(x: 0, y: 0, width: 1600, height: 1000))

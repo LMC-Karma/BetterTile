@@ -9,9 +9,9 @@ import SwiftUI
 /// Only these explicit actions can leave the fast switching path.
 /// A hidden app has no trustworthy live window list.
 @MainActor enum OtherWindow {
-    case minimized(WindowSnapshot, SavedLayoutDesktop, visit: DesktopNavigation? = nil)
+    case minimized(WindowSnapshot, SavedLayoutDesktop, asOf: UInt64, visit: DesktopNavigation? = nil)
     case hidden(NSRunningApplication)
-    case fullScreen(WindowSnapshot)
+    case fullScreen(WindowSnapshot, space: NativeSpaceID, source: WorkspaceObservation)
 
     struct MenuLabel {
         let title: String
@@ -26,7 +26,7 @@ import SwiftUI
             switch choice {
             case .hidden(let app):
                 return .init(title: "Show \(app.localizedName ?? "Hidden App")", detail: "All windows", image: app.icon)
-            case .minimized(let window, _, _), .fullScreen(let window):
+            case .minimized(let window, _, _, _), .fullScreen(let window, _, _):
                 let pid = window.processIdentifier
                 if applications[pid] == nil {
                     let app = RunningApplicationLookup.application(processIdentifier: pid)
@@ -37,10 +37,10 @@ import SwiftUI
                 let (name, image) = applications[pid] ?? ("Window", nil)
                 let title = window.title.isEmpty ? name : window.title
                 if case .fullScreen = choice {
-                    return .init(title: "Open Mission Control", detail: name + " · " + title, image: image)
+                    return .init(title: "Switch to “\(title)”", detail: name + " · Full Screen", image: image)
                 }
                 let action = fromDock ? "Restore & Focus" : "Restore"
-                if case let .minimized(_, target, proof?) = choice,
+                if case let .minimized(_, target, _, proof?) = choice,
                    let index = proof.order.firstIndex(of: target.spaceID) {
                     let display = displayName(target.displayID).map { " · " + $0 } ?? ""
                     return .init(title: "\(action) “\(title)”", detail: "Desktop \(index + 1)" + display + " · " + name,

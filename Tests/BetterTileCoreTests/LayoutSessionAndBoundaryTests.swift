@@ -4,6 +4,50 @@ import Testing
 
 private let sessionDisplay = DisplayID(rawValue: "main")
 
+@Test func restoringAnEmptySpaceKeepsTheActiveSessionAndItsWindows() throws {
+    var store = LayoutSessionStore()
+    let first = NativeSpaceID(rawValue: 1)
+    let second = NativeSpaceID(rawValue: 2)
+    let other = SavedLayoutDesktop(displayID: sessionDisplay, spaceID: second)
+    let active = SavedLayoutDesktop(displayID: sessionDisplay, spaceID: first)
+    let window = WindowID(rawValue: "visible")
+    let original = store.activate(displayID: sessionDisplay, windowIDs: [window], focusedWindowID: window,
+                                  defaultMode: .manual, reuseActiveWhenUnmatched: false, nativeSpaceID: first).session
+    let changedOccupied = store.restoreEmptyMode(.bento, on: active, current: first)
+    let changedStale = store.restoreEmptyMode(.bento, on: other, current: second)
+    let changedInactive = store.restoreEmptyMode(.tabbed, on: other, current: first)
+    #expect(!changedOccupied && !changedStale && changedInactive)
+    #expect(store.session(for: sessionDisplay) == original)
+    let saved = try #require(store.allSessions(for: sessionDisplay).first { $0.nativeSpaceID == second })
+    #expect(saved.windowIDs.isEmpty && saved.mode == .tabbed)
+    let selected = store.select(displayID: sessionDisplay, nativeSpaceID: second, defaultMode: .manual)
+    #expect(selected == saved)
+    let changedActive = store.restoreEmptyMode(.manual, on: other, current: second)
+    #expect(changedActive)
+    #expect(store.session(for: sessionDisplay)?.mode == .manual)
+    #expect(store.session(for: sessionDisplay)?.revision != saved.revision)
+    store.update(sessionDisplay) { $0.tabbedBaselineFrames = [window: .init(x: 20, y: 20, width: 60, height: 80)] }
+    let changedRetained = store.restoreEmptyMode(.bento, on: other, current: second)
+    #expect(!changedRetained)
+}
+
+@Test func restoringAnEmptyDesktopRequiresProofBeforeRetiringRemoteFocus() throws {
+    var store = LayoutSessionStore()
+    let current = NativeSpaceID(rawValue: 1)
+    let target = SavedLayoutDesktop(displayID: sessionDisplay, spaceID: current)
+    let remote = WindowID(rawValue: "remote")
+    _ = store.select(displayID: sessionDisplay, nativeSpaceID: current, defaultMode: .manual)
+    store.update(sessionDisplay) { $0.focusedWindowID = remote }
+    let before = try #require(store.session(for: sessionDisplay))
+    let missing = store.restoreEmptyMode(.bento, on: target, current: current)
+    #expect(!missing && store.session(for: sessionDisplay) == before)
+    let verified = store.restoreEmptyMode(.bento, on: target, current: current, verifiedElsewhere: [remote])
+    #expect(verified && store.session(for: sessionDisplay)?.focusedWindowID == nil)
+    store.update(sessionDisplay) { $0.windowIDs = [remote] }
+    let occupied = store.restoreEmptyMode(.manual, on: target, current: current, verifiedElsewhere: [remote])
+    #expect(!occupied && store.session(for: sessionDisplay)?.mode == .bento)
+}
+
 @Test func openingAndClosingWindowsUpdatesTheDisplaySessionImmediately() {
     var store = LayoutSessionStore()
     let a = WindowID(rawValue: "a")

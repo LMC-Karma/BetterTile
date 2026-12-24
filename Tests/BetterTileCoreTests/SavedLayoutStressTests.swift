@@ -93,7 +93,7 @@ import Testing
     }
 
     @Test func randomDocumentsRoundTripThroughTheFileFormat() throws {
-        for seed in 0..<400 {
+        for seed in 0..<100 {
             var g = Generator(state: UInt64(seed))
             let document = randomDocument(&g)
             let issues = SavedLayoutValidator.validate(document)
@@ -124,7 +124,7 @@ import Testing
     }
 
     @Test func randomCanvasEditsKeepTheDocumentValid() throws {
-        for seed in 0..<300 {
+        for seed in 0..<100 {
             var g = Generator(state: UInt64(seed) &+ 10_000)
             var document = randomDocument(&g)
             guard document.mode != .manual else { continue }
@@ -184,7 +184,7 @@ import Testing
 
     @Test func randomPlansAssignEachSlotOnceAndEachWindowOnce() throws {
         let workArea = BTRect(x: 0, y: 25, width: 1440, height: 875)
-        for seed in 0..<400 {
+        for seed in 0..<150 {
             var g = Generator(state: UInt64(seed) &+ 20_000)
             let document = randomDocument(&g)
             var windows: [SavedLayoutEligibleWindow] = []

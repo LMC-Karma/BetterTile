@@ -36,7 +36,7 @@ import Testing
         let presenter = makePresenter(clock)
         #expect(presenter.open(grouped, center: offscreen))
         #expect(clock.isRunning)
-        clock.settle(hz: 120)
+        clock.settle()
         #expect(!clock.isRunning)
         let resting = presenter.renderedFrameCount
         // The same state again, and the clock stays stopped.
@@ -45,7 +45,7 @@ import Testing
         // A new aim wakes it; it stops again once the snap settles.
         presenter.update(selection(.right))
         #expect(clock.isRunning)
-        clock.settle(hz: 120)
+        clock.settle()
         #expect(!clock.isRunning)
         let settled = presenter.renderedFrameCount
         #expect(settled > resting)
@@ -68,7 +68,7 @@ import Testing
             presenter.onClosed = { closedCount += 1 }
             #expect(presenter.open(grouped, center: offscreen, state: selection(.left)))
             #expect(presenter.holdsDrawables && presenter.isVisible)
-            clock.settle(hz: 120)
+            clock.settle()
             let full = try #require(presenter.drawableSizeForTesting)
             #expect(full.width >= grouped.diameter && full.height >= grouped.diameter)
             presenter.end(ending)
