@@ -359,13 +359,21 @@ They do not start a capture or change permission.
   checks the window, owner and current desktop again before the request.
   A direct Dock selection also requests focus once the same window is
   visible and stable. A new click, scroll or keystroke cancels that
-  focus request. The menu’s **Restore** action does not request focus.
+  focus request. The menu of the panel works the same way.
   **Show** checks the original running app and launch date before
   unhiding it. This action can reveal all of that app’s windows. The picker
   reads no hidden window titles. A full-screen choice can request focus
   once, then check the exact window and its original full-screen Space.
   It cannot take a window out of full screen. None of these choices starts an app or
   requests Screen Recording.
+- The menu of one window in the switcher or a Dock preview can focus, move,
+  resize, minimize or close that window, and hide or quit its app. Each action
+  needs an explicit choice. BetterTile checks the window and its owner
+  again first. Quit is an ordinary request that the app can refuse or answer
+  with a save prompt. BetterTile never forces an app to quit.
+- While the switcher is open, BetterTile reads the pointer position from macOS
+  when the pointer moves, so that windows in the switcher react to it. It keeps
+  no record. This stops when the switcher closes.
 - **Open Apps…** in a layout preview shows the names of installed apps
   for empty positions. It requires separate confirmation. Before each
   launch, BetterTile checks the desktop, layout file, app identity and

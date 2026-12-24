@@ -185,9 +185,17 @@ In the switcher, release Option to finish the action. In a Dock preview,
 release Option before clicking. The buttons are unavailable for hidden tabs,
 full-screen windows and windows BetterTile cannot verify.
 
-Open **•••** in the switcher or a Dock preview for window actions and
-Settings. **Restore** in this menu brings back the named window without
-requesting focus. If the window is on another desktop, BetterTile visits it and checks
+Right-click a window, or hover over it and click its **•••**, for more actions.
+You can switch to the window, move or resize it, minimize it, close it, and hide
+or quit its app. Finder has no Quit. **Move & Resize** needs a window that is on
+screen now, and an app that BetterTile does not ignore. Escape closes the menu
+and leaves the switcher or preview open. While you hold Option in the switcher,
+Escape closes both.
+
+Open **•••** at the top of the switcher or a Dock preview for windows that are
+minimized, hidden or in full screen, and for view options such as grid, list and
+size. **Restore & Focus** brings back the named window and brings it forward. If
+the window is on another desktop, BetterTile visits it and checks
 the window again before restoring it. **Show** unhides the whole app.
 Selecting a verified full-screen window can focus it on its own Space.
 These actions stay out of quick switching. Hovering never restores a window.

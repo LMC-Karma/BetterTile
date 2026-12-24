@@ -1033,10 +1033,10 @@ private struct SampleMoreButton: View {
         if interactive {
             Button { explains.toggle() } label: { glyph }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Window actions and settings")
-                .help("Window actions and settings")
+                .accessibilityLabel("Hidden windows, view options and settings")
+                .help("Hidden windows, view options and settings")
                 .popover(isPresented: $explains, arrowEdge: .bottom) {
-                    Text("In \(panel), this button lists window actions and opens Settings.")
+                    Text("In \(panel), this button lists hidden and minimized windows, view options and Settings.")
                         .font(SettingsFont.body)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: 220)

@@ -328,7 +328,7 @@ struct DockCompanionDrawer: View {
             .id(Destination.windows)
             if shown.windows.isEmpty {
                 if let otherWindows {
-                    Button("Window Actions and Settings…", action: otherWindows)
+                    Button("Hidden Windows and Settings…", action: otherWindows)
                         .padding(.horizontal, 8).frame(height: Self.actionHeight)
                 } else {
                     Label("No open windows", systemImage: "macwindow")

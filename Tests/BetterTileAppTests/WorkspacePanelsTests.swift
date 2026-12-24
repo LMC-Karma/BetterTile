@@ -952,7 +952,7 @@ struct WorkspacePanelsTests {
             }
         }
         for _ in 0..<2 {
-            runtime.showOtherWindows(from: source, app: f.system.windows[0].bundleIdentifier)
+            runtime.showPanelMenu(.preview(app: f.system.windows[0].bundleIdentifier!), from: source)
         }
         await Task.yield()
         #expect(menus == 2 && fixture.presented.isEmpty)
@@ -1247,4 +1247,5 @@ extension WorkspacePanelsTests {
 }
 
 extension WorkspacePanelsTests {
+
 }

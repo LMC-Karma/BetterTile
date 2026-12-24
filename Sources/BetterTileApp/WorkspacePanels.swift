@@ -107,12 +107,6 @@ import SwiftUI
         else if opening { WorkspacePanelMotion.reveal(panel) }
     }
 
-    var windowMenuAnchor: NSPoint {
-        let pointer = NSEvent.mouseLocation
-        guard let panel = switcher ?? drawer, panel.containsSurface(at: pointer) else { return pointer }
-        return NSPoint(x: panel.frame.maxX - 30, y: panel.frame.maxY - 36)
-    }
-
     func hideSwitcher() {
         let panel = switcher
         switcher = nil
@@ -459,6 +453,7 @@ import SwiftUI
     private var expanded = false
     private var searchMaterial: CGRect?
     private var pointerMonitors: [Any] = []
+    private var pointerIsInside = false
 
     func update(frame: NSRect, content: AnyView, searchable: Bool) {
         // A shadow calculated from the bounding rectangle of two glass
@@ -523,9 +518,25 @@ import SwiftUI
             return event
         }
         let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updatePointer(at: NSEvent.mouseLocation) }
+            MainActor.assumeIsolated {
+                self?.updatePointer(at: NSEvent.mouseLocation)
+                self?.deliverMove(at: NSEvent.mouseLocation)
+            }
         }
         pointerMonitors = [local, global].compactMap { $0 }
+    }
+
+    /// The picker takes the keyboard but leaves its application in the background. macOS
+    /// then sends most pointer moves to the application in front, and the cards lose hover.
+    /// Give the panel each move over it, and one more after the pointer leaves.
+    func deliverMove(at point: NSPoint) {
+        let inside = !ignoresMouseEvents && frame.contains(point)
+        guard inside || pointerIsInside else { return }
+        pointerIsInside = inside
+        guard let move = NSEvent.mouseEvent(with: .mouseMoved, location: convertPoint(fromScreen: point), modifierFlags: NSEvent.modifierFlags,
+                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return }
+        sendEvent(move)
     }
 
     func updatePointer(at point: NSPoint) {
@@ -693,7 +704,7 @@ import SwiftUI
                 default: break
                 }
             }
-            if event.type == .leftMouseDown {
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
                 heldModifier = []
                 takeOverGesture()
             } else if event.type == .flagsChanged || event.type == .keyDown {
