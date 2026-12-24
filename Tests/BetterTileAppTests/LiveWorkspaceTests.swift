@@ -721,6 +721,48 @@ extension LiveWorkspaceTests {
         #expect(system.raiseRequests.isEmpty)
     }
 
+    @Test func aLongDragOnAnUntrackedDisplayDefersThePendingCheckpoint() async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let f = try SavedLayoutActionFixture(system: system)
+        defer { f.close() }
+        let url = f.root.appendingPathComponent("Workspaces.json")
+        let runtime = WorkspaceRuntime(model: f.model, store: WorkspaceStore(url: url))
+        defer { runtime.stop() }
+        let main = addMainWindow(to: system)
+        system.focusedID = system.windows[0].id
+        let settings = try #require(runtime.continuitySettings(on: f.other.id))
+        settings.keep = true
+        settings.follow = true
+        try #require(runtime.saveContinuity(settings, name: "Writing", defaultFile: nil) == nil)
+
+        let applier = try #require(f.model.savedLayoutApplier)
+        let snapshot = applier.snapshot
+        var captures = 0
+        applier.snapshot = { captures += 1; return try snapshot() }
+        system.windows[0].frame.size.width = 500
+        f.model.workspaceGeometryChanged?(system.windows[0].id)
+        await system.advance(by: .milliseconds(300))
+        system.focusedID = main.id
+        let drag = f.model.dragSnapForTesting
+        drag.primaryButtonIsPressed = { true }
+        drag.beginExposedWindowDrag(with: main)
+        f.model.workspaceGeometryChanged?(main.id)
+        try #require(!f.model.canRememberWorkspaceChanges)
+        await system.advance(by: .seconds(2))
+        #expect(captures == 0)
+        drag.primaryButtonIsPressed = { false }
+        drag.cancel()
+        await system.advance(by: .milliseconds(799))
+        #expect(captures == 0)
+        await system.advance(by: .seconds(1))
+        #expect(captures == 1)
+        let saved = WorkspaceStore(url: url).load()
+        #expect(saved.count == 1)
+        #expect(saved.first?.checkpoint?.windows.first?.rect.width == 0.5)
+        #expect(system.frameWriteCounts.isEmpty)
+        #expect(system.raiseRequests.isEmpty)
+    }
+
     @Test func unrelatedWindowsAndInterruptionsCannotUpdateACheckpoint() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }

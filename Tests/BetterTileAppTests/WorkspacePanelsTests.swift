@@ -122,6 +122,57 @@ struct WorkspacePanelsTests {
         #expect(system.frameWriteCounts.isEmpty && system.raiseRequests.isEmpty)
     }
 
+    @Test func findTransfersTheHeldShortcutToSearchOnlyOnce() throws {
+        let fixture = Fixture()
+        let panels = fixture.makePanels()
+        var searches = 0
+        var cancelled = false
+        panels.showSwitcher(content: content, onTakeover: { searches += 1 }) { cancelled = true }
+        let panel = try #require(fixture.presented.last)
+        let field = PickerSearchField(text: "", prompt: "Search windows")
+        panel.contentView?.addSubview(field)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option],
+            timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "f",
+            charactersIgnoringModifiers: "φ", isARepeat: false, keyCode: 3))
+        for _ in 0..<2 {
+            #expect(panel.performKeyEquivalent(with: event))
+            #expect(searches == 1 && !cancelled)
+        }
+        panel.cancelOperation(nil)
+        #expect(cancelled)
+    }
+
+    @Test func globalShortcutClosesThePickerUnlessFindTakesOver() async throws {
+        let fixture = Fixture()
+        let system = makeManualWindowSystem()
+        let model = makeOffscreenModel(system: system)
+        defer { model.shutdown() }
+        let runtime = WorkspaceRuntime(model: model, panels: fixture.makePanels())
+        defer { runtime.stop() }
+        var installed: CommandTabTap?
+        runtime.makeCommandShortcut = { notify in
+            CommandTabShortcut(onEvent: notify, isTrusted: { true }, install: { installed = $0; return true })
+        }
+        runtime.chooseShortcut(.command)
+        let tap = try #require(installed)
+        #expect(tap.consume(.keyDown, flags: .maskCommand, keyCode: 48))
+        #expect(tap.consume(.keyUp, flags: .maskCommand, keyCode: 48))
+        try #require(await system.waitFor { !fixture.presented.isEmpty })
+        let panel = try #require(fixture.presented.last)
+        // A global shortcut can consume this event before AppKit sees it.
+        #expect(!tap.consume(.keyDown, flags: .maskCommand, keyCode: 3))
+        #expect(!tap.consume(.keyUp, flags: .maskCommand, keyCode: 3))
+        #expect(!tap.consume(.flagsChanged, flags: [], keyCode: 0))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        await system.advance(by: .milliseconds(100))
+        try #require(panel.contentView != nil)
+        await system.advance(by: .milliseconds(400))
+        #expect(panel.contentView == nil)
+        #expect(system.raiseRequests.isEmpty)
+    }
+
     @Test func mouseDownTakesOverTheHeldShortcutBeforeAnyRowCanCommit() throws {
         let fixture = Fixture()
         let panels = fixture.makePanels()
