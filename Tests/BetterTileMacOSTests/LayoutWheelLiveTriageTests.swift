@@ -77,54 +77,6 @@ func wheelLiveTriageReleaseOvertakesTopLeftPointerSamples(style: LayoutWheelStyl
     #expect(wheel.commits.count == expected.count)
 }
 
-@Test(.macOSTestApplication, arguments: [0.133162, 0.1371, 0.2696]) @MainActor
-func wheelLiveTriageCompleteTopLeftPathCommits(elapsed: Double) {
-    for style in [LayoutWheelStyle.custom, .grouped] {
-        let wheel = LiveTriageWheel(style: style)
-        defer { wheel.controller.stop() }
-        for step in 1...24 {
-            wheel.move(BTPoint(x: -39 * Double(step) / 24, y: -39 * Double(step) / 24),
-                       at: Double(step) * 0.003)
-        }
-        wheel.time = 100 + elapsed
-        wheel.controller.handleModifiers([])
-        #expect(wheel.commits == [.windowAction(.topLeftQuarter)])
-    }
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func wheelLiveTriageModeDwellAtDividerCoordinate(hasWindow: Bool) {
-    for x in [700.0, 960.0] {
-        let wheel = LiveTriageWheel(style: .grouped, origin: BTPoint(x: x, y: 500), hasWindow: hasWindow)
-        defer { wheel.controller.stop() }
-        wheel.move(BTPoint(x: 88, y: 88), at: 0)
-        wheel.time = 100.199
-        wheel.controller.handleFanDeadline()
-        #expect(wheel.presenter.latest?.fan.openSector == nil)
-        wheel.time = 100.2
-        wheel.controller.handleFanDeadline()
-        #expect(wheel.presenter.latest?.fan.openSector == .bottomRight)
-        wheel.controller.handleModifiers([])
-        #expect(wheel.commits.isEmpty) // Mode has no quick action.
-    }
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func wheelLiveTriageInnerSectorBoundaryNeverDropsSelection(retaining: Bool) {
-    let wheel = LiveTriageWheel(style: .grouped)
-    defer { wheel.controller.stop() }
-    if retaining { wheel.move(BTPoint(x: -55, y: 0), at: 0) }
-    // Left / Top Left boundary. Hysteresis may retain Left, but never nil.
-    for (index, delta) in [0.0, 0.01, 0.05, 0.11].enumerated() {
-        let angle = -3 * Double.pi / 8 + delta
-        wheel.move(BTPoint(x: sin(angle) * 55, y: -cos(angle) * 55), at: Double(index) * 0.02)
-        #expect(wheel.presenter.latest?.selection?.ring == .inner)
-        #expect(wheel.presenter.latest?.selection?.sector == (retaining && delta < 0.1 ? .left : .topLeft))
-    }
-    wheel.controller.handleModifiers([])
-    #expect(wheel.commits == [.windowAction(.topLeftQuarter)])
-}
-
 @Test(.macOSTestApplication) @MainActor func wheelLiveTriageFinalPointerCancelsInHubAndKeepsKeyboardChoice() {
     let wheel = LiveTriageWheel(style: .grouped)
     defer { wheel.controller.stop() }

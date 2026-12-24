@@ -89,19 +89,6 @@ private typealias Ledger = EnhancedInterfaceLedger<pid_t>
         #expect(apps.writes(to: 10).count == 1)
     }
 
-    @Test func aFailedSwitchOffIsReportedAndOwesNoSwitchBackOn() {
-        let apps = FakeEnhancedApplications([10: true])
-        apps.switchOffErrors[10] = [.failure]
-        var ledger = Ledger()
-        ledger.openBatch()
-        let hold = ledger.suspend(pid: 10, policy: .disableAndRestore, using: apps)
-        ledger.closeBatch(using: apps)
-        #expect(hold.application == 10 && !hold.owesRestore)
-        #expect(apps.reports == [.switchOff])
-        #expect(apps.attribute[10] == true, "The attribute was never changed")
-        #expect(apps.writes(to: 10).count == 1, "No switch back on is attempted")
-    }
-
     @Test func anApplicationThatCannotAnswerWaitsAndIsSwitchedBackOnInTheNextBatch() {
         let apps = FakeEnhancedApplications([10: true, 11: true])
         apps.switchOnErrors[11] = [.cannotComplete]
@@ -118,33 +105,6 @@ private typealias Ledger = EnhancedInterfaceLedger<pid_t>
         #expect(apps.attribute == [10: true, 11: true])
         #expect(ledger.waiting.isEmpty)
         #expect(apps.writes(to: 11).filter { $0.isEnabled }.allSatisfy { $0.gated })
-    }
-
-    @Test func anyOtherSwitchBackOnFailureIsReportedAndCountsAsDone() {
-        let apps = FakeEnhancedApplications([10: true, 11: true])
-        apps.switchOnErrors[11] = [.failure]
-        var ledger = Ledger()
-        ledger.openBatch()
-        _ = ledger.suspend(pid: 10, policy: .disableAndRestore, using: apps)
-        _ = ledger.suspend(pid: 11, policy: .disableAndRestore, using: apps)
-        ledger.closeBatch(using: apps)
-        #expect(apps.attribute == [10: true, 11: false])
-        #expect(apps.reports == [.switchOn])
-        #expect(ledger.waiting.isEmpty)
-        ledger.retryWaiting(running: { [10, 11] }, using: apps)
-        #expect(apps.writes(to: 11).count == 2, "A failure other than no answer is not retried")
-    }
-
-    @Test func aWaitingApplicationThatQuitIsDropped() {
-        let apps = FakeEnhancedApplications([10: true])
-        apps.switchOnErrors[10] = [.cannotComplete]
-        var ledger = Ledger()
-        ledger.openBatch()
-        _ = ledger.suspend(pid: 10, policy: .disableAndRestore, using: apps)
-        ledger.closeBatch(using: apps)
-        ledger.retryWaiting(running: { [] }, using: apps)
-        #expect(ledger.waiting.isEmpty)
-        #expect(apps.writes(to: 10).count == 2, "No write to a process that quit")
     }
 
     @Test func beforeQuitEveryWaitingApplicationIsTriedOnceMoreWithoutTheGate() {

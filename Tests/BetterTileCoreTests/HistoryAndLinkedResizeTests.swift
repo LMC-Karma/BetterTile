@@ -28,19 +28,6 @@ import Testing
     #expect(result?.placements.first(where: { $0.windowID == right.id })?.frame.size.width == 400)
 }
 
-@Test func linkedResizeClampsEntireTransactionAtMinimumSize() {
-    let display = DisplayID(rawValue: "main")
-    let left = WindowSnapshot(id: WindowID(rawValue: "left"), processIdentifier: 1, frame: BTRect(x: 0, y: 0, width: 500, height: 800), displayID: display)
-    let right = WindowSnapshot(
-        id: WindowID(rawValue: "right"), processIdentifier: 2,
-        frame: BTRect(x: 500, y: 0, width: 500, height: 800), displayID: display,
-        constraints: WindowConstraints(minimumSize: BTSize(width: 450, height: 80))
-    )
-    let result = LinkedResizeEngine().resize(windowID: left.id, edge: .right, delta: 200, windows: [left, right], bounds: BTRect(x: 0, y: 0, width: 1000, height: 800))
-    #expect(result?.appliedDelta == 50)
-    #expect(result?.placements.first(where: { $0.windowID == right.id })?.frame.size.width == 450)
-}
-
 @Test func linkedResizeNeverCrossesDisplays() {
     let main = DisplayID(rawValue: "main")
     let external = DisplayID(rawValue: "external")

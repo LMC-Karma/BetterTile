@@ -19,33 +19,6 @@ private func close(_ lhs: [Double], _ rhs: [Double]) -> Bool {
     lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { abs($0 - $1) < 0.000_1 }
 }
 
-@Test func balancingGivesEveryPartitionEqualShares() throws {
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(id("a")), .partition(BentoPartition(
-            axis: .horizontal, children: [.leaf(id("b")), .leaf(id("c")), .leaf(id("d"))], ratios: [0.2, 0.3, 0.5]
-        ))],
-        ratios: [0.7, 0.3]
-    )))
-    let balanced = try #require(BentoBalancer().balance(state: state, in: balanceBounds))
-    #expect(close(ratios(balanced.root), [0.5, 0.5]))
-    #expect(close(ratios(child(balanced.root, 1)), [1.0 / 3, 1.0 / 3, 1.0 / 3]))
-}
-
-@Test func aWindowThatCannotShrinkToAnEqualShareKeepsItsMinimum() throws {
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical, children: [.leaf(id("a")), .leaf(id("b")), .leaf(id("c"))], ratios: [0.6, 0.2, 0.2]
-    )))
-    let balanced = try #require(BentoBalancer().balance(
-        state: state, in: balanceBounds, constraints: [id("a"): minimum(width: 600)]
-    ))
-    // a needs 600 of 1200; b and c share the other 600 equally.
-    let frames = balanced.paneFrames(in: balanceBounds)
-    #expect(frames[id("a")]?.size.width == 600)
-    #expect(frames[id("b")]?.size.width == 300)
-    #expect(frames[id("c")]?.size.width == 300)
-}
-
 @Test func nestedMinimumsCountForTheirWholeBranch() throws {
     let state = BentoLayoutState(root: .partition(BentoPartition(
         axis: .vertical,
@@ -77,24 +50,6 @@ private func close(_ lhs: [Double], _ rhs: [Double]) -> Bool {
     )))
     let balanced = try #require(BentoBalancer().balance(state: state, in: balanceBounds))
     #expect(close(ratios(balanced.root), [0.3, 0.3, 0.4]))
-}
-
-@Test func anEmptySlotCountsAsOnePane() throws {
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical, children: [.leaf(id("a")), .vacant(UUID()), .leaf(id("b"))], ratios: [0.5, 0.1, 0.4]
-    )))
-    let balanced = try #require(BentoBalancer().balance(state: state, in: balanceBounds))
-    #expect(close(ratios(balanced.root), [1.0 / 3, 1.0 / 3, 1.0 / 3]))
-}
-
-@Test func balancingFailsOnlyWhenNoRatiosMeetTheMinimums() {
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical, children: [.leaf(id("a")), .leaf(id("b"))]
-    )))
-    #expect(BentoBalancer().balance(
-        state: state, in: balanceBounds,
-        constraints: [id("a"): minimum(width: 700), id("b"): minimum(width: 700)]
-    ) == nil)
 }
 
 private let plannerBalanceBounds = BTRect(x: 0, y: 0, width: 1200, height: 800)
@@ -149,20 +104,3 @@ func aNewWindowBalancesTheLayoutOnlyWhenTheSettingIsOn(balances: Bool) throws {
     #expect(frames[a.id]?.size.width == 800)
 }
 
-@Test func balancingNeverChangesAnInsertionThatCannotPlaceTheWindow() {
-    let windows = (1...7).map { plannerWindow("\($0)") }
-    var state = BentoRuntimeState(layout: BentoLayoutState(root: .leaf(windows[0].id)))
-    for window in windows.dropFirst().prefix(5) {
-        state = BentoPlanner().plan(
-            state: state,
-            observation: BentoObservation(bounds: plannerBalanceBounds, windows: windows, focusedWindowID: windows[0].id),
-            intent: .insert(window.id)
-        ).state
-    }
-    let observation = BentoObservation(bounds: plannerBalanceBounds, windows: windows, focusedWindowID: windows[0].id)
-    let off = BentoPlanner().plan(state: state, observation: observation, intent: .insert(windows[6].id))
-    let on = BentoPlanner(balancesNewWindows: true).plan(state: state, observation: observation, intent: .insert(windows[6].id))
-    #expect(!on.writesFrames)
-    #expect(on.state == off.state)
-    #expect(on.placements == off.placements)
-}

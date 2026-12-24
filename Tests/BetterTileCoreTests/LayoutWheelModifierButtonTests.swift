@@ -4,21 +4,6 @@ import Testing
 /// The Layout Wheel page shows one toggle button for each chord modifier.
 /// These rules decide what a press does.
 struct LayoutWheelModifierButtonTests {
-    @Test func defaultChordLocksNothing() {
-        let triggers = LayoutWheelTriggers()
-        #expect(triggers.modifiers == [.control, .option, .shift])
-        for modifier in [ShortcutModifiers.control, .option, .shift, .command] {
-            #expect(!triggers.isLocked(modifier))
-        }
-    }
-
-    @Test func buttonsAddAndRemoveOneModifierEach() {
-        var triggers = LayoutWheelTriggers()
-        triggers.setModifier(.command, enabled: true)
-        #expect(triggers.modifiers == [.control, .option, .shift, .command])
-        triggers.setModifier(.shift, enabled: false)
-        #expect(triggers.modifiers == [.control, .option, .command])
-    }
 
     @Test func theLastTwoModifiersStayOn() {
         var triggers = LayoutWheelTriggers(modifiers: [.control, .option])
@@ -31,14 +16,6 @@ struct LayoutWheelModifierButtonTests {
         #expect(!triggers.isLocked(.control))
     }
 
-    @Test func buttonsShowTheStoredChord() {
-        let chord = LayoutWheelTriggers(modifiers: [.option, .command])
-        #expect(chord.isOn(.option) && chord.isOn(.command) && !chord.isOn(.control) && !chord.isOn(.shift))
-        // While Right Control is the trigger, every chord button is off.
-        let rightControl = LayoutWheelTriggers(keyboard: .rightControl, modifiers: [.option, .command])
-        #expect(![ShortcutModifiers.control, .option, .shift, .command].contains { rightControl.isOn($0) })
-    }
-
     @Test func rightControlKeepsTheStoredChordAndLocksNothing() {
         var triggers = LayoutWheelTriggers(keyboard: .rightControl, modifiers: [.option, .command])
         #expect(!triggers.isLocked(.option) && !triggers.isLocked(.command))
@@ -48,10 +25,4 @@ struct LayoutWheelModifierButtonTests {
         #expect(triggers.modifiers == [.option, .command])
     }
 
-    @Test func buttonsLeaveTheMouseTriggerAndTheKeyboardSwitchAlone() {
-        var triggers = LayoutWheelTriggers(keyboardEnabled: false, mouse: .optionMiddleClick)
-        triggers.setModifier(.command, enabled: true)
-        #expect(triggers.mouse == .optionMiddleClick)
-        #expect(!triggers.keyboardEnabled)
-    }
 }

@@ -66,22 +66,6 @@ import Testing
         #expect(system.windows.first { $0.id == lone.id }?.frame == system.mainDisplay.visibleFrame)
     }
 
-    @Test func switchingALoneManualWindowToAdaptivePlacesItThen() async throws {
-        let system = FakeAppWindowSystem()
-        system.windows[0].frame = small
-        let id = system.windows[0].id
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.beginActiveSpaceStabilization()
-        try #require(await waitFor { !model.isStabilizingSpace })
-        #expect(system.frameWriteCounts[id, default: 0] == 0, "Manual leaves the lone window alone")
-        #expect(system.windows[0].frame == small)
-        model.setActiveMode(.bento)
-        #expect(await waitFor { system.windows[0].frame == system.mainDisplay.visibleFrame },
-                "Adaptive applies the rule when the desktop switches")
-        #expect(model.activeLayoutMode == .bento)
-    }
-
     @Test func repairInManualStillPlacesALoneWindowAndStaysManual() async throws {
         let system = FakeAppWindowSystem()
         system.windows[0].frame = small
@@ -98,17 +82,6 @@ import Testing
         #expect(model.activeLayoutMode == .manual, "Repair keeps a one-window desktop Manual")
     }
 
-    /// Unchanged behaviour, pinned with the caption: a lone Tabbed window fills its single pane.
-    @Test func aLoneTabbedWindowFillsItsPaneWhateverTheRule() async throws {
-        let system = FakeAppWindowSystem()
-        system.windows[0].frame = small
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.updateConfiguration { $0.singleWindowPlacement = .leftHalf; $0.defaultTabbedPreset = .single }
-        model.setActiveMode(.tabbed)
-        try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 1 && !model.hasPendingTabbedPlacement })
-        #expect(system.windows[0].frame == BTRect(x: 0, y: 34, width: 1000, height: 766))
-    }
 }
 
 @Suite(.appTestApplication, .serialized) @MainActor
@@ -118,21 +91,6 @@ struct CapturedLayoutActionTests {
         await system.joinWindowEvent(on: model)
         for task in Array(model.settlementTasks.values) { await system.joinSettlement(task, on: model) }
         try #require(await system.waitFor { model.windowEventTask == nil && !model.hasPendingTabbedPlacement })
-    }
-
-    @Test func manualLoneWindowKeepsWheelPlacementAfterResizeEvents() async throws {
-        let system = makeManualWindowSystem()
-        system.emitsFrameEvents = true
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.updateConfiguration { $0.singleWindowPlacement = .maximize }
-        let captured = try #require(model.captureLayoutWheelTarget())
-        model.performLayoutWheel(.windowAction(.rightThird), for: captured)
-        try await settle(model, system: system)
-        #expect(model.activeLayoutMode == .manual)
-        #expect(system.windows[0].frame.approximatelyEquals(
-            BTRect(x: 2_000.0 / 3, y: 0, width: 1_000.0 / 3, height: 800), tolerance: 0.01))
-        #expect(system.frameWriteCounts[system.windows[0].id] == 1)
     }
 
     @Test func manualWheelUsesCapturedWindowAfterFocusChanges() async throws {

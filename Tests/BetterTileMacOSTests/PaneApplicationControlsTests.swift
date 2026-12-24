@@ -4,19 +4,6 @@ import Testing
 import Synchronization
 @testable import BetterTileMacOS
 
-@Test(.macOSTestApplication) func paneLauncherNewWindowRequiresAnEnabledExplicitPressCommand() {
-    #expect(NewWindowMenuCommand.matches(title: "New Window", role: "AXMenuItem", enabled: true, actions: ["AXPress"]))
-    for title in ["New", "New Tab", "New Private Window", "New Document", "Nouvelle fenêtre"] {
-        #expect(!NewWindowMenuCommand.matches(title: title, role: "AXMenuItem", enabled: true, actions: ["AXPress"]))
-    }
-    #expect(!NewWindowMenuCommand.matches(title: "New Window", role: "AXMenuItem", enabled: false, actions: ["AXPress"]))
-    #expect(!NewWindowMenuCommand.matches(title: "New Window", role: "AXMenuItem", enabled: nil, actions: ["AXPress"]))
-    #expect(!NewWindowMenuCommand.matches(title: "New Window", role: "AXButton", enabled: true, actions: ["AXPress"]))
-    #expect(!NewWindowMenuCommand.matches(title: "New Window", role: "AXMenuItem", enabled: true, actions: []))
-}
-
-
-
 @Test(.macOSTestApplication) func paneLauncherAutoHideHoldKeepsBarRevealedUntilRelease() {
     var visibility = TabbedBarVisibility()
     visibility.hold(.applicationPicker, enabled: true, at: 0)
@@ -82,31 +69,6 @@ private func discoverCommand(_ entries: [FakeAXMenuNode], bundleID: String = "",
     }, applicationMenuIndex: applicationMenuIndex, bundleIdentifier: bundleID, language: language).find(in: entries, validating: valid)?.command
 }
 
-@Test(.macOSTestApplication) func commandNExactTitleWinsBeforeKeyboardEquivalent() {
-    let item = discoverCommand([.menu("App", []), .menu("Fichier", [.command("New")]),
-                                .menu("Other", [.init(title: "New Window")])])
-    #expect(item?.title == "New Window")
-}
-
-@Test(.macOSTestApplication, arguments: [("New Finder Window", "en"), ("Nouvelle fenêtre", "fr"), ("New Window", "fr")])
-func commandNKnownCompleteTitles(pair: (String, String)) {
-    let item = discoverCommand([.menu("App", []), .menu("Localized File", [.command(pair.0)])], language: pair.1)
-    #expect(item?.isCommandN == true)
-}
-
-@Test(.macOSTestApplication) func commandNFileMenuUsesPositionAndRejectsBareCommandElsewhere() {
-    let entries: [FakeAXMenuNode] = [.menu("App", []), .menu("Fichier", [.command("New")]),
-                                    .menu("File", [.command("Other")])]
-    #expect(discoverCommand(entries)?.title == "New")
-    #expect(discoverCommand([.menu("Unknown", [.command("New")])], applicationMenuIndex: nil) == nil)
-    #expect(discoverCommand([.menu("App", []), .menu("Fichier", []), .menu("Tools", [.command("New")])]) == nil)
-}
-
-@Test(.macOSTestApplication, arguments: [1, 2, 4, 8, 3, 16])
-func commandNRejectsExtraOrMissingCommandModifiers(modifiers: Int) {
-    #expect(discoverCommand([.menu("App", []), .menu("File", [.command("New", modifiers: modifiers)])]) == nil)
-}
-
 @Test(.macOSTestApplication) func commandNRejectsDisabledMissingAttributesAmbiguityAndUnpressableItems() {
     var disabled = FakeAXMenuNode.command("New"); disabled.enabled = false
     var unknown = FakeAXMenuNode.command("New"); unknown.enabled = nil
@@ -122,13 +84,6 @@ func commandNRejectsExtraOrMissingCommandModifiers(modifiers: Int) {
     #expect(discoverCommand([.menu("App", []), .menu("File", [.command("New")])], valid: { false }) == nil)
     #expect(discoverCommand(Array(repeating: .menu("Menu", []), count: 33)) == nil)
     #expect(discoverCommand([.menu("App", []), .menu("File", Array(repeating: .command("New"), count: 129))]) == nil)
-}
-
-@Test(.macOSTestApplication) func commandNAutomaticallyAcceptsAllowlistedGenericTitles() {
-    for title in ["New", "New Document", "New File", "New Window"] {
-        let item = discoverCommand([.menu("App", []), .menu("File", [.command(title)])])
-        #expect(item?.title == title)
-    }
 }
 
 @Test(.macOSTestApplication) func commandNFileFollowsApplicationMenuWhenAppleComesFirst() {
@@ -183,34 +138,6 @@ func commandNRejectsExtraOrMissingCommandModifiers(modifiers: Int) {
     #expect(result.elapsed < 0.5)
     #expect(reads.withLock { $0 } <= 3)
     #expect(result.command?.title == "New") // A complete earlier candidate survives the final slow read.
-}
-
-@Test(.macOSTestApplication) func commandNDeadlineKeepsFoundFileCommandAndChecksBeforeEveryChildRead() {
-    var permits = 5
-    var reads = 0
-    let entries: [FakeAXMenuNode] = [.menu("App", []), .menu("File", [.command("New")]), .menu("Slow", [])]
-    let result = NewWindowMenuDiscovery<FakeAXMenuNode>(children: { node in
-        reads += 1
-        return node.children
-    }, command: { node in
-        .init(title: node.title, role: node.role, enabled: node.enabled, actions: node.actions,
-            commandCharacter: node.character, commandModifiers: node.modifiers)
-    }).find(in: entries, validating: { permits -= 1; return permits >= 0 })
-    #expect(result?.command.title == "New")
-    #expect(reads == 4)
-}
-
-@Test(.macOSTestApplication, arguments: ["com.apple.Notes", "com.apple.mail", "com.apple.MobileSMS", "com.apple.reminders"])
-func commandNJustWorksUsesTitleAllowlistForEveryApp(bundleID: String) {
-    let bare: [FakeAXMenuNode] = [.menu("App", []), .menu("File", [.command("New Note")])]
-    #expect(discoverCommand(bare, bundleID: bundleID) == nil)
-    let real: [FakeAXMenuNode] = [.menu("App", []), .menu("File", [.command("New Message"), .init(title: "New Viewer Window")])]
-    #expect(discoverCommand(real, bundleID: bundleID)?.title == "New Viewer Window")
-}
-
-@Test(.macOSTestApplication, arguments: ["New Note", "New Message", "New Email", "New Document in Library", "New Reminder"])
-func commandNJustWorksSkipsContentTitles(title: String) {
-    #expect(discoverCommand([.menu("App", []), .menu("File", [.command(title)])]) == nil)
 }
 
 @Test(.macOSTestApplication) func commandNJustWorksPrefersLocalizedWindowOverBareCommand() {

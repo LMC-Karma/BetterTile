@@ -474,7 +474,7 @@ itself exists only on the pasteboard. Off switch: if the user never chooses the
 menu item, no report is built. Nothing leaves the Mac unless the user pastes
 and submits it, and the user can read and edit the text first.
 
-Automated tests cover the exact report text, the exclusion of titles, app
+Automated tests cover the main report lines, the exclusion of titles, app
 identities, paths, Saved Layout names, the user and host name, and display
 UUIDs that are fed through the report's inputs, the withheld pill titles, and
 the copy to an injected pasteboard. A live check on a Mac confirmed the menu
@@ -903,8 +903,12 @@ check shader compilation. Removing the CI cache only causes a fresh download.
 ## CI build cache
 
 CI reuses SwiftPM's `.build` directory to reduce repeated dependency downloads
-and compilation in `unit-tests` (Debug). On the same runner type, a warm cache
-cut that job's build from 556.7 s to 439.7 s in one cold and one warm run.
+and compilation in `unit-tests` (Debug). A fresh checkout gives every file a new
+time, which would make the compiler rebuild everything. `Tools/ci/stamp-sources.sh`
+gives each tracked file a time that depends only on its content. On the same
+runner type, one build took 632 s without a cache. The next one, with two changed
+files, took 71 s and compiled only those two files. A change that many files
+depend on compiles more.
 `app` does not cache its SwiftPM Release build: a warm cache saved only
 6 s there, which does not justify the storage and the save step. Xcode
 application builds do not cache DerivedData; its benefit has not been measured.

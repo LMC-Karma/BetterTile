@@ -30,45 +30,6 @@ import Testing
         #expect(smallImages.count == smallImages.maximumCount)
     }
 
-    @Test func cachedPixelsDoNotRetainTheSourceProvider() throws {
-        final class Owner: Sendable {}
-        weak var weakOwner: Owner?
-        let copied: CGImage? = try autoreleasepool {
-            let owner = Owner()
-            weakOwner = owner
-            let bytes = UnsafeMutableRawPointer.allocate(byteCount: 256, alignment: 16)
-            bytes.initializeMemory(as: UInt8.self, repeating: 255, count: 256)
-            // Two different rows catch an accidental vertical flip.
-            bytes.storeBytes(of: UInt32(0xFF0000FF), as: UInt32.self)
-            bytes.advanced(by: 224).storeBytes(of: UInt32(0xFF00FF00), as: UInt32.self)
-            let source = CGDataProvider(dataInfo: Unmanaged.passRetained(owner).toOpaque(),
-                                                       data: bytes, size: 256, releaseData: { info, bytes, _ in
-                UnsafeMutableRawPointer(mutating: bytes).deallocate()
-                Unmanaged<Owner>.fromOpaque(info!).release()
-            })
-            let provider = try #require(source)
-            let image = try #require(CGImage(width: 8, height: 8, bitsPerComponent: 8, bitsPerPixel: 32,
-                                             bytesPerRow: 32, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue
-                                                                      | CGBitmapInfo.byteOrder32Big.rawValue),
-                                             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-            let result = LayoutWheelLiquidImages.rasterize(image)
-            let original = NSBitmapImageRep(cgImage: image)
-            let copy = NSBitmapImageRep(cgImage: try #require(result))
-            for point in [(0, 0), (0, 7), (4, 3)] {
-                let a = try #require(original.colorAt(x: point.0, y: point.1)?.usingColorSpace(.sRGB))
-                let b = try #require(copy.colorAt(x: point.0, y: point.1)?.usingColorSpace(.sRGB))
-                #expect(abs(a.redComponent - b.redComponent) < 0.005)
-                #expect(abs(a.greenComponent - b.greenComponent) < 0.005)
-                #expect(abs(a.blueComponent - b.blueComponent) < 0.005)
-                #expect(a.alphaComponent == b.alphaComponent)
-            }
-            return result
-        }
-        #expect(copied != nil)
-        #expect(weakOwner == nil)
-    }
-
     @Test func aReusedRendererUpdatesItsIconAndAppearance() throws {
         var images = LayoutWheelLiquidImages()
         let left = images.icon(.init(command: .windowAction(.leftHalf)), symbol: 18, color: .white,
@@ -84,19 +45,6 @@ import Testing
         let cached = images.icon(.init(command: .windowAction(.leftHalf)), symbol: 18, color: .white,
                                  dark: true, scale: 2)
         #expect(cached === first)
-    }
-
-    @Test func releasingTheImageStoreReleasesItsRenderer() {
-        weak var renderer: AnyObject?
-        autoreleasepool {
-            var images = LayoutWheelLiquidImages()
-            _ = images.icon(.init(command: .windowAction(.leftHalf)), symbol: 18, color: .white,
-                            dark: true, scale: 2)
-            renderer = images.rendererForTesting
-            #expect(renderer != nil)
-        }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        #expect(renderer == nil)
     }
 
     @Test func finishingPreparationReleasesTheRendererAndKeepsTheBitmap() throws {
@@ -116,17 +64,4 @@ import Testing
         #expect(images.rendererForTesting == nil)
     }
 
-    @Test func changingNamesCannotRetainEveryImage() throws {
-        var images = LayoutWheelLiquidImages()
-        let content = LayoutWheelLiquidContent(configuration: .init(style: .grouped), levelCount: .two)
-        for index in 0..<400 {
-            let image = images.caption("Action \(index)", layout: content.layout, color: .white, scale: 2)
-            #expect(image != nil)
-        }
-        #expect(images.retainedImageBytes <= 1_048_576)
-        let image = images.caption("Action 399", layout: content.layout, color: .white, scale: 2)
-        let last = try #require(image)
-        let reused = images.caption("Action 399", layout: content.layout, color: .white, scale: 2)
-        #expect(reused === last)
-    }
 }

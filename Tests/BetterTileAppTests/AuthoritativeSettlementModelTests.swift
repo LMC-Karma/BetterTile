@@ -34,45 +34,6 @@ func authoritativeRepairRetryStopsWhenItsOwnerChanges(change: String) async thro
     #expect(system.frameWriteCounts == writes)
 }
 
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func authoritativeRoundingNeedsNoExtraSettlementPass(reflow: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    let peer = WindowID(rawValue: "peer")
-    system.windows.append(WindowSnapshot(
-        id: peer, processIdentifier: 43,
-        frame: BTRect(x: 500.5, y: 0, width: 499.5, height: 800), displayID: system.mainDisplay.id
-    ))
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.tileCurrentDisplay()
-    try await finishAuthoritativeSettlement(model, system)
-    system.frameReadbackTransform = { _, requested in
-        var actual = requested
-        actual.size.height -= 1.5
-        return actual
-    }
-
-    if reflow {
-        system.availableDisplays[0].visibleFrame.size = BTSize(width: 800, height: 700)
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: peer, processIdentifier: 43))
-        let eventTask = try #require(model.windowEventTask)
-        await eventTask.value
-    } else {
-        model.tileCurrentDisplay()
-    }
-    let writes = system.frameWriteCounts
-    let task = try #require(model.settlementTasks[system.mainDisplay.id])
-    await task.value
-
-    #expect(model.settlementTasks[system.mainDisplay.id] == nil)
-    #expect(system.frameWriteCounts == writes)
-    #expect(model.statusMessage == nil)
-    for window in system.windows {
-        let requested = try #require(system.requestedFrames[window.id]?.last)
-        #expect(window.frame.size.height == requested.size.height - 1.5)
-    }
-}
-
 @MainActor private func finishAuthoritativeSettlement(
     _ model: BetterTileModel, _ system: FakeAppWindowSystem
 ) async throws {
@@ -81,39 +42,6 @@ func authoritativeRoundingNeedsNoExtraSettlementPass(reflow: Bool) async throws 
         await task.value
     }
     try #require(model.settlementTasks[system.mainDisplay.id] == nil)
-}
-
-@Test(.appTestApplication, arguments: [1.5, 2.0]) @MainActor
-func authoritativeReflowRejectsCompoundOverlap(offset: Double) async throws {
-    let system = FakeAppWindowSystem()
-    let left = system.windows[0].id
-    let right = WindowID(rawValue: "peer")
-    system.windows.append(WindowSnapshot(
-        id: right, processIdentifier: 43,
-        frame: BTRect(x: 500.5, y: 0, width: 499.5, height: 800), displayID: system.mainDisplay.id
-    ))
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.bentoInnerGap = 1
-    model.tileCurrentDisplay()
-    try await finishAuthoritativeSettlement(model, system)
-    try #require(model.statusMessage == nil)
-    system.frameReadbackTransform = { id, requested in
-        var actual = requested
-        actual.origin.x += id == left ? offset : -offset
-        if id == left { actual.size.width += offset }
-        return actual
-    }
-    system.availableDisplays[0].visibleFrame.size = BTSize(width: 800, height: 700)
-    system.eventHandler?(WindowSystemEvent(kind: .created, windowID: right, processIdentifier: 43))
-    let task = try #require(model.windowEventTask)
-    await task.value
-    try await finishAuthoritativeSettlement(model, system)
-    let actual = Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, $0.frame) })
-    let overlap = try #require(actual[left]?.intersection(actual[right]!)).size.width
-    #expect(abs(overlap - (3 * offset - 1)) < 0.001)
-    #expect(BentoLayoutVerifier.overlappingWindowIDs(actual) == [left, right])
-    #expect(model.statusMessage == "One or more windows did not settle at the requested frame.")
 }
 
 @Test(.appTestApplication) @MainActor

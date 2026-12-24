@@ -367,10 +367,11 @@ build. For build-affecting pull requests, these jobs run in parallel:
   source selection, appcast handling,
   signing policy and bundled licenses. Appcast tests use `xmllint` from Ubuntu's
   `libxml2-utils` package; all build and signing commands in these tests are stubs.
-- `unit-tests` (macOS): the Core, MacOS and App test targets, each with its own
-  `Tools/test.sh --filter` call and that product's parallel width (see
-  [Verify complete test runs](#verify-complete-test-runs)). SwiftPM builds all
-  targets while running these suites.
+- `unit-tests` (macOS): builds all test targets once. Then `Tools/ci/run-tests.sh`
+  runs the Core, MacOS and App tests at the same time, each in its own process.
+  The App tests run in two halves. Every process is one `Tools/test.sh --filter`
+  call with that product's parallel width (see
+  [Verify complete test runs](#verify-complete-test-runs)).
 - `app` (macOS, 60-minute limit): the Debug Xcode build, the Release Xcode build,
   the release workspace cleanup and dry-run key tests, then `swift build -c release`.
   The workspace test checks the macOS release tool's fixed temporary directory;
@@ -465,9 +466,16 @@ the run, because later products would fail the same way. A filter that starts
 with a product name, such as `BetterTileAppTests` or
 `'BetterTileMacOSTests.*NativeFocus'`, gets that product's width. Any other
 filter runs in one `swift test` call with Swift Testing's default width. Without
-the App cap, about 1,500 App tests run at once. One main-queue turn can then take
+the App cap, all App tests run at once. One main-queue turn can then take
 more than 20 s, and tests with a one-minute time limit fail. Plain `swift test`
 runs every product without a cap.
+
+After `swift build --build-tests`, `Tools/ci/run-tests.sh LOG_DIRECTORY` runs
+the products at the same time, as CI does. The second App half skips the same
+pattern that the first half selects, so no test is left out. Every part must
+report a complete passing summary. The script prints each line at once with the
+name of its part, so a part that hangs shows where it stopped. It exits with an
+error when any part fails.
 
 The runner refuses an inherited `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`,
 because one value would apply to every product and could put a release run on a
@@ -567,18 +575,19 @@ native focus lane.
 
 ### Native focus tests
 
-The opt-in native focus lane contains 18 macOS test functions that inspect key
+The opt-in native focus lane contains 15 macOS test functions that inspect key
 state or exercised an observed activation path. App tests stay in the default
 run unless they require a real key window while the process is inactive, or have
 test-specific activation evidence. A negative key-state assertion alone does not
 justify excluding an App test from the default run.
 
-The 13 App exceptions require real key status: the ordering regression, the
-already-ordered host check, the strip ordering/key-status check, two chooser Escape
-tests, seven Settings picker tests, and the Add Rule badge test. Six Settings tests
-and the badge test call `LivePanelHarness.open`, which requires a real key panel
-before native keyboard dispatch. The remaining exceptions assert positive real
-key status directly. No App exception is based on a measured activation episode.
+The 13 App exceptions are the ordering regression, the already-ordered host
+check, the strip ordering/key-status check, two chooser Escape tests, seven
+Settings picker tests, and the Settings window title test. Six Settings picker
+tests call `LivePanelHarness.open`, which requires a real key panel before native
+keyboard dispatch. The title test puts the real Settings window on screen. The
+remaining exceptions assert positive real key status directly. No App exception
+is based on a measured activation episode.
 
 Gated suites use `.enabled(if: NativeFocusTestLane.isEnabled)` and the recursive
 `.nativeFocus` marker. Every other test stays in the default run, whose activity
@@ -619,7 +628,7 @@ product run: a lane activation can remain active when following default tests ru
 Their strict activity guard will fail, and the process can keep the user's keyboard
 focus. The filtered commands keep these two kinds of checks in separate processes.
 
-`NativeLaneMembershipTests` pins the exact 18 macOS and 14 App function names by
+`NativeLaneMembershipTests` pins the exact 15 macOS and 13 App function names by
 reading the gated suite declarations, including tests inside nested suites. Review
 any membership change and update the documented lane list together with the pin.
 
@@ -635,8 +644,7 @@ parameter cases while it owns the resource. Native application startup also
 runs before case timers; per-case activity checks remain in place. Keep body
 limits unchanged when adding a UI lease. Queueing has a separate ten-minute
 watchdog that reports test lease starvation, and cancellation removes a queued
-waiter without consuming the next ownership. The test-only `AsyncTestLease`
-accepts an injected clock for watchdog and cancellation checks.
+waiter without consuming the next ownership.
 
 Never stop the main run loop in tests. Test bodies and fixtures must not call
 `NSApp.stop` or `CFRunLoopStop` themselves. Use `withNativeEventLoop` or
@@ -661,34 +669,6 @@ Use the same build configuration for both versions. Add `--release` after
 `--expected-runs 1` for optimized code. The App measurement covers the
 planning phase only. It excludes live Accessibility and window writes.
 Elapsed time is diagnostic and does not determine whether a test passes.
-
-### Live desktop tests
-
-Some tests need a live desktop session that GitHub's hosted macOS runner does not
-provide. The `.liveDesktop` trait skips them when the `CI` environment variable
-is set. GitHub Actions sets it for every step. Local runs and the pre-PR full run
-leave it unset, so these tests still run there. The maintainer also checks the
-Debug build by hand on a macOS 26 Mac.
-
-Tag a test only when its CI failure comes from the environment:
-
-- pixels of rendered native glass or Liquid Glass, and contrast measured on that
-  rendering;
-- golden comparisons whose result depends on the GPU or the display;
-- Vision text recognition;
-- synthetic mouse or keyboard input into native controls;
-- real key-window or activation state.
-
-Never use the trait for a timing or ordering flake, a wrong result, or a hang.
-Fix those, or quarantine them with `.disabled("quarantine: #<issue> …")` and no
-retries. Do not remove checks or raise time limits when you add the trait.
-
-A model-level or colour-maths test must still cover the logic of each tagged
-test on CI. Name that test in a comment at the tagged suite, and in the commit
-message. To see which tests CI runs, set `CI=1` for a local run.
-
-`.liveDesktop` is separate from the opt-in native focus lane. A native focus
-suite stays gated by `BETTERTILE_NATIVE_FOCUS_TESTS`, with or without `CI`.
 
 ### Export snapshots separately
 

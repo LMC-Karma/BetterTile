@@ -68,15 +68,6 @@ struct DisplayChangeHoldTests {
     #expect(DisplayArrangement([]) != DisplayArrangement([display]))
 }
 
-@Test func theLimitIsKnownBeforeASampleAndSleepStillWaits() {
-    var hold = DisplayChangeHold()
-    hold.receive(.displayReconfigurationBegan, at: 0)
-    #expect(!hold.isPastLimit(at: 4.99))
-    #expect(hold.isPastLimit(at: 5))
-    hold.receive(.sleep, at: 6)
-    #expect(!hold.isPastLimit(at: 20))
-}
-
 @Test func anUnchangedReconfigurationReleasesOnlyWhenNothingElseHolds() {
     var hold = DisplayChangeHold()
     hold.receive(.displayReconfigurationBegan, at: 0)

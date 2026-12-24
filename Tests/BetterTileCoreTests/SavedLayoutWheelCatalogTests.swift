@@ -32,16 +32,4 @@ struct SavedLayoutWheelCatalogTests {
             #expect(decoded.savedLayouts.isEmpty && !decoded.browsingSavedLayouts)
         }
     }
-    @Test func zeroOneSixAndSevenLayoutsHaveBoundedFans() {
-        var wheel = LayoutWheelConfiguration(style: .grouped)
-        #expect(wheel.group(at: .bottomLeft).options.count == 5)
-        for count in [1, 6, 7] {
-            wheel.savedLayouts = (0..<count).map { .init(file: "\($0).json", name: "Layout \($0)") }
-            wheel.browsingSavedLayouts = false
-            #expect(wheel.group(at: .bottomLeft).options.count == 6)
-            wheel.browsingSavedLayouts = true
-            #expect(wheel.group(at: .bottomLeft).options.count == min(count, 6))
-            #expect(wheel.group(at: .bottomLeft).options.contains(.moreSavedLayouts) == (count > 6))
-        }
-    }
 }

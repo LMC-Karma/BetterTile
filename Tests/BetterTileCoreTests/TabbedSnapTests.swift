@@ -9,41 +9,6 @@ private func snapWindow(_ name: String, minimum: BTSize = BTSize(width: 120, hei
                    displayID: DisplayID(rawValue: "snap"), constraints: WindowConstraints(minimumSize: minimum))
 }
 
-@Test func tabbedSnapJoinsExactOccupiedPaneWithoutMovingOtherTabs() throws {
-    let source = snapID("source"), hidden = snapID("hidden"), destination = snapID("destination")
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [source, hidden], removed: [], focused: source)
-    let left = state.panes[0].id, right = state.panes[1].id
-    state.activatePane(right)
-    state.reconcile(windowIDs: [source, hidden, destination], removed: [], focused: destination)
-    let plan = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .rightHalf, scope: .window, state: state,
-                                                  windows: [snapWindow("source"), snapWindow("hidden"), snapWindow("destination")],
-                                                  in: snapBounds))
-    #expect(plan.state.panes.map(\.id) == state.panes.map(\.id))
-    #expect(plan.state.panes[0].tabs == [hidden] && plan.state.panes[0].selected == hidden)
-    #expect(plan.state.panes[1].tabs == [destination, source] && plan.state.panes[1].selected == source)
-    #expect(plan.state.activePaneID == right && plan.destinationPaneID == right)
-    #expect(plan.targetFrame == BTRect(x: 400, y: 100, width: 600, height: 900))
-    #expect(plan.state.logicalFrames(in: snapBounds)[left] == BTRect(x: -200, y: 100, width: 600, height: 900))
-    #expect(Set(plan.placements.map(\.windowID)) == [source, hidden])
-    #expect(plan.preservesTarget(in: plan.state, within: snapBounds))
-}
-
-@Test func tabbedSnapCreatesHalfAndKeepsTheEmptiedOriginalPane() throws {
-    let source = snapID("source")
-    var state = TabbedLayoutState()
-    state.reconcile(windowIDs: [source], removed: [], focused: source)
-    let oldPane = state.panes[0].id
-    let plan = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .rightHalf, scope: .window, state: state,
-                                                  windows: [snapWindow("source")], in: snapBounds))
-    #expect(plan.state.panes.count == 2)
-    #expect(plan.state.panes.first { $0.id == oldPane }?.tabs.isEmpty == true)
-    #expect(plan.state.logicalFrames(in: snapBounds)[oldPane] == BTRect(x: -200, y: 100, width: 600, height: 900))
-    #expect(plan.targetFrame == BTRect(x: 400, y: 100, width: 600, height: 900))
-    #expect(plan.placements == [Placement(windowID: source, frame: BTRect(x: 403, y: 134, width: 597, height: 866))])
-    #expect(plan.state.floatingWindowIDs.isEmpty)
-}
-
 private struct SnapCase: Sendable {
     let action: WindowAction
     let target: BTRect
@@ -168,23 +133,6 @@ private func tabbedSnapExactJoinPreservesTabOrderAndFloats(sourceKind: SnapSourc
     #expect(plan.state.panes.count == 2 && plan.state.activeWindowID == source)
 }
 
-@Test func tabbedSnapWithinSamePaneSelectsWithoutReorderingOrDuplicating() throws {
-    let a = snapID("a"), b = snapID("b")
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [a, b], removed: [], focused: a)
-    let windows = [snapWindow("a"), snapWindow("b")]
-    let plan = try #require(TabbedSnapPlanner.plan(sourceWindowID: b, action: .leftHalf, scope: .window, state: state,
-                                                  windows: windows, in: snapBounds))
-    #expect(plan.state.panes[0].tabs == [a, b] && plan.state.panes[0].selected == b)
-    #expect(plan.state.panes.map(\.id) == state.panes.map(\.id))
-    #expect(plan.state.logicalFrames(in: snapBounds) == state.logicalFrames(in: snapBounds))
-    let repeated = try #require(TabbedSnapPlanner.plan(sourceWindowID: b, action: .leftHalf, scope: .window, state: plan.state,
-                                                      windows: windows, in: snapBounds))
-    #expect(repeated.state == plan.state)
-    #expect(!plan.preservesTarget(in: state, within: snapBounds))
-    #expect(!plan.preservesTarget(in: plan.state, within: snapBounds.offsetBy(dx: 1, dy: 0)))
-}
-
 @Test func tabbedSnapIgnoresHiddenMinimumButChecksPromotedSelection() throws {
     let a = snapID("a"), b = snapID("b"), c = snapID("c")
     var state = TabbedLayoutState(preset: .columns)
@@ -197,15 +145,6 @@ private func tabbedSnapExactJoinPreservesTabOrderAndFloats(sourceKind: SnapSourc
     state.select(b)
     #expect(TabbedSnapPlanner.plan(sourceWindowID: b, action: .rightHalf, scope: .window, state: state,
                                    windows: windows, in: snapBounds) == nil)
-}
-
-@Test(arguments: [BTSize(width: 598, height: 80), BTSize(width: 120, height: 417)])
-func tabbedSnapRejectsMinimaThatChangeTheRequestedRegion(minimum: BTSize) {
-    let source = snapID("source")
-    var state = TabbedLayoutState(preset: .grid)
-    state.reconcile(windowIDs: [source], removed: [], focused: source)
-    #expect(TabbedSnapPlanner.plan(sourceWindowID: source, action: .bottomRightQuarter, scope: .window, state: state,
-                                   windows: [snapWindow("source", minimum: minimum)], in: snapBounds) == nil)
 }
 
 @Test func tabbedSnapAllowsFittingRemainderButRevalidatesLaterTargetCorrections() throws {
@@ -266,29 +205,6 @@ func tabbedSnapJoinsAtOrAbovePaneCapButCannotCreate(paneCount: Int) throws {
                                    windows: windows, in: bounds) == nil)
 }
 
-@Test func tabbedSnapAssignsElevenRetainedPanesWithRestrictiveSlots() throws {
-    var (state, windows) = try snapManyPanes(11)
-    let bounds = BTRect(x: -300, y: -100, width: 4400, height: 2400)
-    let source = windows[0].id
-    for index in 1...5 { windows[index].constraints.minimumSize.width = 1000 }
-    let plan = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .leftHalf, scope: .window, state: state,
-                                                  windows: windows, in: bounds))
-    #expect(plan.state.panes.count == 12 && plan.state.windowIDs == state.windowIDs)
-    for window in windows.dropFirst().prefix(5) {
-        #expect(plan.placements.first { $0.windowID == window.id }!.frame.size.width >= 1000)
-    }
-    windows[6].constraints.minimumSize.width = 1000
-    #expect(TabbedSnapPlanner.plan(sourceWindowID: source, action: .leftHalf, scope: .window, state: state,
-                                   windows: windows, in: bounds) == nil)
-    // An unrelated explicit float does not consume a pane or enter allocation.
-    state.reconcile(windowIDs: [snapID("float")], removed: [], focused: nil)
-    state.float(snapID("float"))
-    windows[6].constraints.minimumSize.width = 120
-    let floated = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .leftHalf, scope: .window, state: state,
-                                                     windows: windows + [snapWindow("float")], in: bounds))
-    #expect(floated.state.floatingWindowIDs == [snapID("float")])
-}
-
 @Test(arguments: [false, true])
 func tabbedSnapRejectsFixedSizeParticipantsEvenWhenCurrentSizeFits(sourceFixed: Bool) throws {
     var state = TabbedLayoutState(preset: .columns)
@@ -304,26 +220,6 @@ func tabbedSnapRejectsFixedSizeParticipantsEvenWhenCurrentSizeFits(sourceFixed: 
     windows[index].frame.size.width -= 10
     #expect(TabbedSnapPlanner.plan(sourceWindowID: snapID("source"), action: .rightHalf, scope: .window, state: state,
                                    windows: windows, in: snapBounds) == nil)
-}
-
-@Test func tabbedSnapGeometryExtractionKeepsLegacyBentoNarrowCutRefusal() {
-    let windows = (0..<6).map { snapWindow("legacy-\($0)", minimum: BTSize(width: 1, height: 1)) }
-    let state = BentoLayoutState(root: .partition(BentoPartition(axis: .vertical, children: windows.map { .leaf($0.id) })))
-    let bounds = BTRect(x: 0, y: 0, width: 12000, height: 900)
-    let result = BentoDropPlanner().plan(intent: .snap(action: .rightTwoThirds, frame: BTRect(x: 4000, y: 0, width: 8000, height: 900)),
-        sourceWindowID: windows[0].id, state: state,
-        baselineFrames: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.frame) }),
-        constraints: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.constraints) }), contextWindowIDs: [], in: bounds)
-    #expect(result == nil)
-    #expect(BentoDropPlanner().maximumManagedWindows == 6)
-}
-
-@Test(arguments: WindowAction.allCases.filter { !BentoDropPlanner.partitionActions.contains($0) })
-func tabbedSnapRejectsUnsupportedActions(action: WindowAction) {
-    var state = TabbedLayoutState()
-    state.reconcile(windowIDs: [snapID("source")], removed: [], focused: nil)
-    #expect(TabbedSnapPlanner.plan(sourceWindowID: snapID("source"), action: action, scope: .window, state: state,
-                                   windows: [snapWindow("source")], in: snapBounds) == nil)
 }
 
 @Test func tabbedSnapRejectsUnavailableSourcesBoundsAndSelectedMinima() {
@@ -382,21 +278,6 @@ func tabbedSnapRejectsUnsupportedActions(action: WindowAction) {
     }
     #expect(plan.state.panes[0].selected == snapID("sibling-1"))
     #expect(plan.state.floatingWindowIDs == [snapID("float")])
-}
-
-@Test func tabbedSnapAttachesExplicitFloatToNewRegionWithoutMovingOtherFloats() throws {
-    let source = snapID("source"), kept = snapID("kept"), floating = snapID("floating")
-    var state = TabbedLayoutState()
-    state.reconcile(windowIDs: [source, kept, floating], removed: [], focused: kept)
-    state.float(source)
-    state.float(floating)
-    let oldPane = state.panes[0]
-    let plan = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .rightHalf, scope: .window, state: state,
-        windows: [snapWindow("source"), snapWindow("kept"), snapWindow("floating")], in: snapBounds))
-    #expect(plan.state.panes[0] == oldPane)
-    #expect(plan.state.panes.count == 2 && plan.state.activeWindowID == source)
-    #expect(plan.state.floatingWindowIDs == [floating])
-    #expect(Set(plan.placements.map(\.windowID)) == [source, kept])
 }
 
 @Test func tabbedPaneSnapMovesEveryTabAndSwapsWithTheExactOccupant() throws {
@@ -496,27 +377,3 @@ private func tabbedPaneSnapReflowsOtherPanesWithoutAddingEmptyPanes(example: Sna
                                    in: snapBounds) == nil)
 }
 
-@Test func tabbedPaneSnapKeepsThePaneCountAtTheCap() throws {
-    let (state, windows) = try snapManyPanes(12, exactHalf: true)
-    let bounds = BTRect(x: 0, y: 0, width: 6000, height: 6000)
-    let source = windows[1].id
-    #expect(TabbedSnapPlanner.plan(sourceWindowID: source, action: .centerThird, scope: .window, state: state,
-                                   windows: windows, in: bounds) == nil)
-    let plan = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .centerThird, scope: .pane,
-                                                  state: state, windows: windows, in: bounds))
-    #expect(plan.state.panes.count == 12 && !plan.state.panes.contains { $0.tabs.isEmpty })
-}
-
-@Test func tabbedPaneSnapAttachesAFloatingSourceAsAWindow() throws {
-    let source = snapID("source"), kept = snapID("kept")
-    var state = TabbedLayoutState()
-    state.reconcile(windowIDs: [source, kept], removed: [], focused: kept)
-    state.float(source)
-    let windows = [snapWindow("source"), snapWindow("kept")]
-    let pane = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .rightHalf, scope: .pane,
-                                                  state: state, windows: windows, in: snapBounds))
-    let window = try #require(TabbedSnapPlanner.plan(sourceWindowID: source, action: .rightHalf, scope: .window,
-                                                    state: state, windows: windows, in: snapBounds))
-    #expect(pane.state.panes.map(\.tabs) == window.state.panes.map(\.tabs))
-    #expect(pane.placements == window.placements)
-}

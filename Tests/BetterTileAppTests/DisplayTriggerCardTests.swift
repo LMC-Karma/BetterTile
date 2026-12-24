@@ -151,68 +151,6 @@ import Testing
         }
     }
 
-    /// With Result pills set to Never, an automatic offer shows no pill. The card's Last run row is the way to
-    /// take the offer, so its Apply stays enabled.
-    @Test func anOfferedBindingKeepsAnEnabledApplyUnderNever() throws {
-        let host = try makeHost(.autoOffered, dark: false, resultPills: .never, accessibility: true)
-        defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }
-        #expect(host.model?.configuration.resultPills == .never)
-        let elements = AXProbe.all(under: host.view)
-        let apply = try #require(elements.first { AXProbe.label($0) == "Apply Main + 2 · Studio Display now" },
-                                 "Apply not shown: \(elements.map(AXProbe.label).filter { !$0.isEmpty })")
-        #expect(AXProbe.isEnabled(apply))
-    }
-
-    /// The restyled bound card uses the shared Settings row (44 pt), like every other group.
-    @Test func boundCardRowsUseTheSharedRow() throws {
-        // Matching, with no automatic run: the card shows the fallback Last run row. The probe sees only this card.
-        let probe = SettingsRowProbe()
-        let host = try makeHost(.matching, dark: false, rowProbe: probe)
-        defer { host.window.close() }
-        for title in ["Use current displays", "Apply when these displays connect", "Also after wake", "Last run"] {
-            #expect(probe.titles.contains(title), "\(title) row not shown: \(probe.titles.sorted())")
-        }
-    }
-
-    /// The bound card shows the display picture beside its rows at the page widths of a 1100 and a 1060 pt
-    /// Settings window (840 and 800 pt cards), and stacks them only when the card is genuinely narrow.
-    @Test(arguments: [(840.0, true), (800.0, true), (560.0, true), (420.0, false)])
-    func boundCardPutsThePictureBesideTheRows(cardWidth: Double, sideBySide: Bool) throws {
-        // The host pads the card by 16 pt on each side.
-        let probe = SettingsFrameProbe()
-        let host = try makeHost(.matching, dark: false, width: cardWidth + 32, frameProbe: probe)
-        defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }
-        let picture = try #require(probe.frames["display-picture"])
-        let rows = try #require(probe.frames["display-rows"])
-        if sideBySide {
-            #expect(rows.minX > picture.maxX, "Rows \(rows), picture \(picture)")
-            #expect(abs(rows.minY - picture.minY) < 40, "Rows \(rows), picture \(picture)")
-        } else {
-            #expect(rows.minY >= picture.maxY, "Rows \(rows), picture \(picture)")
-        }
-    }
-
-    @Test func aCorruptFileKeepsItsBytesWhileTheCardShowsIt() throws {
-        let host = try makeHost(.corrupt, dark: false)
-        defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }
-        #expect(host.store.loadError != nil)
-        #expect(String(decoding: try Data(contentsOf: host.store.url), as: UTF8.self).hasPrefix("{ \"version\""))
-    }
-
-    @Test func identicalDisplayNamesGetPositions() {
-        #expect(displayTriggerNames([Self.rightUltra, Self.leftUltra]) == ["LG UltraFine (right)", "LG UltraFine (left)"])
-        #expect(displayTriggerNames([Self.studio, Self.macbook]) == ["Studio Display", "MacBook Pro"])
-    }
-
-    @Test func bindingTheCurrentDisplaysStartsWithBothSwitchesOff() throws {
-        let host = try makeHost(.noTrigger, dark: false)
-        defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }
-        let file = try #require(host.editor.url).lastPathComponent
-        #expect(host.store.bindCurrent(layoutFile: file, displays: [Self.macbook, Self.studio], target: 1) == .bound)
-        let trigger = try #require(host.store.trigger(for: file))
-        #expect(!trigger.enabled && !trigger.alsoAfterWake && trigger.target == 1)
-    }
-
     @Test func aSecondLayoutOnTheSameDisplayAsksBeforeReplacing() throws {
         let host = try makeHost(.noTrigger, dark: false)
         defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }

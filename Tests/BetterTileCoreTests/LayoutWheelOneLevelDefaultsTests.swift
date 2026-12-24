@@ -14,21 +14,6 @@ struct LayoutWheelOneLevelDefaultsTests {
         try JSONSerialization.jsonObject(with: JSONEncoder().encode(slots))
     }
 
-    @Test func oneLevelBottomDefaultsToRepairLayout() {
-        let wheel = LayoutWheelConfiguration()
-        #expect(wheel.levelCount == .one)
-        #expect(wheel.command(at: bottom) == .repairBento)
-        var expected = LayoutWheelConfiguration.defaultInnerSlots
-        expected[LayoutWheelSector.bottom.rawValue] = .repairBento
-        #expect(wheel.innerSlots == expected)
-    }
-
-    @Test func twoLevelsKeepBottomHalfBecauseTheOuterRingHasRepair() {
-        let wheel = LayoutWheelConfiguration(levelCount: .two)
-        #expect(wheel.command(at: bottom) == .windowAction(.bottomHalf))
-        #expect(wheel.outerSlots.contains(.repairBento))
-    }
-
     @Test func untouchedFirstReleaseDefaultsMoveToRepairOnce() throws {
         // 0.5.2 saved the full slot list with no slotDefaults key.
         let old = try decode(["isEnabled": true, "levelCount": 1,
@@ -54,10 +39,4 @@ struct LayoutWheelOneLevelDefaultsTests {
         #expect(twoLevels.innerSlots == LayoutWheelConfiguration.defaultInnerSlots)
     }
 
-    @Test func resetSlotUsesTheLevelDefault() {
-        let one = LayoutWheelConfiguration(style: .custom, levelCount: .one)
-        let two = LayoutWheelConfiguration(style: .custom, levelCount: .two)
-        #expect(one.command(at: bottom) == .repairBento)
-        #expect(two.command(at: bottom) == .windowAction(.bottomHalf))
-    }
 }

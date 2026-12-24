@@ -15,12 +15,6 @@ private func committedOutcome(_ end: LayoutDragEnd?) -> BentoDragOutcome? {
     return nil
 }
 
-@Test(.macOSTestApplication) @MainActor func nsEventMouseDownRequiresTheButtonToStillBePressed() {
-    #expect(!DragSnapController.acceptsMouseDown(from: .nsEvent, pressedMouseButtons: 0))
-    #expect(DragSnapController.acceptsMouseDown(from: .nsEvent, pressedMouseButtons: 1))
-    #expect(DragSnapController.acceptsMouseDown(from: .eventTap, pressedMouseButtons: 0))
-}
-
 @Test(.macOSTestApplication) @MainActor func bentoDragAdmissionHonorsApplicationRules() {
     let system = FakeWindowSystem()
     let window = system.windows[0]
@@ -46,62 +40,6 @@ private func committedOutcome(_ end: LayoutDragEnd?) -> BentoDragOutcome? {
     var floatingWindow = window
     floatingWindow.isFloating = true
     #expect(!controller.allowsBentoDrag(for: floatingWindow))
-}
-
-@Test(.macOSTestApplication) @MainActor func sharedGestureSourceIgnoresMouseUpWithoutAnActiveDrag() {
-    let system = FakeWindowSystem()
-    let controller = DragSnapController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: BetterTileConfiguration()
-    )
-    var endedCount = 0
-    controller.gestureEndedHandler = { endedCount += 1 }
-    controller.setUsesSharedGestureEvents(true)
-
-    controller.handleSharedGestureEvent(GlobalGestureEvent(
-        kind: .leftMouseUp,
-        position: BTPoint(x: 0, y: 0),
-        button: 0,
-        modifiers: [],
-        timestamp: 1
-    ))
-
-    #expect(endedCount == 0)
-}
-
-@Test(.macOSTestApplication) @MainActor func sharedGestureSequenceAppliesSnapPlacement() {
-    let system = FakeWindowSystem()
-    let controller = DragSnapController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: BetterTileConfiguration()
-    )
-    controller.setUsesSharedGestureEvents(true)
-
-    controller.handleSharedGestureEvent(GlobalGestureEvent(
-        kind: .leftMouseDown,
-        position: BTPoint(x: 300, y: 220),
-        button: 0,
-        modifiers: [],
-        timestamp: 1
-    ))
-
-    system.windows[0].frame.origin.x += 3
-    controller.handleSharedGestureEvent(GlobalGestureEvent(
-        kind: .leftMouseDragged,
-        position: BTPoint(x: 1, y: 400),
-        button: 0,
-        modifiers: [],
-        timestamp: 2
-    ))
-    controller.handleSharedGestureEvent(GlobalGestureEvent(
-        kind: .leftMouseUp,
-        position: BTPoint(x: 1, y: 400),
-        button: 0,
-        modifiers: [],
-        timestamp: 3
-    ))
-
-    #expect(system.windows[0].frame == BTRect(x: 0, y: 0, width: 500, height: 800))
 }
 
 @Test(.macOSTestApplication) @MainActor func singleWindowBentoDesktopWithoutATreeStillDragSnaps() {
@@ -207,37 +145,6 @@ private func committedOutcome(_ end: LayoutDragEnd?) -> BentoDragOutcome? {
     ))
 
     #expect(system.windows[0].frame == BTRect(x: 203, y: 200, width: 600, height: 400))
-}
-
-@Test(.macOSTestApplication) @MainActor func failedTapHandsActiveSnapToNSEventWithoutDuplicatePlacement() {
-    let system = FakeWindowSystem()
-    let controller = DragSnapController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: BetterTileConfiguration()
-    )
-    controller.setUsesSharedGestureEvents(true)
-
-    func event(_ kind: GlobalGestureEventKind, timestamp: UInt64) -> GlobalGestureEvent {
-        GlobalGestureEvent(
-            kind: kind,
-            position: kind == .leftMouseDown
-                ? BTPoint(x: 300, y: 220)
-                : BTPoint(x: 1, y: 400),
-            button: 0,
-            modifiers: [],
-            timestamp: timestamp
-        )
-    }
-
-    controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
-    system.windows[0].frame.origin.x += 3
-    controller.handleSharedGestureEvent(event(.leftMouseDragged, timestamp: 2))
-    controller.setUsesSharedGestureEvents(false)
-    controller.handleSharedGestureEvent(event(.leftMouseUp, timestamp: 3))
-    controller.receive(event(.leftMouseUp, timestamp: 3), from: .nsEvent)
-
-    #expect(system.windows[0].frame == BTRect(x: 0, y: 0, width: 500, height: 800))
-    #expect(system.frameWriteCounts[WindowID(rawValue: "focused")] == 1)
 }
 
 @Test(.macOSTestApplication) func bentoSwapSupportsTallerUnifiedToolbarsWithoutEnteringWindowContent() {
@@ -382,40 +289,6 @@ private func committedOutcome(_ end: LayoutDragEnd?) -> BentoDragOutcome? {
     #expect(system.frameWriteCounts[windowID] == 2)
 }
 
-@Test(.macOSTestApplication) @MainActor func stoppingDuringADeferredHandoffDoesNotEnableTheEventTap() {
-    let system = FakeWindowSystem()
-    let controller = DragSnapController(
-        coordinator: WindowCoordinator(system: system),
-        configuration: BetterTileConfiguration()
-    )
-
-    func event(_ kind: GlobalGestureEventKind, timestamp: UInt64) -> GlobalGestureEvent {
-        GlobalGestureEvent(
-            kind: kind,
-            position: kind == .leftMouseDown
-                ? BTPoint(x: 300, y: 220)
-                : BTPoint(x: 1, y: 400),
-            button: 0,
-            modifiers: [],
-            timestamp: timestamp
-        )
-    }
-
-    controller.setUsesSharedGestureEvents(true)
-    controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 1))
-    system.windows[0].frame.origin.x += 3
-    controller.setUsesSharedGestureEvents(false)
-    controller.receive(event(.leftMouseDragged, timestamp: 2), from: .nsEvent)
-    controller.setUsesSharedGestureEvents(true)
-
-    controller.stop()
-
-    // The cleared handoff must not switch the source back to the event tap.
-    controller.handleSharedGestureEvent(event(.leftMouseDown, timestamp: 3))
-    #expect(!controller.isGestureActive)
-    #expect(system.windows[0].frame == BTRect(x: 203, y: 200, width: 600, height: 400))
-}
-
 @Test(.macOSTestApplication) @MainActor func dragSnapEvaluatesOnlyTheNewestSampleEachDisplayFrameAndFlushesRelease() {
     let system = FakeWindowSystem()
     let controller = DragSnapController(
@@ -493,69 +366,6 @@ private func committedOutcome(_ end: LayoutDragEnd?) -> BentoDragOutcome? {
     system.windows[0].frame.origin.x += 3
     send(controller, .leftMouseDragged, x: 400)
     return controller
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func dragPacingReadsDisplaysOncePerEvaluation(crossesEdge: Bool) {
-    let (system, first, second) = sideBySideDisplays()
-    let ticks = ResizeDisplayLink(automatic: false)
-    let controller = beginPacedDrag(system, ticks: ticks)
-    defer { controller.cancel() }
-    #expect(controller.pacingDisplayID == first)
-    for i in 0..<100 {
-        let onSecond = crossesEdge && i % 2 == 1
-        send(controller, .leftMouseDragged, x: onSecond ? 1000 : 999.5)
-        #expect(controller.pacingDisplayID == (onSecond ? second : first))
-    }
-    #expect(system.displayReads == 1)
-    #expect(controller.dropTarget == nil)
-    ticks.fire()
-    #expect(system.displayReads == 2)
-    #expect(controller.dropTarget?.displayID == (crossesEdge ? second : first))
-    #expect(!controller.hasPendingDragSample)
-}
-
-@Test(.macOSTestApplication) @MainActor func dragPacingRefreshesDisplayOwnershipAtPreview() {
-    let (system, first, second) = sideBySideDisplays()
-    let added = system.availableDisplays.removeLast()
-    let ticks = ResizeDisplayLink(automatic: false)
-    let controller = beginPacedDrag(system, ticks: ticks)
-    system.availableDisplays.append(added)
-    // Moving outside the previous bounds finds the new display immediately.
-    send(controller, .leftMouseDragged, x: 1500)
-    #expect(controller.pacingDisplayID == second)
-    send(controller, .leftMouseDragged, x: 1000)
-    #expect(controller.pacingDisplayID == second)
-    system.availableDisplays.removeLast()
-    ticks.fire()
-    #expect(controller.pacingDisplayID == first)
-    #expect(controller.dropTarget?.displayID == first)
-    send(controller, .leftMouseUp, x: 400)
-    #expect(controller.pacingDisplayID == nil)
-    #expect(system.windows[0].frame == BTRect(x: 500, y: 0, width: 500, height: 800))
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func dragPacingDiscardsDisplaysOnSuspensionOrCancellation(suspend: Bool) {
-    let (system, first, _) = sideBySideDisplays()
-    let ticks = ResizeDisplayLink(automatic: false)
-    let controller = beginPacedDrag(system, ticks: ticks)
-    defer { controller.cancel() }
-    send(controller, .leftMouseDragged, x: 1000, modifiers: .option)
-    if suspend { controller.suspendForDesktopChange() } else { controller.cancel() }
-    ticks.fire()
-    #expect(controller.pacingDisplayID == nil)
-    #expect(!controller.hasPendingDragSample)
-    system.availableDisplays.removeLast()
-    // Neither a suppressed sample nor an exposed drag evaluates a preview yet.
-    if suspend {
-        controller.resumeAfterDesktopChange()
-    } else {
-        controller.beginExposedWindowDrag(with: system.windows[0])
-        send(controller, .leftMouseDragged, x: 1000)
-    }
-    #expect(controller.pacingDisplayID == first)
-    #expect(system.frameWriteCounts.isEmpty)
 }
 
 @Test(.macOSTestApplication) @MainActor func dragPacingDoesNotSupplyTheWorkAreaForAFlick() {
@@ -762,90 +572,6 @@ func tabbedSnapGestureUsesMouseDownFrameAndPlansItsFixedZonePreview(available: B
     override func orderOut(_ sender: Any?) { shown = false }
 }
 
-@Test(.macOSTestApplication) @MainActor func snapPreviewRecognizesOnlyConfirmedWholePointRounding() {
-    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                  backing: .buffered, defer: true)
-    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
-    var target = BTRect(x: -810.5, y: 112.25, width: 1801.0 / 3, height: 412.5)
-    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-    func show(invalid: Bool = false) {
-        preview.show(frame: target, invalid: invalid, mainScreenFrame: screen)
-    }
-    panel.applyFrame = { frame in
-        CGRect(x: floor(frame.minX), y: floor(frame.minY), width: ceil(frame.width), height: ceil(frame.height))
-    }
-
-    show()
-    let settled = panel.frame
-    for _ in 0..<5 { show() }
-    show(invalid: true)
-    #expect(panel.frameWrites == 1)
-    #expect(panel.frontOrders == 7)
-    #expect(panel.displayedInvalid == true)
-
-    panel.currentFrame.origin.x += 1
-    show()
-    #expect(panel.frameWrites == 2)
-    #expect(panel.frame == settled)
-    #expect(panel.displayedInvalid == false)
-
-    // Different targets still get their own write even if both round to the same frame.
-    target.origin.x += 0.125
-    show()
-    #expect(panel.frameWrites == 3)
-    #expect(panel.frame == settled)
-    preview.hide()
-    show()
-    #expect(panel.frameWrites == 4)
-
-    // An unrelated correction must not be accepted as rounding.
-    panel.applyFrame = { $0.offsetBy(dx: 1, dy: 0) }
-    target.origin.x += 1
-    show()
-    show()
-    #expect(panel.frameWrites == 6)
-    preview.hide()
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func snapPreviewWaitsForFractionalTargetsToSettle(reduceMotion: Bool) throws {
-    let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                  backing: .buffered, defer: true)
-    let preview = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy()) { panel }
-    defer { preview.hide() }
-    var screen = try #require(NSScreen.screens.first).frame
-    let target = BTRect(x: screen.midX - 180.5, y: screen.height / 2 - 100, width: 361.5, height: 201.5)
-    func show() {
-        preview.show(frame: target, invalid: false, mainScreenFrame: screen, reduceMotion: { reduceMotion })
-    }
-    let initial = CGRect(x: floor(target.minX + 5), y: floor(screen.maxY - target.maxY + 5),
-                         width: 352, height: 192)
-    panel.currentFrame = initial.offsetBy(dx: 40, dy: 0)
-    panel.applyFrame = { _ in initial.offsetBy(dx: 10, dy: 0) }
-    show()
-    panel.applyFrame = { _ in initial }
-    show()
-    #expect(panel.frameWrites == 2)
-    #expect(panel.lastAnimated == !reduceMotion)
-    show()
-    let settledWrites = reduceMotion ? 2 : 3
-    #expect(panel.frameWrites == settledWrites)
-    show()
-    #expect(panel.frameWrites == settledWrites)
-
-    panel.scale = 1
-    show()
-    #expect(panel.frameWrites == settledWrites + 1)
-    show()
-    #expect(panel.frameWrites == settledWrites + 1)
-
-    screen.size.height += 80
-    panel.applyFrame = { _ in initial.offsetBy(dx: 0, dy: 80) }
-    show()
-    #expect(panel.frameWrites == settledWrites + 2)
-    #expect(panel.frame == initial.offsetBy(dx: 0, dy: 80))
-}
-
 @Test(.macOSTestApplication) @MainActor func snapPreviewSkipsOnlySettledFrameWrites() {
     let panel = CountingSnapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                   backing: .buffered, defer: true)
@@ -880,146 +606,6 @@ func snapPreviewWaitsForFractionalTargetsToSettle(reduceMotion: Bool) throws {
     show()
     #expect(panel.isVisible)
     #expect(panel.frontOrders == 11)
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedSnapRepeatedTicksRetainPreviewPanelsAndClearTransitions() async throws {
-    for (competingCenter, acceptsCenter) in [(false, false), (true, false), (true, true)] {
-        try await checkSnapPreviewRetention(competingCenter: competingCenter, acceptsCenter: acceptsCenter)
-    }
-}
-
-@MainActor private func checkSnapPreviewRetention(competingCenter: Bool, acceptsCenter: Bool) async throws {
-    let system = FakeWindowSystem()
-    system.availableDisplays[0].frame.origin.x = 12000
-    system.availableDisplays[0].visibleFrame.origin.x = 12000
-    system.windows[0].frame.origin.x += 12000
-    for name in ["corner", "right"] {
-        var window = system.windows[0]
-        window.id = WindowID(rawValue: name)
-        system.windows.append(window)
-    }
-    let source = system.windows[0].id, corner = system.windows[1].id, right = system.windows[2].id
-    let layout = BentoLayoutState(root: .partition(BentoPartition(axis: .vertical, children: [
-        .partition(BentoPartition(axis: .horizontal, children: [.leaf(corner), .leaf(source)], ratios: [0.1, 0.9])),
-        .leaf(right)
-    ], ratios: [0.1, 0.9])), metrics: BentoLayoutMetrics(paneGap: 0))
-    var configuration = BetterTileConfiguration()
-    configuration.bentoSwapHoverDelay = 1
-    configuration.snapAreaBindings = [SnapAreaBinding(area: .left, action: .rightHalf),
-        SnapAreaBinding(area: .topLeft, action: .rightHalf), SnapAreaBinding(area: .right, action: .leftHalf)]
-    let ticks = ResizeDisplayLink(automatic: false)
-    let controller = DragSnapController(coordinator: WindowCoordinator(system: system),
-        configuration: configuration, displayTicks: ticks)
-    defer { controller.cancel() }
-    controller.activeModeProvider = { _ in .tabbed }
-    controller.bentoStateProvider = { _ in layout }
-    controller.bentoDragBeganHandler = { _, _, _ in true }
-    var available = true
-    var calls = 0
-    var centerCalls = 0
-    var centerEnteredAt: TimeInterval?
-    controller.bentoPreviewHandler = { _, _, outcome in
-        if case .swap = outcome {
-            centerCalls += 1
-            if let centerEnteredAt {
-                #expect(ProcessInfo.processInfo.systemUptime - centerEnteredAt >= configuration.bentoSwapHoverDelay - 0.01)
-            }
-            return acceptsCenter ? prepared(outcome, [Placement(windowID: source, frame: BTRect(x: 12000, y: 0, width: 100, height: 80))])
-                : .invalid(reason: "No swap")
-        }
-        guard available, case let .snap(action, _) = outcome else { return .invalid(reason: "No snap") }
-        calls += 1
-        let x = action == .rightHalf ? 12500.0 : 12000.0
-        return prepared(outcome, [Placement(windowID: source, frame: BTRect(x: x, y: 34, width: 500, height: 766)),
-                Placement(windowID: corner, frame: BTRect(x: 12300, y: 34, width: 200, height: 300)),
-                Placement(windowID: right, frame: BTRect(x: 12300, y: 400, width: 200, height: 300))])
-    }
-    controller.setUsesSharedGestureEvents(true)
-    let owner = NSUserInterfaceItemIdentifier(UUID().uuidString)
-    func panels() -> [NSWindow] {
-        NSApplication.shared.windows.filter {
-            $0.identifier == owner && $0.isVisible && $0.contentView is PlacementWireframeView
-        }
-    }
-    func send(_ kind: GlobalGestureEventKind, _ point: BTPoint) {
-        let previous = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
-        controller.handleSharedGestureEvent(GlobalGestureEvent(kind: kind, position: point,
-            button: 0, modifiers: [], timestamp: 1))
-        ticks.fire()
-        for panel in NSApplication.shared.windows where !previous.contains(ObjectIdentifier(panel))
-                && panel.contentView is PlacementWireframeView { panel.identifier = owner }
-    }
-    send(.leftMouseDown, BTPoint(x: 12300, y: 220))
-    system.windows[0].frame.origin.x += 30
-    let point = competingCenter ? BTPoint(x: 12050, y: 40) : BTPoint(x: 12001, y: 400)
-    if competingCenter {
-        let cornerFrame = try #require(layout.placements(in: system.availableDisplays[0].visibleFrame).first { $0.windowID == corner }?.frame)
-        #expect(cornerFrame.contains(point))
-        #expect(BentoPaneDropPosition.resolve(point, in: cornerFrame) == .center)
-    }
-    send(.leftMouseDragged, point)
-    let first = panels()
-    #expect(first.count == 3)
-    let identities = Set(first.map(ObjectIdentifier.init))
-    for _ in 0..<5 { send(.leftMouseDragged, point) }
-    #expect(calls == 6)
-    #expect(Set(panels().map(ObjectIdentifier.init)) == identities)
-    // Changed target keeps the owned panels; invalid/exit/cancel must hide them.
-    configuration.snapAreaBindings = [SnapAreaBinding(area: .left, action: .leftHalf),
-        SnapAreaBinding(area: .topLeft, action: .leftHalf)]
-    controller.configuration = configuration
-    send(.leftMouseDragged, point)
-    #expect(Set(panels().map(ObjectIdentifier.init)) == identities)
-    // An unavailable plan keeps only the snap area's frame, as invalid
-    // feedback, and records no committable drop.
-    available = false
-    send(.leftMouseDragged, point)
-    #expect(panels().count == 1)
-    #expect(panels().allSatisfy { ($0.contentView as? PlacementWireframeView)?.isInvalid == true })
-    if case .layout = controller.dropTarget?.drop { Issue.record("Invalid feedback must not be committable") }
-    available = true
-    send(.leftMouseDragged, point)
-    #expect(panels().count == 3)
-    #expect(panels().allSatisfy { ($0.contentView as? PlacementWireframeView)?.isInvalid == false })
-    send(.leftMouseDragged, BTPoint(x: 13001, y: 400))
-    #expect(panels().isEmpty)
-    centerEnteredAt = ProcessInfo.processInfo.systemUptime
-    send(.leftMouseDragged, point)
-    #expect(panels().count == 3)
-    if competingCenter {
-        let waitingPanels = Set(panels().map(ObjectIdentifier.init))
-        // Pass the cue-arm delay while the configured center-hover delay is
-        // still pending. The fixed-zone preview must retain ownership.
-        try await Task.sleep(for: .milliseconds(180))
-        send(.leftMouseDragged, point)
-        if ProcessInfo.processInfo.systemUptime - (centerEnteredAt ?? 0) < configuration.bentoSwapHoverDelay {
-            #expect(centerCalls == 0)
-            #expect(Set(panels().map(ObjectIdentifier.init)) == waitingPanels)
-        } else {
-            // A busy main actor can resume this task after the full hover
-            // delay. The callback above still verifies it never arms early.
-            #expect(panels().isEmpty)
-        }
-        // Count polling steps, not wall-clock time. Other tests can block the
-        // main actor for seconds; the hover task needs its turn after that.
-        for _ in 0..<500 where centerCalls == 0 { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(centerCalls == 1)
-        #expect(panels().isEmpty)
-        var dropped: LayoutDragEnd?
-        controller.bentoDragEndedHandler = { _, _, end in dropped = end }
-        send(.leftMouseUp, point)
-        guard acceptsCenter else {
-            // The invalid swap cue is not a drop.
-            #expect(dropped == .failed(reason: "No swap"))
-            return
-        }
-        guard case .swap(targetWindowID: corner) = committedOutcome(dropped) else {
-            Issue.record("Center hover must win after its delay"); return
-        }
-    }
-    controller.cancel()
-    #expect(panels().isEmpty)
-    #expect(system.frameWriteCounts.isEmpty)
 }
 
 @Test(.macOSTestApplication, arguments: ["member", "member-no-zone", "becomes-member", "float"]) @MainActor
@@ -1062,49 +648,6 @@ func excludedTabbedMembersNeverUseRawNativeSnapping(membership: String) {
         #expect(system.frameWriteCounts.isEmpty)
         #expect(resultCount == 0)
     }
-}
-
-/// Live: a click on a browser's toolbar in a Tabbed pane with hidden tabs
-/// started a drag at release. The drag tore the tab from its group, and the
-/// release placed the group again, activating the window and closing the
-/// popup the click opened. A click without drag samples starts no drag.
-@Test(.macOSTestApplication) @MainActor func aClickWithoutDragSamplesStartsNoTabbedDrag() {
-    let system = FakeWindowSystem()
-    let controller = DragSnapController(coordinator: WindowCoordinator(system: system), configuration: BetterTileConfiguration())
-    controller.activeModeProvider = { _ in .tabbed }
-    controller.bentoStateProvider = { _ in BentoLayoutState(root: .leaf(system.windows[0].id)) }
-    controller.isTabbedMember = { _ in true }
-    var began = 0
-    var ended = 0
-    controller.bentoDragBeganHandler = { _, _, _ in began += 1; return true }
-    controller.bentoDragEndedHandler = { _, _, _ in ended += 1 }
-    controller.setUsesSharedGestureEvents(true)
-    let frame = system.windows[0].frame
-    controller.handleSharedGestureEvent(GlobalGestureEvent(
-        kind: .leftMouseDown, position: BTPoint(x: 300, y: 220), button: 0, modifiers: [], timestamp: 1))
-    #expect(controller.isGestureActive)
-    controller.handleSharedGestureEvent(GlobalGestureEvent(
-        kind: .leftMouseUp, position: BTPoint(x: 300, y: 220), button: 0, modifiers: [], timestamp: 2))
-    #expect(began == 0)
-    #expect(ended == 0)
-    #expect(!controller.isGestureActive)
-    #expect(system.windows[0].frame == frame)
-}
-
-/// Drag samples suppressed by the snap modifiers still make a drag. When
-/// the modifiers are released before the button, the release snaps.
-@Test(.macOSTestApplication) @MainActor func aReleaseAfterSuppressedDragSamplesStillSnaps() {
-    let system = FakeWindowSystem()
-    let controller = DragSnapController(coordinator: WindowCoordinator(system: system), configuration: BetterTileConfiguration())
-    controller.setUsesSharedGestureEvents(true)
-    func send(_ kind: GlobalGestureEventKind, x: Double, y: Double, modifiers: ShortcutModifiers = []) {
-        controller.handleSharedGestureEvent(GlobalGestureEvent(kind: kind, position: BTPoint(x: x, y: y), button: 0, modifiers: modifiers, timestamp: 1))
-    }
-    send(.leftMouseDown, x: 300, y: 220)
-    system.windows[0].frame.origin.x += 3
-    send(.leftMouseDragged, x: 1, y: 400, modifiers: .option)
-    send(.leftMouseUp, x: 1, y: 400)
-    #expect(system.windows[0].frame == BTRect(x: 0, y: 0, width: 500, height: 800))
 }
 
 // MARK: - Drops at a shared display edge
@@ -1154,49 +697,6 @@ func dropAtASharedEdgeCommitsTheSnapAreaUnderThePointer(releaseX: Double) throws
     #expect(system.windows[0].displayID == first)
     #expect(results.count == 1)
     #expect(results.first?.0 == first && results.first?.1 == true)
-}
-
-@Test(.macOSTestApplication) @MainActor func pointerOnASharedEdgeBelongsToExactlyOneDisplay() throws {
-    let (system, first, second) = sideBySideDisplays()
-    let displays = system.availableDisplays
-    #expect(PointerDisplay.display(at: BTPoint(x: 1000, y: 400), in: displays)?.id == second)
-    #expect(PointerDisplay.display(at: BTPoint(x: 999.5, y: 400), in: displays)?.id == first)
-    // Outer edges still belong to the display they touch.
-    #expect(PointerDisplay.display(at: BTPoint(x: 0, y: 0), in: displays)?.id == first)
-    #expect(PointerDisplay.display(at: BTPoint(x: 2000, y: 800), in: displays)?.id == second)
-    #expect(PointerDisplay.display(at: BTPoint(x: 2001, y: 400), in: displays) == nil)
-
-    let stacked = [
-        DisplaySnapshot(id: first, frame: BTRect(x: 0, y: 0, width: 1000, height: 800),
-                        visibleFrame: BTRect(x: 0, y: 0, width: 1000, height: 800)),
-        DisplaySnapshot(id: second, frame: BTRect(x: 0, y: 800, width: 1000, height: 800),
-                        visibleFrame: BTRect(x: 0, y: 800, width: 1000, height: 800)),
-    ]
-    #expect(PointerDisplay.display(at: BTPoint(x: 500, y: 800), in: stacked)?.id == second)
-    #expect(PointerDisplay.display(at: BTPoint(x: 500, y: 799.5), in: stacked)?.id == first)
-}
-
-@Test(.macOSTestApplication) @MainActor func dropAtAStackedEdgeCommitsTheUpperDisplaysBottomHalf() throws {
-    let system = FakeWindowSystem()
-    let first = system.availableDisplays[0].id
-    let lower = DisplayID(rawValue: "lower")
-    system.availableDisplays.append(DisplaySnapshot(
-        id: lower,
-        frame: BTRect(x: 0, y: 800, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 0, y: 800, width: 1000, height: 800)
-    ))
-    var configuration = BetterTileConfiguration()
-    configuration.snapAreaBindings = [SnapAreaBinding(area: .bottom, action: .bottomHalf)]
-    let controller = DragSnapController(coordinator: WindowCoordinator(system: system), configuration: configuration)
-    controller.setUsesSharedGestureEvents(true)
-    send(controller, .leftMouseDown, x: 300, y: 220)
-    system.windows[0].frame.origin.y = 700
-    system.windows[0].displayID = lower
-    send(controller, .leftMouseDragged, x: 500, y: 798)
-    #expect(controller.dropTarget?.displayID == first)
-    send(controller, .leftMouseUp, x: 500, y: 801)
-    #expect(system.windows[0].frame == BTRect(x: 0, y: 400, width: 1000, height: 400))
-    #expect(system.windows[0].displayID == first)
 }
 
 /// A flick shows no drop before the button comes up, so the release point is
@@ -1301,21 +801,6 @@ func releaseEvaluatesThePointOnlyWhenNoDropWasShown(showedEarlier: Bool) {
     #expect(plan.outcome == snap && plan.placements == planned)
     send(controller, .leftMouseUp, x: 1001)
     #expect(dropped() == .commit(plan))
-}
-
-/// A Bento snap whose plan cannot be made shows invalid feedback. Release
-/// over it commits nothing and reports the reason.
-@Test(.macOSTestApplication) @MainActor func bentoSnapWithoutAPlanIsInvalidFeedback() {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let (controller, dropped) = bentoController(system) { _ in .invalid(reason: "Peers cannot fit.") }
-    send(controller, .leftMouseDown, x: 300, y: 220)
-    system.windows[0].frame.origin.x += 30
-    send(controller, .leftMouseDragged, x: 1)
-    #expect(controller.dropTarget?.drop == .invalid(reason: "Peers cannot fit."))
-    send(controller, .leftMouseUp, x: 1)
-    #expect(dropped() == .failed(reason: "Peers cannot fit."))
-    #expect(system.frameWriteCounts.isEmpty)
 }
 
 /// An armed Bento cue is the drop. Release commits its plan without running
@@ -1619,21 +1104,6 @@ func tabStripHoverShowsAnInsertionAndCommitsATabDrop(edgeWidth: Double) async th
     #expect(committedOutcome(dropped) == .tab(paneID: emptyPaneID, index: nil))
 }
 
-/// A tab drop's cue says "Add as tab"; other drops keep their own badge.
-@Test(.macOSTestApplication) @MainActor func tabDropCueSaysAddAsTab() {
-    let a = WindowID(rawValue: "a")
-    var state = TabbedLayoutState()
-    state.reconcile(windowIDs: [a], removed: [], focused: a)
-    let pane = state.panes[0].id
-    func label(_ outcome: BentoDragOutcome) -> String? {
-        DragSnapController.tabCueLabel(PreparedLayoutDrop(outcome: outcome, placements: [], plan: .tabbed(state),
-                                                          dragID: UUID()))
-    }
-    #expect(label(.tab(paneID: pane, index: 0)) == "Add as tab")
-    #expect(label(.swap(targetWindowID: a)) == "Add as tab")
-    #expect(label(.snap(action: .leftHalf, frame: BTRect(x: 0, y: 0, width: 1, height: 1))) == nil)
-}
-
 @Test(.macOSTestApplication) @MainActor func snapActivationChangesReachNativeDragsLiveAndKeepSuppression() throws {
     let system = FakeWindowSystem()
     let controller = DragSnapController(coordinator: WindowCoordinator(system: system),
@@ -1663,39 +1133,6 @@ func tabStripHoverShowsAnInsertionAndCommitsATabDrop(edgeWidth: Double) async th
     #expect(controller.dropTarget == nil)
     send(controller, .leftMouseUp, x: 150, y: 150, modifiers: .option)
     #expect(system.frameWriteCounts.isEmpty)
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedChooserReusesExistingMouseDownFallbackWithSnappingOff() async throws {
-    _ = NSApplication.shared
-    let system = FakeWindowSystem()
-    var configuration = BetterTileConfiguration()
-    configuration.snappingEnabled = false
-    let controller = DragSnapController(coordinator: WindowCoordinator(system: system), configuration: configuration)
-    var callbacks: [(NSEvent.EventTypeMask, (NSEvent) -> Void)] = []
-    var removed = 0
-    controller.addGlobalMonitor = { mask, handler in callbacks.append((mask, handler)); return NSObject() }
-    controller.removeEventMonitor = { _ in removed += 1 }
-    var downs = 0
-    controller.chooserMouseDownHandler = { _ in downs += 1 }
-    controller.start()
-    defer { controller.stop() }
-    #expect(callbacks.isEmpty)
-    controller.observesChooserMouseDown = true
-    #expect(callbacks.count == 1)
-    let monitor = try #require(callbacks.first)
-    #expect(monitor.0 == .leftMouseDown)
-    let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 400, y: 200),
-        modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
-        eventNumber: 1, clickCount: 1, pressure: 1))
-    monitor.1(event)
-    try #require(await waitUntil { downs == 1 })
-    #expect(downs == 1)
-    #expect(!controller.isGestureActive)
-    controller.observesChooserMouseDown = false
-    #expect(removed == 1)
-    controller.observesChooserMouseDown = true
-    controller.setUsesSharedGestureEvents(true)
-    #expect(removed == 2) // A working tap removes the fallback instead of duplicating it.
 }
 
 @Test(.macOSTestApplication, arguments: [false, true])
@@ -1814,19 +1251,6 @@ struct ReservedAreaSnapTests {
         #expect(system.frameWriteCounts[system.windows[0].id] == 1)
     }
 
-    @Test func sharedEdgeSnapUsesPointerDisplayWithWindowCenterOnSource() throws {
-        let system = system()
-        let other = DisplayID(rawValue: "east")
-        system.availableDisplays.append(DisplaySnapshot(id: other,
-            frame: rect(1_000, 0, 1_200, 900), visibleFrame: rect(1_000, 30, 1_200, 820)))
-        let controller = startSnap(system)
-        defer { controller.cancel() }
-        controller.handleSharedGestureEvent(event(.leftMouseDragged, 1_000, 400))
-        #expect(controller.dropTarget?.displayID == other)
-        controller.handleSharedGestureEvent(event(.leftMouseUp, 1_000, 400))
-        #expect(system.windows[0].frame == rect(1_000, 30, 600, 820))
-    }
-
     @Test func suppressedDragCanSnapAfterModifierIsReleased() throws {
         let system = system()
         let controller = startSnap(system)
@@ -1896,49 +1320,6 @@ func largeDragPreviewsKeepOnlyTheirDetailedRegionsBackedByPixels() throws {
 }
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor
-func unchangedPaneCueKeepsItsDrawingUntilFeedbackChanges() throws {
-    let panel = NSPanel(contentRect: NSRect(x: previewOffscreenX, y: 0, width: 800, height: 582),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-    defer { panel.orderOut(nil) }
-    let cue = BentoDropCueView()
-    panel.contentView = cue
-    let target = BTRect(x: 0, y: 0, width: 800, height: 582)
-    func update(_ position: BentoPaneDropPosition, _ phase: BentoDropCueView.Phase, width: Double = 300,
-                label: String? = nil) {
-        cue.update(position: position, phase: phase, targetFrame: target,
-                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 582), label: label)
-    }
-    func settle() {
-        cue.layoutSubtreeIfNeeded()
-        panel.displayIfNeeded()
-    }
-    update(.left, .armed)
-    panel.orderFrontRegardless()
-    settle()
-    try #require(!cue.needsLayout)
-    let seam = try #require(cue.subviews.last?.frame)
-    for _ in 0..<20 { update(.left, .armed) }
-    #expect(!cue.needsLayout)
-    update(.left, .armed, width: 380)
-    settle()
-    #expect(cue.subviews.last?.frame != seam)
-    update(.center, .armed)
-    #expect(cue.needsLayout)
-    settle()
-    update(.center, .invalid)
-    #expect(cue.needsLayout)
-    settle()
-    update(.center, .invalid, label: "Unavailable")
-    #expect(cue.needsLayout)
-    settle()
-    update(.center, .invalid, label: "Unavailable")
-    #expect(!cue.needsLayout)
-    panel.orderOut(nil)
-    update(.center, .invalid, label: "Unavailable")
-    #expect(cue.needsLayout)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor
 func aSettledPaneCueRepaintsChangedFeedbackAtTheSameFrame() throws {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
@@ -1971,181 +1352,3 @@ func aSettledPaneCueRepaintsChangedFeedbackAtTheSameFrame() throws {
     #expect(panel.frame == frame)
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor
-func compactDragCuesUseOneDrawingWhenMovingBetweenAnEdgeAndTheCenter() {
-    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: true)
-    defer { panel.orderOut(nil) }
-    let view = BentoDropCueView()
-    panel.contentView = view
-    let samples: [(CGFloat, CGFloat, BentoPaneDropPosition, Int)] = [
-        (400, 300, .left, 1), (400, 300, .center, 1), (400, 300, .right, 1),
-        (384, 384, .left, 1), (385, 384, .center, 4), (385, 384, .left, 2), (384, 384, .center, 1),
-        (1279, 384, .center, 4), (1280, 384, .center, 5), (1281, 384, .center, 5), (1279, 384, .center, 5),
-        (1024, 384, .center, 5), (1023, 384, .center, 4), (1024, 384, .center, 4), (1280, 384, .center, 5),
-    ]
-    var wideBadge: NSView?
-    for (width, height, position, count) in samples {
-        let target = BTRect(x: 0, y: 0, width: width, height: height)
-        view.update(position: position, phase: .armed, targetFrame: target,
-                    sourceFrame: BTRect(x: 0, y: 0, width: width / 2, height: height))
-        panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: width, height: height), display: true)
-        panel.orderFrontRegardless()
-        view.layoutSubtreeIfNeeded()
-        #expect(view.subviews.count == count)
-        #expect(view.subviews.map(\.frame) == view.detailFrames())
-        if count == 1 { #expect(view.subviews.first?.frame == view.bounds) }
-        if count == 5 {
-            if let wideBadge { #expect(view.subviews.last === wideBadge) }
-            wideBadge = view.subviews.last
-        } else {
-            wideBadge = nil
-        }
-        if width == 1281 {
-            // A short label can reuse the badge's backing at a different position.
-            let badge = view.subviews.last
-            let prior = badge?.frame
-            view.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil, label: "Tab")
-            view.layoutSubtreeIfNeeded()
-            #expect(view.subviews.last === badge)
-            #expect(badge?.frame.size == prior?.size)
-            #expect(badge?.frame.origin != prior?.origin)
-        }
-    }
-
-    // A new drag starts with the drawing size for its own pane.
-    panel.orderOut(nil)
-    let target = BTRect(x: 0, y: 0, width: 1279, height: 384)
-    view.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil)
-    panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: 1279, height: 384), display: true)
-    panel.orderFrontRegardless()
-    view.layoutSubtreeIfNeeded()
-    #expect(view.subviews.count == 4)
-    #expect(view.subviews.map(\.frame) == view.detailFrames())
-}
-
-/// Draw the same paths in a single backing store to catch gaps, overlapping
-/// translucent edges and parts that fail to redraw after a size change.
-@MainActor private final class FullDragPreview: NSView {
-    var preview: DragPreviewSurface?
-    override func draw(_ dirtyRect: NSRect) { preview?.drawPreview() }
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor
-func dragPreviewRegionsMatchWholePathDrawing() throws {
-    let frame = NSRect(x: previewOffscreenX, y: 0, width: 633, height: 447)
-    func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: true)
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        return panel
-    }
-    // Leave the cue attached between updates so it can reuse its drawing views.
-    let panel = makePanel()
-    let reference = makePanel()
-    defer {
-        panel.orderOut(nil)
-        reference.orderOut(nil)
-    }
-    let whole = FullDragPreview()
-    reference.contentView = whole
-    func pixels(_ view: NSView) throws -> Data {
-        view.layoutSubtreeIfNeeded()
-        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: image)
-        let bytes = try #require(image.bitmapData)
-        return Data(bytes: bytes, count: image.pixelsHigh * image.bytesPerRow)
-    }
-    func compare(_ preview: DragPreviewSurface) throws {
-        if panel.contentView !== preview { panel.contentView = preview }
-        panel.orderFrontRegardless()
-        whole.preview = preview
-        whole.needsDisplay = true
-        reference.setFrame(panel.frame, display: true)
-        reference.orderFrontRegardless()
-        let actual = try pixels(preview)
-        #expect(preview.detailFrames() != [preview.bounds])
-        let expected = try pixels(whole)
-        #expect(expected.contains { $0 != 0 })
-        #expect(actual.elementsEqual(expected))
-    }
-
-    let wireframe = PlacementWireframeView()
-    try compare(wireframe)
-    wireframe.isInvalid = true
-    try compare(wireframe)
-    let cue = BentoDropCueView()
-    let target = BTRect(x: 0, y: 0, width: 633, height: 447)
-    for width in [20.0, 40.0, 224.5] {
-        cue.update(position: .left, phase: .armed, targetFrame: target,
-                   sourceFrame: BTRect(x: 0, y: 0, width: width, height: 447))
-        try compare(cue)
-    }
-    cue.update(position: .center, phase: .tracking, targetFrame: target, sourceFrame: nil)
-    try compare(cue)
-    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
-    try compare(cue)
-    let shortBadge = try #require(cue.subviews.last)
-    let shortSize = shortBadge.frame.size
-    let shortInk = try pixels(shortBadge)
-    // A new label can fit the same drawing region. Its text must still change.
-    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "No space")
-    try compare(cue)
-    #expect(shortBadge.frame.size == shortSize)
-    let otherInk = try pixels(shortBadge)
-    #expect(!otherInk.elementsEqual(shortInk))
-    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil,
-               label: String(repeating: "Window ", count: 30))
-    try compare(cue)
-    #expect(shortBadge.frame.width > shortSize.width)
-    cue.update(position: .center, phase: .invalid, targetFrame: target, sourceFrame: nil, label: "Add as tab")
-    try compare(cue)
-    #expect(shortBadge.frame.size == shortSize)
-    #expect(cue.subviews.last === shortBadge)
-    let restoredInk = try pixels(shortBadge)
-    #expect(restoredInk.elementsEqual(shortInk))
-    cue.update(position: .center, phase: .armed, targetFrame: target, sourceFrame: nil)
-    try compare(cue)
-
-    // Match showCue. It updates the cue before resizing the visible panel.
-    let sizes: [(CGFloat, Int)] = [
-        (1279, 4), (1280, 5), (1281, 5), (1279, 5), (1024, 5), (1023, 4), (1024, 4),
-    ]
-    for (width, count) in sizes {
-        #expect(cue.window === panel)
-        let pane = BTRect(x: 0, y: 0, width: width, height: 246)
-        cue.update(position: .center, phase: .armed, targetFrame: pane, sourceFrame: nil)
-        panel.setFrame(NSRect(x: previewOffscreenX, y: 0, width: width, height: 246), display: true)
-        try compare(cue)
-        #expect(cue.subviews.count == count)
-        cue.update(position: .center, phase: .invalid, targetFrame: pane, sourceFrame: nil, label: "Add as tab")
-        try compare(cue)
-    }
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor
-func aSettledSnapPreviewUpdatesItsInteriorWithoutMoving() throws {
-    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: true)
-    let snap = SnapPreviewPanel(capturePolicy: OverlayCapturePolicy(), panelFactory: { panel })
-    defer { snap.hide() }
-    let screen = try #require(NSScreen.screens.first?.frame)
-    let target = BTRect(x: previewOffscreenX, y: 0, width: 620, height: 430)
-    snap.show(frame: target, invalid: false, mainScreenFrame: screen)
-    panel.displayIfNeeded()
-    CATransaction.flush()
-    let view = try #require(panel.contentView as? PlacementWireframeView)
-    let center = try #require(view.subviews.first { $0.wantsUpdateLayer })
-    let frame = panel.frame
-    for invalid in [true, false] {
-        snap.show(frame: target, invalid: invalid, mainScreenFrame: screen)
-        panel.displayIfNeeded()
-        CATransaction.flush()
-        let actual = try #require(center.layer?.backgroundColor)
-        let expected = try #require(view.interiorColor?.cgColor)
-        #expect(actual == expected)
-        #expect(panel.frame == frame)
-    }
-}

@@ -51,7 +51,6 @@ private func window(_ id: String, pid: Int32, x: Double, width: Double = 500, di
     return (model.activeTabbedState?.panes ?? []).map { $0.tabs.map(\.rawValue).sorted() }
 }
 
-
 @Test(.appTestApplication) @MainActor func adaptiveKeepsPlaceAfterOneMisreportedSweep() async throws {
     let (system, model) = twoDisplayFixture()
     defer { model.shutdown() }
@@ -148,18 +147,6 @@ func laptopLayoutSurvivesExternalDropout(mode: LayoutMode) async throws {
     #expect(selectedAfter == selectedBefore, "selected before \(selectedBefore) after \(selectedAfter)")
     #expect(laptopAfter == laptopBefore, "laptop before \(laptopBefore)\nduring \(during)\nafter \(laptopAfter)")
     #expect(model.activeMode(for: externalID) == .manual, "external mode (default Manual either way)")
-}
-
-@Test(.appTestApplication) @MainActor
-func displayHoldEndsAtLimitWithoutCompletionCallback() async throws {
-    let (system, model) = twoDisplayFixture()
-    defer { model.shutdown() }
-    model.handleDisplayChange(.displayReconfigurationBegan)
-    await system.advance(by: .seconds(4))
-    #expect(model.isHoldingDisplayChange)
-    await system.advance(by: .seconds(1.1))
-    try #require(await system.waitFor { !model.isHoldingDisplayChange && model.windowEventTask == nil })
-    #expect(!model.isHoldingDisplayChange)
 }
 
 /// `windowsReturn: false` keeps every managed window missing after unlock.

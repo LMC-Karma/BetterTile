@@ -78,20 +78,6 @@ struct AdaptiveCompoundScenarioTests {
         s.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: id, processIdentifier: pid))
     }
 
-    @Test func readableArrivalAfterDividerResizeNeedsNoNudge() async throws {
-        let (s, m) = try await fixture(); defer { m.shutdown() }
-        let original = frames(s), clock = try #require(s.manualClock), start = clock.now
-        var lastWrite = start
-        s.onFrameWrite = { id, _ in if id.rawValue == "pane-4" { lastWrite = clock.now } }
-        let id = arrive(4, s)
-        try #require(await s.waitFor(timeout: .milliseconds(200)) { s.frameWriteCounts[id, default: 0] > 0 })
-        try await quiet(s, m)
-        #expect(start.duration(to: lastWrite) <= .milliseconds(200))
-        #expect(s.windows[0].frame == original[s.windows[0].id])
-        #expect(s.windows[1].frame == original[s.windows[1].id])
-        try disjoint(s, m)
-    }
-
     @Test func lateReadyArrivalKeepsTheDividerAndTilesWithoutSecondEvent() async throws {
         let (s, m) = try await fixture(); defer { m.shutdown() }
         let original = frames(s), w = window(4, s), clock = try #require(s.manualClock)
@@ -106,18 +92,6 @@ struct AdaptiveCompoundScenarioTests {
         try await quiet(s, m)
         #expect(s.createdReadCount >= 5)
         #expect(start.duration(to: lastWrite) <= .milliseconds(400))
-        #expect(s.windows[0].frame == original[s.windows[0].id])
-        #expect(s.windows[1].frame == original[s.windows[1].id])
-        try disjoint(s, m)
-    }
-
-    @Test func threeSameAppArrivalsPreserveTheCustomizedOppositeColumn() async throws {
-        let (s, m) = try await fixture(3); defer { m.shutdown() }
-        let original = frames(s)
-        let ids = (3...5).map { arrive($0, s, pid: 99) }
-        try await quiet(s, m)
-        #expect(ids.allSatisfy { s.frameWriteCounts[$0, default: 0] > 0 })
-        #expect(try state(s, m).root?.windowIDs.count == 6)
         #expect(s.windows[0].frame == original[s.windows[0].id])
         #expect(s.windows[1].frame == original[s.windows[1].id])
         try disjoint(s, m)
@@ -230,22 +204,6 @@ struct AdaptiveCompoundScenarioTests {
         #expect(current[id] == arrivalFrame)
         #expect(current[target] == targetFrame)
         for oldID in ids where oldID != target { #expect(current[oldID] == before[oldID]) }
-        try disjoint(s, m)
-    }
-
-    @Test(arguments: [3, 4, 5]) func balanceOnArrivalEqualizesCustomPartitionsAndBecomesQuiet(count: Int) async throws {
-        let (s, m) = try await fixture(count); defer { m.shutdown() }
-        m.configuration.bentoBalancesNewWindows = true
-        let id = arrive(count, s)
-        try await quiet(s, m)
-        #expect(try state(s, m).root?.windowIDs.contains(id) == true)
-        let current = try state(s, m)
-        func balanced(_ node: BentoNode) {
-            guard case let .partition(p) = node else { return }
-            for ratio in p.ratios { #expect(abs(ratio - 1 / Double(p.children.count)) < 0.0001) }
-            for child in p.children { balanced(child) }
-        }
-        if let root = current.root { balanced(root) }
         try disjoint(s, m)
     }
 

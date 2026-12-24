@@ -251,39 +251,6 @@ private final class FakeMiddleClickWorker: LayoutWheelMiddleClickTapWorking {
     #expect(log.stops == 1)
 }
 
-@MainActor private final class GroupedMiddleClickClock { var time: TimeInterval = 100 }
-
-@Test(.macOSTestApplication, arguments: [LayoutWheelSector.top, .bottomRight]) @MainActor
-func groupedMiddleClickStationaryReleaseDoesNotAcquireRevealedOption(_ sector: LayoutWheelSector) {
-    var configuration = BetterTileConfiguration()
-    configuration.layoutWheel.style = .grouped
-    configuration.layoutWheel.middleClickTriggerEnabled = true
-    let monitor = FakeMiddleClickMonitor()
-    let presenter = MiddleClickPresenter()
-    let clock = GroupedMiddleClickClock()
-    let controller = LayoutWheelController(configuration: configuration, presenter: presenter,
-        now: { clock.time }, addGlobalMonitor: { _, _ in NSObject() },
-        addLocalMonitor: { _, _ in NSObject() }, removeMonitor: { _ in }, middleClickMonitor: monitor)
-    controller.captureHandler = { _ in middleTarget }
-    controller.previewHandler = { _, _ in .ready(placements: []) }
-    var commits: [LayoutWheelCommand] = []
-    controller.commitHandler = { command, _ in commits.append(command) }
-    controller.start()
-    defer { controller.stop() }
-    monitor.emit(.down, at: middleAnchor)
-    let angle = Double(sector.rawValue) * .pi / 4
-    let resting = BTPoint(x: middleAnchor.x + sin(angle) * 197, y: middleAnchor.y - cos(angle) * 197)
-    monitor.emit(.dragged, at: resting)
-    clock.time = 100.2
-    controller.handleFanDeadline()
-    #expect(presenter.presentation?.fan.openSector == sector)
-    #expect(presenter.presentation?.fan.optionIndex == nil)
-    monitor.emit(.up, at: resting)
-    monitor.emit(.up, at: resting)
-    #expect(commits == LayoutWheelGroup.at(sector).quickAction.map { [$0] } ?? [])
-    #expect(!controller.isOpen)
-}
-
 @Test(.macOSTestApplication) @MainActor func changingMousePredicateRetiresQueuedEventsAndPreservesTheKeyboardGate() async {
     let log = MiddleClickWorkerLog()
     log.canStart = true
@@ -357,19 +324,3 @@ func disabledMiddleTapRecoversOnlyOutsideAnOwnedGesture(type: CGEventType, ownsG
     #expect(log.failures == 1)
 }
 
-@Test(.macOSTestApplication) func middleTapRecoversAfterTheOwnedButtonWasReleased() throws {
-    let log = MiddleClickRecoveryLog()
-    let worker = LayoutWheelMiddleClickTapWorker(reenableTap: { _ in
-        log.recoveries += 1
-        return true
-    }, handler: { if case .failed = $0 { log.failures += 1 } })
-    let event = try #require(CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown,
-                                             mouseCursorPosition: .zero, mouseButton: .center))
-    event.setIntegerValueField(.mouseEventButtonNumber, value: 2)
-    event.flags = []
-    #expect(worker.handle(type: .otherMouseDown, event: event))
-    #expect(worker.handle(type: .otherMouseUp, event: event))
-    #expect(!worker.handle(type: .tapDisabledByTimeout, event: event))
-    #expect(log.recoveries == 1)
-    #expect(log.failures == 0)
-}

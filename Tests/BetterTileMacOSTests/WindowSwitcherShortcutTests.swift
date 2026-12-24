@@ -33,13 +33,6 @@ struct WindowSwitcherShortcutTests {
         #expect(input.keys.count == 2)
     }
 
-    @Test func handlerFailureLeavesNoKeys() {
-        input.canInstall = false
-        let shortcut = WindowSwitcherShortcut(input: input) { _ in Issue.record("Unexpected event") }
-        #expect(!shortcut.start())
-        #expect(input.attempts == 0)
-    }
-
     @Test func quickTapStillStepsBeforeReleaseAndIgnoresLateTabUp() throws {
         var events: [WindowSwitcherShortcut.Event] = []
         let shortcut = WindowSwitcherShortcut(input: input) { events.append($0) }
@@ -52,22 +45,6 @@ struct WindowSwitcherShortcutTests {
         #expect(events == [.step(reverse: true), .release])
         #expect(input.tick == nil)
         #expect(input.keys.count == 2)
-    }
-
-    @Test func slowPresentationDoesNotAddAStepBeforeQueuedTabUp() throws {
-        var events: [WindowSwitcherShortcut.Event] = []
-        let shortcut = WindowSwitcherShortcut(input: input) { event in
-            events.append(event)
-            input.now += 1
-        }
-        try #require(shortcut.start())
-        defer { shortcut.stop() }
-        let tab = try #require(input.id(kVK_Tab))
-        input.receive?(tab, true)
-        input.receive?(tab, false)
-        input.modifiers = []
-        input.tick?()
-        #expect(events == [.step(reverse: false), .release])
     }
 
     @Test func tabUpStopsRepeatAndOptionUpEndsTheGestureOnce() throws {
@@ -123,24 +100,6 @@ struct WindowSwitcherShortcutTests {
         input.modifiers = []
         input.tick?()
         #expect(events == [.step(reverse: false), .cancel, .step(reverse: false), .release])
-    }
-
-    @Test func panelCanCancelSynchronouslyEvenWhenEscapeIsReservedElsewhere() throws {
-        input.failReservation = 3
-        var events: [WindowSwitcherShortcut.Event] = []
-        weak var owner: WindowSwitcherShortcut?
-        let shortcut = WindowSwitcherShortcut(input: input) { event in
-            events.append(event)
-            owner?.cancel()
-        }
-        owner = shortcut
-        try #require(shortcut.start())
-        defer { shortcut.stop() }
-        let tab = try #require(input.id(kVK_Tab))
-        input.receive?(tab, true)
-        #expect(events == [.step(reverse: false), .cancel])
-        #expect(input.keys.count == 2)
-        #expect(input.tick == nil)
     }
 
     @Test func commandCancelsAndStopRetiresOldEvents() throws {

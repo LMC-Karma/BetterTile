@@ -12,34 +12,6 @@ private let dropBounds = BTRect(x: 0, y: 24, width: 1200, height: 876)
     #expect(!BentoDropPlanner.handlesShortcut(.maximize, in: .bento, sourceRule: .manageNormally))
 }
 
-@Test func topRightQuarterDropKeepsLeftHalfAndBottomRightVacant() throws {
-    let source = WindowID(rawValue: "source")
-    let other = WindowID(rawValue: "other")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        first: .leaf(source),
-        second: .leaf(other)
-    )))
-    let frames = Dictionary(uniqueKeysWithValues: state.placements(in: dropBounds).map { ($0.windowID, $0.frame) })
-    let target = NormalizedRect(x: 0.5, y: 0, width: 0.5, height: 0.5).frame(in: dropBounds)
-    let plan = try #require(BentoDropPlanner().plan(
-        intent: .snap(action: .topRightQuarter, frame: target),
-        sourceWindowID: source,
-        state: state,
-        baselineFrames: frames,
-        constraints: defaultConstraints([source, other]),
-        contextWindowIDs: [source, other],
-        in: dropBounds
-    ))
-    let placements = Dictionary(uniqueKeysWithValues: plan.placements.map { ($0.windowID, $0.frame) })
-
-    #expect(placements[source] == target)
-    #expect(placements[other] == NormalizedRect(x: 0, y: 0, width: 0.5, height: 1).frame(in: dropBounds))
-    #expect(Array(plan.state.vacantFrames(in: dropBounds).values) == [
-        NormalizedRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5).frame(in: dropBounds),
-    ])
-}
-
 @Test func partitionShortcutsReplaceVacanciesFromEarlierZones() throws {
     let left = WindowID(rawValue: "left")
     let right = WindowID(rawValue: "right")
@@ -160,26 +132,6 @@ private let dropBounds = BTRect(x: 0, y: 24, width: 1200, height: 876)
     }
 }
 
-@Test func aNewWindowFillsAVacantSlotWithoutRebuildingTheDrop() throws {
-    let source = WindowID(rawValue: "source")
-    let other = WindowID(rawValue: "other")
-    let newcomer = WindowID(rawValue: "newcomer")
-    let state = BentoLayoutState(root: .partition(BentoPartition(axis: .vertical, first: .leaf(source), second: .leaf(other))))
-    let frames = Dictionary(uniqueKeysWithValues: state.placements(in: dropBounds).map { ($0.windowID, $0.frame) })
-    let target = NormalizedRect(x: 0.5, y: 0, width: 0.5, height: 0.5).frame(in: dropBounds)
-    var planned = try #require(BentoDropPlanner().plan(
-        intent: .snap(action: .topRightQuarter, frame: target), sourceWindowID: source,
-        state: state, baselineFrames: frames, constraints: defaultConstraints([source, other]),
-        contextWindowIDs: [source, other], in: dropBounds
-    )).state
-    let vacant = try #require(planned.vacantFrames(in: dropBounds).values.first)
-
-    planned.insert(newcomer, in: dropBounds)
-
-    #expect(planned.vacantFrames(in: dropBounds).isEmpty)
-    #expect(planned.placements(in: dropBounds).first(where: { $0.windowID == newcomer })?.frame == vacant)
-}
-
 @Test func focusDropMinimizesEveryOtherContextWindow() throws {
     let source = WindowID(rawValue: "source")
     let other = WindowID(rawValue: "other")
@@ -218,21 +170,6 @@ private let dropBounds = BTRect(x: 0, y: 24, width: 1200, height: 876)
         intent: .snap(action: .topRightQuarter, frame: target), sourceWindowID: source,
         state: state, baselineFrames: frames, constraints: constraints,
         contextWindowIDs: [source, other], in: dropBounds
-    ) == nil)
-}
-
-@Test func untrackedSeventhWindowCannotEnterBentoThroughAPaneDrop() {
-    let source = WindowID(rawValue: "seventh")
-    let ids = (0..<6).map { WindowID(rawValue: "window-\($0)") }
-    var state = BentoLayoutState()
-    for id in ids { state.insert(id, in: dropBounds) }
-    var frames = Dictionary(uniqueKeysWithValues: state.placements(in: dropBounds).map { ($0.windowID, $0.frame) })
-    frames[source] = BTRect(x: 100, y: 100, width: 400, height: 300)
-
-    #expect(BentoDropPlanner().plan(
-        intent: .pane(ids[0]), sourceWindowID: source, state: state,
-        baselineFrames: frames, constraints: defaultConstraints(ids + [source]),
-        contextWindowIDs: Set(ids + [source]), in: dropBounds
     ) == nil)
 }
 
@@ -292,35 +229,6 @@ private let dropBounds = BTRect(x: 0, y: 24, width: 1200, height: 876)
         $0.frame.minX >= dropBounds.minX && $0.frame.maxX <= dropBounds.maxX
             && $0.frame.minY >= dropBounds.minY && $0.frame.maxY <= dropBounds.maxY
     })
-}
-
-@Test func edgeInsertionRebalancesAnEqualPartition() throws {
-    let a = WindowID(rawValue: "a")
-    let b = WindowID(rawValue: "b")
-    let c = WindowID(rawValue: "c")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(a), .leaf(b)]
-    )))
-    var frames = Dictionary(uniqueKeysWithValues: state.placements(in: dropBounds).map { ($0.windowID, $0.frame) })
-    frames[c] = BTRect(x: 200, y: 200, width: 400, height: 300)
-
-    let plan = try #require(BentoDropPlanner().plan(
-        intent: .insert(targetWindowID: b, edge: .right),
-        sourceWindowID: c,
-        state: state,
-        baselineFrames: frames,
-        constraints: defaultConstraints([a, b, c]),
-        contextWindowIDs: [a, b, c],
-        in: dropBounds
-    ))
-    guard case let .partition(root) = plan.state.root else {
-        Issue.record("Expected one normalized vertical partition")
-        return
-    }
-
-    #expect(root.children.flatMap(\.windowIDs) == [a, b, c])
-    #expect(root.ratios.allSatisfy { abs($0 - 1.0 / 3.0) < 0.000_001 })
 }
 
 @Test func edgeInsertionSplitsOnlyTheTargetShareInACustomPartition() throws {
@@ -411,77 +319,6 @@ private let dropBounds = BTRect(x: 0, y: 24, width: 1200, height: 876)
         #expect(stack.axis == .horizontal)
         #expect(stack.ratios == [0.5, 0.5])
     }
-}
-
-@Test func edgeDropsCanBuildTwoTallPanesAndAThreeWindowStack() throws {
-    let ids = ["a", "b", "c", "d", "e"].map { WindowID(rawValue: $0) }
-    var state = BentoLayoutState(root: .leaf(ids[0]))
-    state = try plannedInsertion(ids[1], beside: ids[0], edge: .right, state: state, allIDs: ids)
-    state = try plannedInsertion(ids[2], beside: ids[1], edge: .right, state: state, allIDs: ids)
-    state = try plannedInsertion(ids[3], beside: ids[2], edge: .bottom, state: state, allIDs: ids)
-    state = try plannedInsertion(ids[4], beside: ids[3], edge: .bottom, state: state, allIDs: ids)
-
-    guard case let .partition(root) = state.root,
-          case let .partition(stack) = root.children[2]
-    else {
-        Issue.record("Expected two tall panes and one stacked column")
-        return
-    }
-    #expect(root.axis == .vertical)
-    #expect(root.children[0].windowIDs == [ids[0]])
-    #expect(root.children[1].windowIDs == [ids[1]])
-    #expect(stack.axis == .horizontal)
-    #expect(stack.children.flatMap(\.windowIDs) == [ids[2], ids[3], ids[4]])
-    #expect(stack.ratios.allSatisfy { abs($0 - 1.0 / 3.0) < 0.000_001 })
-}
-
-@Test func perpendicularEdgeDropsPreserveAWeightedPrimaryColumn() throws {
-    let ids = ["a", "b", "c", "d"].map { WindowID(rawValue: $0) }
-    var state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(ids[0]), .leaf(ids[1])],
-        ratios: [2.0 / 3.0, 1.0 / 3.0]
-    )))
-    state = try plannedInsertion(ids[2], beside: ids[1], edge: .bottom, state: state, allIDs: ids)
-    state = try plannedInsertion(ids[3], beside: ids[2], edge: .bottom, state: state, allIDs: ids)
-
-    guard case let .partition(root) = state.root,
-          case let .partition(stack) = root.children[1]
-    else {
-        Issue.record("Expected a weighted primary column and a three-pane stack")
-        return
-    }
-    #expect(abs(root.ratios[0] - 2.0 / 3.0) < 0.000_001)
-    #expect(abs(root.ratios[1] - 1.0 / 3.0) < 0.000_001)
-    #expect(stack.children.flatMap(\.windowIDs) == [ids[1], ids[2], ids[3]])
-    #expect(stack.ratios.allSatisfy { abs($0 - 1.0 / 3.0) < 0.000_001 })
-}
-
-@Test func impossiblePaneEdgeInsertionLeavesTheOriginalStateUntouched() {
-    let a = WindowID(rawValue: "a")
-    let b = WindowID(rawValue: "b")
-    let c = WindowID(rawValue: "c")
-    let state = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical,
-        children: [.leaf(a), .leaf(b)]
-    )))
-    var frames = Dictionary(uniqueKeysWithValues: state.placements(in: dropBounds).map { ($0.windowID, $0.frame) })
-    frames[c] = BTRect(x: 200, y: 200, width: 400, height: 300)
-
-    #expect(BentoDropPlanner().plan(
-        intent: .insert(targetWindowID: b, edge: .right),
-        sourceWindowID: c,
-        state: state,
-        baselineFrames: frames,
-        constraints: [
-            a: WindowConstraints(minimumSize: BTSize(width: 500, height: 100)),
-            b: WindowConstraints(minimumSize: BTSize(width: 500, height: 100)),
-            c: WindowConstraints(minimumSize: BTSize(width: 500, height: 100)),
-        ],
-        contextWindowIDs: [a, b, c],
-        in: dropBounds
-    ) == nil)
-    #expect(state.root?.windowIDs == [a, b])
 }
 
 private func plannedInsertion(

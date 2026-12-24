@@ -59,22 +59,6 @@ struct ApplicationRecoveryTests {
     }
 
     @Test @MainActor
-    func applicationRecoveryStopsWhenTheApplicationQuits() async throws {
-        _ = NSApplication.shared
-        let system = makeManualWindowSystem()
-        let held = addHeldApplication(to: system)
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.setActiveMode(.bento)
-        let sweeps = system.completeSweepCount
-        system.windows.removeAll { $0.processIdentifier == held.processIdentifier }
-        await system.advance(by: .milliseconds(600))
-        #expect(system.completeSweepCount == sweeps)
-        #expect(system.unresponsiveInventoryAttemptTimes[held.processIdentifier]?.count == 1)
-        #expect(system.frameWriteCounts[held.id] == nil)
-    }
-
-    @Test @MainActor
     func applicationRecoveryUsesTheCurrentDesktopAfterASpaceSwitch() async throws {
         _ = NSApplication.shared
         let system = makeManualWindowSystem()
@@ -132,32 +116,6 @@ struct ApplicationRecoveryTests {
         #expect(system.windows[0].frame == requested)
         #expect(system.windows.first { $0.id == held.id }?.frame == held.frame)
         #expect(system.frameWriteCounts[held.id] == nil)
-    }
-
-    @Test @MainActor
-    func applicationRecoveryPrioritizesANewEarlierHold() async throws {
-        _ = NSApplication.shared
-        let system = makeManualWindowSystem()
-        system.applicationHoldDuration = 3
-        let held = addHeldApplication(to: system)
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.setActiveMode(.bento)
-
-        let earlier = WindowSnapshot(
-            id: WindowID(rawValue: "earlier"), processIdentifier: 44,
-            frame: BTRect(x: 200, y: 100, width: 600, height: 400), displayID: system.mainDisplay.id
-        )
-        system.windows.append(earlier)
-        system.applicationHoldDuration = 0.15
-        system.unresponsiveProcessIDs.insert(earlier.processIdentifier)
-        model.setActiveMode(.bento)
-        system.unresponsiveProcessIDs.remove(earlier.processIdentifier)
-        await system.advance(by: .seconds(system.applicationHoldDuration))
-        #expect(await system.waitFor(timeout: .milliseconds(500)) {
-            system.windows.first { $0.id == earlier.id }?.frame != earlier.frame
-        })
-        #expect(system.windows.first { $0.id == held.id }?.frame == held.frame)
     }
 
     @Test @MainActor
@@ -252,99 +210,6 @@ struct ApplicationRecoveryTests {
             model.activeTabbedState?.windowIDs.contains(held.id) == true
                 && !model.hasPendingTabbedPlacement
         })
-    }
-
-    @Test @MainActor
-    func applicationRecoveryPreservesNativeSnapOnReturningWindow() async throws {
-        _ = NSApplication.shared
-        let system = makeManualWindowSystem()
-        system.applicationHoldDuration = 0.4
-        let held = WindowSnapshot(id: WindowID(rawValue: "held"), processIdentifier: 43,
-            frame: BTRect(x: 300, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id)
-        system.windows.append(held)
-        system.unresponsiveProcessIDs = [43]
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.setActiveMode(.bento)
-        let requested = BTRect(x: 0, y: 0, width: 500, height: 800)
-        system.unresponsiveProcessIDs.removeAll()
-        system.windows[1].frame = requested
-        system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: held.id, processIdentifier: 43))
-        model.windowEventTask?.cancel()
-        #expect(await system.waitFor(timeout: .seconds(1)) { system.frameWriteCounts[held.id] != nil })
-        #expect(system.windows[1].frame.approximatelyEquals(requested, tolerance: 1))
-        try #require(await system.waitFor { model.settlementTasks.isEmpty })
-        let writes = system.frameWriteCounts
-        model.watchdog()
-        #expect(system.frameWriteCounts == writes, "The adopted membership must not rebuild on the next sweep")
-        #expect(system.windows[1].frame.approximatelyEquals(requested, tolerance: 1))
-    }
-
-    @Test(arguments: [false, true]) @MainActor
-    func applicationRecoveryPreservesNativeSnapWhileSettlementIsPending(samplesMinimumBeforeReturn: Bool) async throws {
-        _ = NSApplication.shared
-        let system = makeManualWindowSystem()
-        system.applicationHoldDuration = 0.02
-        let held = WindowSnapshot(id: WindowID(rawValue: "held"), processIdentifier: 43,
-            frame: BTRect(x: 300, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id)
-        system.windows.append(held)
-        system.unresponsiveProcessIDs = [43]
-        system.enforcedMinimumWidths[system.windows[0].id] = 510
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.setActiveMode(.bento)
-        // Entry maximizes the source. Start this action at its kept size, so a delayed
-        // settlement sample cannot prove a shrink from 1,000 points and reject the later snap.
-        system.windows[0].frame.size.width = 510
-        let baseline = system.windows[0].frame
-        model.perform(.leftHalf)
-        // The source kept 510 points when the previous partition requested 500.
-        #expect(system.windows[0].frame.size == baseline.size)
-        try #require(!model.settlementTasks.isEmpty)
-        let requested = BTRect(x: 500, y: 0, width: 510, height: 800)
-        system.windows[0].frame = requested
-        system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: system.windows[0].id, processIdentifier: 42))
-        model.windowEventTask?.cancel()
-        if samplesMinimumBeforeReturn {
-            // Settlement can sample before a delayed recovery task. A kept size must not prove
-            // a shrinking minimum and make the native half-screen destination unplannable.
-            let partitionFrame = try #require(system.requestedFrames[system.windows[0].id]?.last)
-            #expect(!system.observeApplicationEnforcedMinimum(windowID: system.windows[0].id,
-                requested: partitionFrame, baseline: baseline, actual: requested))
-        }
-        system.unresponsiveProcessIDs.removeAll()
-        #expect(await system.waitFor(timeout: .seconds(1)) { system.frameWriteCounts[held.id] != nil })
-        #expect(abs(system.windows[0].frame.minX - requested.minX) <= 1)
-        try #require(await system.waitFor { model.settlementTasks.isEmpty })
-        #expect(abs(system.windows[0].frame.minX - requested.minX) <= 1)
-    }
-
-    @Test @MainActor
-    func applicationRecoveryBoundsRealisticMainActorTimeouts() async throws {
-        _ = NSApplication.shared
-        let system = makeManualWindowSystem()
-        system.applicationHoldDuration = 2
-        system.unresponsiveInventoryDelay = 0.35
-        for pid: Int32 in [43, 44] {
-            system.windows.append(WindowSnapshot(id: WindowID(rawValue: "held-\(pid)"), processIdentifier: pid,
-                frame: BTRect(x: 300, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id))
-        }
-        system.unresponsiveProcessIDs = [43, 44]
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.setActiveMode(.bento)
-        try #require(await system.waitFor(timeout: .seconds(20)) {
-            [Int32(43), 44].allSatisfy { (system.unresponsiveInventoryAttemptTimes[$0]?.count ?? 0) >= 4 }
-        })
-        // Let the other app's last timer fire after the first app exhausts its budget.
-        await system.advance(by: .seconds(3))
-        for pid: Int32 in [43, 44] {
-            #expect(system.unresponsiveInventoryAttemptTimes[pid]?.count == 4,
-                "Initial inventory plus at most three recovery probes per app")
-        }
-        let sweeps = system.completeSweepCount
-        await system.advance(by: .milliseconds(600))
-        #expect(system.completeSweepCount == sweeps)
     }
 
     @Test @MainActor

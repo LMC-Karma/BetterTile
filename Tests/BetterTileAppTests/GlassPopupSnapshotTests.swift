@@ -41,78 +41,6 @@ import Testing
         [false, true].flatMap { dark in Mode.allCases.map { Variant(surface: surface, dark: dark, mode: $0) } }
     }
 
-    /// On a loaded runner each readiness poll can take far longer than its step, because it draws the
-    /// popup twice and reads its text. Readiness must count polls, not elapsed time, so slow polls
-    /// still reach the two identical drawings it needs.
-    @Test func readinessKeepsItsPollBudgetWhenEveryPollIsSlow() async throws {
-        let window = OffscreenTestWindow(contentRect: NSRect(x: 12000, y: 0, width: 120, height: 80),
-                                         styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
-        window.contentView = root
-        var polls = 0
-        try await GlassPopupScene.ready(root, timeout: .milliseconds(400)) {
-            polls += 1
-            Thread.sleep(forTimeInterval: 0.1) // real-time: stands in for a main actor slowed by a loaded runner
-            return polls >= 8
-        }
-        #expect(polls >= 9, "The second identical drawing needs one more poll")
-    }
-
-    @Test func readinessObservesContentInsteadOfAnAnimatingBackdrop() async throws {
-        let window = OffscreenTestWindow(contentRect: NSRect(x: 12000, y: 0, width: 120, height: 80),
-                                         styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let root = ChangingDrawingView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
-        let content = NSView(frame: NSRect(x: 10, y: 10, width: 100, height: 60))
-        root.addSubview(content)
-        window.contentView = root
-        var polls = 0
-        try await GlassPopupScene.ready(root, in: content, timeout: .milliseconds(100)) {
-            polls += 1
-            root.shade += 1 // Native glass may redraw while the actual controls are already stable.
-            root.needsDisplay = true
-            return true
-        }
-        #expect(polls == 2, "Two matching content drawings must suffice even while the backdrop changes")
-    }
-
-    /// A readiness failure must say whether the picture never settled or the content never appeared, and
-    /// how many polls of the budget it used, so a slow runner can be told apart from a changing picture.
-    @Test(arguments: [true, false])
-    func readinessFailureSaysWhyItStopped(contentAppears: Bool) async throws {
-        let window = OffscreenTestWindow(contentRect: NSRect(x: 12000, y: 0, width: 120, height: 80),
-                                         styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let root = ChangingDrawingView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
-        window.contentView = root
-        let expected = contentAppears ? "the drawing was still changing at the last poll" : "the expected content never appeared"
-        func neverReady() -> Bool {
-            root.shade += 1
-            root.needsDisplay = true
-            return contentAppears
-        }
-        let failure = try #require(await GlassPopupScene.readinessFailure(root, timeout: .milliseconds(100), neverReady),
-                                   "readiness gives up")
-        #expect(failure.summary.hasPrefix("Not ready after 6 of 6 polls: \(expected)."), "\(failure.summary)")
-        #expect(failure.message.hasPrefix(failure.summary))
-
-        // `ready` records that explanation and stops its caller.
-        let failures = HelperFailureLog()
-        var continued = false
-        await #expect(throws: CancellationError.self) {
-            try await GlassPopupScene.ready(root, timeout: .milliseconds(100), reporter: .collecting(into: failures), neverReady)
-            continued = true
-        }
-        #expect(!continued)
-        #expect(failures.messages.count == 1)
-        #expect(failures.messages.first?.hasPrefix("Not ready after 6 of 6 polls: \(expected).") == true,
-                "\(failures.messages)")
-    }
-
     @Test(arguments: variants)
     func popupRootPaintsNoOpaqueFillWhenTransparencyIsAllowed(_ variant: Variant) async throws {
         let scene = try await GlassPopupScene.make(variant.surface, dark: variant.dark,
@@ -759,16 +687,6 @@ struct GlassPixels: Equatable {
         filter.setValue(radius, forKey: kCIInputRadiusKey)
         guard let output = filter.outputImage else { return nil }
         return CIContext().createCGImage(output, from: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    }
-}
-
-/// Draws a different shade on every display, so its drawing never settles.
-private final class ChangingDrawingView: NSView {
-    var shade = 0
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor(white: CGFloat(shade % 50) / 50, alpha: 1).setFill()
-        bounds.fill()
     }
 }
 

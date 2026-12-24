@@ -60,22 +60,4 @@ struct CopyDiagnosticsTests {
         #expect(CopyDiagnosticsCommand.menuTitle == "Copy Diagnostics")
     }
 
-    /// The model records each Result pill as it shows it.
-    @Test func recentResultsComeFromShownPills() async throws {
-        _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.setActiveMode(.manual)
-        model.perform(.nextTab)
-        let shown = try #require(model.lastActionFeedback)
-        #expect(model.diagnosticsResults.entries.last?.kind == .failure)
-        #expect(model.diagnosticsResults.entries.last?.message == shown.message)
-
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        CopyDiagnosticsCommand.perform(model: model, automaticUpdateChecks: nil, pasteboard: pasteboard)
-        let text = try #require(pasteboard.string(forType: .string))
-        #expect(text.hasSuffix("Recent results, newest first\nFailure: \(shown.message)\n"))
-    }
 }

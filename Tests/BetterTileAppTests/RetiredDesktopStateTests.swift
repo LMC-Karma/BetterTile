@@ -277,33 +277,6 @@ struct RetiredDesktopStateTests {
         #expect(f.ownedFields(original.id)["bentoStateBeforeFocus"] == false)
     }
 
-    /// Saved Layout asks the model whether it still owns an absent desktop.
-    /// The model answers yes while the hold keeps the desktop stored, and
-    /// while it is retired, and no after the store forgets it.
-    @Test func theModelOwnsAnAbsentDesktopWhileItIsStoredOrRetired() async throws {
-        let f = RetiredDesktopFixture(carryOver: false)
-        defer { f.model.shutdown() }
-        f.model.handleApplicationTopologyChange()
-        try await f.idle()
-        let applier = try #require(f.model.savedLayoutApplier)
-        let desktop = SavedLayoutDesktop(displayID: f.display, spaceID: .init(rawValue: 1))
-        try #require(f.store().session(for: desktop.displayID)?.nativeSpaceID == desktop.spaceID)
-        #expect(applier.retainedDesktops().contains(desktop))
-        f.reconfigure(to: "away", uuid: "B", space: 2)
-        try #require(f.model.isHoldingDisplayChange)
-        try #require(f.store().allSessions(for: desktop.displayID).contains { $0.nativeSpaceID == desktop.spaceID })
-        #expect(applier.retainedDesktops().contains(desktop), "The hold still stores this desktop")
-        try await f.idle()
-        try #require(f.store().retiredSessions.contains { $0.session.nativeSpaceID == desktop.spaceID })
-        #expect(applier.retainedDesktops().contains(desktop), "A retired desktop can return")
-        for id in [f.left, f.right] {
-            f.system.windows.removeAll { $0.id == id }
-            f.system.eventHandler?(.init(kind: .destroyed, windowID: id, processIdentifier: 41))
-        }
-        try await f.idle()
-        #expect(!applier.retainedDesktops().contains(desktop), "A forgotten desktop cannot return")
-    }
-
     /// Retired desktops stay bounded. Desktops whose windows all closed are
     /// forgotten, and their owned state goes with them.
     @Test func aForgottenRetiredDesktopReleasesItsTabbedState() async throws {

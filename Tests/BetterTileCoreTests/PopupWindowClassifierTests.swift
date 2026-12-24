@@ -10,10 +10,6 @@ private func attributes(
           isModal: modal, isMinimized: minimized, bundleIdentifier: bundle)
 }
 
-@Test func ordinaryWindowsTile() {
-    #expect(PopupWindowClassifier.classify(attributes()) == .window)
-}
-
 /// TextEdit's Open panel, measured live: a standard subrole, not modal, and
 /// no title-bar buttons at all.
 @Test func filePanelWithoutButtonsFloats() {

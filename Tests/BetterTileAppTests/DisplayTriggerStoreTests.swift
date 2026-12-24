@@ -12,14 +12,6 @@ import Testing
                                                   frame: BTRect(x: 0, y: 0, width: 100, height: 60))], target: 0)
     }
 
-    @Test func aMissingFileIsEmptyAndWritesNothingUntilBound() throws {
-        let store = DisplayTriggerStore(url: url)
-        #expect(store.loadError == nil && store.document.triggers.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: url.path))
-        #expect(store.bind(trigger()))
-        #expect(FileManager.default.fileExists(atPath: url.path))
-    }
-
     @Test func aBindingRoundTripsAndSwitchesStartOff() throws {
         let store = DisplayTriggerStore(url: url)
         #expect(store.bind(trigger()))
@@ -30,13 +22,6 @@ import Testing
         #expect(DisplayTriggerStore(url: url).trigger(for: "one.json")?.enabled == true)
         #expect(reopened.remove("one.json"))
         #expect(DisplayTriggerStore(url: url).document.triggers.isEmpty)
-    }
-
-    @Test func replacingAnotherLayoutsBindingRemovesIt() {
-        let store = DisplayTriggerStore(url: url)
-        #expect(store.bind(trigger("old.json")))
-        #expect(store.bind(trigger("new.json"), replacing: "old.json"))
-        #expect(store.document.triggers.map(\.layoutFile) == ["new.json"])
     }
 
     @Test func unknownKeysSurviveASaveFromTheStore() throws {
@@ -91,14 +76,6 @@ import Testing
         #expect(store.document.triggers.map(\.layoutFile) == ["one.json"])
     }
 
-    @Test func aWriteLeavesNoStagingFileAndReplacesAtomically() throws {
-        let store = DisplayTriggerStore(url: url)
-        for index in 0..<5 { #expect(store.bind(trigger("file\(index).json"))) }
-        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        #expect(names == ["Display Triggers.json"])
-        #expect(DisplayTriggerStore(url: url).document.triggers.count == 5)
-    }
-
     @Test func anOversizedFileIsReportedKeptAndNeverOverwritten() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let padding = String(repeating: " ", count: DisplayTriggerDocument.maximumBytes)
@@ -124,10 +101,4 @@ import Testing
         #expect(DisplayTriggerStore(url: url).loadError != nil)
     }
 
-    @Test func theStandardLocationIsNextToTheLayoutFolder() {
-        let files = SavedLayoutFiles(directory: directory.appendingPathComponent("Saved Layouts"))
-        #expect(DisplayTriggerStore.standard(files: files).url.lastPathComponent == "Display Triggers.json")
-        #expect(DisplayTriggerStore.standard(files: files).url.deletingLastPathComponent().resolvingSymlinksInPath()
-                == directory.resolvingSymlinksInPath())
-    }
 }

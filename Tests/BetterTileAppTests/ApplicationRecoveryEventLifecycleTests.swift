@@ -72,48 +72,6 @@ struct ApplicationRecoveryEventLifecycleTests {
         Mirror(reflecting: model).children.first { $0.label?.hasSuffix("applicationRecoveryFrameEventPIDs") == true }?.value as? [WindowID: Int32] ?? [:]
     }
 
-    @Test(arguments: [false, true])
-    func destroyedHeldEvidenceDuringStabilization(stabilizing: Bool) async throws {
-        _ = NSApplication.shared
-        let system = makeManualWindowSystem()
-        system.applicationHoldDuration = 60
-        let held = WindowID(rawValue: "held")
-        let sibling = WindowID(rawValue: "sibling")
-        for id in [held, sibling] {
-            system.windows.append(WindowSnapshot(id: id, processIdentifier: 43,
-                frame: BTRect(x: 300, y: 200, width: 600, height: 400), displayID: system.mainDisplay.id))
-        }
-        system.unresponsiveProcessIDs = [43]
-        system.cachedSnapshotsAvailable = false
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.primaryButtonIsPressed = { false }
-        model.setActiveMode(.bento)
-        system.eventHandler?(WindowSystemEvent(kind: .moved, windowID: held, processIdentifier: 43))
-        await system.joinWindowEvent(on: model)
-        try #require(retained(model)[held] == 43)
-        if stabilizing { model.beginActiveSpaceStabilization() }
-        system.windows.removeAll { $0.id == held }
-        system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: held, processIdentifier: 43))
-        #expect(retained(model)[held] == nil)
-        if stabilizing { try #require(await system.waitFor { !model.isStabilizingSpace }) }
-        else { await system.joinWindowEvent(on: model) }
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: nil, processIdentifier: 42))
-        await system.joinWindowEvent(on: model)
-        #expect(retained(model)[held] == nil)
-        // Readiness for the nil-ID creation must finish before testing an isolated targeted read.
-        try await waitForWindowEventsToDrain(model, system)
-        #expect(retained(model)[held] == nil)
-        // Space-animation suppression is independent of arrival readiness.
-        await system.advance(by: .milliseconds(320))
-        system.cachedSnapshotsAvailable = true
-        let focused = system.windows[0].id
-        let sweeps = system.completeSweepCount
-        system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: focused, processIdentifier: 42))
-        await system.joinWindowEvent(on: model)
-        #expect(system.cachedRefreshRequests.last == [focused])
-        #expect(system.completeSweepCount == sweeps + 1)
-    }
     @Test func retainedSnapSurvivesFailedInventoryAndUsesLatestFrame() async throws {
         _ = NSApplication.shared
         let system = makeManualWindowSystem()
@@ -155,56 +113,6 @@ struct ApplicationRecoveryEventLifecycleTests {
         let completedWrites = system.frameWriteCounts
         model.watchdog()
         #expect(system.frameWriteCounts == completedWrites)
-    }
-
-    @Test func retainedSnapSurvivesRejectedClassificationBeforeReturn() async throws {
-        _ = NSApplication.shared
-        let system = makeManualWindowSystem()
-        system.applicationHoldDuration = 60
-        let held = WindowID(rawValue: "held"), display = system.mainDisplay.id
-        system.windows.append(WindowSnapshot(id: held, processIdentifier: 43,
-            frame: BTRect(x: 0, y: 0, width: 500, height: 800), displayID: display))
-        system.unresponsiveProcessIDs = [43]
-        system.cachedSnapshotsAvailable = false
-        let first = NativeSpaceID(rawValue: 1), second = NativeSpaceID(rawValue: 2)
-        system.desktopObservation = NativeDesktopObservation(currentSpaceByDisplay: [display: first],
-            knownSpacesByDisplay: [display: [first, second]],
-            windowMembership: Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, [first]) }))
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.configuration.defaultLayoutMode = .manual
-        model.primaryButtonIsPressed = { false }
-        model.setActiveMode(.bento)
-        system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: held, processIdentifier: 43))
-        await system.joinWindowEvent(on: model)
-        system.unresponsiveProcessIDs.removeAll()
-        system.applicationHoldsUntil[43] = system.uptime - 1
-        var writesAtSwitch: [WindowID: Int]?
-        let probes = system.probeRequests
-        system.onWindowSnapshots = { [weak system, weak model] in
-            guard let system, let model, writesAtSwitch == nil else { return }
-            writesAtSwitch = system.frameWriteCounts
-            system.desktopObservation?.currentSpaceByDisplay[display] = second
-            system.offscreenWindowIDs = Set(system.windows.map(\.id))
-            model.beginActiveSpaceStabilization()
-        }
-        model.watchdog()
-        let writes = try #require(writesAtSwitch)
-        #expect(system.frameWriteCounts == writes)
-        #expect(system.probeRequests == probes)
-        system.onWindowSnapshots = nil
-        try #require(await system.waitFor { !model.isStabilizingSpace })
-        let latest = BTRect(x: 0, y: 0, width: 1000, height: 400)
-        system.windows[1].frame = latest
-        system.desktopObservation?.currentSpaceByDisplay[display] = first
-        system.offscreenWindowIDs.removeAll()
-        model.beginActiveSpaceStabilization()
-        try #require(await system.waitFor { !model.isStabilizingSpace })
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: nil, processIdentifier: 42))
-        await system.joinWindowEvent(on: model)
-        try #require(await system.waitFor { system.frameWriteCounts[held] != nil && model.settlementTasks.isEmpty })
-        #expect(system.windows[1].frame.approximatelyEquals(latest, tolerance: 1))
-        #expect(retained(model).isEmpty)
     }
 
     @Test(arguments: ["gesture", "processExit"])

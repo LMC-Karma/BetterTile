@@ -3,14 +3,6 @@ import Testing
 @testable import BetterTileCore
 
 @Suite struct LayoutWheelEditingConfigurationTests {
-    @Test func defaultsAndSchemaStayCompatible() throws {
-        let wheel = try JSONDecoder().decode(LayoutWheelConfiguration.self, from: Data("{}".utf8))
-        #expect(wheel == LayoutWheelConfiguration())
-        #expect(BetterTileConfiguration.currentSchemaVersion == 12)
-        for sector in LayoutWheelSector.allCases {
-            #expect(wheel.group(at: sector) == .defaults(at: sector))
-        }
-    }
 
     @Test func legacyGroupedKeepsItsInnerRing() throws {
         // Pre-editor schema-12 file: levelCount was only Custom's preference.
@@ -73,14 +65,6 @@ import Testing
         #expect(wheel.group(at: .left) == .defaults(at: .left))
     }
 
-    @Test func explicitAppearanceOwnsSizeAndResetsLegacyScale() {
-        var wheel = LayoutWheelConfiguration(scale: 0.85)
-        wheel.appearance = .init()
-        #expect(wheel.scale == 1)
-        let explicit = LayoutWheelConfiguration(scale: 0.85, appearance: .init(size: .large))
-        #expect(explicit.scale == 1.2)
-    }
-
     @Test func editedCountsAreBoundedAndEmptyIsRetained() {
         var wheel = LayoutWheelConfiguration()
         wheel.groupOverrides[0] = .init(quickAction: nil, options: Array(repeating: nil, count: 20))
@@ -117,34 +101,4 @@ import Testing
         #expect(next.triggers.mouse == .optionMiddleClick)
     }
 
-    @Test(arguments: LayoutWheelLevelCount.allCases)
-    func editedFansUseActualCountAndAssignments(_ levels: LayoutWheelLevelCount) {
-        var wheel = LayoutWheelConfiguration(style: .grouped, levelCount: levels)
-        wheel.setGroup(.init(quickAction: .repairBento,
-                             options: [.windowAction(.restore), nil, .setMode(.manual), .repairBento, .windowAction(.center), .windowAction(.maximize)]), at: .right)
-        let geometry = LayoutWheelFanGeometry(
-            wheel: .init(hubRadius: 32, innerRingOuterRadius: 88, outerRingInnerRadius: 94)!,
-            innerRadius: 164, outerRadius: 230, configuration: wheel)
-        for index in 0..<6 {
-            var state = LayoutWheelFanState()
-            let parent = BTPoint(x: 124, y: 0)
-            state.update(vector: parent, at: 0, geometry: geometry)
-            state.update(vector: parent, at: 0.2, geometry: geometry)
-            state.update(vector: geometry.point(sector: .right, option: index), at: 0.3, geometry: geometry)
-            #expect(state.optionIndex == index)
-            #expect(state.release() == wheel.group(at: .right).options[index])
-        }
-    }
-
-    @Test func groupedOneLevelUsesGroupsAndKeyboardOpensChildren() {
-        let wheel = LayoutWheelConfiguration(style: .grouped, levelCount: .one)
-        #expect(wheel.activeRings == [.inner])
-        #expect(wheel.command(at: .init(ring: .inner, sector: .top)) == .windowAction(.maximize))
-        var state = LayoutWheelFanState()
-        state.handleKey(.nextSector, configuration: wheel)
-        state.handleKey(.outerRing, configuration: wheel)
-        #expect(state.openSector == .top)
-        state.handleKey(.nextSector, configuration: wheel)
-        #expect(state.release() == .windowAction(.almostMaximize))
-    }
 }

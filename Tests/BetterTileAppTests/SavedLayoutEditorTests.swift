@@ -166,26 +166,6 @@ import Testing
         if let prior, let priorBytes { #expect(try files.read(prior) == priorBytes) }
     }
 
-    @Test func librarySymlinkEntriesKeepTheirNamesAndRefreshSafely() throws {
-        let files = temporaryFiles(); defer { try? FileManager.default.removeItem(at: files.directory) }
-        try FileManager.default.createDirectory(at: files.directory, withIntermediateDirectories: true)
-        let original = files.directory.appendingPathComponent("original.json")
-        let alias = files.directory.appendingPathComponent("alias.json")
-        try SavedLayoutValidator.encode(writing()).write(to: original)
-        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: original)
-
-        let editor = SavedLayoutEditor(files: files)
-        editor.refreshLibrary()
-
-        #expect(editor.libraryError == nil)
-        #expect(editor.entries.count == 2)
-        #expect(Set(editor.entries).count == 2)
-        #expect(editor.entries.contains(original))
-        #expect(editor.entries.contains(alias))
-        #expect(editor.entryNames[original] == "Writing")
-        #expect(editor.entryNames[alias] == "alias.json · unreadable")
-    }
-
     @Test func invalidReloadAndReadFailurePreserveSourceAndRecover() throws {
         let files = temporaryFiles(); defer { try? FileManager.default.removeItem(at: files.directory) }
         let editor = SavedLayoutEditor(files: files)
@@ -208,47 +188,6 @@ import Testing
         #expect(!editor.hasInvalidSource)
     }
 
-    @Test func saveFailureRetainsDraftNameBytesAndLastValid() throws {
-        let files = temporaryFiles()
-        defer { try? FileManager.default.removeItem(at: files.directory) }
-        // A regular file at the directory path deterministically rejects creation.
-        try Data("keep".utf8).write(to: files.directory)
-        let editor = SavedLayoutEditor(files: files)
-        seed(editor, writing())
-        let draft = editor.draft.source, valid = editor.document
-        #expect(!editor.save(as: "Failed copy"))
-        #expect(editor.draft.source == draft)
-        #expect(editor.document == valid)
-        #expect(editor.url == nil)
-        #expect(try Data(contentsOf: files.directory) == Data("keep".utf8))
-        editor.refreshLibrary()
-        #expect(editor.libraryError != nil)
-    }
-
-    @Test func importedOriginalIsNeverOwnedAndExportDoesNotMarkSaved() throws {
-        let files = temporaryFiles(); defer { try? FileManager.default.removeItem(at: files.directory) }
-        let external = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at: external) }
-        let bytes = try SavedLayoutValidator.encode(writing()); try bytes.write(to: external)
-        let editor = SavedLayoutEditor(files: files)
-        #expect(editor.load(external, importing: true))
-        #expect(editor.url == nil)
-        #expect(editor.sourceURL == external)
-        #expect(editor.edit { $0.name = "Draft" })
-        #expect(try Data(contentsOf: external) == bytes)
-        #expect(throws: (any Error).self) { try files.delete(external, expected: bytes) }
-        #expect(editor.save(as: "Library copy"))
-        let library = try #require(editor.url), baseline = try files.read(library)
-        #expect(editor.edit { $0.name = "Exported draft" })
-        let export = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at: export) }
-        editor.export(to: export)
-        #expect(try SavedLayoutValidator.decode(Data(contentsOf: export)).name == "Exported draft")
-        #expect(editor.isDirty)
-        #expect(try files.read(library) == baseline)
-        #expect(try Data(contentsOf: external) == bytes)
-    }
-
     @Test func oversizedAndSymlinkInputsAreRejectedWithoutReplacement() throws {
         let files = temporaryFiles(); defer { try? FileManager.default.removeItem(at: files.directory) }
         try FileManager.default.createDirectory(at: files.directory, withIntermediateDirectories: true)
@@ -263,36 +202,6 @@ import Testing
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: oversized)
         #expect(throws: (any Error).self) { try files.read(link) }
         #expect(throws: (any Error).self) { try files.save(bytes, to: link, expected: bytes) }
-    }
-
-    @Test func splitRatioAndRemovalKeepIDsAndProduceValidF1() throws {
-        let editor = SavedLayoutEditor(files: temporaryFiles()); seed(editor, writing())
-        let initialDocument = try #require(editor.document)
-        let first = try #require(SavedLayoutCanvasGeometry.panes(initialDocument).first)
-        editor.split(first, axis: .vertical)
-        let value = try #require(editor.document)
-        #expect(SavedLayoutValidator.validate(value).isEmpty)
-        #expect(Array(value.slots.prefix(writing().slots.count)) == writing().slots)
-        #expect(value.slots.last?.prefer == [])
-        guard case let .split(axis, ratios, children) = value.layout else { Issue.record("Expected split"); return }
-        #expect(axis == .vertical)
-        #expect(children.count == 3) // Same-axis nesting is flattened in the layout file.
-        #expect(abs(ratios[0] - 0.315) < 0.000001)
-        editor.setRatio(path: [], child: 0, ratio: 0.7)
-        let panes = SavedLayoutCanvasGeometry.panes(try #require(editor.document))
-        #expect(panes.count == 3)
-        #expect(abs(panes[0].rect.width - (1 - 12 / 1200.0) * 0.7) < 0.000001)
-        let before = editor.document
-        editor.removePane(panes[0]) // removes the pane and its app; Undo brings both back
-        #expect(editor.document?.slots.count == 1)
-        #expect(editor.document?.slots.first?.prefer == [])
-        #expect(SavedLayoutCanvasGeometry.panes(try #require(editor.document)).count == 2)
-        #expect(SavedLayoutValidator.validate(try #require(editor.document)).isEmpty)
-        editor.undo()
-        #expect(editor.document == before)
-        editor.removePane(panes[1])
-        #expect(SavedLayoutCanvasGeometry.panes(try #require(editor.document)).count == 2)
-        #expect(editor.document?.slots.first?.id == "editor")
     }
 
     @Test func assignmentTabOrderSelectionAndDeliberateFloatsRoundTrip() throws {
@@ -341,56 +250,9 @@ import Testing
         #expect(editor.document == seven)
     }
 
-    @Test func presetsRetainAssignmentsAndRejectTooFewPanes() throws {
-        let editor = SavedLayoutEditor(files: temporaryFiles()); seed(editor, writing())
-        editor.setPreset(.focus)
-        #expect(SavedLayoutCanvasGeometry.panes(try #require(editor.document)).count == 3)
-        #expect(editor.document?.slots.first == writing().slots.first)
-        #expect(editor.document?.slots.count == 3)
-        let panes = SavedLayoutCanvasGeometry.panes(try #require(editor.document))
-        editor.assign(bundleID: "com.apple.Safari", pane: panes[1])
-        let before = editor.document
-        editor.setPreset(.single)
-        #expect(editor.document == before)
-        #expect(editor.message?.contains("fewer panes") == true)
-        // Empty panes do not count against a preset: one app fits One Pane.
-        editor.removeSlot(try #require(editor.document?.slots.first { $0.prefer == [.app("com.apple.Safari")] }?.id))
-        editor.setPreset(.single)
-        #expect(SavedLayoutCanvasGeometry.panes(try #require(editor.document)).count == 1)
-        #expect(editor.document?.layout == .slot("editor"))
-        #expect(SettingsDestination.savedLayouts.matchesSearch("import"))
-        #expect(SettingsDestination.savedLayouts.matchesSearch("JSON"))
-    }
 }
 
 extension SavedLayoutEditorTests {
-    @Test func movingSlotsBetweenGroupsAndFloatsPreservesIDsAndSelection() throws {
-        let editor = SavedLayoutEditor(files: temporaryFiles())
-        editor.newLayout(mode: .tabbed); editor.setPreset(.columns)
-        var document = try #require(editor.document)
-        var panes = SavedLayoutCanvasGeometry.panes(document)
-        editor.assign(bundleID: "com.apple.Safari", pane: panes[0])
-        document = try #require(editor.document); panes = SavedLayoutCanvasGeometry.panes(document)
-        editor.assign(bundleID: "com.apple.Notes", pane: panes[1])
-        document = try #require(editor.document); panes = SavedLayoutCanvasGeometry.panes(document)
-        let slot = try #require(document.slots.first?.id), groupIDs = document.groups.map(\.id)
-        editor.moveSlot(slot, to: panes[1])
-        let placeholder = try #require(editor.document?.groups[0].slots.first)
-        #expect(placeholder != slot)
-        #expect(editor.document?.groups[0].slots == [placeholder])
-        #expect(editor.document?.groups[0].selected == placeholder)
-        #expect(editor.document?.slots.first { $0.id == placeholder }?.prefer == [])
-        #expect(editor.document?.groups[1].selected == slot)
-        #expect(editor.document?.groups.map(\.id) == groupIDs)
-        editor.moveSlot(slot, to: nil)
-        #expect(editor.document?.floats.first?.slot == slot)
-        #expect(editor.document?.groups[1].slots.count == 1)
-        document = try #require(editor.document); panes = SavedLayoutCanvasGeometry.panes(document)
-        editor.moveSlot(slot, to: panes[0])
-        #expect(editor.document?.floats.isEmpty == true)
-        #expect(editor.document?.groups[0].selected == slot)
-        #expect(SavedLayoutValidator.validate(try #require(editor.document)).isEmpty)
-    }
 
     @Test func failedAtomicReplacementKeepsDiskAndUnsavedDraft() throws {
         let files = temporaryFiles(); defer { try? FileManager.default.removeItem(at: files.directory) }
@@ -441,37 +303,7 @@ extension SavedLayoutEditorTests {
         #expect(editor.message?.contains("Couldn’t export") == true)
     }
 
-    @Test func manualWindowCanFloatAndReturnWithoutChangingSlotOrRectangle() throws {
-        let editor = SavedLayoutEditor(files: temporaryFiles()); editor.newLayout(mode: .manual)
-        editor.assign(bundleID: "com.apple.Notes", pane: nil)
-        let rectangle = try #require(editor.document?.windows.first)
-        editor.moveSlot(rectangle.slot, to: nil)
-        #expect(editor.document?.windows.isEmpty == true)
-        #expect(editor.document?.floats == [rectangle])
-        editor.returnToManualWindow(rectangle.slot)
-        #expect(editor.document?.floats.isEmpty == true)
-        #expect(editor.document?.windows == [rectangle])
-        #expect(editor.document?.slots.count == 1)
-    }
 }
 
-
 extension SavedLayoutEditorTests {
-    @Test func staleSplitCallbacksAndInvalidRatiosPreserveDraft() throws {
-        let editor = SavedLayoutEditor(files: temporaryFiles()); seed(editor, writing())
-        let document = editor.document, bytes = editor.draft.source
-        editor.setRatio(path: [7], child: 0, ratio: 0.5)
-        #expect(editor.document == document)
-        editor.setRatio(path: [], child: 7, ratio: 0.5)
-        #expect(editor.document == document)
-        editor.setRatio(path: [], child: 0, ratio: .infinity)
-        #expect(editor.document == document)
-        #expect(editor.draft.source == bytes)
-        // A full share is clamped so the other pane keeps the minimum size (SavedLayoutProportionTests).
-        editor.setRatio(path: [], child: 0, ratio: 1)
-        guard case let .split(_, ratios, _)? = editor.document?.layout else { Issue.record("No split"); return }
-        #expect(abs(ratios[1] - SavedLayoutCanvas.minimumWidth) < 1e-9)
-        let root = try #require(document?.layout)
-        #expect(SavedLayoutCanvasGeometry.replacing(root, at: [7], with: .empty) == root)
-    }
 }

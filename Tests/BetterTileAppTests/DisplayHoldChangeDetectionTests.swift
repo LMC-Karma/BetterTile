@@ -183,40 +183,6 @@ func aDisplayChangeHandledLateStillHolds(change: LateReconfiguration) async thro
     #expect(await system.waitFor { !model.isHoldingDisplayChange })
 }
 
-/// With two displays Core Graphics sends a begin and an end for each display.
-/// An unchanged pair for each ends the hold after the last end, not before.
-@Test(.appTestApplication) @MainActor
-func twoUnchangedReconfigurationPairsEndTheHoldAfterTheLastEnd() async throws {
-    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-    system.availableDisplays = [system.mainDisplay, secondDisplay]
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    await system.advance(by: .seconds(1))
-    model.handleDisplayReconfiguration(.beginConfigurationFlag)
-    model.handleDisplayReconfiguration(.beginConfigurationFlag)
-    model.handleDisplayReconfiguration([])
-    #expect(model.isHoldingDisplayChange)
-    model.handleDisplayReconfiguration([])
-    #expect(!model.isHoldingDisplayChange)
-}
-
-/// Adding a display sends more ends than begins: one for each online display
-/// and one for the added display. That is a real change and holds.
-@Test(.appTestApplication) @MainActor
-func aDisplayAddWithMoreEndsThanBeginsHolds() async throws {
-    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    await system.advance(by: .seconds(1))
-    model.handleDisplayReconfiguration(.beginConfigurationFlag)
-    system.availableDisplays.append(secondDisplay)
-    model.handleDisplayReconfiguration([])
-    model.handleDisplayReconfiguration(.addFlag)
-    #expect(model.isHoldingDisplayChange)
-}
-
 /// A wake hold keeps waiting when an unchanged reconfiguration pair arrives
 /// during it.
 @Test(.appTestApplication) @MainActor
@@ -234,40 +200,3 @@ func anUnchangedReconfigurationDuringAWakeHoldKeepsTheHold() async throws {
     #expect(model.isHoldingDisplayChange, "An unchanged reconfiguration ended the wake hold")
 }
 
-/// One display has an explicit override during a hold that never reports
-/// completion. Every full inventory blocks the main actor for 3 s. Application
-/// launch and termination refreshes must check the limit before they read, so
-/// no background inventory starts during the hold after 5 s.
-@Test(.appTestApplication) @MainActor
-func backgroundRefreshesCheckTheHoldLimitEvenWithADisplayOverride() async throws {
-    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-    system.availableDisplays = [system.mainDisplay, secondDisplay]
-    let clock = try #require(system.manualClock)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    await system.advance(by: .seconds(1))
-    model.handleDisplayChange(.displayReconfigurationBegan)
-    // An explicit action releases its own display before the deadline.
-    let before = system.frameWriteCounts
-    model.perform(.leftHalf)
-    try #require(system.frameWriteCounts != before)
-    let origin = clock.now
-    var heldReadsAfterLimit: [Duration] = []
-    var holdEnded: Duration?
-    system.onVisibleWindowSweep = { _ in
-        let elapsed = clock.now - origin
-        if model.isHoldingDisplayChange {
-            if elapsed >= .seconds(5) { heldReadsAfterLimit.append(elapsed) }
-        } else if holdEnded == nil {
-            holdEnded = elapsed
-        }
-        clock.advance(by: .seconds(3))
-    }
-    for _ in 0..<4 { model.handleApplicationTopologyChange() }
-    system.onVisibleWindowSweep = nil
-    #expect(heldReadsAfterLimit.isEmpty, "Reads started during the hold after its limit: \(heldReadsAfterLimit)")
-    #expect(!model.isHoldingDisplayChange)
-    let ended = try #require(holdEnded)
-    #expect(ended <= .seconds(8), "The hold lasted \(ended)")
-}

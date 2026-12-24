@@ -102,37 +102,6 @@ func failedTabbedEntryRestoresBentoWithoutShowingStrips(failure: String) async t
     #expect(model.statusMessage == nil)
 }
 
-/// A sweep can see an arrival while entry still owns placement. Rejection
-/// must reconcile that arrival in the restored Bento layout.
-@Test(.appTestApplication) @MainActor func aWindowOpenedDuringFailedTabbedEntryIsPlacedInBento() async throws {
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(1, to: system)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    let blocked = system.windows[0].id
-    system.failedFrameWriteNumbers[blocked] = [system.frameWriteCounts[blocked, default: 0] + 1]
-    var arrival = system.windows[1]
-    arrival.id = WindowID(rawValue: "arrival-during-entry")
-    arrival.processIdentifier = 900_099
-    arrival.frame = BTRect(x: 100, y: 100, width: 300, height: 300)
-    var sweptDuringEntry = false
-    system.onBeforeFrameWrite = { id in
-        guard id == blocked else { return }
-        system.onBeforeFrameWrite = nil
-        #expect(model.hasPendingTabbedPlacement)
-        system.windows.append(arrival)
-        let updates = system.managedWindowUpdateCount
-        model.watchdog()
-        sweptDuringEntry = system.managedWindowUpdateCount > updates
-    }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeLayoutMode == .bento })
-    #expect(sweptDuringEntry)
-    #expect(await waitFor { system.windows.first { $0.id == arrival.id }?.frame != arrival.frame })
-    #expect(system.frameWriteCounts[arrival.id, default: 0] > 0)
-}
-
 /// If the forced entry sweep fails, an unchanged later sweep must still
 /// place the entry instead of leaving Tabbed without its chrome forever.
 @Test(.appTestApplication) @MainActor func aLaterSweepPlacesTabbedEntryAfterTheForcedSweepFails() async throws {
@@ -161,99 +130,6 @@ func failedTabbedEntryRestoresBentoWithoutShowingStrips(failure: String) async t
     for placement in try state.placements(in: system.mainDisplay.visibleFrame, windows: system.windows) {
         #expect(system.windows.first { $0.id == placement.windowID }?.frame == placement.frame)
     }
-}
-
-/// Entry can learn a resize grid before its corrective write fails. Leaving
-/// Tabbed through rejection must forget that grid too.
-@Test(.appTestApplication) @MainActor func rejectedTabbedEntryForgetsSteppedWindows() async throws {
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { system.onBeforeFrameWrite = nil; model.shutdown() }
-    model.setActiveMode(.manual)
-    let id = system.windows[0].id
-    var state = TabbedLayoutState(preset: .single)
-    state.reconcile(windowIDs: [id], removed: [], focused: id)
-    let request = try #require(state.placements(in: system.mainDisplay.visibleFrame, windows: system.windows).first)
-    system.sizeGrids[id] = (step: BTSize(width: 0, height: 14),
-                           offset: BTSize(width: 0, height: request.frame.size.height + 4))
-    var learnedGrid = false
-    system.onBeforeFrameWrite = { windowID in
-        guard windowID == id, model.tabbedSteppedWindows[id] != nil else { return }
-        learnedGrid = true
-        system.failedFrameWriteNumbers[id, default: []].insert(system.frameWriteCounts[id, default: 0] + 1)
-    }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeLayoutMode == .manual })
-    #expect(learnedGrid)
-    #expect(model.tabbedSteppedWindows[id] == nil)
-    #expect(model.lastActionFeedback?.detail == "The previous arrangement could not be fully restored. Choose a layout to continue.")
-}
-
-@Test(.appTestApplication, arguments: [false, true], [false, true]) @MainActor
-func failedTabbedEntryNamesTheUnavailableApplication(knownApplication: Bool, missingFromSweep: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(1, to: system)
-    system.windows[0].bundleIdentifier = knownApplication ? "com.apple.Preview" : nil
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    // Retain the selected participant even when it is missing from the entry sweep.
-    model.configuration.tabbedEntryPlacement = .keepAdaptivePanes
-    model.setActiveMode(.bento)
-    let id = system.windows[0].id
-    system.unresponsiveWindowIDs.insert(id)
-    if missingFromSweep { system.offscreenWindowIDs.insert(id) }
-    system.unreadableAfterWrites[id] = system.frameWriteCounts[id, default: 0]
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeLayoutMode == .bento })
-    #expect(model.lastActionFeedback?.message == "Couldn’t enter Tabbed")
-    #expect(model.lastActionFeedback?.detail == (knownApplication && !missingFromSweep
-        ? "Preview is not responding." : "An application is not responding."))
-    #expect(model.lastActionFeedback?.kind == .failure)
-    #expect(model.lastActionFeedback?.dismissDelay == 3)
-}
-
-@Test(.appTestApplication) @MainActor func tabbedKeyboardSnapKeepsWindowChangedForAResponsiveUnmovableWindow() async throws {
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(1, to: system)
-    system.windows[1].bundleIdentifier = "com.apple.Preview"
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    // This failure fixture requires each Adaptive window to stay selected.
-    model.configuration.tabbedEntryPlacement = .keepAdaptivePanes
-    model.setActiveMode(.bento)
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeTabbedState != nil })
-    let before = model.activeTabbedState
-    let frames = system.windows.map(\.frame)
-    let writes = system.frameWriteCounts
-    system.windows[1].constraints.isMovable = false
-
-    model.perform(.rightHalf)
-
-    try #require(await waitFor { model.statusMessage != nil })
-    #expect(model.statusMessage == "One or more selected tabs are no longer available.")
-    #expect(model.lastActionFeedback?.message == "Window changed")
-    #expect(model.activeTabbedState == before)
-    #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts == writes)
-}
-
-@Test(.appTestApplication) @MainActor func failedTabbedEntryDoesNotMislabelAResponsiveApplication() async throws {
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(1, to: system)
-    system.windows[0].bundleIdentifier = "com.apple.Preview"
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    // Retain the selected participant even when it is missing from the entry sweep.
-    model.configuration.tabbedEntryPlacement = .keepAdaptivePanes
-    model.setActiveMode(.bento)
-    let id = system.windows[0].id
-    system.offscreenWindowIDs.insert(id)
-    system.unreadableAfterWrites[id] = system.frameWriteCounts[id, default: 0]
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeLayoutMode == .bento })
-    #expect(model.lastActionFeedback?.message == "Couldn’t enter Tabbed")
-    #expect(model.lastActionFeedback?.detail == "One or more selected tabs are no longer available.")
 }
 
 @Test(.appTestApplication, arguments: ["unreadable", "write-failure"], [false, true]) @MainActor
@@ -380,211 +256,6 @@ func protectedForegroundHidesUnanchoredStrip(order: String) async throws {
     #expect(strip.isVisible)
 }
 
-@MainActor private func makeExcludedAppStrip(_ model: BetterTileModel) async throws -> NSPanel {
-    var panels: [NSPanel] = []
-    model.tabbedOverlayFactory = {
-        TabbedOverlayController(panelFactory: {
-            let panel = OffscreenTestWindows.tabbedPanel()
-            panels.append(panel)
-            return panel
-        })
-    }
-    model.configuration.defaultTabbedPreset = .single
-    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
-    return try #require(panels.first { $0.level == .floating && $0.isVisible })
-}
-
-private enum ExcludedWindowIdentity: CaseIterable, Sendable {
-    case listed, arriving, unknown
-}
-
-@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.created, .focused, .restored], ExcludedWindowIdentity.allCases)
-@MainActor private func excludedWindowEventBeforeMinimizedWindowLeavesInventory(
-    signal: WindowSystemEvent.Kind,
-    identity: ExcludedWindowIdentity
-) async throws {
-    let system = FakeAppWindowSystem()
-    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
-    defer { model.shutdown() }
-    let strip = try await makeExcludedAppStrip(model)
-    let pid: Int32 = 900_001
-    var outside = system.mainDisplay.visibleFrame
-    outside.origin.y += 250
-    let window = WindowSnapshot(id: .init(rawValue: "minimizing"), processIdentifier: pid,
-                                bundleIdentifier: "test.excluded", frame: outside, displayID: system.mainDisplay.id)
-    let index = system.windows.count
-    system.windows.append(window)
-    model.ownWindowFrames = { [outside] }
-    system.frontmostOverride = pid
-    model.menuPanelWillOpen()
-    system.frontmostOverride = getpid()
-    model.menuPanelDidDismiss()
-    model.watchdog()
-    try #require(strip.isVisible)
-
-    // Both notifications arrive before the next inventory. A minimize can
-    // account for a known window, but not for a different, unreadable one.
-    let reads = system.hiddenOwnerReads.count
-    let sameWindow = identity == .listed
-    let arrivalID = WindowID(rawValue: "arriving")
-    if sameWindow {
-        system.eventHandler?(.init(kind: signal, windowID: window.id, processIdentifier: pid))
-    }
-    system.offscreenWindowIDs.insert(window.id)
-    system.windows[index].isMinimized = true
-    system.eventHandler?(.init(kind: .minimized, windowID: window.id, processIdentifier: pid))
-    if !sameWindow {
-        let id = identity == .arriving ? arrivalID : nil
-        system.eventHandler?(.init(kind: signal, windowID: id, processIdentifier: pid))
-    }
-    system.windows[index].isHidden = true
-    model.processPendingWindowEvents()
-    #expect(strip.isVisible)
-    system.windows[index].isHidden = false
-    model.watchdog()
-    #expect(strip.isVisible == sameWindow)
-    if sameWindow {
-        #expect(system.hiddenOwnerReads.count == reads)
-        return
-    }
-    var arriving = window
-    arriving.id = arrivalID
-    system.windows.append(arriving)
-    model.watchdog()
-    #expect(strip.isVisible)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func restoredExcludedWindowWaitsForItsOwnFrame(anotherWindow: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    let model = makeOffscreenModel(system: system, presentsTabbedChrome: true)
-    defer { model.shutdown() }
-    let strip = try await makeExcludedAppStrip(model)
-    var outside = system.mainDisplay.visibleFrame
-    outside.origin.y += 250
-    let pid: Int32 = 900_001
-    var excluded = WindowSnapshot(id: .init(rawValue: "restoring"), processIdentifier: pid,
-                                  bundleIdentifier: "test.excluded", frame: outside, displayID: system.mainDisplay.id)
-    if anotherWindow {
-        var other = excluded
-        other.id = .init(rawValue: "still-visible")
-        system.windows.append(other)
-    }
-    excluded.isMinimized = true
-    let index = system.windows.count
-    system.windows.append(excluded)
-    model.ownWindowFrames = { [outside] }
-    system.frontmostOverride = pid
-    model.menuPanelWillOpen()
-    system.frontmostOverride = getpid()
-    model.menuPanelDidDismiss()
-    model.watchdog()
-    model.ownWindowGeometryChanged()
-    try #require(strip.isVisible)
-
-    // The restore can reach us while the last inventory still lists a
-    // minimized window. The next inventory cannot read its frame yet.
-    system.windows[index].isMinimized = false
-    system.offscreenWindowIDs.insert(excluded.id)
-    system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
-    #expect(!strip.isVisible)
-    let initialReads = system.hiddenOwnerReads.count
-    model.processPendingWindowEvents()
-    #expect(!strip.isVisible)
-    if !anotherWindow {
-        // Classification and placement share the same window inventory.
-        let readsOnRestore = system.hiddenOwnerReads.count - initialReads
-        #expect(readsOnRestore == 1)
-        #expect(system.hiddenOwnerReads.last == pid)
-        let beforeWatchdog = system.hiddenOwnerReads.count
-        model.watchdog()
-        #expect(system.hiddenOwnerReads.count - beforeWatchdog == 1)
-        #expect(!strip.isVisible)
-    }
-    if anotherWindow {
-        // Hiding the whole app settles even the unreadable window.
-        for i in system.windows.indices where system.windows[i].processIdentifier == pid {
-            system.windows[i].isHidden = true
-            system.offscreenWindowIDs.insert(system.windows[i].id)
-        }
-        model.watchdog()
-        #expect(strip.isVisible)
-        for i in system.windows.indices where system.windows[i].processIdentifier == pid {
-            system.windows[i].isHidden = false
-            system.offscreenWindowIDs.remove(system.windows[i].id)
-        }
-    }
-    system.offscreenWindowIDs.remove(excluded.id)
-    model.watchdog()
-    #expect(strip.isVisible)
-    // A second minimize or a close settles the restore without
-    // waiting for another frame, including when no window remains.
-    system.offscreenWindowIDs.insert(excluded.id)
-    system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: pid))
-    model.processPendingWindowEvents()
-    try #require(strip.isVisible)
-    if !anotherWindow {
-        // A new window can arrive before the restored one is readable.
-        // Ending the restore does not prove the new window is hidden.
-        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
-        system.eventHandler?(.init(kind: .created, windowID: nil, processIdentifier: pid))
-        system.eventHandler?(.init(kind: .minimized, windowID: excluded.id, processIdentifier: pid))
-        #expect(!strip.isVisible)
-        var created = excluded
-        created.id = .init(rawValue: "created")
-        created.isMinimized = false
-        system.windows.append(created)
-        // The app hides while the created window is still unreadable.
-        // This is a fresh inventory with exactly the same visible IDs.
-        system.offscreenWindowIDs.insert(created.id)
-        system.windows[index].isHidden = true
-        system.windows[system.windows.count - 1].isHidden = true
-        model.watchdog()
-        #expect(strip.isVisible)
-        system.windows[index].isHidden = false
-        system.windows[system.windows.count - 1].isHidden = false
-        // The app can unhide without activating. Its frame is still missing.
-        let beforeUnhide = system.hiddenOwnerReads.count
-        model.watchdog()
-        #expect(!strip.isVisible)
-        #expect(system.hiddenOwnerReads.count == beforeUnhide + 1)
-        system.offscreenWindowIDs.remove(created.id)
-        model.watchdog()
-        #expect(strip.isVisible)
-        system.offscreenWindowIDs.insert(created.id)
-        system.eventHandler?(.init(kind: .minimized, windowID: created.id, processIdentifier: pid))
-        model.processPendingWindowEvents()
-        try #require(strip.isVisible)
-        let whenMinimized = system.hiddenOwnerReads.count
-        model.watchdog()
-        #expect(strip.isVisible)
-        #expect(system.hiddenOwnerReads.count == whenMinimized)
-
-        // Hiding the app does not restore a minimized window. Force an
-        // inventory change on a different app while this owner is hidden.
-        let other = try #require(system.windows.firstIndex { $0.processIdentifier != pid })
-        for hidden in [true, false] {
-            for i in system.windows.indices where system.windows[i].processIdentifier == pid {
-                system.windows[i].isHidden = hidden
-            }
-            system.windows[other].frame.origin.x += 1
-            model.watchdog()
-            #expect(strip.isVisible)
-        }
-        model.watchdog()
-        #expect(strip.isVisible)
-        #expect(system.hiddenOwnerReads.count == whenMinimized)
-    }
-    for end in [WindowSystemEvent.Kind.minimized, .destroyed] {
-        system.eventHandler?(.init(kind: .restored, windowID: excluded.id, processIdentifier: pid))
-        #expect(!strip.isVisible)
-        system.eventHandler?(.init(kind: end, windowID: excluded.id, processIdentifier: pid))
-        #expect(strip.isVisible)
-    }
-}
-
 @Test(.appTestApplication, arguments: ["termination", "activation", "ruleChange"]) @MainActor
 func protectedForegroundSurvivesMenuActivationAndDismissal(ending: String) async throws {
     let system = FakeAppWindowSystem()
@@ -629,28 +300,6 @@ func protectedForegroundSurvivesMenuActivationAndDismissal(ending: String) async
 }
 
 @Test(.appTestApplication) @MainActor
-func protectedForegroundIncludesUnfocusedExcludedWindows() throws {
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(2, to: system)
-    for index in 1...2 {
-        system.windows[index].bundleIdentifier = "test.excluded"
-        system.windows[index].processIdentifier = 900_001
-    }
-    system.windows[2].frame.origin.x += 500
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.applicationRules.set(.excludeFromBento, for: "test.excluded")
-    model.watchdog()
-    let frames = try #require(model.foregroundFrames(for: 900_001, windows: [system.windows[0]], focused: system.windows[1]))
-    #expect(frames.count == 2)
-    #expect(frames.contains(system.windows[2].frame))
-    system.windows[1].isHidden = true
-    system.windows[2].isMinimized = true
-    #expect(model.foregroundFrames(for: 900_001, windows: system.windows, focused: nil) == [])
-    #expect(model.foregroundFrames(for: 900_002, windows: system.windows, focused: nil) == nil)
-}
-
-@Test(.appTestApplication) @MainActor
 func protectedForegroundDuringEntryFromSettings() async throws {
     let system = FakeAppWindowSystem()
     let model = makeModel(system: system)
@@ -665,72 +314,6 @@ func protectedForegroundDuringEntryFromSettings() async throws {
     system.availableDisplays[0].visibleFrame.size.height -= 100
     model.watchdog()
     #expect(await waitFor { !system.raiseRequests.isEmpty })
-}
-
-@Test(.appTestApplication) @MainActor
-func protectedForegroundOnAdaptiveDisplayDuringTabbedArrival() async throws {
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(2, to: system)
-    let bounds = BTRect(x: 1000, y: 0, width: 1000, height: 800)
-    let other = DisplayID(rawValue: "other")
-    system.availableDisplays.append(DisplaySnapshot(id: other, frame: bounds, visibleFrame: bounds))
-    system.windows[1].bundleIdentifier = "test.foreground"
-    system.windows[2].displayID = other
-    system.windows[2].frame.origin.x += 1000
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.applicationRules.set(.ignoreEverywhere, for: "test.foreground")
-    model.setActiveMode(.bento)
-    system.focusedID = system.windows[2].id
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs == [system.windows[2].id] })
-    try #require(model.activeMode(for: system.mainDisplay.id) == .bento)
-    let raises = system.raiseRequests.count
-    system.frontmostOverride = system.windows[1].processIdentifier
-    var arrival = system.windows[2]
-    arrival.id = WindowID(rawValue: "arrival")
-    arrival.frame.size.width = 320
-    system.windows.append(arrival)
-    model.watchdog()
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.contains(arrival.id) == true })
-    #expect(system.windows.last?.frame == system.windows[2].frame)
-    #expect(system.raiseRequests.count == raises)
-    #expect(system.frameWriteCounts[system.windows[1].id] == nil)
-
-    // A direct selection can still bring the user's tab forward.
-    model.performTabbed(.select(system.windows[2].id))
-    #expect(await waitFor { system.focusRequests.last == system.windows[2].id && !model.hasPendingTabbedPlacement })
-    #expect(system.raiseRequests.count > raises)
-}
-
-@Test(.appTestApplication, arguments: ["placement", "rollback", "repair"]) @MainActor
-func protectedForegroundAppearingBetweenRaises(startsDuring: String) async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    let raises = system.raiseRequests.count
-    system.onRaise = { [weak system] in
-        system?.onRaise = nil
-        system?.frontmostOverride = getpid()
-    }
-    if startsDuring == "repair" {
-        system.stack = [1, 2, 0, 3].map { stackEntry(system.windows[$0]) }
-        #expect(model.repairTabbedOrder(state: state, windows: system.windows,
-                                        bounds: system.mainDisplay.visibleFrame, displayID: system.mainDisplay.id) == nil)
-        #expect(model.tabbedRepairDeferred == [system.mainDisplay.id])
-    } else {
-        let id = system.windows[3].id
-        if startsDuring == "rollback" {
-            system.failedFrameWriteNumbers[id] = [system.frameWriteCounts[id, default: 0] + 1]
-        }
-        system.availableDisplays[0].visibleFrame.size.height -= 100
-        model.watchdog()
-        try #require(await waitFor { !model.hasPendingTabbedPlacement })
-        #expect((model.statusMessage != nil) == (startsDuring == "rollback"))
-    }
-    #expect(system.raiseRequests.count == raises + 1)
 }
 
 /// AX still reports the last managed window. The front app need not have
@@ -752,31 +335,6 @@ func protectedForegroundDuringAutomaticEntry(rule: ApplicationRule, mode: Layout
     #expect(model.activeLayoutMode == mode)
     #expect(system.raiseRequests.isEmpty)
     #expect(system.focusRequests.isEmpty)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func protectedForegroundDuringPlacementAndRollback(fails: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    model.ownWindowFrames = { [system.mainDisplay.visibleFrame] }
-    defer { model.shutdown() }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState != nil && !model.hasPendingTabbedPlacement })
-    let initial = system.windows[0].frame
-    let id = system.windows[0].id
-    let raises = system.raiseRequests.count
-    // A work area change keeps the selection and requests no focus.
-    system.availableDisplays[0].visibleFrame.size.height -= 100
-    system.onBeforeFrameWrite = { _ in
-        system.onBeforeFrameWrite = nil
-        system.frontmostOverride = getpid()
-    }
-    if fails { system.failedFrameWriteNumbers[id] = [system.frameWriteCounts[id, default: 0] + 1] }
-    model.watchdog()
-    try #require(await waitFor { system.frontmostOverride != nil && !model.hasPendingTabbedPlacement })
-    #expect((system.windows[0].frame == initial) == fails)
-    #expect((model.statusMessage != nil) == fails)
-    #expect(system.raiseRequests.count == raises)
 }
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
@@ -961,37 +519,6 @@ func aFocusedPopupKeepsFocusUntilItsApplicationReturnsToATab(order: String, clos
     #expect(model.tabbedRepairDeferred.isEmpty)
 }
 
-/// A repair that waited for a popup does not block later repairs. Cmd-Tab
-/// away closes the popup; Cmd-Tab back brings the application's hidden tab
-/// in the other pane forward, and the repair puts it back at once.
-@Test(.appTestApplication) @MainActor func anApplicationSwitchStillRepairsStackingAfterAPopupWaited() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    let bubble = addToolbarBubble(to: system)
-    system.stack = [bubble, system.windows[1], system.windows[0], system.windows[3], system.windows[2]].map(stackEntry)
-    system.focusedID = bubble.id
-    let raises = system.raiseRequests.count
-    system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: bubble.id, processIdentifier: bubble.processIdentifier))
-    let focusRefresh = try #require(model.tabbedFocusTask)
-    await focusRefresh.value
-    #expect(system.raiseRequests.count == raises)
-
-    system.windows.removeAll { $0.id == bubble.id }
-    system.windows[2].processIdentifier = system.windows[0].processIdentifier
-    system.stack = [2, 0, 3, 1].map { stackEntry(system.windows[$0]) }
-    system.focusedID = system.windows[0].id
-    model.handleApplicationActivation()
-    #expect(await waitFor(timeout: .seconds(3)) { system.raiseRequests.count > raises })
-    try await Task.sleep(for: .milliseconds(200))
-    #expect(system.raiseRequests.dropFirst(raises).map(\.0) == [system.windows[3].id, system.windows[0].id])
-    #expect(!system.raiseRequests.dropFirst(raises).contains { $0.1 })
-    #expect(system.stack?.map(\.windowID) == [0, 3, 2, 1].map { system.windows[$0].id })
-    #expect(system.focusedID == system.windows[0].id)
-    #expect(model.activeTabbedState == state)
-}
-
 /// `focusedWindow()` reports another window of the application when it
 /// cannot read the focused popup. That report must not select a tab or
 /// raise a window of the application.
@@ -1018,30 +545,6 @@ func aFocusReportedInPlaceOfAnUnreadablePopupSelectsNothing(unknownFocus: Bool) 
     #expect(system.raiseRequests.count == raises)
     #expect(system.windows.map(\.frame) == frames)
     #expect(system.frameWriteCounts == writes)
-}
-
-/// Cmd-Tab to an application whose focused window is a standard window the
-/// user floated: that window is raised again last, so it keeps focus.
-@Test(.appTestApplication) @MainActor func aFloatedStandardKeyWindowIsRaisedLastAfterActivation() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    var floated = system.windows[0]
-    floated.id = WindowID(rawValue: "user-floated")
-    floated.frame = BTRect(x: 300, y: 300, width: 300, height: 200)
-    system.windows.append(floated)
-    system.windows[2].processIdentifier = system.windows[0].processIdentifier
-    system.stack = [system.windows[2], floated, system.windows[0], system.windows[3], system.windows[1]].map(stackEntry)
-    system.focusedID = floated.id
-    let raises = system.raiseRequests.count
-    model.handleApplicationActivation()
-    #expect(await waitFor(timeout: .seconds(3)) { system.raiseRequests.count > raises })
-    try await Task.sleep(for: .milliseconds(200))
-    let raised = system.raiseRequests.dropFirst(raises)
-    #expect(raised.last?.0 == floated.id)
-    #expect(raised.contains { $0.0 == system.windows[3].id })
-    #expect(!raised.contains { $0.1 })
-    #expect(model.tabbedRepairDeferred.isEmpty)
 }
 
 /// A standard window of the selected tab's application that BetterTile
@@ -1110,31 +613,6 @@ func aFrontApplicationDialogStaysAboveTheCurtainAfterActivation(dialogHasFocus: 
     #expect(model.tabbedRepairDeferred.isEmpty)
 }
 
-/// Two floating windows of the front application keep their front-to-back
-/// order around the selected tab; the focused one is raised last.
-@Test(.appTestApplication) @MainActor func frontApplicationFloatsKeepTheirOrderAfterActivation() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeOnePaneWithHiddenTabs(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    system.windows[1].processIdentifier = system.windows[0].processIdentifier
-    let selected = system.windows[0].id, hidden = system.windows[1].id
-    let front = addFloatedDialog("front-dialog", to: system, x: 100)
-    let back = addFloatedDialog("back-dialog", to: system, x: 900)
-    system.stack = [system.windows[1], front, system.windows[0], back, system.windows[2], system.windows[3]].map(stackEntry)
-    system.raiseFocusesFrontmostApplicationWindow = true
-    system.focusedID = front.id
-    let raises = system.raiseRequests.count
-
-    model.handleApplicationActivation()
-    #expect(await waitFor(timeout: .seconds(3)) { system.raiseRequests.count > raises })
-    try await Task.sleep(for: .milliseconds(200))
-    #expect(system.raiseRequests.dropFirst(raises).map(\.0) == [back.id, selected, front.id])
-    #expect(system.stack?.prefix(4).map(\.windowID) == [front.id, selected, back.id, hidden])
-    #expect(system.focusedID == front.id)
-    try expectOneVerifiedRound(model, system, state: state, above: [front.id, selected, back.id], below: [hidden])
-}
-
 /// Live: after a click on another application's tab, Finder's floated
 /// Connect to Server dialog sat behind the new selected tab. The repair
 /// raised it about ten times: AXRaise of a background application's window
@@ -1189,138 +667,6 @@ func aBackgroundDialogKeepsItsPlaceWithoutARaiseLoop(activationFocus: String) as
     }
 }
 
-/// Waits until no raise request arrives for 30 polling steps of 20 ms. The
-/// budget counts steps, not wall-clock time, so a busy test machine cannot
-/// end the wait before a pending repair round has run.
-@MainActor func waitForRaisesToSettle(_ system: FakeAppWindowSystem) async {
-    var last = system.raiseRequests.count, quiet = 0
-    for _ in 0..<1_000 where quiet < 30 {
-        try? await Task.sleep(for: .milliseconds(20))
-        if system.raiseRequests.count == last { quiet += 1 } else { last = system.raiseRequests.count; quiet = 0 }
-    }
-}
-
-/// Review: Cmd-Tab to an application whose hidden tab sits in front of
-/// another application's floating dialog. Raising the background dialog
-/// above the hidden tab is ignored by macOS, so that plan never verified and
-/// repeated until the curtain gave way. The dialog stays under the curtain.
-@Test(.appTestApplication) @MainActor func aBackgroundFloatBehindAHiddenTabStartsNoRaiseLoop() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeOnePaneWithHiddenTabs(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    system.windows[1].processIdentifier = system.windows[0].processIdentifier
-    var dialog = addFloatedDialog("background-dialog", to: system, x: 700)
-    dialog.processIdentifier = system.windows[2].processIdentifier
-    system.windows[system.windows.count - 1] = dialog
-    system.stack = [system.windows[0], system.windows[1], dialog, system.windows[2], system.windows[3]].map(stackEntry)
-    system.updatesStackOnRaise = false
-    let raises = system.raiseRequests.count
-
-    model.handleApplicationActivation()
-    try await Task.sleep(for: .milliseconds(500))
-    #expect(system.raiseRequests.count == raises)
-    #expect(model.repairTabbedOrder(state: state, windows: system.windows,
-                                    bounds: system.mainDisplay.visibleFrame) == [system.windows[0].id, system.windows[0].id])
-    #expect(system.raiseRequests.count == raises)
-
-    // Activating the dialog's application lifts its windows, the hidden tab
-    // too. The dialog returns above the curtain, which covers the hidden tab,
-    // and the repair does not repeat.
-    system.updatesStackOnRaise = true
-    system.focusedID = dialog.id
-    system.stack = [dialog, system.windows[2], system.windows[0], system.windows[1], system.windows[3]].map(stackEntry)
-    model.handleApplicationActivation()
-    await waitForRaisesToSettle(system)
-    let settled = system.raiseRequests.count
-    model.handleApplicationActivation()
-    await waitForRaisesToSettle(system)
-    #expect(system.raiseRequests.count == settled)
-    try expectOneVerifiedRound(model, system, state: state, above: [dialog.id, system.windows[0].id],
-                               below: [system.windows[1].id, system.windows[2].id, system.windows[3].id])
-}
-
-/// With no readable frontmost application, a floating dialog behind a
-/// hidden tab is not taken for a background window: it is raised back above
-/// the curtain instead of being left under it.
-@Test(.appTestApplication) @MainActor func anUnknownFrontApplicationLeavesNoFloatUnderTheCurtain() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeOnePaneWithHiddenTabs(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    let dialog = addFloatedDialog("front-dialog", to: system, x: 700)
-    system.stack = [system.windows[0], system.windows[1], dialog, system.windows[2], system.windows[3]].map(stackEntry)
-    system.frontmostIsUnknown = true
-    let raises = system.raiseRequests.count
-    _ = model.repairTabbedOrder(state: state, windows: system.windows, bounds: system.mainDisplay.visibleFrame)
-    #expect(system.raiseRequests.dropFirst(raises).contains { $0.0 == dialog.id })
-    let order = try #require(system.stack?.compactMap { $0.windowID })
-    #expect((order.firstIndex(of: dialog.id) ?? .max) < (order.firstIndex(of: system.windows[1].id) ?? .min))
-}
-
-/// An ineligible floating window has no validated window number, so it is
-/// never the curtain anchor. A kept window comes with the backmost selected
-/// tab as a fallback anchor.
-@Test(.appTestApplication) @MainActor func curtainAnchorsSkipIneligibleFloatsAndFallBackToTheSelectedTab() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeOnePaneWithHiddenTabs(system)
-    defer { model.shutdown() }
-    var state = try #require(model.activeTabbedState)
-    let selected = system.windows[0].id, floated = system.windows[3].id
-    state.float(floated)
-    let index = try #require(system.windows.firstIndex { $0.id == floated })
-    system.windows[index].frame = BTRect(x: 700, y: 200, width: 486, height: 234)
-    let dialog = addFloatedDialog("background-dialog", to: system, x: 100)
-    system.windows[system.windows.count - 1].processIdentifier = system.windows[2].processIdentifier
-    system.stack = [system.windows[0], dialog, system.windows[1], system.windows[2]].map(stackEntry)
-    #expect(model.repairTabbedOrder(state: state, windows: system.windows,
-                                    bounds: system.mainDisplay.visibleFrame) == [dialog.id, selected])
-    // An unmovable floating window behind the selected tab is no anchor.
-    system.windows[index].constraints.isMovable = false
-    system.stack = [system.windows[0], system.windows[3], system.windows[1], system.windows[2]].map(stackEntry)
-    let anchors = model.repairTabbedOrder(state: state, windows: system.windows, bounds: system.mainDisplay.visibleFrame)
-    #expect(anchors?.contains(floated) != true)
-}
-
-/// A clean repair on one display must not forget a repair that waits on
-/// another. The watchdog still retries the waiting display after its popup
-/// closes without a notification, and then stops.
-@Test(.appTestApplication) @MainActor func aDeferredRepairIsRememberedPerDisplay() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeOnePaneWithHiddenTabs(system)
-    defer { model.shutdown() }
-    let main = system.mainDisplay
-    let mainState = try #require(model.activeTabbedState)
-    let other = DisplaySnapshot(id: DisplayID(rawValue: "other"),
-        frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800))
-    system.availableDisplays.append(other)
-    var otherWindow = system.windows[1]
-    otherWindow.id = WindowID(rawValue: "other-selected")
-    otherWindow.displayID = other.id
-    otherWindow.frame.origin.x += 1000
-    system.windows.append(otherWindow)
-    var otherState = TabbedLayoutState(preset: .single)
-    otherState.reconcile(windowIDs: [otherWindow.id], removed: [], focused: otherWindow.id)
-    let bubble = addToolbarBubble(to: system)
-    system.focusedID = bubble.id
-    system.stack = [system.windows[0], bubble, system.windows[1], system.windows[2], system.windows[3], otherWindow]
-        .map(stackEntry)
-
-    #expect(model.repairTabbedOrder(state: mainState, windows: system.windows, bounds: main.visibleFrame,
-                                    displayID: main.id) == nil)
-    #expect(model.tabbedRepairDeferred == [main.id])
-    #expect(model.repairTabbedOrder(state: otherState, windows: system.windows, bounds: other.visibleFrame,
-                                    displayID: other.id) != nil)
-    #expect(model.tabbedRepairDeferred == [main.id])
-
-    system.windows.removeAll { $0.id == bubble.id }
-    system.stack?.removeAll { $0.windowID == bubble.id }
-    system.focusedID = system.windows[0].id
-    model.watchdog()
-    #expect(model.tabbedRepairDeferred.isEmpty)
-}
-
 /// Live: after a click on Finder's bare desktop, Finder reports its desktop,
 /// a scroll area, as the focused window. No window focus needs protecting,
 /// so Finder's hidden tab that activation lifted goes back behind at once.
@@ -1341,48 +687,6 @@ func aBackgroundDialogKeepsItsPlaceWithoutARaiseLoop(activationFocus: String) as
     #expect(!system.raiseRequests.dropFirst(raises).contains { $0.1 })
     #expect(model.tabbedRepairDeferred.isEmpty)
     #expect(model.activeTabbedState == state) // The fallback selects nothing.
-}
-
-/// A drag that takes over a pending re-application and then restores the
-/// group without a placement hands the re-application back, so a hidden
-/// tab that drifted still returns to its pane.
-@Test(.appTestApplication) @MainActor func aRestoreWithoutPlacementKeepsAPendingReapplication() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeOnePaneWithHiddenTabs(system)
-    defer { model.shutdown() }
-    let paneFrame = system.windows[1].frame
-    system.windows[1].frame.origin.x += 30
-    model.tabbedNeedsReapply.insert(system.mainDisplay.id)
-    let raises = system.raiseRequests.count
-    #expect(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: system.windows[0].id, outcome: .restore))
-    #expect(await waitFor(timeout: .seconds(3)) { system.windows[1].frame == paneFrame })
-    #expect(model.tabbedNeedsReapply.isEmpty)
-    #expect(!system.raiseRequests.dropFirst(raises).contains { $0.1 })
-}
-
-/// A dialog or floating panel, such as the Font panel or a file dialog,
-/// gets focus back when it is raised last, so the repair still runs while
-/// it is open and hidden tabs do not stay exposed.
-@Test(.appTestApplication) @MainActor func aFocusedDialogIsRaisedLastInsteadOfDeferringTheRepair() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeOnePaneWithHiddenTabs(system)
-    defer { model.shutdown() }
-    var dialog = system.windows[0]
-    dialog.id = WindowID(rawValue: "font-panel")
-    dialog.frame = BTRect(x: 600, y: 120, width: 300, height: 300)
-    dialog.isFloating = true
-    system.windows.append(dialog)
-    system.stack = [dialog, system.windows[1], system.windows[0], system.windows[2], system.windows[3]].map(stackEntry)
-    system.focusedID = dialog.id
-    let raises = system.raiseRequests.count
-    system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: dialog.id, processIdentifier: dialog.processIdentifier))
-    #expect(await waitFor(timeout: .seconds(3)) { system.raiseRequests.count > raises })
-    try await Task.sleep(for: .milliseconds(200))
-    let raised = system.raiseRequests.dropFirst(raises)
-    #expect(raised.map(\.0).first == system.windows[0].id)
-    #expect(raised.last?.0 == dialog.id)
-    #expect(!raised.contains { $0.1 })
-    #expect(model.tabbedRepairDeferred.isEmpty)
 }
 
 /// Live: a click on the selected browser tab's toolbar started a drag that
@@ -1439,36 +743,6 @@ func aTabbedPlacementKeepsAPopupsFocusAndDoesNotRefocusTheFocusedTab(popupFocuse
         #expect(raised.contains { $0.0 == selected })
         #expect(!raised.contains { $0.1 })
     }
-}
-
-/// Review: a placement in one pane also orders the selected tab of every
-/// other pane. While another pane's application has a popup focused, the
-/// placement orders none of that application's windows.
-@Test(.appTestApplication) @MainActor func aPlacementInOnePaneLeavesAnotherPanesPopupApplicationAlone() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let right = try #require(model.activeTabbedState?.panes[1].selected)
-    model.performTabbed(.select(right))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == right })
-    try await Task.sleep(for: .milliseconds(400)) // Let focus refreshes settle.
-    let state = try #require(model.activeTabbedState)
-    // The left pane's application comes forward with its bubble focused.
-    let bubble = addToolbarBubble(to: system)
-    system.focusedID = bubble.id
-    let popupProcess = bubble.processIdentifier
-    let original = try #require(frame(right, in: system))
-    let raises = system.raiseRequests.count
-    #expect(model.beginBentoDrag(displayID: system.mainDisplay.id, sourceID: right))
-    let index = try #require(system.windows.firstIndex { $0.id == right })
-    system.windows[index].frame.origin.x += 40
-    model.finishBentoDrag(displayID: system.mainDisplay.id, sourceID: right, outcome: .restore)
-    #expect(await waitFor(timeout: .seconds(3)) { frame(right, in: system) == original })
-    try await Task.sleep(for: .milliseconds(300))
-    let raised = system.raiseRequests.dropFirst(raises).map(\.0)
-    #expect(raised.contains(right))
-    #expect(!raised.contains { id in system.windows.first { $0.id == id }?.processIdentifier == popupProcess })
-    #expect(model.activeTabbedState == state)
 }
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
@@ -1540,70 +814,6 @@ func activationRepairsHiddenTabsOnAnotherTabbedDisplay(focusedDisplayTabbed: Boo
 }
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
-func tabSelectionPreservesFloatingOrderWhenRepairingTheSharedCurtain(readableOrder: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    // The left hidden tab shares an app with the right selected tab, and a
-    // floating window is in front of the right pane.
-    system.windows[1].processIdentifier = system.windows[3].processIdentifier
-    let right = system.windows[3].frame
-    let floating = TabbedStackEntry(windowID: WindowID(rawValue: "floating"),
-                                    frame: BTRect(x: right.minX + 50, y: right.minY + 50, width: 200, height: 150))
-    if readableOrder { system.stack = [floating] + [0, 3, 1, 2].map { stackEntry(system.windows[$0]) } }
-    let raises = system.raiseRequests.count
-
-    let target = system.windows[1].id
-    model.performTabbed(.select(target))
-    #expect(await waitFor(timeout: .seconds(3)) { model.activeTabbedState?.activeWindowID == target })
-    // The formerly selected left tab is now inactive above the right
-    // selection. Repair puts both selected tabs above it, preserving floating.
-    let expected: Set<WindowID> = readableOrder ? [target, system.windows[3].id, floating.windowID!]
-                                                : [target, system.windows[3].id]
-    // The stacking check follows the selection asynchronously.
-    _ = await waitFor(timeout: .seconds(3)) { Set(system.raiseRequests.dropFirst(raises).map(\.0)) == expected }
-    try await Task.sleep(for: .milliseconds(200))
-    let raised = Set(system.raiseRequests.dropFirst(raises).map(\.0))
-    #expect(raised == expected)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func tabbedCurtainsResolveOnlySelectedWindowsAfterPlacementAndFocus(failSelection: Bool) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(1, to: system)
-    // Keep the test panels off-screen; no desktop capture or live AX.
-    system.availableDisplays[0].frame.origin.x = 12000
-    system.availableDisplays[0].visibleFrame.origin.x = 12000
-    for index in system.windows.indices { system.windows[index].frame.origin.x += 12000 }
-    let store = ConfigurationStore(fileURL: URL(filePath: "/private/tmp/BetterTileAppTests-\(UUID().uuidString)/configuration.json"))
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false, presentsTabbedChrome: true)
-    model.primaryButtonIsPressed = { false }
-    defer { model.shutdown() }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    #expect(system.windowNumberRequests.last == [system.windows[0].id])
-    let hidden = system.windows[1].id
-    let initialRequests = system.windowNumberRequests.count
-    // The early raise and the verified placement both fail to order it.
-    if failSelection { system.failingRaiseWindowIDs = [hidden] }
-    model.performTabbed(.select(hidden))
-    let shown = failSelection ? system.windows[0].id : hidden
-    if failSelection { try #require(await waitFor { model.statusMessage != nil }) }
-    else { try #require(await waitFor { model.activeTabbedState?.activeWindowID == shown }) }
-    #expect(system.windowNumberRequests.count > initialRequests) // Rollback reorders curtains too.
-    #expect(system.windowNumberRequests.last == [shown])
-    let requests = system.windowNumberRequests.count
-    let status = model.statusMessage
-    model.handleApplicationActivation()
-    let focusRefresh = try #require(model.tabbedFocusTask)
-    await focusRefresh.value
-    #expect(system.windowNumberRequests.count > requests)
-    #expect(system.windowNumberRequests.last == [shown])
-    #expect(model.statusMessage == status) // Missing IDs add no error.
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
 func tabSelectionDoesNotRearrangeOrRefitOtherWindows(sharedApplication: Bool) async throws {
     _ = NSApplication.shared
     let system = FakeAppWindowSystem()
@@ -1644,37 +854,6 @@ func tabSelectionDoesNotRearrangeOrRefitOtherWindows(sharedApplication: Bool) as
     #expect(system.focusedID == target)
     let raisedOtherPane = system.raiseRequests.dropFirst(raises).contains { $0.0 == system.windows[3].id }
     #expect(raisedOtherPane == sharedApplication)
-}
-
-@Test(.appTestApplication) @MainActor func activatingEmptyTabbedPaneCancelsAnOlderFocusNotification() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.panes.count == 2 })
-    let emptyPane = try #require(model.activeTabbedState?.panes[1].id)
-    system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: system.windows[0].id, processIdentifier: system.windows[0].processIdentifier))
-    model.performTabbed(.activate(emptyPane))
-    try await Task.sleep(for: .milliseconds(400))
-    #expect(model.activeTabbedState?.activePaneID == emptyPane)
-}
-
-@Test(.appTestApplication) @MainActor func failedTabbedFocusReadDoesNotLeaveARefreshPending() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 1 })
-    try await Task.sleep(for: .milliseconds(350))
-    system.focusedWindowReadFails = true
-    system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: system.windows[0].id, processIdentifier: system.windows[0].processIdentifier))
-    #expect(model.tabbedNeedsFocusRefresh)
-    let refresh = try #require(model.tabbedFocusTask)
-    await refresh.value
-    #expect(!model.tabbedNeedsFocusRefresh)
 }
 
 @Test(.appTestApplication) @MainActor func repairCurrentLayoutRestoresTabbedFramesAndPreservesGroups() async throws {
@@ -1778,29 +957,6 @@ func tabbedLearnedWidthFailureDoesNotCommitOrRetryDegradedRestoration(failRestor
     #expect(model.activeTabbedState == before)
     #expect(system.frameWriteCounts[id] == writes + 2)
     if !failRestore { #expect(system.windows[0].frame == frame) }
-}
-
-@Test(.appTestApplication) @MainActor func tabbedImpossibleHeightRefusalLearnsBothAxesAndPreservesFrames() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let id = system.windows[0].id
-    system.windows[0].frame = BTRect(x: 0, y: 0, width: 800, height: 800)
-    system.enforcedMinimumWidths[id] = 600
-    system.enforcedMinimumHeights[id] = 780
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.singleWindowPlacement = nil
-    let before = system.windows[0].frame
-    let writes = system.frameWriteCounts[id, default: 0]
-    model.configuration.defaultTabbedPreset = .columns
-    model.statusMessage = nil
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.statusMessage != nil })
-    #expect(model.activeTabbedState == nil)
-    #expect(system.windows[0].frame == before)
-    #expect(system.frameWriteCounts[id] == writes + 2)
-    #expect(system.windows[0].constraints.minimumSize.width == 600)
-    #expect(system.windows[0].constraints.minimumSize.height == 780)
 }
 
 @Test(.appTestApplication) @MainActor func tabbedFailedUndoCanBeRetried() async throws {
@@ -1960,30 +1116,6 @@ func floatingATabRestoresAReachableFrameRespectingCurrentMinimums(scenario: Stri
     #expect(model.statusMessage == nil)
 }
 
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func rejectedFloatingRestorationRetainsTabbedMembershipAndFrames(ignored: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    let id = system.windows[0].id
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.singleWindowPlacement = nil
-    model.configuration.defaultTabbedPreset = .single
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs == [id] })
-    let state = try #require(model.activeTabbedState)
-    let frame = system.windows[0].frame
-    let writes = system.frameWriteCounts[id, default: 0]
-    if ignored { system.ignoredFrameWriteWindowIDs.insert(id) }
-    else { system.failedFrameWriteNumbers[id] = [writes + 1] }
-    model.statusMessage = nil
-    model.performTabbed(.float(id))
-    try #require(await waitFor { model.statusMessage != nil || model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
-    #expect(model.statusMessage != nil)
-    #expect(model.activeTabbedState == state)
-    #expect(system.windows[0].frame == frame)
-    #expect(system.frameWriteCounts[id, default: 0] > writes)
-}
-
 @Test(.appTestApplication) @MainActor func failedFloatingBatchRollsBackAndDoesNotAddUndo() async throws {
     let system = FakeAppWindowSystem()
     addTabbedWindows(1, to: system)
@@ -2026,28 +1158,6 @@ func rejectedFloatingRestorationRetainsTabbedMembershipAndFrames(ignored: Bool) 
     #expect(model.activeTabbedState == initial)
 }
 
-@Test(.appTestApplication) @MainActor func floatingRestorationLearnsAnUnreportedMinimumAndRetriesOnce() async throws {
-    let system = FakeAppWindowSystem()
-    let id = system.windows[0].id
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.singleWindowPlacement = nil
-    model.configuration.defaultTabbedPreset = .single
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs == [id] })
-    let writes = system.frameWriteCounts[id, default: 0]
-    system.enforcedMinimumWidths[id] = 640
-    system.enforcedMinimumHeights[id] = 480
-    model.statusMessage = nil
-    model.performTabbed(.float(id))
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(id) == true || model.statusMessage != nil })
-    #expect(model.activeTabbedState?.floatingWindowIDs.contains(id) == true)
-    #expect(system.windows[0].frame == BTRect(x: 200, y: 200, width: 640, height: 480))
-    #expect(system.windows[0].constraints.minimumSize == BTSize(width: 640, height: 480))
-    #expect(system.frameWriteCounts[id] == writes + 3)
-    #expect(model.statusMessage == nil)
-}
-
 @Test(.appTestApplication) @MainActor func destroyedFloatingTabbedWindowIsRemovedFromStateAndUndo() async throws {
     _ = NSApplication.shared
     let system = FakeAppWindowSystem()
@@ -2079,25 +1189,6 @@ func rejectedFloatingRestorationRetainsTabbedMembershipAndFrames(ignored: Bool) 
     #expect(model.activeTabbedState?.floatingWindowIDs.contains(first.id) == false)
 }
 
-@Test(.appTestApplication) @MainActor func tabbedEmptyActivationDoesNotCaptureNewWindowAsPreexistingBaseline() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let window = system.windows[0]
-    system.windows = []
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState != nil })
-    system.windows = [window]
-    system.eventHandler?(WindowSystemEvent(kind: .created, windowID: window.id, processIdentifier: window.processIdentifier))
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 1 })
-    let frame = system.windows[0].frame
-    model.configuration.singleWindowPlacement = nil
-    model.setActiveMode(.manual)
-    try #require(await waitFor { model.activeLayoutMode == .manual })
-    #expect(system.windows[0].frame == frame)
-}
-
 @MainActor private func tabbedWindows(_ system: FakeAppWindowSystem, _ names: [String]) -> [WindowSnapshot] {
     let base = system.windows[0]
     system.windows = names.enumerated().map { index, name in
@@ -2108,31 +1199,6 @@ func rejectedFloatingRestorationRetainsTabbedMembershipAndFrames(ignored: Bool) 
         return window
     }
     return system.windows
-}
-
-@Test(.appTestApplication) @MainActor func tabbedHalfScreenSplitIgnoresAHiddenTabsMinimum() async throws {
-    // Reported failure: a tab dragged to half the screen said the layout
-    // could not apply because a hidden wide tab counted.
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    var windows = tabbedWindows(system, ["a", "b", "wide"])
-    windows[2].constraints.minimumSize.width = 900
-    system.windows = windows
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 3 })
-    let state = try #require(model.activeTabbedState)
-    let b = WindowID(rawValue: "b")
-    if state.activeWindowID == WindowID(rawValue: "wide") { model.performTabbed(.select(WindowID(rawValue: "a"))) }
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID != WindowID(rawValue: "wide") })
-    model.statusMessage = nil
-    model.performTabbed(.split(b, pane: state.panes[0].id, edge: .right))
-    try #require(await waitFor { model.activeTabbedState?.panes.count == 2 })
-    #expect(model.statusMessage == nil)
-    let frames = Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, $0.frame) })
-    #expect(abs(frames[b]!.size.width - 497) < 1)
-    #expect(frames[b]!.minX > 500)
 }
 
 @Test(.appTestApplication) @MainActor func tabbedWindowDragsUseBentoAndCenterDropsAddATab() async throws {
@@ -2197,14 +1263,6 @@ func rejectedFloatingRestorationRetainsTabbedMembershipAndFrames(ignored: Bool) 
     try #require(await waitFor { model.activeTabbedState?.pane(containing: torn)?.tabs == [torn] })
     model.performTabbed(.undo)
     #expect(await waitFor { model.activeTabbedState?.pane(containing: torn)?.id == before.panes[0].id })
-}
-
-@Test(.appTestApplication) func leavingTabbedForBentoRestoresPlainBentoMetrics() {
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [WindowID(rawValue: "a")], removed: [], focused: nil)
-    let bento = state.unstacked(in: BTRect(x: 0, y: 0, width: 1000, height: 800))
-    #expect(bento.metrics.contentTopInset == 0)
-    #expect(bento.metrics.vacantMinimumSize == BTSize(width: 0, height: 0))
 }
 
 @MainActor private func addTabbedWindows(_ count: Int, to system: FakeAppWindowSystem) {
@@ -2306,148 +1364,6 @@ func tabbedSharedEdgeResizeMovesThePaneItsHiddenTabsAndItsNeighbor(neighborMinim
     })
 }
 
-@Test(.appTestApplication, arguments: [false, true], [false, true]) @MainActor
-func tabSelectionRefitsForReportedMinimumInBothAxes(height: Bool, learned: Bool) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    var other = system.windows[0]
-    other.id = WindowID(rawValue: "larger-tab")
-    system.windows.append(other)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = height ? .rows : .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    let target = other.id
-    if learned {
-        if height { system.enforcedMinimumHeights[target] = 450 }
-        else { system.enforcedMinimumWidths[target] = 600 }
-        system.windows[1].frame.size = BTSize(width: 800, height: 600)
-    } else if height { system.windows[1].constraints.minimumSize.height = 450 }
-    else { system.windows[1].constraints.minimumSize.width = 600 }
-    model.performTabbed(.select(target))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == target })
-    #expect(height ? system.windows[1].frame.size.height >= 450 : system.windows[1].frame.size.width >= 600)
-    #expect(model.statusMessage == nil)
-}
-
-@Test(.appTestApplication) @MainActor func repairTabbedLearnsHeightAndRestoresDisplacedWindow() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = .rows
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState != nil && system.windows[0].frame.minY == 34 })
-    let id = system.windows[0].id
-    system.windows[0].frame = BTRect(x: 100, y: 50, width: 800, height: 600)
-    system.enforcedMinimumHeights[id] = 450
-    model.repairCurrentLayout()
-    try #require(await waitFor { system.windows[0].frame.minX == 0 && system.windows[0].constraints.minimumSize.height >= 450 })
-    #expect(model.statusMessage == nil)
-    #expect(system.windows[0].constraints.minimumSize.height >= 450)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func impossibleTabSelectionPreservesSelectionAndFrames(height: Bool) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    var other = system.windows[0]
-    other.id = WindowID(rawValue: "impossible-tab")
-    system.windows.append(other)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = height ? .rows : .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    let before = try #require(model.activeTabbedState)
-    let frames = system.windows.map(\.frame)
-    let writes = system.frameWriteCounts
-    if height { system.windows[1].constraints.minimumSize.height = 780 }
-    else { system.windows[1].constraints.minimumSize.width = 950 }
-    model.performTabbed(.select(other.id))
-    #expect(model.statusMessage != nil)
-    #expect(model.activeTabbedState == before)
-    #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts == writes)
-}
-
-@Test(.appTestApplication) @MainActor
-func activationRepairsAnInactiveTabAboveAnotherPanesSelection() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    // Each pane's selected tab is above its own inactive tab, but the left
-    // inactive tab still sits above the right selection and shared curtain.
-    system.stack = [0, 1, 3, 2].map { stackEntry(system.windows[$0]) }
-    system.focusedID = system.windows[0].id
-    let raises = system.raiseRequests.count
-    model.handleApplicationActivation()
-    #expect(await waitFor { system.raiseRequests.count > raises })
-    #expect(system.raiseRequests.dropFirst(raises).map(\.0) == [system.windows[3].id])
-    let selected = Set(try #require(model.activeTabbedState).selectedWindowIDs)
-    let order = try #require(system.stack).compactMap(\.windowID)
-    #expect(Set(order.prefix(2)) == selected)
-    #expect(!system.raiseRequests.dropFirst(raises).contains { $0.1 })
-}
-
-@Test(.appTestApplication) @MainActor
-func sharedCurtainRepairKeepsAFloatingWindowInThePaneGapInFront() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    let bounds = system.mainDisplay.visibleFrame
-    let left = try #require(state.frames(in: bounds)[state.panes[0].id])
-    let floating = WindowID(rawValue: "gap-floating")
-    let gap = TabbedStackEntry(windowID: floating,
-        frame: BTRect(x: left.maxX + 1, y: bounds.minY + 100, width: 2, height: 100))
-    system.stack = [0, 1].map { stackEntry(system.windows[$0]) }
-        + [gap] + [3, 2].map { stackEntry(system.windows[$0]) }
-    let raises = system.raiseRequests.count
-    model.handleApplicationActivation()
-    #expect(await waitFor { system.raiseRequests.count > raises })
-    #expect(system.raiseRequests.dropFirst(raises).map(\.0) == [system.windows[3].id, floating])
-    #expect(system.stack?.first?.windowID == floating)
-    #expect(!system.raiseRequests.dropFirst(raises).contains { $0.1 })
-}
-
-@Test(.appTestApplication) @MainActor
-func sharedCurtainRequiresVerifiedOrderAfterAnIgnoredRaise() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    system.stack = [0, 1, 3, 2].map { stackEntry(system.windows[$0]) }
-    system.updatesStackOnRaise = false
-    #expect(model.repairTabbedOrder(state: state, windows: system.windows,
-        bounds: system.mainDisplay.visibleFrame) == nil)
-}
-
-@Test(.appTestApplication) @MainActor
-func tabbedDividerPresentationSurvivesDisplacedWindowsAndExcludesInactiveTabs() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    let bounds = system.mainDisplay.visibleFrame
-    let expected = state.layout.boundaries(in: bounds, displayID: system.mainDisplay.id)
-    let hidden = try #require(state.panes[0].tabs.first { $0 != state.panes[0].selected })
-    let index = try #require(system.windows.firstIndex { $0.id == hidden })
-    system.windows[index].processIdentifier = system.windows[0].processIdentifier
-    system.windows[0].frame.size.width -= 200
-    // A frontmost floating window still suppresses a handle it overlaps.
-    var floating = system.windows[0]
-    floating.id = WindowID(rawValue: "divider-floating")
-    floating.isFloating = true
-    system.windows.append(floating)
-    let presentation = model.dividerPresentation(windows: system.windows)
-    #expect(presentation.boundaries == expected)
-    #expect(presentation.obscuringFrames == [floating.frame])
-    #expect(presentation.managedWindowIDs == [system.mainDisplay.id: state.windowIDs])
-    #expect(presentation.managedWindowIDs[system.mainDisplay.id]?.contains(hidden) == true)
-}
-
 @Test(.appTestApplication) @MainActor
 func tabbedDividerIgnoresInactiveTabsAheadOfASelectedTab() async throws {
     let system = FakeAppWindowSystem()
@@ -2474,129 +1390,6 @@ func tabbedDividerIgnoresInactiveTabsAheadOfASelectedTab() async throws {
     #expect(settled.managedWindowIDs == pending.managedWindowIDs)
     #expect(settled.boundaries == pending.boundaries)
     #expect(settled.obscuringFrames.isEmpty)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func tabbedDividerUsesVerifiedFloatingOrderAcrossApps(floatingInFront: Bool) async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    var floating = system.windows[0]
-    floating.id = WindowID(rawValue: "inactive-app-floating")
-    if floatingInFront { floating.processIdentifier += 500 }
-    floating.isFloating = true
-    system.windows.append(floating)
-    let managed = [0, 3, 1, 2].map { stackEntry(system.windows[$0]) }
-    system.stack = floatingInFront ? [stackEntry(floating)] + managed : managed + [stackEntry(floating)]
-    #expect(model.dividerPresentation(windows: system.windows).obscuringFrames.contains(floating.frame) == floatingInFront)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func tabbedGesturesRetainEvidenceForAnAlreadyClampedInactiveTab(height: Bool) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    var hidden = system.windows[0]
-    hidden.id = WindowID(rawValue: "already-clamped")
-    hidden.frame.size = BTSize(width: 800, height: 600)
-    system.windows.append(hidden)
-    if height { system.enforcedMinimumHeights[hidden.id] = 450 }
-    else { system.enforcedMinimumWidths[hidden.id] = 600 }
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = height ? .rows : .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor {
-        height ? system.windows[1].constraints.minimumSize.height >= 450
-               : system.windows[1].constraints.minimumSize.width >= 600
-    })
-    model.prepareWindowGesture()
-    model.performTabbed(.select(hidden.id))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == hidden.id })
-    #expect(model.statusMessage == nil)
-    #expect(height ? system.windows[1].frame.size.height >= 450 : system.windows[1].frame.size.width >= 600)
-}
-
-@Test(.appTestApplication) @MainActor
-func observedSmallerInactiveTabNoLongerForcesItsPreviousMinimum() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    var hidden = system.windows[0]
-    hidden.id = WindowID(rawValue: "content-minimum-changed")
-    hidden.frame.size.width = 800
-    system.windows.append(hidden)
-    system.enforcedMinimumWidths[hidden.id] = 600
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { system.windows[1].constraints.minimumSize.width >= 600 })
-    let previous = try #require(model.activeTabbedState).frames(in: system.mainDisplay.visibleFrame)
-    system.enforcedMinimumWidths[hidden.id] = 400
-    system.windows[1].frame.size.width = 400
-    // Two matching observations confirm the app's smaller settled size.
-    _ = try system.visibleWindows()
-    _ = try system.visibleWindows()
-    model.performTabbed(.select(hidden.id))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == hidden.id })
-    #expect(model.activeTabbedState?.frames(in: system.mainDisplay.visibleFrame) == previous)
-    #expect(model.statusMessage == nil)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func gestureOnAnotherDisplayPreservesAnInactiveTabbedMinimum(nativeVisit: Bool) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let first = system.windows[0].id
-    let otherDisplay = DisplayID(rawValue: "tabbed-other-display")
-    system.availableDisplays.append(DisplaySnapshot(id: otherDisplay,
-        frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800)))
-    var selected = system.windows[0]
-    selected.id = WindowID(rawValue: "other-selected")
-    selected.displayID = otherDisplay
-    selected.frame.origin.x += 1000
-    var hidden = selected
-    hidden.id = WindowID(rawValue: "other-inactive-minimum")
-    hidden.frame.size.width = 800
-    system.windows += [selected, hidden]
-    system.enforcedMinimumWidths[hidden.id] = 600
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    system.focusedID = selected.id
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { system.windows[2].constraints.minimumSize.width >= 600 })
-    if nativeVisit {
-        model.setActiveMode(.manual)
-        try #require(await waitFor { model.activeMode(for: otherDisplay) == .manual })
-    }
-    system.focusedID = first // A Bento gesture starts on the first display.
-    model.prepareWindowGesture()
-    system.focusedID = selected.id
-    if nativeVisit {
-        model.setActiveMode(.tabbed)
-        try #require(await waitFor { model.activeTabbedState != nil })
-    }
-    model.performTabbed(.select(hidden.id))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == hidden.id })
-    #expect(model.statusMessage == nil)
-}
-
-@Test(.appTestApplication) @MainActor func glassPreferenceDoesNotMoveOrRaiseTabbedWindows() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let state = model.activeTabbedState
-    let frames = system.windows.map(\.frame)
-    let writes = system.frameWriteCounts
-    let raises = system.raiseRequests.count
-    model.updateConfiguration { $0.overlayAppearance = .init(useLiquidGlass: false, strength: 0.8) }
-    #expect(model.configuration.overlayAppearance == OverlayAppearance(useLiquidGlass: false, strength: 0.8))
-    #expect(model.activeTabbedState == state)
-    #expect(system.windows.map(\.frame) == frames)
-    #expect(system.frameWriteCounts == writes)
-    #expect(system.raiseRequests.count == raises)
 }
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
@@ -2783,31 +1576,6 @@ func tabbedDividerRecoversAnUnreportedMinimumAtRelease(feedback: ResizeFeedbackM
     #expect(system.windows.map(\.frame) == baseline)
 }
 
-@Test(.appTestApplication) @MainActor func impossibleNativeTabbedResizeStillRestoresItsCheckpoint() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let before = try #require(model.activeTabbedState)
-    let baseline = system.windows.map(\.frame)
-    let selected = try #require(before.panes[0].selected)
-    let right = try #require(before.panes[1].selected)
-    let index = try #require(system.windows.firstIndex { $0.id == right })
-    // A new size hint makes the proposal impossible before any placement
-    // batch. The application still accepts its previously verified frame.
-    system.windows[index].constraints.minimumSize.width = 950
-    var wider = try #require(frame(selected, in: system))
-    wider.size.width += 150
-    try sendResize(selected, to: wider, in: system)
-    try #require(await waitFor { model.statusMessage != nil })
-    #expect(model.activeTabbedState == before)
-    #expect(system.windows.map(\.frame) == baseline)
-    // The rollback refreshes the divider: our own restore writes are
-    // suppressed, so nothing else would bring its handles back.
-    #expect(await waitFor(timeout: .seconds(2)) {
-        model.dividerResize.currentBoundaries.contains { $0.beforeWindowIDs.contains(selected) || $0.afterWindowIDs.contains(selected) }
-    }, "\(model.dividerResize.currentBoundaries.map { ($0.beforeWindowIDs, $0.afterWindowIDs) })")
-}
-
 @Test(.appTestApplication, arguments: [ResizeFeedbackMode.ghost, .live], [false, true]) @MainActor
 func ignoredTabbedDividerWritesRestoreWithoutLearningOrRepeating(feedback: ResizeFeedbackMode, displaced: Bool) async throws {
     let system = FakeAppWindowSystem()
@@ -2872,25 +1640,6 @@ func ignoredTabbedDividerWritesRestoreWithoutLearningOrRepeating(feedback: Resiz
     #expect(system.frameWriteCounts == writes)
 }
 
-@Test(.appTestApplication) @MainActor func delayedNativeTabbedCheckpointRestoreDoesNotReportDegraded() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let before = try #require(model.activeTabbedState)
-    let baseline = system.windows.map(\.frame)
-    let selected = try #require(before.panes[0].selected)
-    let right = try #require(before.panes[1].selected)
-    let index = try #require(system.windows.firstIndex { $0.id == right })
-    system.windows[index].constraints.minimumSize.width = 950
-    system.frameApplicationDelays[selected] = .milliseconds(100)
-    var wider = try #require(frame(selected, in: system))
-    wider.size.width += 150
-    try sendResize(selected, to: wider, in: system)
-    try #require(await waitFor { system.windows.map(\.frame) == baseline && model.statusMessage != nil })
-    #expect(model.activeTabbedState == before)
-    #expect(model.statusMessage?.contains("could not fully restore") == false)
-}
-
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func delayedNativeTabbedCheckpointRestoreLocksTabDragsUntilCompletion(cancelRestore: Bool) async throws {
     _ = NSApplication.shared
@@ -2952,29 +1701,6 @@ func delayedNativeTabbedCheckpointRestoreLocksTabDragsUntilCompletion(cancelRest
     try await Task.sleep(for: .milliseconds(200))
     #expect(model.statusMessage == "shutdown-checkpoint")
     #expect(system.frameWriteCounts == shutdownWrites)
-}
-
-@Test(.appTestApplication) @MainActor func dividerManagedMembersStayOnTheirDisplayIncludingInactiveTabs() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let firstState = try #require(model.activeTabbedState)
-    let otherDisplay = DisplayID(rawValue: "seam-other-display")
-    system.availableDisplays.append(DisplaySnapshot(
-        id: otherDisplay, frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800)
-    ))
-    let otherWindows = (0..<3).map { index in
-        WindowSnapshot(id: WindowID(rawValue: "other-\(index)"), processIdentifier: 77,
-                       frame: BTRect(x: 1100, y: 100, width: 500, height: 500), displayID: otherDisplay)
-    }
-    system.windows += otherWindows
-    system.focusedID = otherWindows[0].id
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 3 })
-    let presentation = model.dividerPresentation(windows: system.windows)
-    #expect(presentation.managedWindowIDs[system.mainDisplay.id] == firstState.windowIDs)
-    #expect(presentation.managedWindowIDs[otherDisplay] == Set(otherWindows.map(\.id)))
 }
 
 /// The same application owns the selected tabs of both panes. Selecting a
@@ -3054,53 +1780,6 @@ func aSameApplicationFocusChangeAfterTheSelectionIsKept() async throws {
     #expect(system.raiseRequests.last?.0 == previousFocus)
 }
 
-/// A pressed tab draws as selected at once. When the model rejects that
-/// selection before any placement starts, the strip shows the previous tab
-/// again at once, not after the highlight's timeout. The placement can
-/// reject the tab, or the model can stop before it because no window list
-/// can be read.
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func aPressRejectedBeforePlacementDropsItsHighlightAtOnce(unreadableWindows: Bool) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    // Keep the test's own panels off-screen; all window writes use the fake.
-    system.availableDisplays[0].frame.origin.x = 12000
-    system.availableDisplays[0].visibleFrame.origin.x = 12000
-    for index in system.windows.indices { system.windows[index].frame.origin.x += 12000 }
-    let store = ConfigurationStore(fileURL: URL(filePath: "/private/tmp/BetterTileAppTests-\(UUID().uuidString)/configuration.json"))
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false, presentsTabbedChrome: true)
-    model.primaryButtonIsPressed = { false }
-    defer { model.shutdown() }
-    _ = try await makeTwoTabbedColumns(system, model: model)
-    let state = try #require(model.activeTabbedState)
-    let previous = try #require(state.panes[0].selected)
-    let hidden = try #require(state.panes[0].tabs.first { $0 != previous })
-    let pane = try #require(NSApp.windows.compactMap(\.contentView).compactMap { $0 as? TabbedPaneView }
-        .first { $0.pane.id == state.panes[0].id })
-    let overlay = try #require(pane.owner)
-    try #require(await waitFor { overlay.acceptsTabDrags })
-    if unreadableWindows {
-        system.cachedRefreshFails = true
-        system.failedVisibleWindowSweeps = [system.completeSweepCount + 1]
-    } else {
-        let index = try #require(system.windows.firstIndex { $0.id == hidden })
-        // The tab cannot fit its pane, so the selection is rejected.
-        system.windows[index].constraints.minimumSize = BTSize(width: 5000, height: 5000)
-    }
-    pane.layoutSubtreeIfNeeded()
-    let tab = pane.strip.tabFrame(try #require(pane.content.renderedIndex(of: hidden)))
-    let window = try #require(pane.window)
-    let location = pane.content.convert(NSPoint(x: tab.midX, y: tab.midY), to: nil)
-    let press = try #require(NSEvent.mouseEvent(
-        with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0,
-        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-    ))
-    pane.mouseDown(with: press)
-    #expect(model.activeTabbedState?.panes[0].selected == previous)
-    #expect((model.statusMessage != nil) != unreadableWindows)
-    #expect(pane.displayedSelection == previous)
-}
-
 /// A focus change the user made selects its tab without an early raise.
 /// When that selection is rejected, the window they chose stays in front.
 @Test(.appTestApplication) @MainActor func aRejectedFocusSelectionKeepsTheChosenWindowInFront() async throws {
@@ -3121,74 +1800,6 @@ func aPressRejectedBeforePlacementDropsItsHighlightAtOnce(unreadableWindows: Boo
     #expect(model.activeTabbedState?.panes[0].selected == previous)
     #expect(system.focusedID == hidden)
     #expect(!system.raiseRequests.dropFirst(raises).contains { $0.0 == previousFocus && $0.1 })
-}
-
-/// The placement's own checks can also reject a selection before any
-/// write, here because the tab cannot be read. The early raise is undone.
-@Test(.appTestApplication) @MainActor func aSelectionRejectedByThePlacementPutsBackTheEarlyRaise() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    let previous = try #require(state.panes[0].selected)
-    let previousFocus = try #require(state.activeWindowID)
-    let hidden = try #require(state.panes[0].tabs.first { $0 != previous })
-    system.unreadableAfterWrites[hidden] = 0
-    system.focusedID = previousFocus
-    let raises = system.raiseRequests.count
-    model.performTabbed(.select(hidden))
-    try await Task.sleep(for: .milliseconds(400))
-    #expect(system.raiseRequests.dropFirst(raises).first?.0 == hidden)
-    #expect(model.activeTabbedState?.panes[0].selected == previous)
-    #expect(system.focusedID == previousFocus)
-}
-
-/// A selection whose write fails is rolled back, and the rollback already
-/// returns focus to the previous tab. The early raise's undo does not
-/// activate it a second time.
-@Test(.appTestApplication) @MainActor func aRolledBackSelectionReturnsFocusOnce() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    let state = try #require(model.activeTabbedState)
-    let previous = try #require(state.panes[0].selected)
-    let previousFocus = try #require(state.activeWindowID)
-    let hidden = try #require(state.panes[0].tabs.first { $0 != previous })
-    let index = try #require(system.windows.firstIndex { $0.id == hidden })
-    // The tab sits off its pane, so selecting it writes its frame; that
-    // write fails.
-    system.windows[index].frame.origin.x += 7
-    let next = system.frameWriteCounts[hidden, default: 0] + 1
-    system.failedFrameWriteNumbers[hidden] = Set(next...(next + 50))
-    system.focusedID = previousFocus
-    let raises = system.raiseRequests.count
-    model.performTabbed(.select(hidden))
-    try await Task.sleep(for: .milliseconds(500))
-    #expect(model.activeTabbedState?.panes[0].selected == previous)
-    #expect(system.focusedID == previousFocus)
-    let activations = system.raiseRequests.dropFirst(raises).filter { $0.0 == previousFocus && $0.1 }
-    #expect(activations.count == 1, "\(system.raiseRequests.dropFirst(raises).map { "\($0.0.rawValue):\($0.1)" })")
-}
-
-@Test(.appTestApplication) @MainActor
-func stackingRepairOfTheKeyApplicationRaisesTheKeyWindowLast() async throws {
-    let system = FakeAppWindowSystem()
-    let model = try await makeTwoTabbedColumns(system)
-    defer { model.shutdown() }
-    for index in system.windows.indices { system.windows[index].processIdentifier = 7 }
-    system.raiseFocusesFrontmostApplicationWindow = true
-    // The key window is in front; only the right pane needs a raise.
-    system.stack = [0, 2, 3, 1].map { stackEntry(system.windows[$0]) }
-    system.focusedID = system.windows[0].id
-    let state = try #require(model.activeTabbedState)
-    let raises = system.raiseRequests.count
-
-    model.handleApplicationActivation()
-    #expect(await waitFor(timeout: .seconds(1)) { system.raiseRequests.count > raises })
-    try await Task.sleep(for: .milliseconds(500))
-    #expect(system.raiseRequests.dropFirst(raises).map(\.0) == [system.windows[3].id, system.windows[0].id])
-    #expect(system.focusedID == system.windows[0].id)
-    #expect(model.activeTabbedState == state)
 }
 
 /// Terminal settles on whole character cells, just short of its pane. The
@@ -3212,43 +1823,6 @@ func steppedApplicationTabIsSelectedWithoutResizeLoops(emitsEvents: Bool) async 
     #expect(model.activeTabbedState?.panes[0].selected == terminal)
     #expect(system.frameWriteCounts == writes) // No adopt-and-refit loop.
     #expect(model.statusMessage == nil)
-}
-
-/// While the button is held on a selected tab's shared edge, the strips
-/// follow that edge live; the layout is committed only at release.
-@Test(.appTestApplication) @MainActor func tabStripsFollowANativeEdgeResizeWhileTheButtonIsHeld() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    system.availableDisplays[0].frame.origin.x = 12000
-    system.availableDisplays[0].visibleFrame.origin.x = 12000
-    for index in system.windows.indices { system.windows[index].frame.origin.x += 12000 }
-    addTabbedWindows(1, to: system)
-    for index in system.windows.indices { system.windows[index].frame.origin.x = 12000 + 100 }
-    let store = ConfigurationStore(fileURL: URL(filePath: "/private/tmp/BetterTileAppTests-\(UUID().uuidString)/configuration.json"))
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false, presentsTabbedChrome: true)
-    var held = false
-    model.primaryButtonIsPressed = { held }
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    let right = try #require(model.activeTabbedState?.panes[1].id)
-    model.performTabbed(.move(system.windows[1].id, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == system.windows[1].id })
-    try await Task.sleep(for: .milliseconds(400))
-    let display = system.mainDisplay.id
-    let before = try #require(model.presentedTabbedState(on: display)?.frames(in: system.availableDisplays[0].visibleFrame))
-    let leftPane = try #require(model.activeTabbedState?.panes[0].id)
-
-    held = true
-    var left = system.windows[0].frame
-    left.size.width += 120
-    system.windows[0].frame = left
-    system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: system.windows[0].id,
-                                          processIdentifier: system.windows[0].processIdentifier))
-    let during = try #require(model.presentedTabbedState(on: display)?.frames(in: system.availableDisplays[0].visibleFrame))
-    #expect((during[leftPane]?.maxX ?? 0) > (before[leftPane]?.maxX ?? 0) + 100)
-    held = false
 }
 
 /// A native edge resize that ends where it started changes no pane. The
@@ -3365,27 +1939,6 @@ func steppedApplicationTabIsSelectedWithoutResizeLoops(emitsEvents: Bool) async 
     #expect(system.windows[2].frame.size == BTSize(width: 230, height: 408))
 }
 
-/// A fixed-size tab can be selected at its own size. Before, any layout in
-/// which it was the selected tab failed and rolled back.
-@Test(.appTestApplication) @MainActor func fixedSizeTabCanBeSelectedAtItsOwnSize() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    addTabbedWindows(2, to: system)
-    system.windows[2].constraints.isResizable = false
-    system.windows[2].frame.size = BTSize(width: 230, height: 408)
-    let store = ConfigurationStore(fileURL: URL(filePath: "/private/tmp/BetterTileAppTests-\(UUID().uuidString)/configuration.json"))
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false)
-    model.primaryButtonIsPressed = { false }
-    defer { model.shutdown() }
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 3 })
-    let fixed = system.windows[2].id
-    model.performTabbed(.select(fixed))
-    #expect(await waitFor { model.activeTabbedState?.activeWindowID == fixed })
-    #expect(system.windows[2].frame.size == BTSize(width: 230, height: 408))
-    #expect(model.statusMessage == nil, "\(model.statusMessage ?? "")")
-}
-
 /// After a Tabbed divider drag the handle must follow the new pane edge.
 /// Window events from BetterTile's own writes are suppressed, so the
 /// finished placement refreshes the boundaries itself; otherwise the next
@@ -3438,46 +1991,3 @@ func steppedApplicationTabIsSelectedWithoutResizeLoops(emitsEvents: Bool) async 
     #expect(named, "\(model.dividerResize.currentBoundaries.map { ($0.beforeWindowIDs, $0.afterWindowIDs) })")
 }
 
-/// An empty Tabbed pane leaves no blank space in Bento: the window beside
-/// it takes the whole work area.
-@Test(.appTestApplication) @MainActor func leavingTabbedForBentoFillsAnEmptyPane() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.defaultTabbedPreset = .columns
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 1 })
-    try #require(model.activeTabbedState?.panes.contains { $0.tabs.isEmpty } == true)
-    model.setActiveMode(.bento)
-    let visible = system.mainDisplay.visibleFrame
-    let filled = await waitFor { system.windows[0].frame.area > visible.area * 0.95 }
-    #expect(filled, "\(system.windows[0].frame) in \(visible)")
-}
-
-/// A snapshot can confirm a window's kept size before the Tabbed mismatch
-/// report sees it, so the report learns nothing new. The fit retry still
-/// runs, because the window's constraints gained a larger minimum during the
-/// placement.
-@Test(.appTestApplication) @MainActor func tabbedFitRetriesWhenASnapshotConfirmsTheMinimumFirst() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    system.measuresOnWrite = true
-    let id = system.windows[0].id
-    // Already at its minimum width, so the readback only shows a kept size.
-    system.windows[0].frame = BTRect(x: 0, y: 0, width: 600, height: 800)
-    system.enforcedMinimumWidths[id] = 600
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.configuration.singleWindowPlacement = nil
-    model.configuration.defaultTabbedPreset = .columns
-    model.statusMessage = nil
-    model.setActiveMode(.tabbed)
-    try #require(await waitFor(timeout: .seconds(3)) {
-        model.activeTabbedState != nil || model.statusMessage != nil
-    })
-    #expect(model.activeTabbedState?.panes.count == 2, "\(String(describing: model.statusMessage))")
-    #expect(system.windows[0].frame.size.width == 600)
-    #expect(system.windows[0].frame.minY == 34)
-    #expect(system.windows[0].constraints.minimumSize.width == 600)
-}

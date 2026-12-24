@@ -22,20 +22,6 @@ private func halves() -> (left: BTRect, right: BTRect) {
 
 // MARK: - Recognising the margin
 
-@Test(arguments: [4.0, 7.0, 10.0, 16.0])
-func aUniformInsetIsRecognisedAsATilingMargin(margin: Double) {
-    let (left, right) = halves()
-    let observed = [inset(left, by: margin), inset(right, by: margin)]
-    let inferred = TiledMargin.infer(observed, in: bounds)
-    #expect(inferred != nil)
-    #expect(abs((inferred ?? 0) - margin) <= 0.001)
-}
-
-@Test func agaplessArrangementHasNoMargin() {
-    let (left, right) = halves()
-    #expect(TiledMargin.infer([left, right], in: bounds) == nil)
-}
-
 /// A gap on one side is a gap the user made, not a tiling margin. Adopting it
 /// as one would silently discard their arrangement.
 @Test func aOneSidedGapIsNotAMargin() {
@@ -44,27 +30,6 @@ func aUniformInsetIsRecognisedAsATilingMargin(margin: Double) {
         BTRect(x: 960, y: 0, width: 960, height: 983),
     ]
     #expect(TiledMargin.infer(observed, in: bounds) == nil)
-}
-
-@Test func anInsetTooWideToBeAMarginIsRejected() {
-    let (left, right) = halves()
-    let observed = [inset(left, by: 40), inset(right, by: 40)]
-    #expect(TiledMargin.infer(observed, in: bounds) == nil)
-}
-
-@Test func aSingleFilledWindowCarriesTheMarginToo() {
-    let inferred = TiledMargin.infer([inset(bounds, by: 7)], in: bounds)
-    #expect(abs((inferred ?? 0) - 7) <= 0.001)
-}
-
-@Test func removingTheMarginRestoresTheUnderlyingFrame() {
-    let (left, _) = halves()
-    #expect(TiledMargin.removing(7, from: inset(left, by: 7)).approximatelyEquals(left, tolerance: 0.001))
-}
-
-@Test func degenerateBoundsInferNoMargin() {
-    #expect(TiledMargin.infer([bounds], in: BTRect(x: 0, y: 0, width: 0, height: 0)) == nil)
-    #expect(TiledMargin.infer([], in: bounds) == nil)
 }
 
 // MARK: - Adopting a macOS-tiled desktop

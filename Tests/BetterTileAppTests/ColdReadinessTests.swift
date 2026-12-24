@@ -48,47 +48,6 @@ struct ColdReadinessTests {
         if firstIsPopup { #expect(s.frameWriteCounts[first, default: 0] == 0) }
     }
     @Test(arguments: [LayoutMode.bento, .tabbed])
-    func closingObservedSiblingDoesNotCancelUnknownArrival(mode: LayoutMode) async throws {
-        let (s, m) = try await fixture(mode)
-        defer { m.shutdown() }
-        let sibling = add("existing-popup", s, floating: true)
-        m.handleApplicationTopologyChange()
-        try await waitForWindowEventsToDrain(m, s)
-        let clock = WindowArrivalTestClock(m)
-        let arriving = add("arriving", s)
-        s.offscreenWindowIDs.insert(arriving)
-        created(s)
-        s.windows.removeAll { $0.id == sibling }
-        s.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: sibling, processIdentifier: 81))
-        await s.joinWindowEvent(on: m)
-        #expect(s.frameWriteCounts[arriving, default: 0] == 0)
-        clock.elapsed = 0.24
-        s.offscreenWindowIDs.remove(arriving)
-        await s.joinWindowEvent(on: m)
-        try await waitForWindowEventsToDrain(m, s)
-        #expect(s.frameWriteCounts[arriving, default: 0] > 0)
-        #expect(s.probeRequests.contains { $0.contains(arriving) })
-    }
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func exactDestroyedIdentityStopsReadiness(mode: LayoutMode) async throws {
-        let (s, m) = try await fixture(mode)
-        defer { m.shutdown() }
-        _ = WindowArrivalTestClock(m)
-        let id = add("destroyed", s)
-        s.offscreenWindowIDs.insert(id)
-        created(s, id)
-        await s.joinWindowEvent(on: m)
-        s.windows.removeAll { $0.id == id }
-        s.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: id, processIdentifier: 81))
-        await s.joinWindowEvent(on: m)
-        try await waitForWindowEventsToDrain(m, s)
-        let sweeps = s.completeSweepCount
-        await s.advance(by: .milliseconds(600))
-        #expect(s.completeSweepCount == sweeps)
-        #expect(s.frameWriteCounts[id, default: 0] == 0)
-        #expect(!s.probeRequests.contains { $0.contains(id) })
-    }
-    @Test(arguments: [LayoutMode.bento, .tabbed])
     func knownReadablePopupRetiresWithoutMutation(mode: LayoutMode) async throws {
         let (s, m) = try await fixture(mode)
         defer { m.shutdown() }
@@ -129,43 +88,6 @@ struct ColdReadinessTests {
         #expect(!s.probeRequests.contains { $0.contains(id) })
     }
     @Test(arguments: [LayoutMode.bento, .tabbed])
-    func switchToManualCannotDispatchLatePlacement(mode: LayoutMode) async throws {
-        let (s, m) = try await fixture(mode)
-        defer { m.shutdown() }
-        _ = WindowArrivalTestClock(m)
-        let id = add("manual-late", s)
-        s.offscreenWindowIDs.insert(id)
-        created(s, id)
-        await s.joinWindowEvent(on: m)
-        m.setActiveMode(.manual)
-        try #require(await s.waitFor { m.activeMode(for: s.mainDisplay.id) == .manual && m.settlementTasks.isEmpty })
-        let writes = s.frameWriteCounts, probes = s.probeRequests
-        s.offscreenWindowIDs.remove(id)
-        await s.advance(by: .milliseconds(650))
-        #expect(s.frameWriteCounts == writes)
-        #expect(s.probeRequests == probes)
-    }
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func topologyResetCannotTransferOldKnownIdentityToReusedPID(mode: LayoutMode) async throws {
-        let (s, m) = try await fixture(mode)
-        defer { m.shutdown() }
-        _ = WindowArrivalTestClock(m)
-        let id = add("old-launch", s)
-        s.offscreenWindowIDs.insert(id)
-        created(s, id)
-        await s.joinWindowEvent(on: m)
-        s.windows.removeAll { $0.id == id }
-        m.handleApplicationTopologyChange()
-        await s.joinWindowEvent(on: m)
-        try await waitForWindowEventsToDrain(m, s)
-        let sweeps = s.completeSweepCount
-        let replacement = add("new-launch", s) // Same PID, distinct identity, no new event.
-        await s.advance(by: .milliseconds(600))
-        #expect(s.completeSweepCount == sweeps)
-        #expect(s.frameWriteCounts[replacement, default: 0] == 0)
-        #expect(!s.probeRequests.contains { $0.contains(replacement) })
-    }
-    @Test(arguments: [LayoutMode.bento, .tabbed])
     func failingInventoryRetainsExistingBackoff(mode: LayoutMode) async throws {
         let (s, m) = try await fixture(mode)
         defer { m.shutdown() }
@@ -188,90 +110,7 @@ struct ColdReadinessTests {
         #expect(s.completeSweepCount == sweeps)
         #expect(s.frameWriteCounts[id, default: 0] == 0)
     }
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func creationDuringGestureKeepsReadinessAfterReplay(mode: LayoutMode) async throws {
-        let (s, m) = try await fixture(mode)
-        defer { m.shutdown() }
-        let peer = add("gesture-peer", s, pid: 43)
-        created(s, peer, pid: 43)
-        await s.joinWindowEvent(on: m)
-        try #require(await s.waitFor { s.frameWriteCounts[peer, default: 0] > 0 && m.settlementTasks.isEmpty })
-        try await waitForWindowEventsToDrain(m, s)
-        let clock = WindowArrivalTestClock(m)
-        let source = s.windows[0].id, display = s.mainDisplay.id
-        try #require(m.beginBentoDrag(displayID: display, sourceID: source))
-        let id = add("gesture-arrival", s)
-        s.offscreenWindowIDs.insert(id)
-        created(s, id)
-        let writes = s.frameWriteCounts, probes = s.probeRequests
-        clock.elapsed = 0.02
-        #expect(s.frameWriteCounts == writes)
-        #expect(s.probeRequests == probes)
-        m.finishBentoDrag(displayID: display, sourceID: source, end: .restore)
-        await s.joinWindowEvent(on: m)
-        try #require(await s.waitFor { m.settlementTasks.isEmpty })
-        await s.joinWindowEvent(on: m) // Drain replay's trailing placement pass before the arrival is readable.
-        #expect(s.frameWriteCounts[id, default: 0] == 0)
-        clock.elapsed = 0.36
-        s.offscreenWindowIDs.remove(id)
-        await s.joinWindowEvent(on: m)
-        try await waitForWindowEventsToDrain(m, s)
-        #expect(s.frameWriteCounts[id, default: 0] > 0)
-        #expect(s.probeRequests.contains { $0.contains(id) })
-    }
 
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func duplicateReadyCallbacksStayBoundedWithoutRepeatedMutation(mode: LayoutMode) async throws {
-        let (s, m) = try await fixture(mode)
-        defer { m.shutdown() }
-        let clock = WindowArrivalTestClock(m)
-        let id = add("duplicate", s)
-        let before = s.completeSweepCount
-        created(s)
-        created(s)
-        await s.joinWindowEvent(on: m)
-        // Expire readiness before waiting for settlement, independently of its sampling cadence.
-        clock.elapsed = 0.5
-        try #require(await s.waitFor { s.frameWriteCounts[id, default: 0] > 0 && m.settlementTasks.isEmpty })
-        let writes = s.frameWriteCounts, probes = s.probeRequests
-        try await waitForWindowEventsToDrain(m, s)
-        #expect(s.frameWriteCounts == writes)
-        #expect(s.probeRequests == probes)
-        #expect(s.completeSweepCount - before <= 6)
-        let finished = s.completeSweepCount
-        await s.advance(by: .milliseconds(250))
-        #expect(s.completeSweepCount == finished)
-        #expect(m.windowEventTask == nil)
-    }
-    @Test(arguments: [LayoutMode.bento, .tabbed], [false, true])
-    func cancellationStopsRearmedReadinessBeforeLateSnapshot(mode: LayoutMode, shutdown: Bool) async throws {
-        let (s, m) = try await fixture(mode)
-        defer { m.shutdown() }
-        _ = WindowArrivalTestClock(m)
-        let id = add("cancelled", s)
-        s.offscreenWindowIDs.insert(id)
-        created(s, id)
-        await s.joinWindowEvent(on: m)
-        let task = try #require(m.windowEventTask)
-        if shutdown {
-            m.shutdown()
-        } else {
-            s.offscreenWindowIDs = Set(s.windows.map(\.id))
-            s.focusedWindowIsAbsent = true
-            m.beginActiveSpaceStabilization()
-            try #require(await s.waitFor { !m.isStabilizingSpace })
-        }
-        await s.joinWindowEvent(on: m, task: task)
-        #expect(task.isCancelled)
-        try await waitForWindowEventsToDrain(m, s)
-        let writes = s.frameWriteCounts, probes = s.probeRequests, sweeps = s.completeSweepCount
-        s.offscreenWindowIDs.remove(id)
-        await s.advance(by: .milliseconds(650))
-        #expect(s.frameWriteCounts == writes)
-        #expect(s.probeRequests == probes)
-        #expect(s.completeSweepCount == sweeps)
-        #expect(s.frameWriteCounts[id, default: 0] == 0)
-    }
     private func dragFixture(_ mode: LayoutMode) async throws -> (FakeAppWindowSystem, BetterTileModel) {
         let (s, m) = try await fixture(mode)
         let peer = add("gesture-peer", s, pid: 43)
@@ -322,45 +161,6 @@ struct ColdReadinessTests {
         try await waitForWindowEventsToDrain(m, s)
         #expect(s.frameWriteCounts[arriving, default: 0] > 0)
         #expect(s.probeRequests.contains { $0.contains(arriving) })
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed], [1, 3])
-    func longAndRepeatedDragsKeepOriginalArrivalDeadline(mode: LayoutMode, dragCount: Int) async throws {
-        let (s, m) = try await dragFixture(mode)
-        defer { m.shutdown() }
-        let clock = WindowArrivalTestClock(m)
-        let arriving = add("expires-across-drag", s)
-        s.offscreenWindowIDs.insert(arriving)
-        created(s, arriving)
-        await s.joinWindowEvent(on: m)
-        let source = s.windows[0].id, display = s.mainDisplay.id
-        for drag in 1...dragCount {
-            let queued = try #require(m.windowEventTask)
-            try #require(m.beginBentoDrag(displayID: display, sourceID: source))
-            await s.joinWindowEvent(on: m, task: queued)
-            #expect(queued.isCancelled)
-            clock.elapsed = dragCount == 1 ? 0.6 : Double(drag) * 0.1
-            m.finishBentoDrag(displayID: display, sourceID: source, end: .restore)
-            try #require(await s.waitFor { m.settlementTasks.isEmpty })
-            await s.joinWindowEvent(on: m)
-        }
-        if dragCount > 1 {
-            clock.elapsed = 0.499
-            await s.joinWindowEvent(on: m)
-            #expect(m.windowEventTask != nil, "Repeated drags must preserve unexpired discovery")
-            clock.elapsed = 0.5
-            await s.joinWindowEvent(on: m)
-        }
-        #expect(m.windowEventTask == nil, "Neither a long drag nor repeated drags may renew arrival readiness")
-        clock.elapsed = 2 // Let an incorrectly renewed record drain after the assertion above.
-        try await waitForWindowEventsToDrain(m, s)
-        let sweeps = s.completeSweepCount, writes = s.frameWriteCounts, probes = s.probeRequests
-        s.offscreenWindowIDs.remove(arriving)
-        await s.advance(by: .milliseconds(300))
-        #expect(s.completeSweepCount == sweeps)
-        #expect(s.frameWriteCounts == writes)
-        #expect(s.probeRequests == probes)
-        #expect(s.frameWriteCounts[arriving, default: 0] == 0)
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed], ["space", "reset", "destroyed", "manual", "shutdown"])

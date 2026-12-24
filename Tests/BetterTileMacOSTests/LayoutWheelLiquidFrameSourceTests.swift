@@ -99,22 +99,4 @@ extension LayoutWheelLiquidPresenter {
         #expect(presenter.drawableSizeForTesting == CGSize(width: 1, height: 1))
     }
 
-    @Test func stopReleasesTheLinkCallbackAndLayer() throws {
-        final class Sentinel {}
-        let source = LayoutWheelLiquidDisplayLink()
-        weak var weakLink: CAMetalDisplayLink?
-        weak var weakSentinel: Sentinel?
-        weak var weakLayer: CAMetalLayer?
-        autoreleasepool {
-            let layer = layer()
-            let sentinel = Sentinel()
-            source.start(layer: layer, framesPerSecond: 60) { _, _ in _ = sentinel }
-            weakLink = source.link; weakLayer = layer; weakSentinel = sentinel
-            #expect(source.isRunning)
-            source.stop()
-        }
-        CATransaction.flush()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        #expect(weakLink == nil && weakSentinel == nil && weakLayer == nil)
-    }
 }

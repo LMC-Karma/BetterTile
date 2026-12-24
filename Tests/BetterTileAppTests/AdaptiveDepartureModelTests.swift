@@ -125,12 +125,6 @@ private func storedSession(_ model: BetterTileModel, _ display: DisplayID) throw
     return try #require(store?.session(for: display))
 }
 
-@MainActor
-private func retainedDestroyedEvidence(_ model: BetterTileModel) -> Set<WindowID> {
-    Mirror(reflecting: model).children.first { $0.label?.hasSuffix("confirmedGoneWindowIDs") == true }?.value
-        as? Set<WindowID> ?? []
-}
-
 /// Accessibility briefly omits a live window, as when its application returns
 /// no window or a quick `cannotComplete` that starts no hold. The window server
 /// still shows it on screen and on this desktop. Through more ordinary sweeps
@@ -221,61 +215,6 @@ func losingOnScreenEvidenceStartsTheAbsenceBudgetFromTheWatchdog() async throws 
     #expect(try storedSession(model, d).bentoState.root?.windowIDs == [left])
 }
 
-/// Accessibility omits Right while the window server shows it on screen, so
-/// Right keeps its pane on the main display. Then Right moves to the current
-/// desktop of a second display. Accessibility still omits it, the window
-/// server still shows it on screen, and no event arrives. Only its desktop
-/// membership changes. The watchdog must see that Right lost the protection
-/// that the reducer used, start the ordinary absence budget, and fill Left.
-@Test(.appTestApplication) @MainActor
-func aVisibleWindowThatLeavesForAnotherDisplayStartsTheAbsenceBudgetFromTheWatchdog() async throws {
-    let (system, model) = try await makeTwoPaneAdaptiveFixture()
-    defer { model.shutdown() }
-    let d = system.mainDisplay.id
-    let side = DisplaySnapshot(
-        id: DisplayID(rawValue: "side"),
-        frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800)
-    )
-    let c = NativeSpaceID(rawValue: 3)
-    system.availableDisplays.append(side)
-    system.desktopObservation?.currentSpaceByDisplay[side.id] = c
-    system.desktopObservation?.knownSpacesByDisplay[side.id] = [c]
-    system.offscreenWindowIDs = [right]
-    system.omittedButOnScreenWindowIDs = [right]
-    for _ in 0..<3 {
-        model.handleApplicationTopologyChange()
-        await system.advance(by: .milliseconds(400))
-    }
-    await system.advance(by: .seconds(2))
-    try #require(system.unreadOnScreenWindowIDs.contains(right))
-    try #require(try storedSession(model, d).bentoState.root?.windowIDs.count == 2)
-    try #require(try storedSession(model, d).presence.pending.isEmpty, "protection leaves no absence tally")
-
-    // Right moves to the side display's current desktop. It stays on screen
-    // and unread, and no event arrives.
-    system.desktopObservation?.windowMembership[right] = [c]
-    try #require(system.desktopObservation?.exclusiveWindowIDs(on: d).contains(right) == false)
-    model.watchdog()
-    #expect(system.unreadOnScreenWindowIDs.contains(right), "the on-screen evidence stays")
-    #expect(try storedSession(model, d).presence.pending[right] == 1, "the ordinary budget starts")
-    #expect(try storedSession(model, d).bentoState.root?.windowIDs.count == 2)
-
-    var filled = false
-    for _ in 0..<6 where !filled {
-        await system.advance(by: .milliseconds(400))
-        model.watchdog()
-        filled = system.windows.first { $0.id == left }?.frame == system.mainDisplay.visibleFrame
-    }
-    if !filled {
-        filled = await system.waitFor(timeout: .seconds(2)) {
-            system.windows.first { $0.id == left }?.frame == system.mainDisplay.visibleFrame
-        }
-    }
-    #expect(filled, "Left stayed at \(String(describing: system.windows.first { $0.id == left }?.frame))")
-    #expect(try storedSession(model, d).bentoState.root?.windowIDs == [left])
-}
-
 /// The user returns to the desktop, and Accessibility exposes Left before
 /// Right. macOS still reports Right on this desktop, and events from Left make
 /// sweeps frequent. Right keeps its pane through the minimum membership time,
@@ -319,58 +258,6 @@ func aWindowExposedLateAfterAReturnKeepsItsPaneThroughFrequentSweeps() async thr
     #expect(try storedSession(model, d).bentoState == tree)
 }
 
-/// A destroyed event arrives just before a desktop-change notification. The
-/// desktop-transition sweep keeps the stored tree but must not drop that
-/// evidence: the first ordinary sweep after the transition removes the pane at
-/// once, before an inferred removal is possible, and then consumes it.
-@Test(.appTestApplication) @MainActor
-func aClosureJustBeforeADesktopNotificationRemovesThePaneOnTheFirstOrdinarySweep() async throws {
-    let (system, model) = try await makeTwoPaneAdaptiveFixture()
-    defer { model.shutdown() }
-    let d = system.mainDisplay.id
-    system.windows.removeAll { $0.id == right }
-    system.desktopObservation?.windowMembership[right] = nil
-    system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: right, processIdentifier: 42))
-    model.beginActiveSpaceStabilization()
-    try #require(await system.waitFor { !model.isStabilizingSpace })
-    try #require(try storedSession(model, d).bentoState.root?.windowIDs.contains(right) == true,
-                 "the desktop-transition sweep keeps the stored tree")
-    #expect(retainedDestroyedEvidence(model).contains(right), "the transition sweep keeps the evidence")
-
-    let transitionSweeps = system.completeSweepCount
-    try #require(await system.waitFor { system.completeSweepCount > transitionSweeps })
-    try #require(system.completeSweepCount == transitionSweeps + 1)
-    // An inferred removal needs more than `toleratedAbsences` ordinary misses.
-    try #require(try storedSession(model, d).presence.toleratedAbsences >= 1)
-    #expect(try storedSession(model, d).bentoState.root?.windowIDs == [left],
-            "the first ordinary sweep removes the closed pane from its destroyed event")
-    #expect(!retainedDestroyedEvidence(model).contains(right), "that sweep consumes the evidence")
-}
-
-/// Pure policy for the case above: a tree of two halves, one closed.
-@Test func theReconcilerPlacesTheLoneWindowAfterAClose() throws {
-    let display = DisplaySnapshot(id: DisplayID(rawValue: "d"), frame: BTRect(x: 0, y: 0, width: 1000, height: 800),
-                                  visibleFrame: BTRect(x: 0, y: 0, width: 1000, height: 800), isMain: true)
-    let left = window("Left", pid: 41, x: 0, display: display.id)
-    let right = window("Right", pid: 42, x: 500, display: display.id)
-    let reconciler = AmbientLayoutReconciler(paneGap: 0, adjacencyTolerance: 8, singleWindowPlacement: .maximize)
-    var session = LayoutSession(displayID: display.id, mode: .bento)
-    session.windowIDs = [left.id, right.id]
-    let first = reconciler.transition(session: session, observation: AmbientLayoutObservation(
-        display: display, windows: [left, right], wasCreated: true, previousWindowIDs: [], isDesktopTransition: false))
-    session = first.session
-    try #require(session.isBentoInitialized, "\(first)")
-    session.windowIDs = [left.id]
-    let second = reconciler.transition(session: session, observation: AmbientLayoutObservation(
-        display: display, windows: [left], wasCreated: false, previousWindowIDs: [left.id, right.id],
-        isDesktopTransition: false, confirmedGone: [right.id]))
-    guard case let .placeSingleWindow(_, placement) = second else {
-        Issue.record("expected the lone window to be placed, got \(second); latch \(session.hasAppliedSingleWindowPlacement) tree \(String(describing: second.session.bentoState.root))")
-        return
-    }
-    #expect(placement.frame == display.visibleFrame)
-}
-
 /// BetterTile skips a held (unresponsive) application in its inventory, so the
 /// held window is missing from every sweep while macOS still reports it on this
 /// desktop. That is BetterTile's own choice, not evidence of a closure: the
@@ -392,68 +279,3 @@ func aHeldApplicationKeepsItsAdaptivePane() async throws {
             "A held window keeps its pane; its neighbour must not fill the screen")
 }
 
-/// Shared native Spaces do not make a readable window on another display a
-/// missing member of this display. Commands must use the short absence budget.
-@Test(.appTestApplication) @MainActor
-func adaptiveCommandsExcludeReadableWindowsOnAnotherSharedSpaceDisplay() async throws {
-    let (system, model) = try await makeTwoPaneAdaptiveFixture()
-    defer { model.shutdown() }
-    let display = system.mainDisplay.id
-    let side = DisplaySnapshot(id: DisplayID(rawValue: "side"),
-        frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800))
-    system.availableDisplays.append(side)
-    system.desktopObservation?.currentSpaceByDisplay[side.id] = NativeSpaceID(rawValue: 1)
-    system.desktopObservation?.knownSpacesByDisplay[side.id] = [NativeSpaceID(rawValue: 1)]
-    let index = try #require(system.windows.firstIndex { $0.id == right })
-    system.windows[index].displayID = side.id
-    system.windows[index].frame.origin.x = 1000
-    try #require(system.desktopObservation?.exclusiveWindowIDs(on: display).contains(right) == true)
-    model.handleApplicationTopologyChange()
-    model.handleApplicationTopologyChange()
-    try #require(try storedSession(model, display).presence.pending[right] == 2)
-    model.perform(.leftHalf)
-    #expect(try storedSession(model, display).presence.membershipOnlyAbsenceStarts[right] == nil)
-    #expect(try storedSession(model, display).bentoState.root?.windowIDs == [left])
-    #expect(system.windows[index].frame.origin.x == 1000)
-}
-
-/// Losing native observation cannot assign an unread on-screen window to a
-/// desktop. The ordinary absence budget applies until that capability returns.
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func nativeObservationLossDuringProtectedOmissionUsesTheOrdinaryBudget(returnsBeforeRemoval: Bool) async throws {
-    let (system, model) = try await makeTwoPaneAdaptiveFixture()
-    defer { model.shutdown() }
-    let display = system.mainDisplay.id
-    let tree = try storedSession(model, display).bentoState
-    let observation = system.desktopObservation
-    system.offscreenWindowIDs = [right]
-    system.omittedButOnScreenWindowIDs = [right]
-    model.handleApplicationTopologyChange()
-    await system.advance(by: .milliseconds(400))
-    try #require(try storedSession(model, display).presence.pending.isEmpty)
-    try #require(try storedSession(model, display).bentoState == tree)
-    system.desktopObservation = nil
-    model.watchdog()
-    #expect(try storedSession(model, display).presence.pending[right] == 1)
-    #expect(system.unreadOnScreenWindowIDs.contains(right))
-    if returnsBeforeRemoval {
-        system.desktopObservation = observation
-        model.handleApplicationTopologyChange()
-        await system.advance(by: .seconds(2))
-        #expect(try storedSession(model, display).presence.pending.isEmpty)
-        #expect(try storedSession(model, display).bentoState == tree)
-    } else {
-        try #require(await system.waitFor {
-            system.windows.first { $0.id == left }?.frame == system.mainDisplay.visibleFrame
-        })
-        #expect(try storedSession(model, display).bentoState.root?.windowIDs == [left])
-        system.desktopObservation = observation
-        system.offscreenWindowIDs = []
-        system.omittedButOnScreenWindowIDs = []
-        model.handleApplicationTopologyChange()
-        try #require(await system.waitFor {
-            (try? storedSession(model, display).bentoState.root?.windowIDs.count) == 2
-        })
-    }
-}

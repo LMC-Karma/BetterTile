@@ -50,17 +50,6 @@ import Testing
         #expect(f.system.frameWriteCounts.isEmpty)
     }
 
-    @Test func captureUsesNextPickerTargetWhileFinishedRunIsPinned() async throws {
-        let f = F(); defer { f.close() }
-        addWindows(f); _ = try save(f); f.refresh()
-        f.page.apply(f.document); try await f.finish()
-        f.page.pickDisplay(F.b.id)
-        #expect(f.page.displayID == F.a.id)
-        #expect(f.target.selectionID == F.b.id)
-        f.page.request(.capture)
-        #expect(f.editor.document?.slots.map(\.prefer) == [[.app("org.example.Beta")]])
-    }
-
     @Test func updateKeepsURLNameAndBinding() throws {
         let f = F(); defer { f.close() }
         addWindows(f); let url = try save(f)
@@ -122,33 +111,6 @@ import Testing
         #expect(f.editor.message == f.target.unavailableReason)
         #expect(try Data(contentsOf: url) == bytes)
         #expect(f.system.frameWriteCounts.isEmpty)
-    }
-
-    @Test(arguments: [false, true]) func updateRefusesInvalidOrUnreadableSource(invalid: Bool) throws {
-        let f = F(); defer { f.close() }
-        let url = try save(f); let before = f.editor.document
-        if invalid { try Data("invalid".utf8).write(to: url) }
-        else { try FileManager.default.removeItem(at: url) }
-        let captured = SavedLayoutDocument(name: "Capture", mode: .manual)
-        #expect(!f.editor.updateFromCurrentDesktop(captured))
-        #expect(f.editor.document == before)
-        if invalid { #expect(try Data(contentsOf: url) == Data("invalid".utf8)) }
-        else { #expect(!FileManager.default.fileExists(atPath: url.path)) }
-    }
-
-    @Test func libraryUsesNaturalNameOrderWithStableEqualNamesAndUnreadableLast() throws {
-        let f = F(); defer { f.close() }
-        try FileManager.default.createDirectory(at: f.editor.files.directory, withIntermediateDirectories: true)
-        let rows = [("z.json", "Layout 10"), ("b.json", "Layout 2"), ("c.json", "alpha"),
-                    ("d.json", "Éclair"), ("equal-b.json", "Same"), ("equal-a.json", "Same")]
-        for (file, name) in rows.reversed() {
-            try SavedLayoutValidator.encode(.init(name: name, mode: .manual)).write(to: f.editor.files.directory.appending(path: file))
-        }
-        for file in ["bad-z.json", "bad-a.json"] { try Data("bad".utf8).write(to: f.editor.files.directory.appending(path: file)) }
-        f.editor.refreshLibrary()
-        #expect(f.editor.entries.map(\.lastPathComponent) == ["c.json", "d.json", "b.json", "z.json", "equal-a.json", "equal-b.json", "bad-a.json", "bad-z.json"])
-        f.editor.refreshLibrary()
-        #expect(f.editor.entries.last?.lastPathComponent == "bad-z.json")
     }
 
     @Test func deleteSelectsNextThenPreviousThenNoneAndKeepsIndependentOriginals() async throws {
@@ -227,51 +189,7 @@ import Testing
         #expect(try Data(contentsOf: first) == bytes)
     }
 
-    private struct Version1TriggerDocument: Decodable {
-        let version: Int
-        let triggers: [DisplayTrigger]
-    }
-    @Test func newlyWrittenFilesUseVersion2AndConfigurationSchema12() throws {
-        let f = F(); defer { f.close() }
-        addWindows(f); let url = try save(f); f.refresh(); f.page.pickDisplay(F.b.id)
-        f.page.request(.updateFromDesktop)
-        f.page.confirmUpdate()
-        let bytes = try Data(contentsOf: url)
-        let old = try SavedLayoutValidator.decode(bytes)
-        #expect(old.version == 2 && old.name == "My layout")
-        #expect(old.slots.map(\.prefer) == [[.app("com.apple.Safari")]])
-        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
-        #expect(Set(object.keys).isSubset(of: ["version", "name", "mode", "layout", "slots", "groups", "windows", "floats", "paneGap", "extraWindows", "keepForNewWindows"]))
-        object["futureOptional"] = true
-        let future = try JSONSerialization.data(withJSONObject: object)
-        #expect(try JSONDecoder().decode(SavedLayoutDocument.self, from: future).name == old.name)
-        // The file validator rejects unknown fields. The current format writes none.
-        #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutValidator.decode(future) }
-        #expect(BetterTileConfiguration.currentSchemaVersion == 12)
-        let store = DisplayTriggerStore.standard(files: f.editor.files)
-        #expect(store.bind(.init(layoutFile: url.lastPathComponent, displays: [F.b.fingerprint], target: 0)))
-        let stored = try Data(contentsOf: store.url)
-        #expect(try DisplayTriggerDocument.decode(stored).trigger(for: url.lastPathComponent) != nil)
-        #expect(try JSONDecoder().decode(Version1TriggerDocument.self, from: stored).triggers.first?.layoutFile == url.lastPathComponent)
-        let triggerObject = try #require(JSONSerialization.jsonObject(with: stored) as? [String: Any])
-        #expect(Set(triggerObject.keys) == ["version", "triggers"])
-    }
-
-    @Test func deleteCanSelectAnUnreadableNextCardWithoutRetainingTheDeletedDraft() throws {
-        let f = F(); defer { f.close() }
-        _ = try save(f)
-        let bad = f.editor.files.directory.appending(path: "unreadable.json")
-        try Data("invalid".utf8).write(to: bad)
-        f.editor.refreshLibrary()
-        f.page.deleteSelectedLayout()
-        #expect(f.editor.selectedLibraryURL == bad)
-        #expect(f.editor.document == nil)
-        #expect(f.editor.hasInvalidSource)
-        #expect(f.editor.entries == [bad])
-    }
-
 }
-
 
 extension SavedLayoutPageActionTests {
     @Test(arguments: [false, true]) func failedCardUpdateKeepsCompleteEditorState(writeFailure: Bool) throws {

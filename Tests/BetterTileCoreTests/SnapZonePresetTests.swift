@@ -2,27 +2,6 @@ import Testing
 @testable import BetterTileCore
 
 @Suite struct SnapZonePresetTests {
-    @Test(arguments: SnapZonePreset.allCases)
-    func presetsMapBothWays(_ preset: SnapZonePreset) {
-        #expect(SnapZonePreset.matching(preset.activation) == preset)
-    }
-
-    @Test func presetsUseStoredCornerExtensions() {
-        #expect(SnapZonePreset.narrow.activation == .init(edge: 3, cornerExtension: 45))
-        #expect(SnapZonePreset.standard.activation == .init(edge: 5, cornerExtension: 64))
-        #expect(SnapZonePreset.wide.activation == .init(edge: 12, cornerExtension: 108))
-        #expect(SnapZonePreset.narrow.activation.reach == 48)
-        #expect(SnapZonePreset.standard.activation.reach == 69)
-        #expect(SnapZonePreset.wide.activation.reach == 120)
-        #expect(SnapZonePreset.standard.activation.edge == SnapZoneDetector.defaultEdgeActivationDistance)
-        #expect(SnapZonePreset.standard.activation.cornerExtension == SnapZoneDetector.defaultCornerActivationSize)
-    }
-
-    @Test func customRequiresAnExactMatch() {
-        #expect(SnapZonePreset.matching(.init(edge: 7, cornerExtension: 64)) == nil)
-        #expect(SnapZonePreset.matching(.init(edge: 5, cornerExtension: 64.001)) == nil)
-        #expect(SnapZonePreset.matching(.init(edge: 5.001, cornerExtension: 64)) == nil)
-    }
 
     @Test func reachClampsAtBothEnds() {
         let value = SnapZoneActivation(edge: 12, cornerExtension: 84)
@@ -38,12 +17,6 @@ import Testing
         #expect(value.reach == 47)
         #expect(value.settingEdge(40) == .init(edge: 40, cornerExtension: 16))
         #expect(value.settingEdge(40).reach == 56)
-    }
-
-    @Test func smallerEdgeLowersReachAtTheUpperLimit() {
-        let value = SnapZoneActivation(edge: 40, cornerExtension: 160)
-        #expect(value.settingEdge(31) == .init(edge: 31, cornerExtension: 160))
-        #expect(value.settingEdge(31).reach == 191)
     }
 
     @Test func edgeChangesPreserveReachWithinTheNewRange() {

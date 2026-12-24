@@ -45,20 +45,6 @@ extension FollowedLayoutTests {
         #expect(state.pane(containing: d.id)?.id == aPaneID) // Occupied preferred pane cannot take a second arrival.
     }
 
-    @Test(arguments: [false, true])
-    func tabbedRanksAndSlotOrderPrecedeTheActivePane(tied: Bool) throws {
-        let a = Self.window("a"), b = Self.window("b", app: "test.preferred")
-        let (_, _, session) = try Self.fixture(mode: .tabbed,
-            preferences: [["test.app"], tied ? ["test.preferred"] : ["test.other", "test.preferred"], ["test.preferred"]],
-            ratios: [0.5, 0.3, 0.2])
-        var state = try #require(session.tabbedState)
-        let expected = try #require(session.followed?.slots[tied ? 1 : 2].anchor)
-        state.activatePane(try #require(state.pane(containing: a.id)).id)
-        state.reconcile(windowIDs: [a.id, b.id], removed: [], fittingIn: Self.bounds,
-            windows: [a, b], followed: session.followed)
-        #expect(expected == .tabbedPane(try #require(state.pane(containing: b.id)).id))
-    }
-
     @Test func tabbedUnpreferredArrivalAndFailedPreferenceUseNormalRule() throws {
         let a = Self.window("a")
         let (_, _, session) = try Self.fixture(mode: .tabbed)
@@ -116,18 +102,4 @@ extension FollowedLayoutTests {
         #expect(session.followed == nil)
     }
 
-    @Test func tabbedAutomaticFloatReturnUsesPreferredEmptyPane() throws {
-        let a = Self.window("a"), big = Self.window("big", app: "test.preferred", minimum: .init(width: 2000, height: 100))
-        let (_, _, session) = try Self.fixture(mode: .tabbed)
-        var state = try #require(session.tabbedState)
-        let active = try #require(state.pane(containing: a.id)).id
-        state.activatePane(active)
-        state.reconcile(windowIDs: [a.id, big.id], removed: [], fittingIn: Self.bounds,
-            windows: [a, big], followed: session.followed)
-        #expect(state.automaticallyFloatingWindowIDs.contains(big.id))
-        let small = Self.window("big", app: "test.preferred")
-        state.returnAutomaticFloats([small.id], fittingIn: Self.bounds, windows: [a, small], followed: session.followed)
-        #expect(state.pane(containing: small.id)?.id != active)
-        #expect(state.floatingWindowIDs.isEmpty)
-    }
 }

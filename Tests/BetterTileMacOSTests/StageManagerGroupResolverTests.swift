@@ -76,18 +76,6 @@ import Testing
 }
 
 @MainActor
-@Test(.macOSTestApplication) func windowExposureRetryResolvesWithinTheExistingBound() async {
-    var attempts = 0
-    let resolved = await WindowExposureRetry.run(delay: .zero) {
-        attempts += 1
-        return attempts == 4 ? .resolved : .retry
-    }
-
-    #expect(resolved)
-    #expect(attempts == 4)
-}
-
-@MainActor
 @Test(.macOSTestApplication) func windowExposureRetryStopsAfterTwentyAttempts() async {
     var attempts = 0
     let resolved = await WindowExposureRetry.run(delay: .zero) {

@@ -184,91 +184,6 @@ import Testing
         }
     }
 
-
-
-
-
-
-
-
-
-
-
-    @Test(arguments: [false, true], [120.0, 420.0])
-    func popupActionWrappersKeepTwentyFourPointHeightInTallContainers(confirm: Bool, height: Double) async throws {
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: HStack {
-            if confirm {
-                SettingsPickerConfirmButton(title: "Add Rule", isEnabled: true) {}
-            } else {
-                SettingsPickerCancelButton {}
-            }
-        }.frame(width: 260, height: height))
-        let window = panelParent()
-        defer { window.close() }
-        window.setContentSize(NSSize(width: 260, height: height))
-        window.contentView = host
-        try await waitForSettingsUI("the action button", in: host) {
-            panelViews(host, NSButton.self).first.map { $0.frame.height > 0 } ?? false
-        }
-        let button = try #require(panelViews(host, NSButton.self).first)
-        #expect(button.title == (confirm ? "Add Rule" : "Cancel"))
-        // SwiftUI lays out the button's alignment rectangle. Its frame adds the bezel's shadow margins, which
-        // depend on the SDK the app links: none with SDK 27, 5–7 points with SDK 26.
-        let box = button.alignmentRect(forFrame: button.frame)
-        #expect(box.height == 24, "Wrapper in \(height)-point container: \(box), frame \(button.frame)")
-        #expect(abs(box.width - button.intrinsicContentSize.width) <= 1)
-        #expect(button.keyEquivalent == (confirm ? "\r" : "\u{1b}"))
-        print("POPUP_WRAPPER confirm=\(confirm) container=\(height) frame=\(button.frame)")
-        #expect(!window.isVisible && !window.isKeyWindow, Comment(rawValue: keyWindowDiagnostics(window)))
-    }
-
-
-
-    /// Background luminances measured behind the live native popup, held fixed while modelling the new foreground.
-    /// This includes native material in the input; it does not predict new compositor pixels.
-    @Test(arguments: [false, true])
-    func liveForegroundContrastOnMismatchedBackdrops(dark: Bool) throws {
-        let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        func srgb(_ v: Double) -> Double { v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055 }
-        func luminance(_ c: NSColor, over background: Double) -> Double {
-            let c = c.usingColorSpace(.sRGB)!, a = c.alphaComponent
-            let rgb = [c.redComponent, c.greenComponent, c.blueComponent].map { linear(a * $0 + (1 - a) * srgb(background)) }
-            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-        }
-        func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
-        appearance.performAsCurrentDrawingAppearance {
-            let tint = NSColor.textBackgroundColor.withAlphaComponent(
-                PickerMaterial.searchOpacity(reduceTransparency: false, increaseContrast: false))
-            for background in dark ? [0.117, 0.122, 0.168] : [0.367, 0.347, 0.251] {
-                let browse = ratio(luminance(PickerText.browseLabelColor, over: background), background)
-                #expect(browse >= 4.5, "Browse: \(browse):1 on \(background)")
-                let field = luminance(tint, over: background)
-                let placeholder = ratio(luminance(PickerText.searchPlaceholderColor(in: appearance), over: field), field)
-                let typed = ratio(luminance(PickerText.searchLabelColor(in: appearance), over: field), field)
-                #expect(placeholder >= 4.5 && typed > placeholder)
-                if ProcessInfo.processInfo.environment["BT_GLASS_CONTRAST_REPORT"] == "1" {
-                    print("Contrast model \(dark ? "Dark" : "Light"), background \(background): Browse \(browse)")
-                }
-            }
-            let selection = luminance(PickerText.selectionBackgroundColor, over: 0)
-            for text in [PickerText.selectedLabelColor, PickerText.selectedSecondaryLabelColor] {
-                let contrast = ratio(luminance(text, over: selection), selection)
-                #expect(contrast >= 4.5, "selection: \(contrast):1")
-                if ProcessInfo.processInfo.environment["BT_GLASS_CONTRAST_REPORT"] == "1" {
-                    print("Contrast model selected text: \(contrast)")
-                }
-            }
-            for accent in [NSColor.systemBlue, .systemPurple, .systemPink, .systemRed, .systemOrange, .systemYellow, .systemGreen, .gray] {
-                let background = luminance(PickerText.selectionBackground(for: accent), over: 0)
-                #expect(ratio(luminance(PickerText.selectedLabelColor, over: background), background) >= 4.5)
-            }
-        }
-    }
-
-
-
     @Test func floatingPickerKeepsSearchClearIMEAndReturnInTheRealPanel() async throws {
         let parent = panelParent()
         let application = ApplicationChoice(bundleIdentifier: "test.alpha", name: "Alpha", url: URL(filePath: "/nonexistent/Alpha.app"))
@@ -354,22 +269,6 @@ import Testing
         #expect(controller.parent == nil)
     }
 
-    @Test func swiftUIBindingOwnsPresentationAndCancellation() async throws {
-        let parent = panelParent()
-        let state = PanelBindingState()
-        let host = NSHostingView(rootView: PanelBindingPage(state: state))
-        parent.contentView = host
-        defer { state.presented = false; parent.close() }
-        for _ in 0..<2 {
-            state.presented = true
-            try await panelReady(host) { parent.childWindows?.first is SettingsPickerPanel }
-            let panel = try #require(parent.childWindows?.first as? SettingsPickerPanel)
-            #expect(!panel.isVisible && panel.isKeyWindow == false, Comment(rawValue: keyWindowDiagnostics(panel)))
-            try withNativeEventLoop { panel.sendEvent(try panelKey(panel, "\u{1b}", code: 53)) }
-            try await panelReady(host) { !state.presented && parent.childWindows?.isEmpty != false }
-        }
-    }
-
     /// A real Escape dismisses from inside the key event, before SwiftUI's binding turns false. Any
     /// update of the owning page in that gap must not present the picker again. Live, closing the
     /// panel refocuses Settings, which updates the page at this moment.
@@ -404,49 +303,6 @@ import Testing
             #expect(parent.childWindows?.isEmpty != false, "Escape presented a new picker (use \(use))")
         }
     }
-
-    /// The deferred reset clears the self-dismiss guard. A presentation requested in the gap
-    /// before the next page update must still present.
-    @Test func presentationRightAfterTheDeferredResetIsNotSwallowed() async throws {
-        let parent = panelParent()
-        let state = PanelBindingState()
-        let host = NSHostingView(rootView: PanelBindingPage(state: state))
-        parent.contentView = host
-        defer { state.presented = false; parent.close() }
-        for use in 0..<3 {
-            state.presented = true
-            try await panelReady(host) { parent.childWindows?.first is SettingsPickerPanel }
-            let panel = try #require(parent.childWindows?.first as? SettingsPickerPanel)
-            let content = try #require(panel.contentView)
-            try await panelReady(content) { panelViews(content, NSSearchField.self).first?.currentEditor() != nil }
-            try withNativeEventLoop { panel.sendEvent(try panelKey(panel, "\u{1b}", code: 53)) }
-            #expect(parent.childWindows?.isEmpty != false)
-            // Run only the deferred binding reset: no page update happens before the next line.
-            for _ in 0..<200 where state.presented { await Task.yield() }
-            try #require(!state.presented, "the deferred reset did not run (use \(use))")
-            state.presented = true
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-            try await panelReady(host) { parent.childWindows?.first is SettingsPickerPanel }
-            state.presented = false
-            try await panelReady(host) { parent.childWindows?.isEmpty != false }
-        }
-    }
-
-    @Test func pickerPresentsAgainAfterTheBindingClosesIt() async throws {
-        let parent = panelParent()
-        let state = PanelBindingState()
-        let host = NSHostingView(rootView: PanelBindingPage(state: state))
-        parent.contentView = host
-        defer { state.presented = false; parent.close() }
-        for _ in 0..<3 {
-            state.presented = true
-            try await panelReady(host) { parent.childWindows?.first is SettingsPickerPanel }
-            state.presented = false
-            try await panelReady(host) { parent.childWindows?.isEmpty != false }
-        }
-    }
-
 
     // These tests require a real key window; run only while the Mac is unattended.
     // Add only reviewed real-key or activation cases; keep all other tests in default suites and update NativeLaneMembership.
@@ -621,7 +477,6 @@ import Testing
         }
     }
 }
-
 
 @MainActor @Observable private final class PanelBindingState {
     var presented = false

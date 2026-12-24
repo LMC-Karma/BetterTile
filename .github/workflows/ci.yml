@@ -141,24 +141,15 @@ jobs:
           key: swiftpm-build-1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-Debug-${{ steps.xcode.outputs.version }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
           restore-keys: |
             swiftpm-build-1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-Debug-${{ steps.xcode.outputs.version }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+      # Without this, a checkout gives every file a new time and the compiler
+      # rebuilds everything even after a cache hit.
+      - name: Build tests
+        run: |
+          Tools/ci/stamp-sources.sh
+          swift build --build-tests
       - name: Test
         env: { BETTERTILE_LOCAL_WINDOW_TESTS: "1" }
-        shell: bash
-        run: |
-          # Separate processes keep AppKit rendering tests from delaying app-model tasks.
-          # Tools/test.sh sets each product's Swift Testing parallel width, the same
-          # widths a release run uses.
-          failed=0
-          for target in BetterTileCoreTests BetterTileMacOSTests BetterTileAppTests; do
-            if Tools/test.sh "$RUNNER_TEMP/$target.log" --expected-runs 1 --parallel --filter "$target"; then
-              target_status=0
-            else
-              target_status=$?
-              failed=1
-            fi
-            printf '%s: exit %s\n' "$target" "$target_status"
-          done
-          exit "$failed"
+        run: Tools/ci/run-tests.sh "$RUNNER_TEMP/tests"
       # Prevent cache poisoning from pull requests: only trusted runs save.
       # Pushes to main, scheduled runs and manual dispatches qualify;
       # dispatch needs write access.

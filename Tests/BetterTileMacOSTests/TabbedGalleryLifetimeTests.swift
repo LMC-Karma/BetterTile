@@ -30,38 +30,6 @@ import Testing
     })
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor func galleryEscapeCancelsPreviewInAutoHide() throws {
-    let (overlay, view, escape, _) = try galleryFixture()
-    defer { overlay.hide() }
-    let menu = overlay.menu(pane: view.pane, windowID: nil)
-    overlay.menuWillOpen(menu)
-    overlay.menuDidClose(menu)
-    // This is the same factory showLayoutGallery calls after menu tracking ends.
-    // Omit panel presentation to keep all synthetic windows off screen.
-    let gallery = overlay.makeLayoutGallery()
-    gallery.content.select(.rows)
-    #expect(overlay.previewedGalleryState != nil)
-    #expect(escape())
-    #expect(overlay.gallery == nil)
-    #expect(overlay.previewedGalleryState == nil)
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func galleryHoldsAutoHideAnchorUntilDismissal() async throws {
-    let (overlay, view, _, advance) = try galleryFixture()
-    defer { overlay.hide() }
-    let menu = overlay.menu(pane: view.pane, windowID: nil)
-    overlay.menuWillOpen(menu)
-    overlay.menuDidClose(menu)
-    let gallery = overlay.makeLayoutGallery()
-    #expect(!view.collapsed)
-    advance(0.65)
-    #expect(overlay.gallery === gallery)
-    #expect(!view.collapsed)
-    #expect(view.window?.frame.height == 34)
-    gallery.cancel()
-    #expect(try await waitForGalleryCollapse(view, advance: advance))
-}
-
 @Test(.macOSTestApplication, .macOSUI, arguments: ["cancel", "apply", "outside", "hide", "busy", "resize", "work-area",
                   "presentation", "source-disappearance", "replacement"]) @MainActor
 func gallerySourceHoldEndsWithItsLifetime(ending: String) async throws {

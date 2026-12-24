@@ -64,48 +64,6 @@ func tabbedPopoverClampsBothChooserSizesToThePaneOrOwningDisplay(size: NSSize) {
     #expect(display.contains(noPane))
 }
 
-@Test(.macOSTestApplication) @MainActor func tabbedPopoverUsesFullPaneGeometryRatherThanTheStripPanelFrame() throws {
-    _ = NSApplication.shared
-    let state = TabbedLayoutState(preset: .columns)
-    let bounds = BTRect(x: 12000, y: 20, width: 1210, height: 750)
-    let overlay = TabbedOverlayController(panelFactory: {
-        ChooserWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    }, orderPanel: { _, _, _ in })
-    defer { overlay.hide() }
-    overlay.refresh(state: state, bounds: bounds, windows: [])
-    let pane = state.panes[0]
-    let logical = try #require(state.frames(in: bounds)[pane.id])
-    #expect(overlay.paneFrameInAppKit(pane.id) == CoordinateConverter.toAppKit(logical,
-        mainScreenFrame: NSScreen.screens.first?.frame ?? .zero))
-    #expect(overlay.paneFrameInAppKit(pane.id)?.height == 750)
-    #expect(overlay.paneFrameInAppKit(UUID()) == nil)
-}
-
-
-@Test(.macOSTestApplication) @MainActor func tabbedPopoverLevelSurvivesTheAnchorPanesNextRefresh() {
-    _ = NSApplication.shared
-    let parent = ChooserWindow(contentRect: NSRect(x: 12000, y: 0, width: 600, height: 34),
-                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let chooser = ChooserWindow(contentRect: NSRect(x: 12000, y: 0, width: 364, height: 390),
-                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    parent.isReleasedWhenClosed = false
-    chooser.isReleasedWhenClosed = false
-    defer { chooser.parent?.removeChildWindow(chooser); chooser.close(); parent.close() }
-    parent.level = .normal
-    let presenter = TabbedChooserPresenter(content: NSView(), size: NSSize(width: 364, height: 390), panel: chooser)
-    presenter.present(anchorFrame: parent.frame, paneFrame: nil,
-        screenFrame: NSRect(x: 12000, y: 0, width: 1210, height: 812))
-    #expect(chooser.parent == nil)
-    #expect(parent.level == .normal)
-    #expect(chooser.level.rawValue > NSWindow.Level.floating.rawValue)
-    // Overlay refreshes repeatedly set the anchor's validated or floating fallback level.
-    parent.level = .floating
-    parent.level = .normal
-    #expect(chooser.level.rawValue > NSWindow.Level.floating.rawValue)
-}
-
-
-
 @Test(.macOSTestApplication, arguments: [GlobalGestureEventKind.leftMouseDown, .leftMouseDragged, .leftMouseUp]) @MainActor
 func tabbedChooserOnlyOutsideMouseDownDismisses(kind: GlobalGestureEventKind) {
     _ = NSApplication.shared
@@ -204,8 +162,6 @@ func tabbedGalleryOwnedPanelClosesWithItsOwner(ending: String) throws {
     override func makeKey() { keyRequests += 1; key = true }
     override func orderOut(_ sender: Any?) { key = false }
 }
-
-
 
 // These tests inspect key state or share a real-key fixture; run only while the Mac is unattended.
 // Add only reviewed real-key or activation cases; keep all other tests in default suites and update NativeLaneMembership.

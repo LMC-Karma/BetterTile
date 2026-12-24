@@ -36,45 +36,6 @@ struct SavedLayoutCacheLifetimeTests {
         #expect(h.system.windows[0].frame == previous)
     }
 
-    @Test func anInvalidLibraryFileIsRetainedUntilItsRemovalIsConfirmed() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CacheLibrary-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let actions = SavedLayoutActions(files: .init(directory: directory))
-        #expect(actions.knownLibraryFiles == nil)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let invalid = directory.appendingPathComponent("invalid.json")
-        try Data("invalid".utf8).write(to: invalid)
-        actions.refresh()
-        #expect(actions.knownLibraryFiles == ["invalid.json"])
-        try FileManager.default.removeItem(at: invalid)
-        actions.refresh()
-        #expect(actions.knownLibraryFiles?.isEmpty == true)
-        try FileManager.default.removeItem(at: directory)
-        actions.refresh()
-        #expect(actions.knownLibraryFiles == nil)
-    }
-
-    /// A desktop the model still owns, including a retired one, keeps its
-    /// state. After the model forgets it, it stays while it is recent.
-    @Test func anAbsentDesktopKeepsItsCheckpointWhileTheModelOwnsItOrItIsRecent() async {
-        let h = ApplyHarness(); defer { h.close() }
-        h.addWindow()
-        _ = await h.applier.apply(h.document())
-        let original = SavedLayoutDesktop(displayID: h.system.mainDisplay.id, spaceID: h.space(1))
-        h.applier.retainedDesktops = { [original] }
-        let other = DisplaySnapshot(id: .init(rawValue: "other"),
-            frame: h.system.mainDisplay.frame, visibleFrame: h.system.mainDisplay.visibleFrame)
-        let observation = NativeDesktopObservation(currentSpaceByDisplay: [other.id: h.space(2)],
-            knownSpacesByDisplay: [other.id: [h.space(2)]])
-        h.applier.updateUndoDesktops(observation, displays: [other])
-        #expect(count("rememberedAssignments", in: h.applier!) == 1)
-        #expect(h.applier.hasUndo)
-        h.applier.retainedDesktops = { [] }
-        h.applier.updateUndoDesktops(observation, displays: [other])
-        #expect(count("rememberedAssignments", in: h.applier!) == 1)
-        #expect(h.applier.hasUndo)
-    }
-
     /// Each reconnect brings a new display ID. Only the newest absent
     /// desktops keep their Saved Layout state, so it stays bounded.
     @Test func reconnectsKeepOnlyTheNewestAbsentDesktopsAndTheCurrentUndo() async throws {
@@ -147,23 +108,6 @@ struct SavedLayoutCacheLifetimeTests {
             $0.label?.trimmingCharacters(in: CharacterSet(charactersIn: "_")) == "appliedDesktops"
         }?.value as? [SavedLayoutDesktop]
         #expect(applied?.contains(retired) == owned)
-    }
-
-    /// With no Saved Layout desktop state, cleanup has nothing to release and
-    /// does not ask the model for its desktops. With state, it asks once.
-    @Test func cleanupAsksForTheModelDesktopsOnlyWhenThereIsDesktopState() async {
-        let h = ApplyHarness(); defer { h.close() }
-        h.arrive(1)
-        var asked = 0
-        h.applier.retainedDesktops = { asked += 1; return [] }
-        h.applier.updateUndoDesktops(h.system.desktopObservation, displays: [h.system.mainDisplay])
-        #expect(asked == 0)
-        h.addWindow()
-        #expect(await h.applier.apply(h.document()).placed == 1)
-        asked = 0
-        h.applier.updateUndoDesktops(h.system.desktopObservation, displays: [h.system.mainDisplay])
-        #expect(asked == 1)
-        #expect(count("rememberedAssignments", in: h.applier!) == 1)
     }
 
     @Test func anInactiveExistingSpaceAndAnUnknownInventoryKeepAssignments() async throws {

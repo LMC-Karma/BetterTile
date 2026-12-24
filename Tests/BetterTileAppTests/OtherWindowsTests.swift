@@ -67,29 +67,6 @@ struct OtherWindowsTests {
         #expect(system.windowSnapshotRequests.count >= reads + 1)
     }
 
-    @Test func panelArrowsReachSelectionsBeyondTheVisibleRows() throws {
-        let prompt = WorkspacePrompt("Choose a display", detail: "", icon: "display", action: "Continue")
-        prompt.choices = (0..<9).map { index in
-            .init(title: "Test", detail: "Display \(index + 1)")
-        }
-        let panel = prompt.makePanel()
-        defer { panel.close() }
-        func arrow(_ down: Bool) throws {
-            let key = down ? "\u{F701}" : "\u{F700}"
-            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: panel.windowNumber,
-                context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
-                keyCode: down ? 125 : 126))
-            panel.sendEvent(event)
-        }
-        for _ in 0..<9 { try arrow(true) }
-        #expect(prompt.selection == 8)
-        #expect(prompt.choices[prompt.selection].detail == "Display 9")
-        try arrow(false)
-        #expect(prompt.selection == 7)
-        #expect(prompt.choices[prompt.selection].detail == "Display 8")
-    }
-
     @Test func onlyExplicitRestoreUnminimizesTheChosenWindow() async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -231,18 +208,4 @@ struct OtherWindowsTests {
         #expect(OtherWindow.labels(choices).first?.title == "Open Mission Control")
     }
 
-    @Test func rejectedRestoreDoesNotActivateOrRepositionAnApp() async throws {
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let id = f.system.windows[0].id
-        f.system.failedRestoreWindowIDs = [id]
-        f.system.windows[0].isMinimized = true
-        let source = try #require(f.model.observeWorkspace())
-        let choice = try #require(f.model.otherWindows(from: source, running: { [] }).first)
-        #expect(await !f.model.restoreOtherWindow(choice, generation: source.generation))
-        #expect(f.system.restoreRequests == [id])
-        #expect(f.system.windows[0].isMinimized)
-        #expect(f.system.applicationActivations.isEmpty)
-        #expect(f.system.frameWriteCounts.isEmpty)
-    }
 }

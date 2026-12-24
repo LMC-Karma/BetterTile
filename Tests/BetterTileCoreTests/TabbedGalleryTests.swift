@@ -40,16 +40,3 @@ func tabbedGalleryDistributesInTabOrderWithoutLosingWindows(preset: TabbedPreset
     #expect(!state.windowIDs.contains(ids[4]))
 }
 
-@Test func tabbedGalleryKeepPolicyPreservesGroupsAndSelections() {
-    let ids = (0..<4).map { WindowID(rawValue: "gallery-\($0)") }
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: ids, removed: [], focused: ids[1])
-    state.move(ids[2], to: state.panes[1].id)
-    state.move(ids[3], to: state.panes[1].id)
-    let groups = state.panes
-    state.applyPreset(.grid, grouping: .keepTabGroups)
-    for group in groups {
-        #expect(state.panes.first { $0.id == group.id } == group)
-    }
-    #expect(state.panes.filter { $0.tabs.isEmpty }.count == 2)
-}

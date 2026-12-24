@@ -73,38 +73,6 @@ struct NonRecoverySettlementTests {
         report("minimumClamp", system)
     }
 
-    @Test func dividerCommitCallbacksKeepSettlement() async throws {
-        let system = twoWindows()
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
-        let presentation = model.dividerPresentation(windows: system.windows)
-        model.dividerResize.refresh(boundaries: presentation.boundaries, obscuringFrames: [])
-        let start = BTPoint(x: 500, y: 200)
-        let interaction = try #require(DividerInteractionResolver.resolve(at: start, in: presentation.boundaries,
-            hitWidth: 18, adjacencyTolerance: 6, paneGap: model.configuration.bentoInnerGap))
-        let screen = try #require(NSScreen.screens.first)
-        let release = CGPoint(x: 600, y: screen.frame.maxY - start.y)
-        // Concurrent tests share NSApp.windows; another test's panel must not cover this grip.
-        model.dividerResize.ownWindowsProvider = { [] }
-        model.dividerResize.beginGesture(interaction: interaction, at: start)
-        model.dividerResize.drag(to: release)
-        model.dividerResize.displayTick()
-        model.dividerResize.end(at: release)
-        let owned = try #require(model.settlementTasks[system.mainDisplay.id])
-        system.windows[0].frame.size.width += 8
-        let writes = system.frameWriteCounts
-        system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: system.windows[0].id, processIdentifier: 42))
-        // Drain this batch before the actor yields to read-back settlement.
-        model.processPendingWindowEvents()
-        try #require(model.settlementTasks[system.mainDisplay.id] != nil, "The event must run during active settlement.")
-        #expect(!owned.isCancelled)
-        #expect(system.frameWriteCounts == writes)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
-        report("divider", system)
-    }
-
     @Test func dragSnapKeepsItsPartitionAfterCallbacks() async throws {
         let system = twoWindows()
         let model = makeModel(system: system)

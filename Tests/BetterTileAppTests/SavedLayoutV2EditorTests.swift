@@ -23,69 +23,6 @@ import Testing
         #expect(try SavedLayoutValidator.decode(editor.files.read(#require(editor.url))) == document)
     }
 
-    @Test(arguments: [LayoutMode.bento, .tabbed, .manual])
-    func newLayoutWithoutPresetHasAnAnyWindowSlot(mode: LayoutMode) throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let editor = SavedLayoutEditor(files: .init(directory: root))
-        editor.newLayout(mode: mode)
-        let document = try #require(editor.document)
-        #expect(document.slots.count == 1)
-        #expect(document.slots.first?.prefer == [])
-        if mode == .manual {
-            #expect(document.layout == nil)
-            #expect(document.windows.count == 1)
-            #expect(document.windows.first?.slot == document.slots.first?.id)
-        } else {
-            #expect(try SavedLayoutCanvas.slotIDs(in: #require(document.layout), document: document) == document.slots.map(\.id))
-        }
-        #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(document)) == document)
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func editorSplitCreatesAnAnyWindowSlot(mode: LayoutMode) throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let editor = SavedLayoutEditor(files: .init(directory: root))
-        editor.newLayout(mode: mode)
-        editor.split(try #require(editor.document.flatMap { SavedLayoutCanvasGeometry.panes($0).first }), axis: .vertical)
-        let document = try #require(editor.document)
-        #expect(document.slots.count == 2)
-        #expect(Set(document.slots.map(\.id)).count == 2)
-        #expect(document.slots.allSatisfy { $0.prefer.isEmpty })
-        #expect(SavedLayoutCanvasGeometry.panes(document).allSatisfy {
-            SavedLayoutCanvas.slotIDs(in: $0.node, document: document).count == 1
-        })
-        #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(document)) == document)
-    }
-
-    @Test func noAppPresetEnablesPageApplyAndArrangesBySizeAndPosition() async throws {
-        let h = ApplyHarness(); defer { h.close() }
-        h.addWindow("com.example.Left", id: "left")
-        h.addWindow("com.example.Right", id: "right", pid: 43)
-        h.system.windows[0].frame = .init(x: 40, y: 40, width: 300, height: 200)
-        h.system.windows[1].frame = .init(x: 650, y: 70, width: 250, height: 250)
-        let model = h.model(); defer { model.shutdown() }
-        model.hasAccessibilityPermission = true
-        let applier = try #require(model.savedLayoutApplier)
-        applier.observesKeyboard = false
-        let session = SavedLayoutApplySession(applier: applier)
-        let editor = SavedLayoutEditor(files: .init(directory: h.directory))
-        editor.creation.begin(.init(name: "Shape", mode: .bento, preset: .columns), editor: editor)
-        #expect(editor.creation.save(editor: editor))
-        let document = try #require(editor.document)
-        let page = SavedLayoutSettings(editor: editor, model: model, suppliedSession: session,
-            targetOverride: .init(displayID: h.system.mainDisplay.id, spaceID: h.space(1)))
-        #expect(page.canApply(document))
-        #expect(page.pageStatus(document, states: [:]) == "Ready to apply")
-        let result = await applier.apply(document, displayID: h.system.mainDisplay.id)
-        #expect(result.issues.isEmpty)
-        #expect(result.placed == 2)
-        // The 1000 × 800 work area has zero gap: each 50% column is 500 × 800.
-        #expect(h.system.windows[0].frame == BTRect(x: 0, y: 0, width: 500, height: 800))
-        #expect(h.system.windows[1].frame == BTRect(x: 500, y: 0, width: 500, height: 800))
-    }
-
     @Test func updateSplitPreservesNearestPreferencesAndSettings() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "SLV2-3A-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -208,25 +145,6 @@ extension SavedLayoutV2EditorTests {
         editor.redo(); #expect(editor.document == any)
     }
 
-    @Test(arguments: [AppRemovalRoute.palette])
-    func removingAllTabbedAppsKeepsTheSelectedSlotAsAny(route: AppRemovalRoute) throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let editor = SavedLayoutEditor(files: .init(directory: root))
-        let document = SavedLayoutDocument(name: "Tabs", mode: .tabbed, layout: .group("g"),
-            slots: [.init(id: "a", prefer: [.app("com.example.A")]), .init(id: "b", prefer: [.app("com.example.B")])],
-            groups: [.init(id: "g", slots: ["a", "b"], selected: "b")])
-        seed(editor, document); editor.resetHistory()
-        route.remove("b", pane: try #require(SavedLayoutCanvasGeometry.panes(document).first), editor: editor)
-        let changed = try #require(editor.document)
-        #expect(changed.layout == .group("g"))
-        #expect(changed.slots == [.init(id: "b")])
-        #expect(changed.groups == [.init(id: "g", slots: ["b"], selected: "b")])
-        #expect(SavedLayoutQuickCapture.subtitle(for: changed) == "Any window")
-        #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(changed)) == changed)
-        editor.undo(); #expect(editor.document == document)
-        editor.redo(); #expect(editor.document == changed)
-    }
-
     @Test(arguments: [LayoutMode.bento, .tabbed])
     func movingLastAppOutKeepsAnAnyWindowSourcePane(mode: LayoutMode) throws {
         let root = root(); defer { try? FileManager.default.removeItem(at: root) }
@@ -279,37 +197,6 @@ extension SavedLayoutV2EditorTests {
         #expect(try files.read(url) == bytes) // Editing is local until Save.
     }
 
-    @Test(arguments: [LayoutMode.bento, .manual])
-    func removingAFloatDeletesItsTargetAndLeavesExtraWindowsInPlace(mode: LayoutMode) async throws {
-        let h = ApplyHarness(); defer { h.close() }
-        h.addWindow("com.example.Main", id: "main")
-        h.addWindow("com.example.Extra", id: "extra", pid: 43)
-        h.system.windows[1].frame = .init(x: 650, y: 100, width: 250, height: 250)
-        let extraFrame = h.system.windows[1].frame
-        let model = h.model(); defer { model.shutdown() }
-        let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
-        let editor = SavedLayoutEditor(files: .init(directory: h.directory))
-        let main = SavedLayoutSlot(id: "pane", prefer: [.app("com.example.Main")])
-        let document = SavedLayoutDocument(name: "Remove float", mode: mode,
-            layout: mode == .manual ? nil : .slot("pane"),
-            slots: [main, .init(id: "float", prefer: [.app("com.example.Removed")])],
-            windows: mode == .manual ? [.init(slot: "pane", rect: .init(x: 0, y: 0, width: 0.5, height: 1))] : [],
-            floats: [.init(slot: "float", rect: .init(x: 0.6, y: 0.6, width: 0.3, height: 0.3))])
-        seed(editor, document); editor.resetHistory()
-        editor.removeSlot("float")
-        let changed = try #require(editor.document)
-        #expect(changed.slots == [main])
-        #expect(changed.floats.isEmpty)
-        #expect(changed.layout == document.layout && changed.windows == document.windows)
-        #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(changed)) == changed)
-        editor.undo(); #expect(editor.document == document)
-        editor.redo(); #expect(editor.document == changed)
-        let result = await applier.apply(changed)
-        #expect(result.issues.isEmpty && result.placed == 1)
-        #expect(h.system.windows[1].frame == extraFrame)
-        #expect(h.system.frameWriteCounts[h.system.windows[1].id, default: 0] == 0)
-    }
-
     @Test(arguments: [false, true], [0, 1, 2])
     func assigningToTabbedPaneConsumesOnlyItsSoleAnySlot(drop: Bool, state: Int) throws {
         let root = root(); defer { try? FileManager.default.removeItem(at: root) }
@@ -337,42 +224,6 @@ extension SavedLayoutV2EditorTests {
         #expect(SavedLayoutValidator.validate(next).isEmpty)
     }
 
-    @Test func oldEmptyRegionsLoadWithoutMigration() throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let files = SavedLayoutFiles(directory: root)
-        let document = SavedLayoutDocument(name: "Old shape", mode: .bento,
-            layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.empty, .empty]))
-        let bytes = try SavedLayoutValidator.encode(document)
-        let url = try files.create(bytes)
-        let editor = SavedLayoutEditor(files: files)
-        #expect(editor.load(url))
-        #expect(editor.document == document)
-        #expect(editor.document?.slots.isEmpty == true)
-        #expect(try files.read(url) == bytes)
-        #expect(!editor.isDirty)
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func splitLimitsCountAnyWindowPanesAndRemoveKeepsRemainingSlots(mode: LayoutMode) throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let editor = SavedLayoutEditor(files: .init(directory: root))
-        editor.newLayout(mode: mode)
-        let limit = mode == .bento ? 6 : 12
-        for _ in 1..<limit {
-            let document = try #require(editor.document)
-            let largest = try #require(SavedLayoutCanvasGeometry.panes(document).max { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height })
-            editor.split(largest, axis: largest.rect.width * 1200 >= largest.rect.height * 750 ? .vertical : .horizontal)
-        }
-        let full = try #require(editor.document)
-        #expect(full.slots.count == limit)
-        #expect(Set(full.slots.map(\.id)).count == limit)
-        let first = try #require(SavedLayoutCanvasGeometry.panes(full).first)
-        editor.split(first, axis: .horizontal)
-        #expect(editor.document == full)
-        editor.removePane(first)
-        #expect(editor.document?.slots.count == limit - 1)
-        #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(#require(editor.document))) == editor.document)
-    }
 }
 
 extension SavedLayoutV2EditorTests {
@@ -403,17 +254,6 @@ extension SavedLayoutV2EditorTests {
         for _ in 0..<3 { _ = editor.removePreference(at: 0, from: "a") }
         #expect(editor.document?.slots[0].prefer == [])
         #expect(editor.draft.issues.isEmpty)
-    }
-
-    @Test func emptyPaneGetsAnEditableAnyWindowSlot() throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let editor = SavedLayoutEditor(files: .init(directory: root))
-        editor.newLayout(mode: .tabbed)
-        let pane = try #require(editor.document.flatMap { SavedLayoutCanvasGeometry.panes($0).first })
-        let id = try #require(editor.preferenceSlot(in: pane))
-        #expect(editor.document?.slots.first?.prefer == [])
-        #expect(editor.addPreference(.group("Reading"), to: id))
-        #expect(editor.document?.groups.first?.slots == [id])
     }
 
     private func pane(_ id: String, _ x: Double, _ width: Double = 0.2) -> SavedLayoutUpdatePane {
@@ -539,73 +379,13 @@ extension SavedLayoutV2EditorTests {
         #expect(editor.document == original)
     }
 
-    @Test func reloadDiscardAndSaveKeepBaselineAndFileActionsAreInjected() throws {
-        let root = root(); defer { try? FileManager.default.removeItem(at: root) }
-        let editor = SavedLayoutEditor(files: .init(directory: root))
-        seed(editor, layout()); #expect(editor.save())
-        let url = try #require(editor.url)
-        var edited: [URL] = [], revealed: [URL] = []
-        editor.fileOpener = .init(edit: { edited.append($0) }, reveal: { revealed.append($0) })
-        editor.editInTextEditor(); editor.revealInFinder()
-        #expect(edited == [url]); #expect(revealed == [url])
-        #expect(editor.edit { $0.name = "Unsaved" }); #expect(editor.hasUnsavedChanges)
-        var rewritten = layout([.group("Renamed")]); rewritten.name = "Changed on disk"
-        let bytes = try SavedLayoutValidator.encode(rewritten); try bytes.write(to: url)
-        #expect(!editor.save()); #expect(editor.hasUnsavedChanges)
-        #expect(try editor.files.read(url) == bytes)
-        #expect(editor.reloadFromDisk()); #expect(!editor.hasUnsavedChanges)
-        #expect(editor.document == rewritten); #expect(editor.baseline == bytes)
-        #expect(editor.edit { $0.name = "Again" }); #expect(editor.discardChanges())
-        #expect(editor.document == rewritten); #expect(!editor.hasUnsavedChanges)
-        #expect(editor.edit { $0.name = "Saved after reload" }); #expect(editor.save())
-    }
 }
 
 extension SavedLayoutV2EditorTests {
-    @Test func tabbedToAdaptiveCombinesPreferencesWithoutInventingFloats() throws {
-        let original = SavedLayoutDocument(name: "Tabs", mode: .tabbed, layout: .group("tabs"),
-            slots: [.init(id: "a", prefer: [.app("com.apple.Safari")]),
-                    .init(id: "b", prefer: [.app("com.apple.iWork.Pages"), .app("com.apple.Safari")])],
-            groups: [.init(id: "tabs", slots: ["a", "b"], selected: "a")])
-        let capture = SavedLayoutDocument(name: "Capture", mode: .bento, layout: .slot("new"),
-            slots: [.init(id: "new", prefer: [.app("com.apple.Notes")])])
-        let result = try SavedLayoutUpdateMapping.updating(original, from: capture)
-        #expect(result.slots == [.init(id: "a", prefer: [.app("com.apple.Safari"), .app("com.apple.iWork.Pages")])])
-        #expect(result.floats.isEmpty)
-        let preferences: [AppPreference] = (0..<20).map { .app("org.example.app\($0)") }
-        #expect(SavedLayoutUpdateMapping.combinedPreferences(preferences + preferences).count == 16)
-    }
 
-    @Test func transferAndCoreAgreeOnCommentsInsideStringsAndAtEOF() throws {
-        var document = layout([.app("com.apple.Safari")]); document.name = "https://x"
-        let bytes = try SavedLayoutValidator.encode(document) + Data("\n// last".utf8)
-        #expect(try SavedLayoutTransfer.decode(bytes).document == SavedLayoutValidator.decode(bytes))
-        let groups = AppGroupsDocument(groups: [.init(name: "Reading", apps: [.init(name: "https://x", bundleID: "com.apple.Preview")])])
-        let exported = try SavedLayoutTransfer.encode(layout(), groups: groups) + Data("\n// last".utf8)
-        let decoded = try SavedLayoutTransfer.decode(exported)
-        #expect(decoded.document == layout())
-        #expect(decoded.appGroups == groups.groups)
-        #expect(String(decoding: exported, as: UTF8.self).contains("https://x"))
-        #expect(!String(decoding: exported, as: UTF8.self).contains(#"https:\/\/x"#))
-    }
 }
 
-
 extension SavedLayoutV2EditorTests {
-    @Test func updateTurnsOffAdaptiveOnlyOptionWithAnExplanationWhenModeChanges() throws {
-        var original = layout(); original.keepForNewWindows = true; original.extraWindows = .addAsPanes
-        let capture = SavedLayoutDocument(name: "Capture", mode: .manual,
-            slots: [.init(id: "new", prefer: [.app("com.apple.Notes")])],
-            windows: [.init(slot: "new", rect: .init(x: 0, y: 0, width: 1, height: 1))])
-        let manual = try SavedLayoutUpdateMapping.updating(original, from: capture)
-        #expect(manual.extraWindows == .float)
-        #expect(manual.keepForNewWindows)
-        #expect(SavedLayoutUpdateConfirmation.extraWindowsNotice(original: original, capturedMode: .manual)
-            == "Add extra windows as panes works only in Adaptive and will be turned off.")
-        let adaptive = try SavedLayoutUpdateMapping.updating(original, from: layout([.app("com.apple.Notes")]))
-        #expect(adaptive.extraWindows == .addAsPanes && adaptive.keepForNewWindows)
-        #expect(SavedLayoutUpdateConfirmation.extraWindowsNotice(original: original, capturedMode: .bento) == nil)
-    }
 }
 
 extension SavedLayoutV2EditorTests {

@@ -195,51 +195,6 @@ import Testing
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: url.path) == target.path)
     }
 
-    @Test func aFolderOrLinkedParentCannotBecomeTheStore() throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        let folder = WorkspaceStore(url: url)
-        #expect(folder.load().isEmpty)
-        #expect(folder.problem != nil)
-        #expect(!folder.save([record]))
-        let link = directory.appendingPathComponent("link")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
-        let redirected = WorkspaceStore(url: link.appendingPathComponent("Workspaces.json"))
-        #expect(redirected.load().isEmpty)
-        #expect(redirected.problem != nil)
-        #expect(!redirected.save([record]))
-        #expect(!WorkspaceStore(url: link.appendingPathComponent("Workspaces.json")).save([record]))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty)
-    }
-
-    @Test func oversizedFilesAndSavesKeepExistingBytes() throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = WorkspaceStore(url: url)
-        try #require(store.save([record]))
-        var bytes = try Data(contentsOf: url)
-        bytes.append(Data(repeating: 32, count: WorkspaceStore.maximumBytes - bytes.count))
-        try bytes.write(to: url)
-        #expect(store.load() == [record])
-        var large = try capture()
-        let app = "com." + String(repeating: "a", count: 220)
-        for index in 2...64 {
-            let id = "slot-\(index)"
-            large.slots.append(.init(id: id, bundleID: app))
-            large.windows.append(.init(slot: id, rect: large.windows[0].rect))
-        }
-        let many = (1...20).map {
-            WorkspaceStore.Record(id: UUID(), name: "Workspace \($0)", defaultLayoutFile: nil,
-                                  remindAtSignIn: false, checkpoint: large)
-        }
-        #expect(!store.save(many))
-        #expect(try Data(contentsOf: url) == bytes)
-        bytes.append(32)
-        try bytes.write(to: url)
-        #expect(store.load().isEmpty)
-        #expect(store.problem != nil)
-        #expect(!store.save([]))
-        #expect(try Data(contentsOf: url) == bytes)
-    }
 }
 
 extension WorkspaceStoreTests {

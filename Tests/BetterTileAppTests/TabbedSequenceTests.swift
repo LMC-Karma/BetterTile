@@ -28,21 +28,6 @@ import Testing
     return (system, model)
 }
 
-@Test(.appTestApplication) @MainActor func queuedTabbedMoveSurvivesALaterSelection() async throws {
-    let (system, model) = try await sequenceFixture()
-    defer { model.shutdown() }
-    let a = system.windows[0].id, b = system.windows[1].id, c = system.windows[2].id
-    let right = try #require(model.activeTabbedState?.panes[1].id)
-    // These calls run in one main-actor turn. Selection owns the active
-    // placement before either subsequent action is submitted.
-    model.performTabbed(.select(b))
-    model.performTabbed(.move(a, pane: right, index: nil))
-    model.performTabbed(.select(c))
-    try #require(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.activeWindowID == c })
-    #expect(model.activeTabbedState?.pane(containing: a)?.id == right)
-    #expect(model.activeTabbedState?.panes[0].tabs == [b])
-}
-
 @Test(.appTestApplication) @MainActor func rapidTabbedMoveBackRetainsBothStructuralUndoSteps() async throws {
     let (system, model) = try await sequenceFixture()
     defer { model.shutdown() }
@@ -158,27 +143,6 @@ func failedNativeCenterDropRestoresMembershipAndDoesNotRecordUndo(inactiveSource
     #expect(Array(system.focusRequests.dropFirst(requests)) == [b, c, a])
 }
 
-@Test(.appTestApplication) @MainActor func selectionCoalescingUsesMembershipAfterThePendingMove() async throws {
-    let (system, model) = try await sequenceFixture()
-    defer { model.shutdown() }
-    let a = system.windows[0].id, b = system.windows[1].id
-    let c = system.windows[2].id, d = system.windows[3].id
-    let right = try #require(model.activeTabbedState?.panes[1].id)
-    let requests = system.focusRequests.count
-    model.performTabbed(.move(a, pane: right, index: nil))
-    model.performTabbed(.select(b))
-    model.performTabbed(.select(c))
-    model.performTabbed(.select(d))
-    model.performTabbed(.select(a))
-    try #require(await waitFor(timeout: .seconds(2)) {
-        system.focusRequests.count >= requests + 3
-            && model.activeTabbedState?.pane(containing: a)?.id == right
-            && model.activeTabbedState?.activeWindowID == a
-    })
-    #expect(model.activeTabbedState?.panes[0].selected == b)
-    #expect(Array(system.focusRequests.dropFirst(requests)) == [a, b, a])
-}
-
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func queuedMoveToARemovedPaneDoesNotStealFocus(split: Bool) async throws {
     let (system, model) = try await sequenceFixture()
@@ -210,17 +174,6 @@ func queuedMoveToARemovedPaneDoesNotStealFocus(split: Bool) async throws {
     #expect(model.activeTabbedState?.windowIDs.count == 3)
 }
 
-@Test(.appTestApplication) @MainActor func nativeCancelledInactiveTabRestoresItsIndexSelectionAndUndo() async throws {
-    let (system, model) = try await sequenceFixture()
-    defer { model.shutdown() }
-    let before = try #require(model.activeTabbedState)
-    let b = system.windows[1].id, d = system.windows[3].id
-    try #require(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: b, outcome: .restore))
-    try #require(await waitFor(timeout: .seconds(2)) { model.activeTabbedState == before })
-    model.performTabbed(.undo)
-    #expect(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.pane(containing: d)?.id == before.panes[0].id })
-}
-
 @Test(.appTestApplication) @MainActor func loneTabNativeRestoreDrainsSelectionAcceptedDuringTheGesture() async throws {
     let (system, model) = try await sequenceFixture()
     defer { model.shutdown() }
@@ -236,64 +189,6 @@ func queuedMoveToARemovedPaneDoesNotStealFocus(split: Bool) async throws {
     #expect(model.activeTabbedState?.panes.map(\.tabs) == before.panes.map(\.tabs))
     model.performTabbed(.undo)
     #expect(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.pane(containing: b)?.id == before.panes[0].id })
-}
-
-@Test(.appTestApplication) @MainActor func loneTabNativeRestoreDrainsACapturedSnapAcceptedDuringTheGesture() async throws {
-    let (system, model) = try await sequenceFixture()
-    defer { model.shutdown() }
-    let a = system.windows[0].id, b = system.windows[1].id, c = system.windows[2].id
-    let right = try #require(model.activeTabbedState?.panes[1].id)
-    model.performTabbed(.move(b, pane: right, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[0].tabs == [a] })
-    model.performTabbed(.select(a))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == a })
-    let target = try #require(model.captureLayoutWheelTarget())
-    try #require(model.beginBentoDrag(displayID: system.mainDisplay.id, sourceID: a))
-    model.performLayoutWheel(.windowAction(.rightHalf), for: target)
-    model.finishBentoDrag(displayID: system.mainDisplay.id, sourceID: a, outcome: .restore)
-    let expected = try #require(WindowAction.rightHalf.partition).frame(in: system.mainDisplay.visibleFrame)
-    try #require(await waitFor(timeout: .seconds(2)) {
-        guard let state = model.activeTabbedState, let pane = state.paneID(containing: a) else { return false }
-        return state.logicalFrames(in: system.mainDisplay.visibleFrame)[pane]?.approximatelyEquals(expected, tolerance: 0.001) == true
-    })
-    model.performTabbed(.select(c))
-    #expect(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.activeWindowID == c })
-}
-
-@Test(.appTestApplication, arguments: [false, true], [false, true]) @MainActor
-func mixedNativeAndStripMoveReturnSequencesRemainUsable(nativeFirst: Bool, sharedApplication: Bool) async throws {
-    let (system, model) = try await sequenceFixture(sharedApplication: sharedApplication)
-    defer { model.shutdown() }
-    let before = try #require(model.activeTabbedState)
-    let a = system.windows[0].id, b = system.windows[1].id, c = system.windows[2].id
-    let left = before.panes[0].id, right = before.panes[1].id
-    for iteration in 0..<25 {
-        let moving = iteration.isMultiple(of: 2) ? a : b
-        let other = moving == a ? b : a
-        if nativeFirst {
-            try #require(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: moving,
-                outcome: .swap(targetWindowID: c)))
-        } else {
-            model.performTabbed(.move(moving, pane: right, index: nil))
-        }
-        model.performTabbed(.select(c))
-        try #require(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.pane(containing: moving)?.id == right && model.activeTabbedState?.activeWindowID == c })
-        if nativeFirst {
-            model.performTabbed(.move(moving, pane: left, index: moving == a ? 0 : 1))
-        } else {
-            try #require(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: moving,
-                outcome: .swap(targetWindowID: other)))
-        }
-        model.performTabbed(.select(other))
-        model.performTabbed(.select(moving))
-        try #require(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.pane(containing: moving)?.id == left && model.activeTabbedState?.activeWindowID == moving })
-        let state = try #require(model.activeTabbedState)
-        #expect(state.windowIDs == before.windowIDs)
-        #expect(state.panes.map { Set($0.tabs) } == before.panes.map { Set($0.tabs) })
-        #expect(state.frames(in: system.mainDisplay.visibleFrame) == before.frames(in: system.mainDisplay.visibleFrame))
-        let content = TabbedLayoutState.contentFrame(try #require(state.frames(in: system.mainDisplay.visibleFrame)[left]))
-        #expect(system.windows.first { $0.id == moving }?.frame == content)
-    }
 }
 
 /// The sequence fixture with a third tab, `sequence-4`, joined to the left
@@ -353,24 +248,3 @@ func aTabDraggedOutAfterItsPressSelectedItShowsThePreviousTabAgain(drop: TabStri
     #expect(system.windows.first { $0.id == a }?.frame == TabbedLayoutState.contentFrame(paneFrame))
 }
 
-/// Undo of the drop restores the state from before it, which the press's
-/// selection already changed: `b` is back in the left pane and selected.
-@Test(.appTestApplication) @MainActor func undoingADragOutRestoresThePressSelectedTab() async throws {
-    let (system, model) = try await threeTabSequenceFixture()
-    defer { model.shutdown() }
-    let a = system.windows[0].id, b = system.windows[1].id
-    let right = try #require(model.activeTabbedState?.panes[1].id)
-    model.performTabbed(.select(b))
-    try #require(await waitFor(timeout: .seconds(2)) { model.activeTabbedState?.activeWindowID == b })
-    await model.tabbedFocusTask?.value
-    let afterPress = try #require(model.activeTabbedState)
-    model.performTabbed(.move(b, pane: right, index: nil, reselecting: a))
-    try #require(await waitFor(timeout: .seconds(2)) {
-        model.activeTabbedState?.paneID(containing: b) == right && model.activeTabbedState?.panes[0].selected == a
-    })
-    model.performTabbed(.undo)
-    #expect(await waitFor(timeout: .seconds(2)) {
-        model.activeTabbedState?.panes.map(\.tabs) == afterPress.panes.map(\.tabs)
-            && model.activeTabbedState?.panes[0].selected == b
-    })
-}

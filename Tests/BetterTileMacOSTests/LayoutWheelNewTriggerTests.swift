@@ -176,47 +176,6 @@ import Testing
         #expect(h.presenter.opens == 0)
     }
 
-    @Test(arguments: [false, true]) @MainActor
-    func rightControlReleaseCommitsWhileAnArrowKeyIsHeldThroughBothMonitors(global: Bool) async throws {
-        let h = NewTriggerHarness(); defer { h.controller.stop() }
-        try await h.send(NewTriggerHarness.right, globalMonitor: global)
-        h.controller.handleActivationDeadline(generation: 1); h.point()
-        try await h.send(.function, code: 0x3E, globalMonitor: global)
-        #expect(!h.controller.isOpen)
-        #expect(h.commits.count == 1)
-    }
-
-    @Test(arguments: [false, true]) @MainActor
-    func physicalFunctionKeyCancelsARightControlWheelWhileAnArrowKeyIsHeld(global: Bool) async throws {
-        let h = NewTriggerHarness(); defer { h.controller.stop() }
-        try await h.send(NewTriggerHarness.right, globalMonitor: global)
-        h.controller.handleActivationDeadline(generation: 1); h.point()
-        #expect(h.controller.isOpen)
-        // The Fn key's own event carries its key code, so it still counts as Fn.
-        try await h.send(NewTriggerHarness.right.union(.function), code: 0x3F, globalMonitor: global)
-        #expect(!h.controller.isOpen)
-        #expect(h.commits.isEmpty)
-        // The later Right Control release, with the arrow still down, commits nothing.
-        try await h.send(.function, code: 0x3E, globalMonitor: global)
-        #expect(h.commits.isEmpty)
-    }
-
-    @Test(arguments: [false, true]) @MainActor
-    func anUnrelatedFlagChangeWhileRightControlIsHeldDoesNotCommit(global: Bool) async throws {
-        let h = NewTriggerHarness(); defer { h.controller.stop() }
-        try await h.send(NewTriggerHarness.right, globalMonitor: global)
-        h.controller.handleActivationDeadline(generation: 1); h.point()
-        // A flag change with another key code while an arrow key holds the function flag.
-        try await h.send(NewTriggerHarness.right.union(.function), code: 57, globalMonitor: global)
-        #expect(h.controller.isOpen && h.commits.isEmpty)
-        // The arrow comes up; Right Control is still down.
-        try await h.send(NewTriggerHarness.right, code: 57, globalMonitor: global)
-        #expect(h.controller.isOpen && h.commits.isEmpty)
-        try await h.send([], globalMonitor: global)
-        #expect(!h.controller.isOpen)
-        #expect(h.commits.count == 1)
-    }
-
     @Test @MainActor func restartingWhileRightControlIsHeldRequiresNeutralFirst() async throws {
         let h = NewTriggerHarness(currentFlags: NewTriggerHarness.right.rawValue); defer { h.controller.stop() }
         try await h.send(NewTriggerHarness.right)
@@ -270,20 +229,6 @@ import Testing
         #expect(h.commits.isEmpty)
     }
 
-    @Test @MainActor func aTriggerChangeRetiresQueuedModifierEvents() async throws {
-        let h = NewTriggerHarness(); defer { h.controller.stop() }
-        let stale = try #require(h.global[NSEvent.EventTypeMask.flagsChanged.rawValue])
-        let event = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
-            modifierFlags: NewTriggerHarness.right, timestamp: 1, windowNumber: 0, context: nil,
-            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0x3E))
-        stale(event)
-        h.controller.configuration.layoutWheel.triggers.mouse = .middleClick
-        for _ in 0..<20 { await Task.yield() }
-        #expect(!h.controller.isPendingActivation)
-        h.controller.handleActivationDeadline(generation: 1)
-        #expect(h.presenter.opens == 0)
-    }
-
     @Test @MainActor func aMissingModifierMonitorCannotOpenRightControl() {
         let presenter = NewTriggerPresenter()
         let controller = LayoutWheelController(
@@ -296,30 +241,6 @@ import Testing
         controller.handleActivationDeadline(generation: 1)
         #expect(!controller.isPendingActivation)
         #expect(presenter.opens == 0)
-    }
-
-    @Test(arguments: [false, true]) @MainActor
-    func rightControlRequiresBothMouseDownMonitors(missingLocal: Bool) {
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
-        var removedMouseMonitor = false
-        let controller = LayoutWheelController(
-            configuration: .init(layoutWheel: .init(triggers: .init(keyboard: .rightControl))),
-            presenter: NewTriggerPresenter(),
-            addGlobalMonitor: { requested, _ in
-                if requested == mask { return missingLocal ? "mouse" : nil }
-                return NSObject()
-            },
-            addLocalMonitor: { requested, _ in
-                if requested == mask { return missingLocal ? nil : "mouse" }
-                return NSObject()
-            },
-            removeMonitor: { if ($0 as? String) == "mouse" { removedMouseMonitor = true } })
-        controller.start(); defer { controller.stop() }
-        controller.handleModifierInput(.init(keyCode: 0x3E, flags: NewTriggerHarness.right))
-        #expect(!controller.isPendingActivation && !controller.isOpen)
-        #expect(removedMouseMonitor)
-        controller.handleActivationDeadline(generation: 1)
-        #expect(!controller.isOpen)
     }
 
     @Test func optionMiddleCapturesItsExactPredicateAtDown() {

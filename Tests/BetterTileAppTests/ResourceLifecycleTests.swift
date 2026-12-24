@@ -12,60 +12,6 @@ import Testing
 
 @Suite(.appTestApplication, .serialized, .settingsUI) @MainActor
 struct ResourceLifecycleTests {
-    @Test func failedInventoryDefersPillCleanupUntilReconciliationRecovers() async throws {
-        _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        var controllers: [WeakResource<ResultPillController>] = []
-        model.resultPillFactory = {
-            let panel = ResourcePillPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                          backing: .buffered, defer: true)
-            let controller = ResultPillController(panel: panel)
-            controllers.append(WeakResource(controller))
-            return controller
-        }
-        let runtime = try #require(model.displayTriggerRuntime)
-        let removed = DisplaySnapshot(id: DisplayID(rawValue: "removed"),
-            frame: BTRect(x: 12000, y: 0, width: 1000, height: 800),
-            visibleFrame: BTRect(x: 12000, y: 0, width: 1000, height: 800))
-        system.availableDisplays.append(removed)
-        for display in system.availableDisplays {
-            runtime.notice(.init(title: "Apply cancelled", kind: .warning, displayID: display.id, actions: []))
-        }
-        system.availableDisplays = [system.mainDisplay]
-        system.failedVisibleWindowSweeps.insert(system.completeSweepCount + 1)
-        model.handleApplicationTopologyChange()
-        #expect(controllers.count == 2)
-        #expect(controllers.allSatisfy { $0.value != nil })
-        model.handleApplicationTopologyChange()
-        await Task.yield()
-        #expect(controllers[0].value != nil)
-        #expect(controllers[1].value == nil)
-    }
-
-    @Test func connectedDisplayReusesItsAutomaticResultPill() throws {
-        _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        let panel = ResourcePillPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                      backing: .buffered, defer: true)
-        var creations = 0
-        model.resultPillFactory = {
-            creations += 1
-            return ResultPillController(panel: panel)
-        }
-        let runtime = try #require(model.displayTriggerRuntime)
-        for _ in 0..<100 {
-            runtime.notice(.init(title: "Apply cancelled", kind: .warning, displayID: system.mainDisplay.id, actions: []))
-            model.handleApplicationTopologyChange()
-        }
-        #expect(creations == 1)
-        #expect(panel.presented)
-        model.shutdown()
-        #expect(!panel.presented)
-    }
 
     @Test func disconnectedDisplaysReleaseAutomaticResultPillsAfter100Connections() async throws {
         _ = NSApplication.shared

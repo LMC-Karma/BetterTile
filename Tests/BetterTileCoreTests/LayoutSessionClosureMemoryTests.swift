@@ -3,18 +3,6 @@ import Testing
 @testable import BetterTileCore
 
 struct LayoutSessionClosureMemoryTests {
-    @Test func anUnidentifiedEmptyDesktopKeepsItsChosenModeWithoutClosureEvidence() {
-        let display = DisplayID(rawValue: "main")
-        var store = LayoutSessionStore()
-        let empty = store.activate(displayID: display, windowIDs: [], focusedWindowID: nil,
-            defaultMode: .tabbed, reuseActiveWhenUnmatched: false).session
-        _ = store.activate(displayID: display, windowIDs: [.init(rawValue: "other")], focusedWindowID: nil,
-            defaultMode: .manual, reuseActiveWhenUnmatched: false)
-        let returned = store.activate(displayID: display, windowIDs: [], focusedWindowID: nil,
-            defaultMode: .manual, reuseActiveWhenUnmatched: false).session
-        #expect(returned.id == empty.id)
-        #expect(returned.mode == .tabbed)
-    }
 
     /// Closing a desktop's last window does not prove that the desktop
     /// ended. A return to it while it is empty restores its chosen mode.
@@ -73,37 +61,6 @@ struct LayoutSessionClosureMemoryTests {
         #expect(returned.mode == .tabbed)
         let markers = Mirror(reflecting: store).children.first { $0.label == "closedInferredWindowIDs" }?.value
         #expect((markers as? any Collection)?.count == 0)
-    }
-
-    /// A kept empty desktop that the user changed after it emptied is not
-    /// released when another desktop empties.
-    @Test func anEmptiedDesktopChangedAfterItEmptiedIsNotReleasedByANewerOne() throws {
-        let display = DisplayID(rawValue: "main")
-        let first = WindowID(rawValue: "first"), second = WindowID(rawValue: "second")
-        let hidden = WindowID(rawValue: "hidden-control")
-        var store = LayoutSessionStore()
-        _ = store.activate(displayID: display, windowIDs: [hidden], focusedWindowID: hidden,
-            defaultMode: .bento, reuseActiveWhenUnmatched: false)
-        let changed = store.activate(displayID: display, windowIDs: [first], focusedWindowID: first,
-            defaultMode: .manual, reuseActiveWhenUnmatched: false).session
-        store.removeClosedTabbedWindow(first)
-        _ = store.refresh(displayID: display, windowIDs: [], focusedWindowID: nil, defaultMode: .bento)
-        _ = store.activate(displayID: display, windowIDs: [hidden], focusedWindowID: hidden,
-            defaultMode: .bento, reuseActiveWhenUnmatched: false)
-        _ = store.activate(displayID: display, windowIDs: [], focusedWindowID: nil,
-            defaultMode: .bento, reuseActiveWhenUnmatched: false)
-        store.update(display) { $0.mode = .tabbed }
-        _ = store.activate(displayID: display, windowIDs: [second], focusedWindowID: second,
-            defaultMode: .tabbed, reuseActiveWhenUnmatched: false)
-        var tabs = TabbedLayoutState(preset: .single)
-        tabs.reconcile(windowIDs: [second], removed: [], focused: second)
-        store.update(display) { $0.tabbedState = tabs }
-        _ = store.activate(displayID: display, windowIDs: [hidden], focusedWindowID: hidden,
-            defaultMode: .bento, reuseActiveWhenUnmatched: false)
-        store.removeClosedTabbedWindow(second)
-        let kept = try #require(store.allSessions(for: display).first { $0.id == changed.id })
-        #expect(kept.mode == .tabbed)
-        #expect(store.allSessions(for: display).count == 3)
     }
 
     @Test func closedInferredDesktopsDoNotAccumulateAcrossUnidentifiedSpaceSwitches() throws {

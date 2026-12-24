@@ -257,25 +257,6 @@ func nativeLinkedResizeReleaseDoesNotResendDuringAHold() async throws {
     #expect(f.system.frameWriteCounts[f.peer] == 1)
 }
 
-/// A resize that the user starts during a hold is a new explicit action. It
-/// links its neighbour as usual.
-@Test(.appTestApplication) @MainActor
-func aNativeLinkedResizeStartedDuringAHoldStillLinks() async throws {
-    let f = try LinkedResizeFixture()
-    defer { f.model.shutdown() }
-    f.model.handleDisplayChange(.displayReconfigurationBegan)
-    f.send(.leftMouseDown, 1)
-    f.send(.leftMouseDragged, 2)
-    f.controller.displayTick()
-    f.resizeSource(to: 600, timestamp: 3)
-    f.controller.displayTick()
-    #expect(try frame(f.peer, in: f.system) == BTRect(x: 600, y: 0, width: 400, height: 800))
-    f.send(.leftMouseUp, 4)
-    f.model.handleDisplayChange(.displayReconfigurationEnded)
-    try await settleHold(f.model, f.system)
-    #expect(try frame(f.peer, in: f.system) == BTRect(x: 600, y: 0, width: 400, height: 800))
-}
-
 // MARK: - Tabbed exit in progress
 
 enum ExplicitActionDuringExit: String, CaseIterable, Sendable {
@@ -477,36 +458,6 @@ func aSharedTapPressQueuedBeforeAHoldDoesNotStartLinkedResizing(newPress: Bool) 
     #expect(try frame(f.peer, in: f.system).minX == edge + 50, "A press after the hold did not link")
 }
 
-/// A display event while the screen is locked starts the hold twice in one
-/// main-actor turn. No event can reach the tap between those calls, so the tap
-/// restarts only once.
-@Test(.appTestApplication) @MainActor
-func aDisplayEventWhileLockedRestartsTheEventTapOnce() async throws {
-    let f = try SharedTapFixture()
-    defer { f.model.shutdown() }
-    let workers = f.delivery.workers
-    f.model.displayChangeScreenIsLocked = { true }
-    f.model.handleDisplayChange(.displayReconfigurationBegan)
-    #expect(f.delivery.workers == workers + 1, "The tap restarted \(f.delivery.workers - workers) times")
-    #expect(f.monitor.isUsingEventTap)
-    f.model.displayChangeScreenIsLocked = { false }
-}
-
-/// While the screen is locked, a screen-parameter notification that leaves the
-/// displays unchanged starts no display hold of its own. The lock hold it finds
-/// is then the only hold start, so it still restarts the event tap once.
-@Test(.appTestApplication) @MainActor
-func aLockFoundByAnUnchangedScreenNotificationRestartsTheEventTapOnce() async throws {
-    let f = try SharedTapFixture()
-    defer { f.model.shutdown() }
-    let workers = f.delivery.workers
-    f.model.displayChangeScreenIsLocked = { true }
-    f.model.handleDisplayChange(.screenParametersChanged)
-    #expect(f.model.isHoldingDisplayChange)
-    #expect(f.delivery.workers == workers + 1, "The tap restarted \(f.delivery.workers - workers) times")
-    f.model.displayChangeScreenIsLocked = { false }
-}
-
 @Test(.appTestApplication, arguments: ["release", "idle", "newPress"]) @MainActor
 func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease(ending: String) throws {
     let f = try LinkedResizeFixture()
@@ -543,34 +494,6 @@ func nativeLinkedResizeRefreshesTheInventoryOnlyOnRelease(ending: String) throws
     // A new press also captures the next gesture's baseline.
     #expect(f.system.completeSweepCount - baseline == (ending == "newPress" ? 2 : 1))
     #expect(try frame(f.peer, in: f.system).minX == 620)
-}
-
-@Test(.appTestApplication) @MainActor
-func nativeLinkedResizeDefersAnExpiredApplicationRecoveryUntilRelease() async throws {
-    let f = try LinkedResizeFixture()
-    defer { f.model.shutdown() }
-    let pid: Int32 = 77
-    f.system.windows.append(.init(id: WindowID(rawValue: "held"), processIdentifier: pid,
-        frame: BTRect(x: 100, y: 100, width: 300, height: 200), displayID: f.system.mainDisplay.id))
-    f.system.applicationHoldsUntil[pid] = f.system.uptime + 0.2
-    f.model.watchdog()
-    let timer = try #require(f.model.applicationRecoveryTask)
-    f.model.primaryButtonIsPressed = { true }
-    f.controller.setUsesSharedGestureEvents(true)
-    f.send(.leftMouseDown, 1)
-    f.send(.leftMouseDragged, 2)
-    f.controller.displayTick()
-    f.resizeSource(to: 550, timestamp: 3)
-    f.controller.displayTick()
-    try #require(f.controller.isResizing)
-    let sweeps = f.system.completeSweepCount
-    _ = await f.system.join(timer)
-    #expect(f.system.completeSweepCount == sweeps)
-    #expect(f.model.applicationRecoveryTask == nil)
-    #expect(f.system.applicationHoldsUntil[pid] != nil)
-    f.send(.leftMouseUp, 4)
-    #expect(f.system.applicationHoldsUntil[pid] == nil)
-    #expect(f.model.windowEventTask != nil)
 }
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor

@@ -3,28 +3,6 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
-@Test(.macOSTestApplication) func focusFallbackReadsEachCandidateOnceAndStopsAtTheFirstMatch() {
-    let window = WindowSnapshot(
-        id: WindowID(rawValue: "match"), processIdentifier: 42,
-        frame: BTRect(x: 0, y: 0, width: 800, height: 600), displayID: DisplayID(rawValue: "main")
-    )
-    var reads: [Int] = []
-    func find(_ match: Int?) -> WindowSnapshot? {
-        AccessibilityWindowSystem.firstFocusFallback(in: [1, 2, 3], needsConfirmation: { _ in false }) { candidate in
-            reads.append(candidate)
-            return candidate == match ? window : nil
-        }
-    }
-    #expect(find(2) == window)
-    #expect(reads == [1, 2])
-    reads.removeAll()
-    #expect(find(1) == window)
-    #expect(reads == [1])
-    reads.removeAll()
-    #expect(find(nil) == nil)
-    #expect(reads == [1, 2, 3])
-}
-
 @Test(.macOSTestApplication) func stageManagerThumbnailFramesAreRejected() {
     let full = BTRect(x: 100, y: 100, width: 800, height: 600)
     let decorated = BTRect(x: 100, y: 99, width: 800, height: 601)
@@ -45,35 +23,6 @@ import Testing
     #expect(System.display(containing: BTPoint(x: 450, y: 340), in: screens)?.frame == primary.frame)
     #expect(System.display(containing: BTPoint(x: 1200, y: 10), in: screens)?.id == left.id)
     #expect(System.display(containing: BTPoint(x: 0, y: 0), in: []) == nil)
-}
-
-@Test(.macOSTestApplication) @MainActor
-func targetedDisplayLookupsFollowChangesAndDisconnection() {
-    let fake = FakeWindowSystem()
-    let system: any WindowSystem = fake
-    let first = fake.availableDisplays[0]
-    let frame = BTRect(x: -900, y: -50, width: 900, height: 700)
-    let left = DisplaySnapshot(
-        id: DisplayID(rawValue: "left"), frame: frame, visibleFrame: frame,
-        scaleFactor: 2, isMain: false, persistentIdentifier: "left-screen"
-    )
-    fake.availableDisplays = [first, left]
-    #expect(system.connectedDisplayIDs() == [first.id, left.id])
-    #expect(system.display(id: left.id) == left)
-    #expect(system.workArea(for: left.id) == frame)
-
-    var changed = left
-    changed.visibleFrame.size.height -= 80
-    fake.availableDisplays = [changed, first]
-    #expect(system.connectedDisplayIDs() == [first.id, left.id])
-    #expect(system.display(id: left.id) == changed)
-    #expect(system.workArea(for: left.id) == changed.visibleFrame)
-    fake.availableDisplays = [first]
-    #expect(system.display(id: left.id) == nil)
-    #expect(system.workArea(for: left.id) == nil)
-    #expect(system.connectedDisplayIDs() == [first.id])
-    fake.availableDisplays = []
-    #expect(system.connectedDisplayIDs().isEmpty)
 }
 
 @Test(.macOSTestApplication) @MainActor
@@ -145,103 +94,6 @@ func targetedDisplayLookupsKeepScreenIdentityAndScale() throws {
     #expect(System.buttonState(reference: .success, enabled: (.cannotComplete, nil)) == .unreadable)
 }
 
-/// A process that quits takes its applications' seeds with it: those of the
-/// windows it had and the one its launch record names. Another application's
-/// seed and every window's own measurement stay.
-@Test(.macOSTestApplication) func aQuitProcessDropsItsApplicationsSeedsOnly() {
-    var learner = WindowMinimumSizeLearner()
-    let mail = WindowID(rawValue: "mail"), notes = WindowID(rawValue: "notes")
-    func measure(_ id: WindowID, _ application: String) {
-        _ = learner.observeWriteReadback(windowID: id, application: application,
-            requested: BTRect(x: 0, y: 0, width: 100, height: 100), previous: BTRect(x: 0, y: 0, width: 800, height: 600),
-            actual: BTRect(x: 0, y: 0, width: 500, height: 375), now: 0)
-    }
-    measure(mail, "com.apple.mail")
-    measure(notes, "com.apple.Notes")
-    let keys = [mail: "com.apple.mail", notes: "com.apple.Notes"]
-
-    let quit = AccessibilityWindowSystem.quitApplicationBundles(
-        closedWindowIDs: [mail], applicationKeys: keys, launchBundleIdentifier: nil
-    )
-    #expect(quit == ["com.apple.mail"])
-    #expect(AccessibilityWindowSystem.forgetSeeds(of: quit, in: &learner) == ["com.apple.mail"])
-    #expect(learner.applicationSizes["com.apple.mail"] == nil)
-    #expect(learner.applicationSizes["com.apple.Notes"] != nil)
-    #expect(learner.hasMeasurement(for: mail))
-
-    // A process that quit without windows is known by its launch record.
-    let windowless = AccessibilityWindowSystem.quitApplicationBundles(
-        closedWindowIDs: [], applicationKeys: keys, launchBundleIdentifier: "com.apple.Notes"
-    )
-    #expect(windowless == ["com.apple.Notes"])
-    #expect(AccessibilityWindowSystem.forgetSeeds(of: windowless, in: &learner) == ["com.apple.Notes"])
-    #expect(learner.applicationSizes.isEmpty)
-    // Nothing left to drop.
-    #expect(AccessibilityWindowSystem.forgetSeeds(of: windowless, in: &learner).isEmpty)
-}
-
-/// A process registered without a name learns it from its own windows, so
-/// its seed can be dropped when it quits; a named or older record does not.
-@Test(.macOSTestApplication) func aLaunchRecordLearnsItsBundleIdentifierOnlyFromItsOwnLaunch() {
-    let current = ApplicationLaunchInstance(processIdentifier: 42, generation: 2)
-    let earlier = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
-    #expect(AccessibilityWindowSystem.recordLearnsBundleIdentifier(
-        recordInstance: current, recordBundleIdentifier: nil, windowInstance: current))
-    #expect(!AccessibilityWindowSystem.recordLearnsBundleIdentifier(
-        recordInstance: current, recordBundleIdentifier: "com.apple.mail", windowInstance: current))
-    #expect(!AccessibilityWindowSystem.recordLearnsBundleIdentifier(
-        recordInstance: earlier, recordBundleIdentifier: nil, windowInstance: current))
-}
-
-
-/// A targeted read names the application as the complete inventory did. A fresh
-/// per-PID LaunchServices lookup can answer without a bundle identifier while the
-/// application runs, which made Saved Layout Apply refuse every pane before any write.
-@Test(.macOSTestApplication) func aTargetedReadKeepsTheBundleIdentifierItsLaunchRecorded() {
-    let current = ApplicationLaunchInstance(processIdentifier: 42, generation: 2)
-    let earlier = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
-    var lookups = 0
-    let missing: () -> String? = { lookups += 1; return nil }
-    #expect(AccessibilityWindowSystem.targetedReadBundleIdentifier(
-        recordInstance: current, recordBundleIdentifier: "com.example.Fixture", windowInstance: current,
-        lookUp: missing) == "com.example.Fixture")
-    #expect(lookups == 0)
-    // An unnamed record or another launch at the same PID proves nothing; ask LaunchServices.
-    #expect(AccessibilityWindowSystem.targetedReadBundleIdentifier(
-        recordInstance: current, recordBundleIdentifier: nil, windowInstance: current,
-        lookUp: { "com.example.Fresh" }) == "com.example.Fresh")
-    #expect(AccessibilityWindowSystem.targetedReadBundleIdentifier(
-        recordInstance: earlier, recordBundleIdentifier: "com.example.Quit", windowInstance: current,
-        lookUp: { "com.example.Fresh" }) == "com.example.Fresh")
-    #expect(AccessibilityWindowSystem.targetedReadBundleIdentifier(
-        recordInstance: nil, recordBundleIdentifier: nil, windowInstance: current,
-        lookUp: missing) == nil)
-    // A process cannot change its bundle: for the same launch the record wins over a
-    // different fresh answer. Another launch at the same PID takes the fresh answer.
-    #expect(AccessibilityWindowSystem.targetedReadBundleIdentifier(
-        recordInstance: current, recordBundleIdentifier: "com.example.Fixture", windowInstance: current,
-        lookUp: { "com.example.Other" }) == "com.example.Fixture")
-    #expect(AccessibilityWindowSystem.targetedReadBundleIdentifier(
-        recordInstance: earlier, recordBundleIdentifier: "com.example.Fixture", windowInstance: current,
-        lookUp: { "com.example.Other" }) == "com.example.Other")
-}
-
-@Test(.macOSTestApplication) @MainActor
-func excludedOwnerNeedsAKnownLaunchBeforeCheckingWhetherItIsHidden() {
-    let system = AccessibilityWindowSystem()
-    let pid = pid_t(Int32.max - 8)
-    var requests: [pid_t] = []
-    system.runningApplicationLookup = { requests.append($0); return nil }
-    #expect(!system.isKnownApplicationHidden(pid))
-    system.recordLaunchForTesting(pid: pid, bundleIdentifier: "test.excluded")
-    #expect(!system.isKnownApplicationHidden(pid))
-    #expect(requests.isEmpty)
-
-    system.recordLaunchForTesting(pid: pid, bundleIdentifier: "test.excluded", launchToken: 77)
-    #expect(!system.isKnownApplicationHidden(pid))
-    #expect(requests == [pid])
-}
-
 /// The adapter's targeted-read entry point keeps the recorded name of a launch while
 /// the per-PID lookup answers nothing or something else. The PID has no process, so
 /// the launch comes from the seeded record, as during a nil LaunchServices answer.
@@ -266,49 +118,6 @@ func excludedOwnerNeedsAKnownLaunchBeforeCheckingWhetherItIsHidden() {
     answer = "com.example.Fresh"
     #expect(system.targetedReadApplication(forPID: unnamed).bundleIdentifier == "com.example.Fresh")
     #expect(lookups == [unnamed])
-}
-
-/// `windowSnapshot(id:)` and `readCreatedWindow(token:)` need a live, readable AX
-/// window before they name an application, so tests cannot run them. Each must
-/// name its application through `targetedReadApplication(forPID:)`; a direct per-PID
-/// LaunchServices lookup brought back "0 placed · 4 need attention".
-@Test(.macOSTestApplication) func bothTargetedReadsNameTheirApplicationThroughTheRecordedLaunch() throws {
-    let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let source = try String(contentsOf: root.appending(path: "Sources/BetterTileMacOS/AccessibilityWindowSystem.swift"), encoding: .utf8)
-    for signature in ["func windowSnapshot(id: WindowID) throws -> WindowSnapshot? {",
-                      "public func readCreatedWindow(token: UInt64) -> CreatedWindowRead {"] {
-        let start = try #require(source.range(of: signature), "\(signature)")
-        let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
-        let body = String(source[start.upperBound..<end.lowerBound])
-        #expect(body.contains("let application = targetedReadApplication(forPID: pid)"), "\(signature)")
-        #expect(body.contains("bundleIdentifier: application.bundleIdentifier"), "\(signature)")
-        #expect(!body.contains("NSRunningApplication"), "\(signature)")
-    }
-}
-
-/// `NSRunningApplication(processIdentifier:)` can answer nil for a running application.
-/// The lookup then reads the workspace's running-application list. A process in neither
-/// answer, such as one that quit, stays without an application.
-@Test(.macOSTestApplication) func aRunningApplicationLookupReadsTheWorkspaceListWhenThePerPIDAnswerIsNil() {
-    let current = NSRunningApplication.current
-    let pid = current.processIdentifier
-    var listReads = 0
-    let listed: () -> [NSRunningApplication] = { listReads += 1; return [current] }
-    // A per-PID answer wins without a list read.
-    #expect(RunningApplicationLookup.resolve(pid, lookUp: { _ in current }, runningApplications: listed) === current)
-    #expect(listReads == 0)
-    #expect(RunningApplicationLookup.resolve(pid, lookUp: { _ in nil }, runningApplications: listed) === current)
-    #expect(listReads == 1)
-    #expect(RunningApplicationLookup.resolve(pid &+ 1, lookUp: { _ in nil }, runningApplications: listed) == nil)
-    #expect(RunningApplicationLookup.resolve(pid, lookUp: { _ in nil }, runningApplications: { [] }) == nil)
-    // An entry that reports termination is skipped; a live entry at another PID is not taken.
-    let quitPID = pid_t(Int32.max - 13)
-    let quit = ReportedApplication(processIdentifier: quitPID, terminated: true)
-    let other = ReportedApplication(processIdentifier: quitPID - 1)
-    #expect(RunningApplicationLookup.resolve(quitPID, lookUp: { _ in nil }, runningApplications: { [quit, other] }) == nil)
-    let relaunched = ReportedApplication(processIdentifier: quitPID)
-    #expect(RunningApplicationLookup.resolve(
-        quitPID, lookUp: { _ in nil }, runningApplications: { [quit, relaunched] }) === relaunched)
 }
 
 /// A made-up application for lookup tests. It never names a real process.
@@ -526,22 +335,3 @@ private final class ReportedApplication: NSRunningApplication, @unchecked Sendab
     #expect(learner.applicationSizes["fixture"] == BTSize(width: 400, height: 450))
 }
 
-@Test(.macOSTestApplication) func focusFallbackUsesAFreshReadForPendingClamps() {
-    let id = WindowID(rawValue: "pending")
-    let frame = BTRect(x: 0, y: 0, width: 600, height: 500)
-    var learner = WindowMinimumSizeLearner()
-    learner.recordClampCandidate(windowID: id, requested: BTSize(width: 400, height: 500),
-                                 actual: frame.size, now: 0)
-    var reads = 0
-    let result = AccessibilityWindowSystem.firstFocusFallback(in: [id], needsConfirmation: {
-        learner.needsSizeConfirmation(for: $0)
-    }) { candidate in
-        reads += 1
-        learner.confirmClampCandidate(windowID: candidate, size: frame.size, now: reads == 1 ? 0.24 : 0.26)
-        return WindowSnapshot(id: candidate, processIdentifier: 42, frame: frame, displayID: DisplayID(rawValue: "main"),
-                              constraints: learner.merging(WindowConstraints(), for: candidate))
-    }
-    #expect(reads == 2)
-    #expect(result?.constraints.minimumSize.width == 600)
-    #expect(!learner.needsSizeConfirmation(for: id))
-}

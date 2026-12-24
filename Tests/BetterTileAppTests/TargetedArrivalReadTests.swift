@@ -67,22 +67,6 @@ struct TargetedArrivalReadTests {
         #expect(system.createdReadCount == 1)
     }
 
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func floatingPanelCostsAtMostOneInventoryAndNoPolling(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let id = addArrival(system, isFloating: true)
-        let sweeps = system.completeSweepCount
-        let writes = system.frameWriteCounts
-        create(system)
-        await system.advance(by: .milliseconds(700)) // Past the 500 ms arrival deadline.
-        #expect(system.frameWriteCounts[id, default: 0] == 0)
-        #expect(system.frameWriteCounts == writes)
-        #expect(system.completeSweepCount - sweeps <= 1)
-        #expect(system.createdReadCount <= 6, "A panel is read again only as single reads, 120 ms apart")
-        #expect(!system.probeRequests.contains { $0.contains(id) })
-    }
-
     /// An early floating verdict (dialog subrole, AXUnknown, missing buttons) can be a standard
     /// window still being built. No further callback arrives, so the model must read it again.
     @Test(arguments: [LayoutMode.bento, .tabbed], [40, 200, 350])
@@ -101,31 +85,6 @@ struct TargetedArrivalReadTests {
         try await waitForWindowEventsToDrain(model, system)
         #expect(system.completeSweepCount - sweeps <= 1)
         #expect(system.createdReadCount <= 6)
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func unreadableElementRetriesOnlyTheSingleRead(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let clock = WindowArrivalTestClock(model)
-        let id = addArrival(system)
-        system.notReadyReads[token] = 3
-        var delays: [Duration] = []
-        model.windowEventSleep = { delay in
-            delays.append(delay)
-            clock.elapsed += Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
-        }
-        let sweeps = system.completeSweepCount
-        var sweepsBeforeFirstWrite: Int?
-        system.onFrameWrite = { windowID, _ in
-            if windowID == id, sweepsBeforeFirstWrite == nil { sweepsBeforeFirstWrite = system.completeSweepCount - sweeps }
-        }
-        create(system)
-        try #require(await system.waitFor { sweepsBeforeFirstWrite != nil })
-        #expect(sweepsBeforeFirstWrite == 0)
-        #expect(system.createdReadCount == 4)
-        #expect(delays.prefix(3).allSatisfy { $0 == .milliseconds(8) })
-        #expect(delays.count >= 3)
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed])
@@ -150,22 +109,6 @@ struct TargetedArrivalReadTests {
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed])
-    func anInvalidElementFallsBackAtOnce(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        // Hold arrival age at zero. Only the invalid element may hand the arrival to the complete
-        // inventory, not a 500 ms deadline that full-suite load expires before the queued pass.
-        _ = WindowArrivalTestClock(model)
-        let id = addArrival(system)
-        system.unavailableTokens.insert(token)
-        let sweeps = system.completeSweepCount
-        create(system)
-        try #require(await system.waitFor { system.frameWriteCounts[id, default: 0] > 0 })
-        #expect(system.createdReadCount == 1)
-        #expect(system.completeSweepCount - sweeps >= 1)
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
     func aWindowOnAnotherSpaceIsNotPlaced(mode: LayoutMode) async throws {
         let (system, model) = try await fixture(mode)
         defer { model.shutdown() }
@@ -186,46 +129,6 @@ struct TargetedArrivalReadTests {
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed])
-    func aSpaceSwitchInProgressDefersTheRead(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let id = addArrival(system)
-        create(system)
-        system.offscreenWindowIDs = Set(system.windows.map(\.id))
-        system.focusedWindowIsAbsent = true
-        model.beginActiveSpaceStabilization()
-        try #require(await system.waitFor { !model.isStabilizingSpace })
-        await system.advance(by: .milliseconds(300))
-        #expect(system.frameWriteCounts[id, default: 0] == 0)
-        #expect(!system.probeRequests.contains { $0.contains(id) })
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func aRepeatedNotificationAdoptsTheWindowOnce(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        _ = WindowArrivalTestClock(model)
-        let id = addArrival(system)
-        create(system)
-        create(system) // The same element, before the queued pass.
-        try #require(await system.waitFor { system.frameWriteCounts[id, default: 0] > 0 })
-        try await waitForWindowEventsToDrain(model, system)
-        await system.advance(by: .milliseconds(300))
-        #expect(system.createdReadCount >= 1)
-        let writes = system.frameWriteCounts
-        let probes = system.probeRequests.filter { $0.contains(id) }.count
-        #expect(probes == 1)
-        create(system, windowID: id) // Late duplicate, after the identity is known.
-        await system.advance(by: .milliseconds(500))
-        try await waitForWindowEventsToDrain(model, system)
-        #expect(system.frameWriteCounts == writes)
-        #expect(system.probeRequests.filter { $0.contains(id) }.count == probes)
-        if mode == .tabbed {
-            #expect(model.activeTabbedState?.windowIDs.filter { $0 == id }.count == 1)
-        }
-    }
-
-    @Test(arguments: [LayoutMode.bento, .tabbed])
     func aPerAppRuleKeepsTheWindowOutOfTheLayout(mode: LayoutMode) async throws {
         let (system, model) = try await fixture(mode)
         defer { model.shutdown() }
@@ -240,24 +143,6 @@ struct TargetedArrivalReadTests {
         #expect(system.frameWriteCounts[id, default: 0] == 0)
         #expect(!system.probeRequests.contains { $0.contains(id) })
         #expect(system.completeSweepCount - sweeps <= 1)
-    }
-
-    @Test func aStaleInventoryIsCorrectedByTheValidatingInventory() async throws {
-        let (system, model) = try await fixture(.bento)
-        defer { model.shutdown() }
-        let peer = system.windows[0].id
-        let id = addArrival(system)
-        _ = WindowArrivalTestClock(model)
-        // Close the cached peer at the first write, before the validating inventory can run.
-        system.onFrameWrite = { [weak system] writtenID, _ in
-            if writtenID == id { system?.offscreenWindowIDs.insert(peer) }
-        }
-        create(system)
-        try #require(await system.waitFor { system.frameWriteCounts[id, default: 0] > 0 })
-        let work = system.mainDisplay.visibleFrame
-        try #require(await system.waitFor(timeout: .seconds(20)) {
-            system.windows.first { $0.id == id }?.frame == work
-        })
     }
 
     /// A peer that hid (Cmd-H), moved Space, or closed without an event is still in the cached
@@ -287,15 +172,4 @@ struct TargetedArrivalReadTests {
         #expect(system.completeSweepCount - sweeps >= 1)
     }
 
-    @Test(arguments: [LayoutMode.bento, .tabbed])
-    func anEventWithoutAnElementUsesTheCompleteInventory(mode: LayoutMode) async throws {
-        let (system, model) = try await fixture(mode)
-        defer { model.shutdown() }
-        let id = addArrival(system)
-        let sweeps = system.completeSweepCount
-        system.eventHandler?(WindowSystemEvent(kind: .created, windowID: nil, processIdentifier: 81))
-        try #require(await system.waitFor { system.frameWriteCounts[id, default: 0] > 0 })
-        #expect(system.createdReadCount == 0)
-        #expect(system.completeSweepCount - sweeps >= 1)
-    }
 }

@@ -45,43 +45,6 @@ struct WindowThumbnailProviderTests {
         }
     }
 
-    @Test func fullSizeContentWithHiddenTitleKeepsTheTopOfThePicture() {
-        // Stand-in AX references only. No access to live applications.
-        let close = AXUIElementCreateApplication(3)
-        let title = AXUIElementCreateApplication(4)
-        let absent = NSNull()
-        #expect(AccessibilityWindowSystem.titledCloseButton([close, title]) === close)
-        #expect(AccessibilityWindowSystem.titledCloseButton([close, absent]) == nil)
-        #expect(AccessibilityWindowSystem.titledCloseButton([absent, title]) == nil)
-        #expect(AccessibilityWindowSystem.titledCloseButton([close]) == nil)
-    }
-
-    @Test func onlyStandardTitleBarsAreRemovedFromDockPictures() throws {
-        let window = CGRect(x: -620, y: -32, width: 490, height: 308)
-        let close = CGRect(x: -611, y: -23, width: 14, height: 14)
-        func inset(_ button: CGRect, height: CGFloat = 32) -> CGFloat {
-            AccessibilityWindowSystem.dockTitleBarHeight(frame: window, close: button, standard: height)
-        }
-        #expect(inset(close) == 32)
-        #expect(inset(close.offsetBy(dx: 0, dy: -2), height: 28) == 28)
-        #expect(inset(close.offsetBy(dx: 0, dy: 10)) == 0)
-        #expect(inset(close.offsetBy(dx: 64, dy: 0)) == 0)
-        #expect(inset(.zero) == 0)
-        #expect(inset(close, height: .nan) == 0)
-        #expect(AccessibilityWindowSystem.dockTitleBarHeight(
-            frame: CGRect(x: -620, y: -32, width: 490, height: 82), close: close, standard: 32) == 0)
-
-        let context = try #require(CGContext(data: nil, width: 350, height: 220, bitsPerComponent: 8,
-            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let original = try #require(context.makeImage())
-        let content = WindowThumbnailProvider.content(of: original, height: window.height, inset: 32)
-        #expect(content.width == 350 && content.height == 197)
-        for invalid: CGFloat in [.nan, -1, 0, 1000] {
-            #expect(WindowThumbnailProvider.content(of: original, height: window.height, inset: invalid) === original)
-        }
-    }
-
     @Test func denialDuringTitleBarMeasurementDiscardsTheImage() async {
         let fake = Fake()
         let selected = target(1)

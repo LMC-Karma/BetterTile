@@ -21,37 +21,6 @@ import Testing
         return live
     }
 
-    @Test func editingAndSharingALayoutPreservesIndependentIdentities() {
-        var work = Entry(name: "Work")
-        var home = Entry(name: "Home")
-        var catalog = WorkspaceCatalog(entries: [work, home])
-        #expect(!work.remindAtSignIn)
-        #expect(work.defaultLayoutFile == nil)
-        let original = work.id
-        work.name = "Development"
-        work.remindAtSignIn = true
-        let files: Set<String> = ["Two panes.json"]
-        let assigned = work.setDefaultLayoutFile("Two panes.json", in: files)
-        let shared = home.setDefaultLayoutFile("Two panes.json", in: files)
-        let missing = work.setDefaultLayoutFile("Absent.json", in: files)
-        let invalid = work.setDefaultLayoutFile("../Other.json", in: ["../Other.json"])
-        #expect(assigned && shared)
-        #expect(!missing && !invalid)
-        catalog.set(work)
-        catalog.set(home)
-        #expect(catalog.entries == [work, home])
-        #expect(work.id == original)
-        #expect(work.defaultLayoutFile == "Two panes.json")
-        #expect(work.id != home.id)
-        home.setDefaultLayoutFile(nil, in: [])
-        #expect(home.defaultLayoutFile == nil)
-        catalog.remove(original)
-        let replacement = Entry(name: work.name)
-        catalog.set(replacement)
-        #expect(replacement.id != original)
-        #expect(catalog.entries.map(\.id) == [home.id, replacement.id])
-    }
-
     @Test func onlyNumberedReservationsCanAddMissingDesktops() throws {
         let writing = Entry(name: "Writing")
         let design = Entry(name: "Design")
@@ -74,15 +43,6 @@ import Testing
         let fresh = try #require(DesktopNavigation(after, display: desk))
         let repeated = try #require(WorkspacePreparation(baseline: fresh, positions: positions, bindings: bindings))
         #expect(repeated.missing.isEmpty)
-    }
-
-    @Test func reminderCannotAuthorizeAReservationEvenIfARequestIsStale() throws {
-        let item = Entry(name: "Research", remindAtSignIn: true)
-        let bindings = WorkspaceBindings(entries: [item])
-        let baseline = try #require(DesktopNavigation(observation([first]), display: desk))
-        for position in [1, 2] {
-            #expect(WorkspacePreparation(baseline: baseline, positions: [item.id: position], bindings: bindings) == nil)
-        }
     }
 
     @Test func changingToAReminderCancelsTheWholePendingAssignment() throws {

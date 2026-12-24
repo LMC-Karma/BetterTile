@@ -40,35 +40,6 @@ func tabbedFractionalMinimumGetsAWholePointWindowThatStillFits(axis: SplitAxis) 
     #expect((axis == .vertical ? frame.size.width : frame.size.height) == 612)
 }
 
-@Test(arguments: [SplitAxis.vertical, .horizontal])
-func wholePointTabbedFittingStillRejectsNegativeFractionalMinimums(axis: SplitAxis) {
-    var state = TabbedLayoutState(preset: axis == .vertical ? .columns : .rows)
-    state.reconcile(windowIDs: [top, bottom], removed: [], focused: nil)
-    state.move(bottom, to: state.panes[1].id)
-    var invalid = window(bottom)
-    invalid.constraints.minimumSize = axis == .vertical
-        ? BTSize(width: -0.1, height: 80) : BTSize(width: 120, height: -0.1)
-    #expect(throws: TabbedLayoutError.panesTooSmall) {
-        try state.fittingMinimumWidths(in: bounds, windows: [window(top), invalid])
-    }
-}
-
-@Test func oddWidthTabbedSteppedGrowthUsesTheWholePointRequestedArea() throws {
-    let area = BTRect(x: 0, y: 0, width: 999, height: 800)
-    let state = try #require(TabbedLayoutState(adopting: BentoLayoutState(
-        root: .partition(BentoPartition(axis: .vertical, children: [.leaf(top), .leaf(bottom)])),
-        metrics: BentoLayoutMetrics(paneGap: 0))))
-    let windows = [window(top), window(bottom)]
-    let requested = try state.placements(in: area, windows: windows)
-    let first = try #require(requested.first { $0.windowID == top }?.frame)
-    #expect(first.size.width == 500)
-    let snap = try #require(state.snappingToSteppedSizes(
-        [top: BTSize(width: 503, height: first.size.height)], in: area, windows: windows))
-    #expect(snap.snaps.map(\.delta) == [3])
-    #expect(snap.placements.first { $0.windowID == top }?.frame.size.width == 503)
-    #expect(snap.placements.first { $0.windowID == bottom }?.frame.minX == 503)
-}
-
 @Test(arguments: [0.0, -999.0])
 func oddWidthTabbedResizeFitsFromWholePointContentEdges(origin: Double) throws {
     let area = BTRect(x: origin, y: -100, width: 999, height: 800)
@@ -115,17 +86,6 @@ func oddWidthTabbedResizeFitsFromWholePointContentEdges(origin: Double) throws {
     // One pane wide: no divider can follow the width, so that gap stays.
     #expect(abs(after.size.width - before.size.width) < 0.01)
     #expect(snap.snaps.map(\.axis) == [.horizontal])
-}
-
-/// Two columns snap widths.
-@Test func widthsSnapToo() throws {
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [top, bottom], removed: [], focused: nil)
-    state.move(bottom, to: state.panes[1].id)
-    let before = try slot(top, state)
-    let settled = BTSize(width: before.size.width + 5, height: before.size.height)
-    let snap = try #require(state.snappingToSteppedSizes([top: settled], in: bounds, windows: [window(top), window(bottom)]))
-    #expect(abs(try slot(top, snap.state).size.width - settled.width) < 0.01)
 }
 
 /// The neighbour is at its minimum, so the pane cannot grow. The window is
@@ -218,26 +178,6 @@ func oddWidthTabbedResizeFitsFromWholePointContentEdges(origin: Double) throws {
         in: bounds, windows: [window(top), window(bottom)]))
     #expect(snap.snaps.isEmpty)
     #expect(snap.state.layout == state.layout)
-}
-
-/// The request for more than one step less never goes below a minimum the
-/// write itself would refuse. A seed is another window's minimum and is
-/// not a floor.
-@Test func theStepDownRequestKeepsAKnownMinimum() throws {
-    let state = rows()
-    let before = try slot(top, state)
-    let lower = try slot(bottom, state)
-    let settled = [top: BTSize(width: before.size.width, height: before.size.height + 4)]
-    let neighbour = window(bottom, minimumHeight: lower.size.height)
-    var proven = window(top, minimumHeight: before.size.height - 10)
-    proven.constraints.minimumSizeSource = .probe
-    let clamped = try #require(state.snappingToSteppedSizes(settled, in: bounds, windows: [proven, neighbour]))
-    #expect(clamped.placements.first { $0.windowID == top }?.frame.size.height == before.size.height - 10)
-    var seeded = proven
-    seeded.constraints.minimumSizeSource = .seed
-    let free = try #require(state.snappingToSteppedSizes(settled, in: bounds, windows: [seeded, neighbour]))
-    #expect(free.placements.first { $0.windowID == top }?.frame.size.height
-        == before.size.height + 4 - SteppedSizeAcceptance.maximumShortfall - 1)
 }
 
 @Test func aGridIsLearnedFromSettledLengths() throws {

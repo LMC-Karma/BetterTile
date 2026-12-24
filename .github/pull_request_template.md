@@ -13,6 +13,7 @@
 - Before:
 - After:
 - Checks run and results:
+- Tests kept (name the bug each one catches), or "none":
 - Live checks on a Mac (Mac model, macOS version, displays/Spaces), or "not run":
 - What could not be checked and why:
 

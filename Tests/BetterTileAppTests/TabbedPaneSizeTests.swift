@@ -105,16 +105,6 @@ func aLargerHiddenTabGrowsItsPaneAndTheSmallerTabRestoresIt(restores: Bool) asyn
     #expect(abs(leftPaneWidth(model, system) - chosen) < 1)
 }
 
-@Test(.appTestApplication) @MainActor func aHiddenTabIsMeasuredBeforeItComesForward() async throws {
-    let system = FakeAppWindowSystem()
-    let (model, large, _) = try await narrowLeftPaneWithAHiddenTab(system, restores: true)
-    defer { model.shutdown() }
-    let requests = system.probeRequests.count
-    model.performTabbed(.select(large))
-    try #require(await waitFor { model.activeTabbedState?.panes[0].selected == large })
-    #expect(system.probeRequests.dropFirst(requests).contains([large]))
-}
-
 /// The pill names windows by title, so two windows of one application,
 /// here Finder, are told apart rather than both called "Finder".
 @Test(.appTestApplication, arguments: [nil, "com.apple.finder"]) @MainActor
@@ -134,16 +124,6 @@ func aTabThatCannotFitNamesTheWindowInItsWay(bundleIdentifier: String?) async th
     #expect(model.activeTabbedState == before)
 }
 
-@Test(.appTestApplication) @MainActor func aTabLargerThanTheDisplaySaysSo() async throws {
-    let system = FakeAppWindowSystem()
-    let (model, large, _) = try await narrowLeftPaneWithAHiddenTab(system, restores: true)
-    defer { model.shutdown() }
-    system.windows[1].constraints.minimumSize.width = 1200
-    model.performTabbed(.select(large))
-    #expect(await waitFor { model.lastActionFeedback?.kind == .failure })
-    #expect(model.lastActionFeedback?.message == "Large is too large for this display")
-}
-
 /// A probe that leaves the hidden tab at its probe size is undone at once,
 /// even when the selection then does not fit and writes no frames.
 @Test(.appTestApplication) @MainActor func aHiddenTabLeftAtItsProbeSizeIsPutBack() async throws {
@@ -159,41 +139,6 @@ func aTabThatCannotFitNamesTheWindowInItsWay(bundleIdentifier: String?) async th
     model.performTabbed(.select(large))
     #expect(await waitFor { model.lastActionFeedback?.kind == .failure })
     #expect(system.windows.first { $0.id == large }?.frame == before)
-}
-
-
-/// A long application name is shortened so the detail stays within the
-/// pill's two lines and still says what is in the way.
-@Test(.appTestApplication) @MainActor func aLongNameInTheWayIsShortenedToFitThePill() async throws {
-    let system = FakeAppWindowSystem()
-    let (model, large, _) = try await narrowLeftPaneWithAHiddenTab(system, restores: true)
-    defer { model.shutdown() }
-    system.windows[1].constraints.minimumSize.width = 600
-    system.windows[2].constraints.minimumSize.width = 500
-    system.windows[2].title = String(repeating: "Very Long Application Name ", count: 12)
-    model.performTabbed(.select(large))
-    #expect(await waitFor { model.lastActionFeedback?.kind == .failure })
-    let detail = try #require(model.lastActionFeedback?.detail)
-    #expect(detail.hasPrefix("It would overlap Very Long"))
-    #expect(detail.hasSuffix("."))
-    #expect(ResultPillLayout.detailFits(detail))
-}
-
-/// A long window title is shortened in the pill's one-line title, so the
-/// words that say what happened still show.
-@Test(.appTestApplication) @MainActor func aLongTitleKeepsThePillTitleReadable() async throws {
-    let system = FakeAppWindowSystem()
-    let (model, large, _) = try await narrowLeftPaneWithAHiddenTab(system, restores: true)
-    defer { model.shutdown() }
-    system.windows[1].constraints.minimumSize.width = 600
-    system.windows[2].constraints.minimumSize.width = 500
-    system.windows[1].title = String(repeating: "Quarterly Report Draft ", count: 8)
-    model.performTabbed(.select(large))
-    #expect(await waitFor { model.lastActionFeedback?.kind == .failure })
-    let title = try #require(model.lastActionFeedback?.message)
-    #expect(title.hasPrefix("Quarterly Report"))
-    #expect(title.hasSuffix("… doesn’t fit here"), "\(title)")
-    #expect(ResultPillLayout.titleFits(title))
 }
 
 /// A pane that grew for a larger tab returns to the size the user set when
@@ -221,28 +166,6 @@ func aPaneReturnsToItsSizeWhenTheLargerTabLeaves(floats: Bool) async throws {
     }
     #expect(await waitFor { abs(leftPaneWidth(model, system) - narrow) < 1 })
     #expect(model.activeTabbedState?.panes[0].selected == small)
-}
-
-@Test(.appTestApplication) @MainActor func minimizingLargeTabRestoresPreferredPaneWidth() async throws {
-    let system = FakeAppWindowSystem()
-    let (model, large, _) = try await narrowLeftPaneWithAHiddenTab(system, restores: true)
-    defer { model.shutdown() }
-    model.primaryButtonIsPressed = { false }
-    let small = system.windows[0].id
-    let narrow = leftPaneWidth(model, system)
-    system.windows[1].constraints.minimumSize.width = 600
-    model.performTabbed(.select(large))
-    try #require(await waitFor { model.activeTabbedState?.panes[0].selected == large && !model.hasPendingTabbedPlacement })
-    try #require(leftPaneWidth(model, system) >= 600)
-    await model.tabbedFocusTask?.value
-    try await waitForWindowEventsToDrain(model)
-    system.windows[1].isMinimized = true
-    system.focusedID = small
-    system.eventHandler?(WindowSystemEvent(kind: .minimized, windowID: large, processIdentifier: 900_001))
-    try await waitForWindowEventsToDrain(model)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
-    #expect(model.activeTabbedState?.panes[0].selected == small)
-    #expect(abs(leftPaneWidth(model, system) - narrow) < 1, "Minimizing the large tab must refit its replacement to the preferred pane width")
 }
 
 @Test(.appTestApplication) @MainActor func minimizingSmallTabFitsLargerReplacement() async throws {

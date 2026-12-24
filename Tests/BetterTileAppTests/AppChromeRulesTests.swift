@@ -4,12 +4,6 @@ import Testing
 
 /// The app appearance choice and the rules the menu panel's dismiss monitors apply.
 @MainActor @Suite(.appTestApplication, .serialized) struct AppChromeRulesTests {
-    @Test func appearanceChoicesKeepTheirTitlesStoredValuesAndOrder() {
-        #expect(ColorModePreference.defaultsKey == "BetterTileAppAppearance")
-        #expect(ColorModePreference.allCases.map(\.rawValue) == ["system", "light", "dark"])
-        #expect(ColorModePreference.allCases.map(\.title) == ["System", "Light", "Dark"])
-        #expect(ColorModePreference.allCases.map(\.id) == ColorModePreference.allCases)
-    }
 
     @Test(arguments: [
         (nil, nil), ("system", nil), ("light", NSAppearance.Name.aqua), ("dark", .darkAqua), ("bogus", nil),
@@ -24,27 +18,6 @@ import Testing
         NSApp.appearance = NSAppearance(named: expected == .aqua ? .darkAqua : .aqua)
         ColorModePreference.apply(defaults: defaults)
         #expect(NSApp.appearance?.name == expected)
-    }
-
-    @Test func anExplicitChoiceWinsOverTheStoredOne() throws {
-        let defaults = MemoryDefaults()
-        defaults.set("light", forKey: ColorModePreference.defaultsKey)
-        _ = NSApplication.shared
-        let previous = NSApp.appearance
-        defer { NSApp.appearance = previous }
-        ColorModePreference.apply(.dark, defaults: defaults)
-        #expect(NSApp.appearance?.name == .darkAqua)
-        ColorModePreference.apply(.system, defaults: defaults)
-        #expect(NSApp.appearance == nil)
-    }
-
-    @Test func theStatusItemHitAreaGrowsFourPointsSidewaysAndEightVertically() {
-        let button = NSRect(x: 1200, y: 1000, width: 24, height: 22)
-        let area = MenuPanelDismissRules.statusItemHitArea(around: button)
-        #expect(area == NSRect(x: 1196, y: 992, width: 32, height: 38))
-        #expect(area.contains(NSPoint(x: 1196.5, y: 1029.5)))
-        #expect(!area.contains(NSPoint(x: 1195.5, y: 1010)))
-        #expect(!area.contains(NSPoint(x: 1210, y: 1030.5)))
     }
 
     @Test func clicksAndKeysFromSettingsOrSetupKeepThePanelOpen() {

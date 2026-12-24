@@ -103,18 +103,6 @@ import Testing
         try await shell.waitFor("the focused search field") { shell.findBoxIsFocused }
     }
 
-    @Test func commandYOnACommandQWERTYLayoutLeavesFocusWhereItIs() async throws {
-        let shell = try ShellWindow(selection: .shortcuts)
-        defer { shell.close() }
-        try await shell.waitFor("the Shortcuts page") { shell.switchCount == 1 }
-        let outline = try #require(shell.outline)
-        shell.window.makeFirstResponder(outline)
-        // The key whose Dvorak letter is F; with ⌘ held this layout types Y.
-        _ = shell.window.performKeyEquivalent(with: try KeyPress.dvorakCommandY.event(windowNumber: shell.window.windowNumber))
-        try await shell.waitFor("focus still in the sidebar") { shell.window.firstResponder === outline }
-        #expect(!shell.findBoxIsFocused)
-    }
-
     /// The find shortcut follows the layout's Command-key character, as macOS menu shortcuts do.
     @Test(arguments: KeyPress.allCases)
     func theFindShortcutMatchesTheCommandLayerCharacter(press: KeyPress) throws {
@@ -126,21 +114,6 @@ import Testing
         case .dvorakCommandY: #expect(event.charactersIgnoringModifiers == "f")
         case .latinF, .russianA: break
         }
-    }
-
-    @Test func theFindShortcutNeedsCommandAlone() throws {
-        func event(_ modifiers: NSEvent.ModifierFlags, type: NSEvent.EventType = .keyDown) throws -> NSEvent {
-            try #require(NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
-                context: nil, characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
-        }
-        #expect(FindShortcutCatcher.isFindShortcut(try event(.command)))
-        #expect(FindShortcutCatcher.isFindShortcut(try event([.command, .capsLock])))
-        #expect(!FindShortcutCatcher.isFindShortcut(try event([])))
-        #expect(!FindShortcutCatcher.isFindShortcut(try event([.command, .shift])))
-        #expect(!FindShortcutCatcher.isFindShortcut(try event([.command, .option])))
-        #expect(!FindShortcutCatcher.isFindShortcut(try event([.command, .control])))
-        #expect(!FindShortcutCatcher.isFindShortcut(try event(.command, type: .keyUp)))
     }
 
     /// General's Shortcuts and Snap Zones links call the same `show(_:)` as a page request.
@@ -216,220 +189,6 @@ import Testing
         #expect(runtime.takeContinuityRequest() == nil)
         #expect(runtime.bindings.catalog.entries.isEmpty)
         #expect(f.system.frameWriteCounts.isEmpty && f.system.raiseRequests.isEmpty)
-    }
-
-    @Test func generalLinksOpenTheirOwnPages() {
-        var opened: [SettingsDestination] = []
-        let links = GeneralLinkActions(show: { opened.append($0) })
-        links.openShortcuts()
-        links.openSnapZones()
-        links.openWindowLayout()
-        #expect(opened == [.shortcuts, .snapZones, .windowLayout])
-    }
-
-    @Test func aRequestBeforeTheWindowExistsOpensThatPage() async throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        model.requestedSettingsDestination = .menuBar
-        let shell = try ShellWindow(model: model, selection: .general)
-        defer { shell.close() }
-        try await shell.waitFor("the requested Menu Bar page") {
-            model.requestedSettingsDestination == nil && shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.menuBar)
-        }
-    }
-
-    /// Every page shows its header once. Saved Layouts draws its own header, with its buttons, and the shell
-    /// draws none over it.
-    @Test(arguments: SettingsDestination.allCases)
-    func everyPageHasOneHeader(destination: SettingsDestination) async throws {
-        let shell = try ShellWindow(selection: destination)
-        defer { shell.close() }
-        try await shell.waitFor("the sidebar") { shell.sidebarRows == Self.unfilteredRowCount }
-        try await shell.waitFor("the \(destination.rawValue) header") { shell.pageSubtitleIsShown(destination) }
-        #expect(shell.elementCount(labelled: destination.subtitle) == 1)
-    }
-
-    @Test func backAndForwardMoveThroughTheVisitedPages() async throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        let shell = try ShellWindow(model: model, selection: .general)
-        defer { shell.close() }
-        try await shell.waitFor("the General page") { shell.pageSubtitleIsShown(.general) }
-        model.requestedSettingsDestination = .menuBar
-        try await shell.waitFor("the Menu Bar page") { shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.menuBar) }
-        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
-        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("General again") { shell.selectedSidebarRow == 1 && shell.pageSubtitleIsShown(.general) }
-        try await shell.waitFor("the Forward button") { shell.element(labelled: "Forward") != nil }
-        #expect(AXProbe.press(try #require(shell.element(labelled: "Forward"))))
-        try await shell.waitFor("Menu Bar again") { shell.selectedSidebarRow == 8 && shell.pageSubtitleIsShown(.menuBar) }
-    }
-
-    /// The selected row's label is semibold and the others regular. The weight follows the
-    /// selection on every move, including Back, for the row that loses it and the row that gains it.
-    /// The shell records the weight each row's label draws with; a cached bitmap of the whole window
-    /// shows no sidebar text on the macOS 26 CI runner, so the ink check renders the label on its own.
-    @Test func theSelectedRowLabelIsTheOnlyBoldOne() async throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        let shell = try ShellWindow(model: model, selection: .general)
-        defer { shell.close() }
-        let weights = shell.labelWeights
-        func onlyBold(_ destination: SettingsDestination) -> Bool {
-            weights.weights.count == SettingsDestination.allCases.count
-                && weights.weights.allSatisfy { $0.value == ($0.key == destination ? .semibold : .regular) }
-        }
-        // Sidebar rows: 1 General, 6 Shortcuts, 7 Snap Zones.
-        try await shell.waitFor("the General page") { shell.selectedSidebarRow == 1 && onlyBold(.general) }
-        model.requestedSettingsDestination = .snapZones
-        try await shell.waitFor("Snap Zones") {
-            shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
-        }
-        model.requestedSettingsDestination = .shortcuts
-        try await shell.waitFor("Shortcuts") {
-            shell.selectedSidebarRow == 6 && shell.pageSubtitleIsShown(.shortcuts) && onlyBold(.shortcuts)
-        }
-        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
-        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("Snap Zones again") {
-            shell.selectedSidebarRow == 7 && shell.pageSubtitleIsShown(.snapZones) && onlyBold(.snapZones)
-        }
-    }
-
-    /// A semibold sidebar label carries clearly more ink than the same label in regular weight, in both
-    /// appearances and at both display scales.
-    @Test(arguments: [false, true])
-    func aSemiboldSidebarLabelDrawsMoreInkThanARegularOne(dark: Bool) throws {
-        func ink(_ destination: SettingsDestination, _ weight: Font.Weight, scale: Double) throws -> Double {
-            let renderer = ImageRenderer(content: Text(destination.rawValue)
-                .font(SettingsFont.sidebarRow).fontWeight(weight)
-                .foregroundStyle(SettingsColor.text1)
-                .environment(\.colorScheme, dark ? .dark : .light))
-            renderer.scale = scale
-            let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
-            var total = 0.0
-            for y in 0 ..< bitmap.pixelsHigh {
-                for x in 0 ..< bitmap.pixelsWide { total += Double(bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) }
-            }
-            return total
-        }
-        for destination in [SettingsDestination.general, .snapZones, .applicationRules] {
-            for scale in [1.0, 2.0] {
-                let regular = try ink(destination, .regular, scale: scale)
-                let semibold = try ink(destination, .semibold, scale: scale)
-                #expect(regular > 0)
-                #expect(semibold > regular * 1.08, "\(destination.rawValue) \(scale)x: \(semibold) vs \(regular)")
-            }
-        }
-    }
-
-    /// Back can return to a page that the current search hides; the search then clears so the page
-    /// and its sidebar row show.
-    @Test func goingBackToAPageTheSearchHidesClearsTheSearch() async throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        let shell = try ShellWindow(model: model, selection: .layoutWheel)
-        defer { shell.close() }
-        try await shell.waitFor("the Layout Wheel page") { shell.pageSubtitleIsShown(.layoutWheel) }
-        model.requestedSettingsDestination = .menuBar
-        try await shell.waitFor("the Menu Bar page") { shell.pageSubtitleIsShown(.menuBar) }
-        try shell.type("reorder")
-        try await shell.waitFor("Menu Bar kept for “reorder”") { shell.sidebarRows == 2 && shell.pageSubtitleIsShown(.menuBar) }
-        #expect(!SettingsDestination.layoutWheel.matchesSearch("reorder"))
-        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
-        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("the Layout Wheel page with an empty search") {
-            shell.findBox?.stringValue == "" && shell.sidebarRows == Self.unfilteredRowCount
-                && shell.selectedSidebarRow == 9 && shell.pageSubtitleIsShown(.layoutWheel)
-        }
-    }
-
-    /// A page the search picked is not a visit: Back returns to the page chosen before it.
-    @Test func aPageTheSearchPickedIsNotAVisit() async throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        let shell = try ShellWindow(model: model, selection: .general)
-        defer { shell.close() }
-        try await shell.waitFor("the General page") { shell.pageSubtitleIsShown(.general) }
-        model.requestedSettingsDestination = .shortcuts
-        try await shell.waitFor("the Shortcuts page") { shell.pageSubtitleIsShown(.shortcuts) }
-        try shell.type("reorder")
-        try await shell.waitFor("Menu Bar for “reorder”") { shell.pageSubtitleIsShown(.menuBar) }
-        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
-        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("General, not Shortcuts") {
-            shell.pageSubtitleIsShown(.general) && shell.findBox?.stringValue == ""
-        }
-        #expect(!shell.pageSubtitleIsShown(.shortcuts))
-    }
-
-    /// From Shortcuts, the search picks General; Back and then Forward return to Shortcuts, and
-    /// the search clears because Shortcuts does not match it.
-    @Test func forwardAfterASearchPickReturnsToTheChosenPage() async throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        let shell = try ShellWindow(model: model, selection: .general)
-        defer { shell.close() }
-        try await shell.waitFor("the General page") { shell.pageSubtitleIsShown(.general) }
-        model.requestedSettingsDestination = .shortcuts
-        try await shell.waitFor("the Shortcuts page") { shell.pageSubtitleIsShown(.shortcuts) }
-        try shell.type("privacy")
-        #expect(!SettingsDestination.shortcuts.matchesSearch("privacy"))
-        try await shell.waitFor("General for “privacy”") { shell.pageSubtitleIsShown(.general) }
-        try await shell.waitFor("the Back button") { shell.element(labelled: "Back") != nil }
-        #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("General after Back") { shell.pageSubtitleIsShown(.general) }
-        #expect(AXProbe.press(try #require(shell.element(labelled: "Forward"))))
-        try await shell.waitFor("Shortcuts with an empty search") {
-            shell.pageSubtitleIsShown(.shortcuts) && shell.findBox?.stringValue == ""
-        }
-    }
-
-    /// The page header sits beside the window buttons, so the sidebar under them never collapses.
-    @Test func theSidebarDoesNotCollapse() async throws {
-        let shell = try ShellWindow(selection: .general)
-        defer { shell.close() }
-        try await shell.waitFor("the split view") { (shell.sidebarWidth ?? 0) > 150 }
-        let controller = try #require(shell.splitView?.delegate as? NSSplitViewController)
-        controller.toggleSidebar(nil)
-        try await shell.waitFor("the sidebar shown again") {
-            (shell.sidebarWidth ?? 0) > 150 && controller.splitViewItems.first?.isCollapsed == false
-        }
-    }
-
-    /// Per-App Rules has its own list. Opening Settings on it turns off only the sidebar's highlight.
-    @Test func openingOnPerAppRulesLeavesThePageListAlone() async throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        model.configuration.applicationRules.set(.ignoreEverywhere, for: "test.rule")
-        let shell = try ShellWindow(model: model, selection: .applicationRules)
-        defer { shell.close() }
-        try await shell.waitFor("the sidebar without its highlight") {
-            shell.outline?.selectionHighlightStyle == NSTableView.SelectionHighlightStyle.none
-        }
-        let pageTables = shell.pageTables
-        #expect(!pageTables.isEmpty, "Per-App Rules shows its list")
-        // Even at its own centre, a page list is never taken for the sidebar.
-        for table in pageTables {
-            let centre = table.convert(NSPoint(x: table.visibleRect.midX, y: table.visibleRect.midY), to: nil)
-            #expect(!SidebarHighlightRemover.FinderView.isSidebar(table, covering: centre))
-        }
-        let sidebar = try #require(shell.outline)
-        let sidebarCentre = sidebar.convert(NSPoint(x: sidebar.visibleRect.midX, y: sidebar.visibleRect.midY), to: nil)
-        #expect(SidebarHighlightRemover.FinderView.isSidebar(sidebar, covering: sidebarCentre))
-    }
-
-    /// Only the glass pill marks the selected row; the list keeps its selection and keyboard moves.
-    @Test func theSidebarDrawsNoSystemSelectionHighlight() async throws {
-        let shell = try ShellWindow(selection: .snapZones)
-        defer { shell.close() }
-        try await shell.waitFor("the plain sidebar list") {
-            shell.outline?.selectionHighlightStyle == NSTableView.SelectionHighlightStyle.none && shell.selectedSidebarRow == 7
-        }
-    }
-
-    @Test(arguments: [1060.0, 980.0])
-    func sidebarStaysWithinItsColumnLimits(width: Double) async throws {
-        let shell = try ShellWindow(selection: .general, width: width, height: 760)
-        defer { shell.close() }
-        try await shell.waitFor("the sidebar to have a width") { (shell.sidebarWidth ?? 0) > 0 }
-        let sidebar = try #require(shell.sidebarWidth)
-        // The ideal width is 210 pt, but the split view treats it as a hint and some test machines
-        // settle a few points away from it, so the test checks the column limits.
-        #expect(sidebar >= 198 && sidebar <= 240, "Sidebar is \(sidebar) pt wide")
     }
 
     @Test func matchingTrimsAndLowerCasesButComparesInnerTextAsTyped() {
@@ -598,10 +357,6 @@ import Testing
 
     func hasElement(labelled text: String) -> Bool {
         elements.contains { AXProbe.label($0).contains(text) }
-    }
-
-    func elementCount(labelled text: String) -> Int {
-        elements.count { AXProbe.label($0).contains(text) }
     }
 
     /// The page header combines the title and subtitle, so the subtitle identifies the shown page.

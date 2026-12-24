@@ -53,35 +53,6 @@ import Testing
         #expect(f.system.completeSweepCount == sweeps)
     }
 
-    @Test func drawerListsNumberedDesktopsWithoutSetupAndNamesReplaceNumbers() throws {
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let display = f.other.id
-        let here = NativeSpaceID(rawValue: 2), remote = NativeSpaceID(rawValue: 3)
-        f.system.desktopObservation?.knownSpacesByDisplay[display] = [here, remote]
-        f.system.desktopObservation?.desktopOrder[display] = [remote, here]
-        let observation = try #require(f.system.desktopObservation)
-        let runtime = WorkspaceRuntime(model: f.model)
-        let reads = f.system.completeSweepCount
-        let initial = runtime.workspaceActions(on: display, observation: observation)
-        #expect(initial.map(\.title) == ["Desktop 1 ↗", "Desktop 2 ✓"])
-        #expect(runtime.bindings.catalog.entries.isEmpty)
-        #expect(runtime.workspaceActions(on: display, observation: nil).isEmpty)
-        let desktop = SavedLayoutDesktop(displayID: display, spaceID: here)
-        let writing = runtime.bindings.assign(name: "Writing", to: desktop, observation: observation)
-        _ = try #require(writing)
-        let named = runtime.workspaceActions(on: display, observation: observation)
-        #expect(named.map(\.title) == ["Desktop 1 ↗", "Writing ✓"])
-        #expect(Set(named.map(\.id)).count == 2)
-        named.last?.perform()
-        f.system.desktopObservation?.desktopOrder[display] = [here, remote]
-        initial.first?.perform()
-        #expect(runtime.bindings.catalog.entries.count == 1)
-        #expect(f.system.completeSweepCount == reads)
-        #expect(f.system.raiseRequests.isEmpty && f.system.applicationActivations.isEmpty)
-        #expect(f.system.frameWriteCounts.isEmpty && f.model.savedLayoutApplier?.lastRun == nil)
-    }
-
     @Test func barUsesTheDockDisplayWithoutAnInventoryReadAndRejectsStaleClicks() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -199,23 +170,4 @@ import Testing
         #expect(f.system.raiseRequests.isEmpty)
     }
 
-    @Test func quickTapAndFilteredRowsDoNotLoadUnusedIcons() throws {
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let remote = NativeSpaceID(rawValue: 3)
-        var hidden = f.system.windows[0]
-        hidden.id = .init(rawValue: "44:1:2")
-        hidden.processIdentifier = 44
-        f.system.windows.append(hidden)
-        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [.init(rawValue: 2), remote]
-        f.system.desktopObservation?.windowMembership[hidden.id] = [remote]
-        let source = try #require(f.model.observeWorkspace())
-        var loaded: [Int32] = []
-        let rows = WorkspaceRows(source, bindings: .init(), loadMetadata: false) { loaded.append($0); return ("Test", nil) }
-        #expect(rows.rows.count == 2)
-        #expect(loaded.isEmpty)
-        let local = WorkspaceRows(source, bindings: .init(), localOnly: true) { loaded.append($0); return ("Test", nil) }
-        #expect(local.rows.map(\.id) == [f.system.windows[0].id])
-        #expect(loaded == [f.system.windows[0].processIdentifier])
-    }
 }

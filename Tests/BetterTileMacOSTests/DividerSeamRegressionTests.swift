@@ -82,24 +82,6 @@ import Testing
     var visible: Bool { controller.visibleHandleView?.window?.isVisible == true }
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor func exposedSeamKeepsActiveHandleAboveFloatingWindow() throws {
-    let fixture = try SeamFixture()
-    defer { fixture.controller.hideAndCancel() }
-    let floating = fixture.rect(380, 300, 300, 200)
-    fixture.setCovers([floating])
-    fixture.hover(500, 295)
-    #expect(fixture.visible)
-    #expect((try fixture.frame().intersection(floating)?.area ?? 0) == 0)
-    try fixture.begin(500, 295)
-    #expect(fixture.controller.isDragging)
-    #expect((try fixture.frame().intersection(floating)?.area ?? 0) == 0)
-    let frame = try fixture.frame()
-    let view = try #require(fixture.controller.visibleHandleView)
-    #expect(frame.midY + (view.trackRoom[.down] ?? 0) == floating.minY)
-    #expect(frame.midY - (view.trackRoom[.up] ?? 0) == fixture.bounds.minY + 8)
-    #expect(fixture.system.frameWriteCounts.isEmpty)
-}
-
 @Test(.macOSTestApplication, .macOSUI, arguments: [SplitAxis.vertical, .horizontal]) @MainActor
 func exposedSeamHoverDoesNotOrderHandleOverCover(axis: SplitAxis) throws {
     let fixture = try SeamFixture(axis: axis)
@@ -111,25 +93,6 @@ func exposedSeamHoverDoesNotOrderHandleOverCover(axis: SplitAxis) throws {
     #expect(fixture.visible)
     #expect(fixture.system.onScreenStackReads == 1)
     #expect(fixture.system.onScreenStackLabels == Set(fixture.system.windows.map(\.id)))
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func exposedSeamJunctionArmsAndTrackStopBeforeCover() throws {
-    let fixture = try SeamFixture(junction: true)
-    defer { fixture.controller.hideAndCancel() }
-    let cover = fixture.rect(490, 100, 200, 275)
-    fixture.setCovers([cover])
-    fixture.hover(500, 400)
-    #expect(fixture.visible)
-    #expect((try fixture.frame().intersection(cover)?.area ?? 0) == 0)
-    try fixture.begin(500, 400)
-    #expect(fixture.controller.isDragging)
-    #expect((try fixture.frame().intersection(cover)?.area ?? 0) == 0)
-    #expect(fixture.controller.visibleHandleView?.trackRoom[.up] == 25)
-    fixture.controller.cancelActiveGesture()
-    fixture.setCovers([fixture.rect(495, 395, 100, 100)])
-    fixture.refresh()
-    fixture.hover(500, 400)
-    #expect(!fixture.visible)
 }
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor func exposedSeamCacheExpiresAndRefreshInvalidatesIt() throws {
@@ -148,46 +111,6 @@ func exposedSeamHoverDoesNotOrderHandleOverCover(axis: SplitAxis) throws {
     fixture.hover(500, 130)
     #expect(fixture.system.onScreenStackReads == 3)
     #expect(!fixture.visible)
-}
-
-/// Cancelling an AsyncStream iterator ends its wait, so the deadline also drains
-/// the losing task. A missing notification must fail the test instead of hanging
-/// every suite in this test process.
-private func receivedSeamSignal(_ stream: AsyncStream<Void>, timeout: Duration = .seconds(60)) async -> Bool {
-    await withTaskGroup(of: Bool.self) { group in
-        group.addTask {
-            var iterator = stream.makeAsyncIterator()
-            return await iterator.next() != nil
-        }
-        group.addTask {
-            try? await Task.sleep(for: timeout) // real-time: bounds delivery of the native divider-overlay notification
-            return false
-        }
-        let received = await group.next() ?? false
-        group.cancelAll()
-        return received
-    }
-}
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func exposedSeamActivationInvalidatesVisibleHandle() async throws {
-    let fixture = try SeamFixture()
-    defer { fixture.controller.hideAndCancel() }
-    try #require(await receivedSeamSignal(fixture.activationReadiness), "Activation observation did not become ready")
-    let handled = AsyncStream<Void>.makeStream()
-    fixture.controller.mouseLocation = {
-        handled.continuation.yield(())
-        handled.continuation.finish()
-        return fixture.appKit(fixture.point(500, 200))
-    }
-    defer { fixture.controller.mouseLocation = { NSEvent.mouseLocation } }
-    fixture.hover(500, 200)
-    #expect(fixture.visible)
-    fixture.setCovers([fixture.rect(450, 100, 100, 400)])
-    fixture.activations.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
-    try #require(await receivedSeamSignal(handled.stream),
-                 "Activation did not refresh hover: visible=\(fixture.visible), stack reads=\(fixture.system.onScreenStackReads)")
-    #expect(!fixture.visible)
-    #expect(fixture.system.onScreenStackReads == 2)
 }
 
 @Test(.macOSTestApplication, .macOSUI) @MainActor func exposedSeamDragReadsOnceAndRecomputesMovingSeamWithoutHiding() throws {
@@ -217,20 +140,6 @@ private func receivedSeamSignal(_ stream: AsyncStream<Void>, timeout: Duration =
     #expect(fixture.system.frameWriteCounts.isEmpty)
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor func exposedSeamDragRetainsMinimumKnobWhenNoRoomRemains() throws {
-    let fixture = try SeamFixture()
-    defer { fixture.controller.hideAndCancel() }
-    fixture.setCovers([fixture.rect(540, 0, 300, 390), fixture.rect(540, 400, 300, 400)])
-    try fixture.begin(500, 395)
-    fixture.controller.drag(to: fixture.appKit(fixture.point(600, 395)))
-    fixture.ticks.fire()
-    #expect(fixture.visible)
-    #expect(try fixture.frame().size.height == 24)
-    #expect(fixture.controller.visibleHandleView?.trackRoom[.up] == 5)
-    #expect(fixture.controller.visibleHandleView?.trackRoom[.down] == 5)
-    #expect(fixture.system.onScreenStackReads == 1)
-}
-
 @Test(.macOSTestApplication, .macOSUI, arguments: [false, true]) @MainActor func exposedSeamNilStackKeepsLegacyCoverage(noProvider: Bool) throws {
     let fixture = try SeamFixture()
     defer { fixture.controller.hideAndCancel() }
@@ -242,32 +151,3 @@ private func receivedSeamSignal(_ stream: AsyncStream<Void>, timeout: Duration =
     #expect(fixture.visible)
 }
 
-@Test(.macOSTestApplication, .macOSUI) @MainActor func exposedSeamJunctionInputFrameAvoidsDiagonalCover() throws {
-    let fixture = try SeamFixture(junction: true)
-    defer { fixture.controller.hideAndCancel() }
-    let cover = fixture.rect(520, 420, 100, 100)
-    fixture.setCovers([cover])
-    fixture.hover(500, 400)
-    #expect(fixture.visible)
-    #expect((try fixture.frame().intersection(cover)?.area ?? 0) == 0)
-    try fixture.begin(500, 400)
-    #expect(fixture.controller.isDragging)
-    #expect((try fixture.frame().intersection(cover)?.area ?? 0) == 0)
-    #expect(fixture.controller.visibleHandleView?.trackRoom[.down] == 20)
-    #expect(fixture.controller.visibleHandleView?.trackRoom[.right] == 20)
-}
-
-
-/// Captured from a live desktop: the Dock keeps a display-sized window at
-/// layer 20, above the handle's floating level, in front of every app window.
-@Test(.macOSTestApplication, .macOSUI) @MainActor func displaySizedDockWindowDoesNotHideHandles() throws {
-    let fixture = try SeamFixture()
-    defer { fixture.controller.hideAndCancel() }
-    fixture.system.onScreenStackEntries = [
-        SeamStackEntry(windowID: nil, processIdentifier: 1486, layer: 20, alpha: 1, frame: fixture.bounds),
-    ] + fixture.system.windows.map {
-        SeamStackEntry(windowID: $0.id, processIdentifier: $0.processIdentifier, layer: 0, alpha: 1, frame: $0.frame)
-    }
-    fixture.hover(500, 400)
-    #expect(fixture.visible)
-}

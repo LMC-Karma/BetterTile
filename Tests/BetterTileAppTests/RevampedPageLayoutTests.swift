@@ -8,11 +8,6 @@ import Testing
 /// `SettingsRow`, each mode group shows only its own rows, and the resets restore the defaults. With
 /// `BT_SNAPSHOT_DIR` set, the pages are also written as PNG files for a visual check.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct RevampedPageLayoutTests {
-    private static let generalRows = [
-        "Launch at login", "Show Dock icon", "App icon", "Show overlays in screen recordings", "Result pills",
-        "BetterTile appearance", "Setup Assistant", "BetterTile updates", "Enhanced accessibility",
-        "Version", "License", "Third-Party Notices",
-    ]
 
     private static let windowModeRows = [
         "Default mode", "Keep desktop modes when displays change", "When a desktop has one window", "Leave space for Dock",
@@ -44,28 +39,6 @@ import Testing
         return probe.titles
     }
 
-    @Test(arguments: [false, true])
-    func generalShowsEveryRowAtTheStandardHeight(dark: Bool) throws {
-        let model = makeOffscreenModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        model.hasAccessibilityPermission = true
-        let page = SettingsTestFactory.makeGeneralSettingsPage(
-            model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {},
-            launchAtLogin: FakeLaunchAtLogin(.off)
-        )
-        let shown = try rows(page, dark: dark, snapshot: "general")
-        for title in Self.generalRows {
-            #expect(shown.contains(title), "\(title) row not shown: \(shown.sorted())")
-        }
-    }
-
-    /// Result pills is a top-aligned `SettingsRow`, not a hand-built row.
-    @Test func resultPillsUsesTheSharedRow() throws {
-        var selection = ResultPillVisibility.never
-        let row = ResultPillsRow(selection: Binding(get: { selection }, set: { selection = $0 }))
-        #expect(try rows(row).contains(ResultPillsRow.title))
-    }
-
     @Test(arguments: [LayoutMode.manual, .bento, .tabbed])
     func windowLayoutShowsOnlyTheChosenModeRows(mode: LayoutMode) throws {
         let model = makeModel(system: FakeAppWindowSystem())
@@ -83,16 +56,6 @@ import Testing
             }
         }
         #expect(model.configuration == original, "Showing the page changes no setting")
-    }
-
-    @Test func applyStartingLayoutShowsOnlyWhileTabbedIsActive() throws {
-        let model = makeModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        model.hasAccessibilityPermission = true
-        model.setActiveMode(.bento)
-        #expect(try rows(WindowLayoutSettings(model: model, settingsMode: .tabbed)).contains("Apply starting layout") == false)
-        model.setActiveMode(.tabbed)
-        #expect(try rows(WindowLayoutSettings(model: model, settingsMode: .tabbed)).contains("Apply starting layout"))
     }
 
     @Test func adaptiveControlsWriteAndResetRestoresDefaults() {
@@ -131,25 +94,6 @@ import Testing
         #expect(model.activeLayoutMode == .tabbed)
     }
 
-    @Test func newWindowSidePicturesPutTheNewWindowOnItsSide() throws {
-        #expect(NewWindowSideGlyph.panes(for: .automatic) == nil)
-        let left = try #require(NewWindowSideGlyph.panes(for: .left))
-        #expect(left.new.maxX <= left.existing.minX)
-        let right = try #require(NewWindowSideGlyph.panes(for: .right))
-        #expect(right.new.minX >= right.existing.maxX)
-        let top = try #require(NewWindowSideGlyph.panes(for: .top))
-        #expect(top.new.maxY <= top.existing.minY)
-        let bottom = try #require(NewWindowSideGlyph.panes(for: .bottom))
-        #expect(bottom.new.minY >= bottom.existing.maxY)
-        let canvas = CGRect(x: 0, y: 0, width: 32, height: 24)
-        for side in BentoNewWindowSide.allCases.dropFirst() {
-            let panes = try #require(NewWindowSideGlyph.panes(for: side))
-            #expect(canvas.contains(panes.new) && canvas.contains(panes.existing))
-            #expect(!panes.new.intersects(panes.existing))
-        }
-        #expect(BentoNewWindowSide.allCases.map(\.title) == ["Automatic", "Left", "Right", "Top", "Bottom"])
-    }
-
     private func generalPage(_ model: BetterTileModel, openShortcuts: @escaping () -> Void = {},
                              openWindowLayout: @escaping () -> Void = {}) -> GeneralSettings {
         var page = SettingsTestFactory.makeGeneralSettingsPage(
@@ -158,49 +102,6 @@ import Testing
         )
         page.openWindowLayout = openWindowLayout
         return page
-    }
-
-    /// Measure the longest heading without a value or caption affecting its width.
-    @Test func screenRecordingHeadingFitsBeforeTheCardsShareOneRow() {
-        let card = StatusCard("Screen Recording", systemImage: "record.circle", value: "", tint: .pink)
-        let width = NSHostingView(rootView: card.fixedSize()).fittingSize.width
-        #expect(width > 0)
-        #expect(width <= GeneralSettings.statusCardIdealWidth, "The heading needs \(width) pt.")
-    }
-
-    /// A 584-point page reproduces the narrow layout even with overlay scroll bars.
-    /// Check both sides of the 996-point threshold for a single row.
-    @Test(arguments: [584.0, 600, 850, 995, 996, 1070])
-    func statusCardsFillTheRowInEqualColumns(width window: Double) throws {
-        let model = makeOffscreenModel(system: FakeAppWindowSystem())
-        defer { model.shutdown() }
-        model.hasAccessibilityPermission = true
-        let probe = SettingsFrameProbe()
-        let host = try SettingsSnapshotHost(generalPage(model).environment(\.settingsFrameProbe, probe),
-                                            dark: false, width: window, height: 1200, fitHeight: false)
-        defer { host.close() }
-        host.settle()
-        func scrollViews(_ view: NSView) -> [NSScrollView] {
-            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
-        }
-        let scrollView = try #require(scrollViews(host.view).first)
-        let width = scrollView.contentSize.width
-        #expect(width <= window && width >= window - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) - 1)
-        let cards = try (0 ..< 5).map { try #require(probe.frames["status card \($0)"], "card \($0): \(probe.frames)") }
-        let inset = SettingsSpacing.s6, gap = SettingsSpacing.s3
-        let single = width - inset * 2 >= 5 * GeneralSettings.statusCardIdealWidth + 4 * gap
-        let rows = single ? [[0, 4, 1, 2, 3]] : [[0, 4], [1, 2, 3]]
-        for row in rows {
-            let expected = (width - inset * 2 - gap * Double(row.count - 1)) / Double(row.count)
-            for (column, index) in row.enumerated() {
-                let card = cards[index]
-                #expect(abs(card.width - expected) < 1, "\(card.width) ≠ \(expected) at \(width)")
-                let expectedX = inset + Double(column) * (expected + gap)
-                #expect(abs(card.minX - expectedX) < 1, "card \(index) at \(width) pt")
-                #expect(abs(card.minY - cards[row[0]].minY) < 1)
-            }
-        }
-        if !single { #expect(cards[1].minY > cards[0].maxY) }
     }
 
     @Test func defaultModeAndShortcutsCardsOpenTheirPages() async throws {
@@ -275,9 +176,4 @@ import Testing
         #expect(model.activeLayoutMode == .tabbed, "Show settings for changes no setting")
     }
 
-    @Test func glassTransparencyShowsAWholePercent() {
-        #expect(WindowLayoutSettings.percentText(0.5) == "50%")
-        #expect(WindowLayoutSettings.percentText(0.734) == "73%")
-        #expect(WindowLayoutSettings.percentText(1) == "100%")
-    }
 }

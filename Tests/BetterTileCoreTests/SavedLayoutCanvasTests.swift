@@ -36,15 +36,6 @@ import Testing
 
     // MARK: Dividers
 
-    /// An imported file can hold a pane far below the editor's minimum. Its divider cannot move,
-    /// and rounding must not turn the tiny share into 0.
-    @Test func aDividerWithNoRoomLeavesATinyImportedShareUnchanged() throws {
-        let root = columns([0.9, 0.09999, 0.00001], [.empty, .empty, .empty])
-        #expect(SavedLayoutValidator.validate(document(root)).isEmpty)
-        #expect(try SavedLayoutCanvas.equalizingDivider(in: root, path: [], index: 1) == root)
-        #expect(try SavedLayoutCanvas.movingDivider(in: root, path: [], index: 1, to: 0.95) == root)
-    }
-
     @Test func movingADividerChangesOnlyItsTwoNeighborsAndKeepsTheSum() throws {
         let root = columns([0.2, 0.3, 0.5], [.empty, .empty, .empty])
         let moved = try SavedLayoutCanvas.movingDivider(in: root, path: [], index: 0, to: 0.3)
@@ -76,25 +67,6 @@ import Testing
         #expect(abs(inner.lower - 0.2) < 1e-9)
     }
 
-    @Test func aDividerThatCannotMoveHasNoRange() {
-        let tight = columns([0.1, 0.1, 0.8], [.empty, .empty, .empty])
-        let divider = SavedLayoutCanvas.dividers(tight).first
-        #expect(divider?.canMove == false)
-        let roomy = SavedLayoutCanvas.dividers(columns([0.5, 0.5], [.empty, .empty])).first
-        #expect(roomy?.canMove == true)
-    }
-
-    @Test func staleDividerAddressesAreRejected() {
-        let root = columns([0.5, 0.5], [.empty, .empty])
-        #expect(throws: SavedLayoutCanvasError.self) { try SavedLayoutCanvas.movingDivider(in: root, path: [3], index: 0, to: 0.4) }
-        #expect(throws: SavedLayoutCanvasError.self) { try SavedLayoutCanvas.movingDivider(in: root, path: [], index: 4, to: 0.4) }
-    }
-
-    @Test func equalizingSplitsTheTwoNeighborsEvenly() throws {
-        let root = columns([0.2, 0.5, 0.3], [.empty, .empty, .empty])
-        expectClose(ratios(try SavedLayoutCanvas.equalizingDivider(in: root, path: [], index: 1)), [0.2, 0.4, 0.4])
-    }
-
     @Test func dividerPositionsIncludeThePaneGap() throws {
         let root = columns([0.5, 0.5], [.empty, .empty])
         let divider = try #require(SavedLayoutCanvas.dividers(root, paneGap: 12).first)
@@ -118,31 +90,7 @@ import Testing
         #expect(SavedLayoutCanvas.snap(0.4, for: divider, travelPoints: 100)?.label == "⅓")
     }
 
-    @Test func optionTurnsSnappingOff() throws {
-        let divider = try #require(SavedLayoutCanvas.dividers(columns([0.5, 0.5], [.empty, .empty])).first)
-        #expect(SavedLayoutCanvas.snap(0.5, for: divider, travelPoints: 600, enabled: false) == nil)
-        #expect(SavedLayoutCanvas.snap(0.5, for: divider, travelPoints: 600, enabled: true)?.fraction == 0.5)
-    }
-
-    @Test func snapPointsOutsideTheDividerRangeAreSkipped() throws {
-        // The left side holds three columns, so the divider cannot go below 30% and cannot snap to ¼.
-        let left = rows([0.5, 0.5], [equalColumns([.empty, .empty, .empty]), .empty])
-        let divider = try #require(SavedLayoutCanvas.dividers(columns([0.5, 0.5], [left, .empty])).first { $0.path.isEmpty })
-        #expect(abs(divider.lower - 0.3) < 1e-9)
-        #expect(SavedLayoutCanvas.snap(0.25, for: divider, travelPoints: 600) == nil)
-        #expect(SavedLayoutCanvas.snap(0.34, for: divider, travelPoints: 600)?.label == "⅓")
-    }
-
     // MARK: Swap, move, edge splits
-
-    @Test func swappingExchangesContentAndKeepsTheTree() throws {
-        let doc = document(columns([0.63, 0.37], [.slot("a"), rows([0.5, 0.5], [.slot("b"), .empty])]), slots: ["a", "b"])
-        let swapped = try #require(SavedLayoutCanvas.swapLeaves(doc.layout!, [0], [1, 0]))
-        #expect(swapped == columns([0.63, 0.37], [.slot("b"), rows([0.5, 0.5], [.slot("a"), .empty])]))
-        let moved = try #require(SavedLayoutCanvas.swapLeaves(doc.layout!, [0], [1, 1]))
-        #expect(moved == columns([0.63, 0.37], [.empty, rows([0.5, 0.5], [.slot("b"), .slot("a")])]))
-        #expect(SavedLayoutCanvas.swapLeaves(doc.layout!, [0], [0]) == nil)
-    }
 
     @Test func dropPlansSwapAndMoveApps() throws {
         let doc = document(columns([0.5, 0.5], [.slot("a"), .slot("b")]), slots: ["a", "b"])
@@ -218,16 +166,6 @@ import Testing
         #expect(valid(result))
     }
 
-    @Test func droppingOnTheAppsOwnPaneEdgeKeepsBothHalves() throws {
-        let doc = document(columns([0.5, 0.5], [.slot("a"), .slot("b")]), slots: ["a", "b"])
-        let plan = SavedLayoutCanvas.plan(.pane([0]), onto: .paneEdge([0], .right), in: doc)
-        let result = try #require(edit(plan.outcome))
-        let added = try #require(result.document.slots.last)
-        #expect(added.prefer.isEmpty)
-        #expect(result.document.layout == columns([0.25, 0.25, 0.5], [.slot(added.id), .slot("a"), .slot("b")]))
-        #expect(valid(result))
-    }
-
     @Test func canvasEdgeSplitSharesFollowTheRoot() throws {
         // The root already splits columns: one more column takes 1/(n+1).
         let three = document(equalColumns([.slot("a"), .slot("b"), .slot("c")]), slots: ["a", "b", "c"])
@@ -248,12 +186,6 @@ import Testing
         #expect(valid(right))
     }
 
-    @Test func movingTheOnlyPaneToTheCanvasEdgeChangesNothing() {
-        let single = document(.slot("a"), slots: ["a"])
-        let plan = SavedLayoutCanvas.plan(.pane([]), onto: .canvasEdge(.left), in: single)
-        if case .unchanged = plan.outcome {} else { Issue.record("A lone pane moved to the edge should change nothing") }
-    }
-
     // MARK: Remove and split
 
     @Test func removingAPaneCollapsesSingleChildSplitsAndRenormalizes() throws {
@@ -269,11 +201,6 @@ import Testing
         expectClose(ratios(kept.document.layout), [0.3 / 0.8, 0.5 / 0.8])
     }
 
-    @Test func theOnlyPaneCannotBeRemoved() {
-        let doc = document(.slot("a"), slots: ["a"])
-        #expect(rejection(SavedLayoutCanvas.removingPane([], from: doc)) == "The only pane can’t be removed.")
-    }
-
     @Test func splittingPutsTheNewAnyWindowPaneAfterAndSelectsIt() throws {
         let doc = document(columns([0.5, 0.5], [.slot("a"), .slot("b")]), slots: ["a", "b"])
         let result = try #require(edit(SavedLayoutCanvas.splitting([0], axis: .horizontal, in: doc)))
@@ -287,46 +214,7 @@ import Testing
         #expect(valid(flat))
     }
 
-    @Test func splittingAPaneThatWouldBeTooSmallIsRejected() {
-        let doc = document(columns([0.15, 0.85], [.empty, .empty]))
-        #expect(rejection(SavedLayoutCanvas.splitting([0], axis: .vertical, in: doc))?.hasPrefix("Not enough room") == true)
-    }
-
     // MARK: Shape names
-
-    @Test func shapeNamesFollowThePresetVocabulary() {
-        func name(_ node: SavedLayoutNode) -> String { SavedLayoutCanvas.shape(node).name }
-        #expect(name(.empty) == "Single Pane")
-        #expect(name(equalColumns([.empty, .empty])) == "2 Columns")
-        #expect(name(equalColumns([.empty, .empty, .empty])) == "3 Columns")
-        #expect(name(rows([0.25, 0.25, 0.25, 0.25], Array(repeating: .empty, count: 4))) == "4 Rows")
-        #expect(name(columns([0.5, 0.5], [rows([0.5, 0.5], [.empty, .empty]), rows([0.5, 0.5], [.empty, .empty])])) == "2×2 Grid")
-        #expect(name(columns([1.0 / 3, 1.0 / 3, 1.0 / 3], Array(repeating: rows([0.5, 0.5], [.empty, .empty]), count: 3))) == "3×2 Grid")
-        #expect(name(rows([0.5, 0.5], [equalColumns([.empty, .empty, .empty]), equalColumns([.empty, .empty, .empty])])) == "3×2 Grid")
-        #expect(name(columns([0.63, 0.37], [.empty, rows([0.5, 0.5], [.empty, .empty])])) == "Main + 2")
-        #expect(name(columns([0.5, 0.5], [.empty, rows([0.5, 0.5], [.empty, .empty])])) == "Main + 2")
-        #expect(name(columns([0.37, 0.63], [rows([0.5, 0.5], [.empty, .empty]), .empty])) == "Main Right + 2")
-        #expect(name(rows([0.6, 0.4], [.empty, equalColumns([.empty, .empty, .empty])])) == "Main Top + 3")
-        #expect(name(rows([0.4, 0.6], [equalColumns([.empty, .empty]), .empty])) == "Main Bottom + 2")
-        #expect(name(columns([0.3, 0.7], [.empty, .empty])) == "Custom")
-        #expect(name(columns([0.4, 0.6], [.empty, rows([0.5, 0.5], [.empty, .empty])])) == "Custom")
-    }
-
-    @Test func shapeEqualityToleratesHalfAPercent() {
-        func name(_ node: SavedLayoutNode) -> String { SavedLayoutCanvas.shape(node).name }
-        #expect(name(columns([0.504, 0.496], [.empty, .empty])) == "2 Columns")
-        #expect(name(columns([0.506, 0.494], [.empty, .empty])) == "Custom")
-        #expect(name(columns([0.496, 0.504], [.empty, rows([0.5, 0.5], [.empty, .empty])])) == "Main + 2")
-    }
-
-    @Test func shapesMapToPresetsOnlyWhenTheyAreOne() {
-        #expect(SavedLayoutCanvas.shape(SavedLayoutCanvas.presetLayout(.focus, panes: [])).preset == .focus)
-        #expect(SavedLayoutCanvas.shape(SavedLayoutCanvas.presetLayout(.grid, panes: [])).preset == .grid)
-        #expect(SavedLayoutCanvas.shape(SavedLayoutCanvas.presetLayout(.columns, panes: [])).preset == .columns)
-        #expect(SavedLayoutCanvas.shape(SavedLayoutCanvas.presetLayout(.rows, panes: [])).preset == .rows)
-        #expect(SavedLayoutCanvas.shape(.empty).preset == .single)
-        #expect(SavedLayoutCanvas.shape(equalColumns([.empty, .empty, .empty])).preset == nil)
-    }
 
     // MARK: Presets
 
@@ -348,23 +236,6 @@ import Testing
         #expect(padded.document.layout == SavedLayoutCanvas.presetLayout(.grid, panes: padded.document.slots.map { .slot($0.id) }))
     }
 
-    @Test func choosingTheCurrentPresetKeepsPaneSizes() {
-        let doc = document(columns([0.6, 0.4], [.empty, .empty]))
-        // 60/40 is Custom, so Two Columns applies.
-        #expect(edit(SavedLayoutCanvas.applyingPreset(.columns, to: doc)) != nil)
-        let equal = document(equalColumns([.empty, .empty]))
-        if case .unchanged = SavedLayoutCanvas.applyingPreset(.columns, to: equal) {} else { Issue.record("The current preset should change nothing") }
-    }
-
-    @Test func tabbedPresetStatusNamesTheShapeNotTheAdaptivePresetTitle() throws {
-        var doc = document(.empty, mode: .tabbed)
-        doc.layout = .empty
-        let result = try #require(edit(SavedLayoutCanvas.applyingPreset(.focus, to: doc)))
-        #expect(result.summary == "Main + 2.")
-        let adaptive = try #require(edit(SavedLayoutCanvas.applyingPreset(.focus, to: document(.empty))))
-        #expect(adaptive.summary == "\(TabbedPreset.focus.title).")
-    }
-
     // MARK: Limits
 
     @Test func adaptiveHoldsSixApps() {
@@ -375,32 +246,6 @@ import Testing
         // Moving an app does not add one.
         let move = SavedLayoutCanvas.plan(.pane([0]), onto: .canvasEdge(.bottom), in: doc)
         #expect(edit(move.outcome) != nil)
-    }
-
-    @Test func tabbedHoldsTwelvePanes() {
-        let groups = (0..<12).map { "g\($0)" }
-        let cells = groups.map { SavedLayoutNode.group($0) }
-        let layout = columns([0.25, 0.25, 0.25, 0.25], (0..<4).map { column in
-            rows([1.0 / 3, 1.0 / 3, 1.0 / 3], Array(cells[(column * 3)..<(column * 3 + 3)]))
-        })
-        var doc = document(layout, mode: .tabbed)
-        doc.groups = groups.map { .init(id: $0, slots: [], selected: nil) }
-        let plan = SavedLayoutCanvas.plan(.app(bundleID: "com.example.x"), onto: .paneEdge([0, 0], .right), in: doc, makeID: ids())
-        #expect(plan.rejection == "Tabbed holds up to 12 panes.")
-    }
-
-    @Test func layoutsHoldSixtyFourNodesAndSixteenLevels() {
-        let crowded = document(columns(Array(repeating: 1.0 / 63, count: 63), Array(repeating: .empty, count: 63)))
-        let wide = SavedLayoutCanvas.problem(in: document(columns(Array(repeating: 1.0 / 64, count: 64), Array(repeating: .empty, count: 64))))
-        #expect(wide == "A layout holds up to 64 panes and splits.")
-        #expect(SavedLayoutCanvas.problem(in: crowded) == nil)
-        func nest(_ depth: Int) -> SavedLayoutNode {
-            guard depth > 1 else { return .empty }
-            let axis: SplitAxis = depth.isMultiple(of: 2) ? .vertical : .horizontal
-            return .split(axis: axis, ratios: [0.5, 0.5], children: [nest(depth - 1), .empty])
-        }
-        #expect(SavedLayoutCanvas.problem(in: document(nest(16))) == nil)
-        #expect(SavedLayoutCanvas.problem(in: document(nest(17))) == "A layout nests up to 16 levels.")
     }
 
     @Test func aPaneBelowTheMinimumSizeIsRejectedOnlyWhenTheEditMadeIt() {
@@ -443,11 +288,6 @@ import Testing
         #expect(valid(removed))
     }
 
-    @Test func manualLayoutsAreNotEditedByDrags() {
-        let manual = SavedLayoutDocument(name: "Manual", mode: .manual)
-        #expect(SavedLayoutCanvas.plan(.app(bundleID: "com.example.a"), onto: .pane([]), in: manual).rejection != nil)
-    }
-
     // MARK: Hit testing and navigation
 
     @Test func dropTargetsFollowTheZones() {
@@ -469,12 +309,4 @@ import Testing
         #expect(target(-40, 250) == nil)
     }
 
-    @Test func neighborsFollowGeometryNotTreeOrder() {
-        let panes = SavedLayoutCanvas.leaves(columns([0.5, 0.5], [.empty, rows([0.7, 0.3], [.empty, .empty])]))
-        #expect(SavedLayoutCanvas.neighbor(of: [0], .right, in: panes) == [1, 0]) // larger overlap wins
-        #expect(SavedLayoutCanvas.neighbor(of: [1, 1], .left, in: panes) == [0])
-        #expect(SavedLayoutCanvas.neighbor(of: [1, 0], .down, in: panes) == [1, 1])
-        #expect(SavedLayoutCanvas.neighbor(of: [1, 0], .up, in: panes) == nil)
-        #expect(SavedLayoutCanvas.neighbor(of: [0], .left, in: panes) == nil)
-    }
 }

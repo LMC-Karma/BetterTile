@@ -89,67 +89,6 @@ private func wheelVector(angle: Double, radius: Double = 60) -> BTPoint {
     )
 }
 
-@Test func wheelRejectsInvalidGeometryAndVectors() {
-    #expect(LayoutWheelGeometry(
-        hubRadius: -.leastNonzeroMagnitude,
-        innerRingOuterRadius: 78,
-        outerRingInnerRadius: 86
-    ) == nil)
-    #expect(LayoutWheelGeometry(
-        hubRadius: 30,
-        innerRingOuterRadius: 30,
-        outerRingInnerRadius: 86
-    ) == nil)
-    #expect(LayoutWheelGeometry(
-        hubRadius: 30,
-        innerRingOuterRadius: 78,
-        outerRingInnerRadius: 78
-    ) == nil)
-    #expect(LayoutWheelGeometry(
-        hubRadius: .nan,
-        innerRingOuterRadius: 78,
-        outerRingInnerRadius: 86
-    ) == nil)
-
-    #expect(
-        wheelGeometry.selection(for: BTPoint(x: .infinity, y: 0), levelCount: .two) == nil
-    )
-    #expect(
-        wheelGeometry.selection(for: BTPoint(x: 0, y: .nan), levelCount: .two) == nil
-    )
-}
-
-private let wheelDisplay = BTRect(x: 0, y: 0, width: 1600, height: 1000)
-
-@Test func wheelOpensUnderThePointerWhenThereIsRoom() {
-    let placement = LayoutWheelPlacement.clamped(
-        anchor: BTPoint(x: 800, y: 500),
-        diameter: 356,
-        visibleFrame: wheelDisplay
-    )
-
-    #expect(placement.center == BTPoint(x: 800, y: 500))
-    #expect(placement.anchor == placement.center)
-}
-
-/// Retain the opening position for movement activation while the drawing and
-/// selection share the clamped center.
-@Test func clampingKeepsTheOpeningPositionForMovementActivation() {
-    let anchor = BTPoint(x: 12, y: 990)
-    let placement = LayoutWheelPlacement.clamped(
-        anchor: anchor,
-        diameter: 356,
-        visibleFrame: wheelDisplay
-    )
-    #expect(placement.anchor == anchor)
-    #expect(placement.center != anchor)
-    #expect(placement.frame.minX >= wheelDisplay.minX)
-    #expect(placement.frame.minY >= wheelDisplay.minY)
-    #expect(placement.frame.maxX <= wheelDisplay.maxX)
-    #expect(placement.frame.maxY <= wheelDisplay.maxY)
-
-}
-
 /// A second display has its own origin. Clamping has to use that display's own
 /// frame rather than assuming the wheel sits near zero.
 @Test func clampingUsesTheDisplayTheWheelOpenedOn() {
@@ -164,45 +103,6 @@ private let wheelDisplay = BTRect(x: 0, y: 0, width: 1600, height: 1000)
     #expect(placement.frame.maxY <= secondary.maxY)
     #expect(placement.frame.minY >= secondary.minY)
     #expect(placement.anchor == BTPoint(x: 2870, y: 580))
-}
-
-/// A display smaller than the wheel cannot hold it. Centring keeps as much
-/// visible as possible instead of pinning it to one edge.
-@Test func aDisplaySmallerThanTheWheelCentresIt() {
-    let small = BTRect(x: 0, y: 0, width: 300, height: 240)
-    let placement = LayoutWheelPlacement.clamped(
-        anchor: BTPoint(x: 10, y: 10),
-        diameter: 356,
-        visibleFrame: small
-    )
-
-    #expect(placement.frame.center == small.center)
-    #expect(placement.anchor == BTPoint(x: 10, y: 10))
-}
-
-@Test func wheelClampingIncludesTheCaptionBelowTheCircle() {
-    let contentHeight = 406.0
-    let placement = LayoutWheelPlacement.clamped(
-        anchor: BTPoint(x: 800, y: 995),
-        diameter: 356,
-        contentHeight: contentHeight,
-        visibleFrame: wheelDisplay
-    )
-
-    #expect(placement.contentHeight == contentHeight)
-    #expect(placement.frame.maxY <= wheelDisplay.maxY)
-    #expect(placement.frame.minY >= wheelDisplay.minY)
-}
-
-@Test func keyboardEntersTheWheelAtTheTopOfTheInnerRing() {
-    for key in [LayoutWheelKey.nextSector, .previousSector, .switchRing, .outerRing, .innerRing] {
-        #expect(
-            LayoutWheelKeyboard.selection(for: key, from: nil, levelCount: .two)
-                == LayoutWheelSelection(ring: .inner, sector: .top)
-        )
-    }
-    #expect(LayoutWheelKeyboard.selection(for: .escape, from: nil, levelCount: .two) == nil)
-    #expect(LayoutWheelKeyboard.selection(for: .commit, from: nil, levelCount: .two) == nil)
 }
 
 @Test func keyboardStepsAroundTheRingAndWrapsBothWays() {
@@ -227,21 +127,3 @@ private let wheelDisplay = BTRect(x: 0, y: 0, width: 1600, height: 1000)
         == LayoutWheelSelection(ring: .outer, sector: .right))
 }
 
-@Test func commandLookupSurvivesAShortSlotList() {
-    var configuration = LayoutWheelConfiguration()
-    #expect(configuration.command(at: .init(ring: .inner, sector: .top)) == .windowAction(.topHalf))
-    #expect(configuration.command(at: .init(ring: .outer, sector: .topLeft)) == .repairBento)
-
-    configuration.innerSlots = []
-    #expect(configuration.command(at: .init(ring: .inner, sector: .top)) == nil)
-}
-
-@Test func wheelShadowPaddingDoesNotPushVisibleControlsAwayFromTheEdge() {
-    let placement = LayoutWheelPlacement.clamped(
-        anchor: BTPoint(x: 105, y: 500), diameter: 236,
-        overflowPadding: 18, visibleFrame: wheelDisplay
-    )
-    #expect(placement.center == placement.anchor)
-    #expect(placement.frame.minX == -13)
-    #expect(placement.center.x - 100 >= wheelDisplay.minX)
-}

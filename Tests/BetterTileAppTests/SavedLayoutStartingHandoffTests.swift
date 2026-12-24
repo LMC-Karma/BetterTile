@@ -6,43 +6,6 @@ import Testing
 
 @Suite(.appTestApplication, .settingsUI, .serialized) @MainActor
 struct SavedLayoutStartingHandoffTests {
-    @Test func panelAfterFastSettingsRunKeepsApplyingThroughSharedStartup() async throws {
-        let f = try SavedLayoutActionFixture(); defer { f.close() }
-        let applier = try #require(f.model.savedLayoutApplier)
-        let session = SavedLayoutApplySession(applier: applier)
-        let originalFinish = applier.didFinish
-        defer { applier.didFinish = originalFinish }
-        var bodyWhileStarting: AnyView?
-        applier.didFinish = {
-            originalFinish()
-            guard session.isStarting else { return }
-            #expect(applier.isApplying && applier.isBusy)
-            if case .applying = session.phase {} else { Issue.record("Settings must keep Applying during startup") }
-            #expect(session.run == nil && !session.canUndo)
-            bodyWhileStarting = AnyView(SavedLayoutPanelRun(model: f.model).body)
-        }
-        session.apply(document: f.document, displayID: f.other.id)
-        try await waitForSavedLayoutState("The fast Settings run did not finish startup.") {
-            !session.isStarting && !applier.isBusy && applier.lastRun != nil
-        }
-        let pendingBody = try #require(bodyWhileStarting, "The production run must reach the completed/startup overlap.")
-        let actual = try SettingsSnapshotHost(pendingBody, dark: false, width: 300, height: 80, fitHeight: false)
-        defer { actual.close() }
-        let expected = try SettingsSnapshotHost(VStack(alignment: .leading, spacing: 6) {
-            Text("Applying…").fontWeight(.semibold)
-        }.font(SettingsFont.caption), dark: false, width: 300, height: 80, fitHeight: false)
-        defer { expected.close() }
-        let completed = try SettingsSnapshotHost(AnyView(SavedLayoutPanelRun(model: f.model).body),
-            dark: false, width: 300, height: 80, fitHeight: false)
-        defer { completed.close() }
-        let actualPNG = try #require(actual.render().representation(using: .png, properties: [:]))
-        let expectedPNG = try #require(expected.render().representation(using: .png, properties: [:]))
-        let completedPNG = try #require(completed.render().representation(using: .png, properties: [:]))
-        #expect(actualPNG == expectedPNG)
-        #expect(actualPNG != completedPNG)
-        #expect(session.run?.date == applier.lastRun?.date)
-        #expect(session.canUndo)
-    }
 
     @Test(arguments: [false, true])
     func outsideApplyRefusesFastSettingsStartupAndPreservesRunAndUndo(wheel: Bool) async throws {

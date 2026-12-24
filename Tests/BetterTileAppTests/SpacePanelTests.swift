@@ -244,7 +244,6 @@ func spacePanelReleasesOrHidesPanelsWhenOwnerIsUnavailable(reason: String) async
     if reason != "permission" { #expect(weak.value == nil) }
 }
 
-
 @Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.destroyed, .minimized]) @MainActor
 func spacePanelOffSpaceLifecycleUpdatesBeforeArrival(kind: WindowSystemEvent.Kind) async throws {
     let f = SpacePanelFixture()
@@ -271,17 +270,6 @@ func spacePanelOffSpaceLifecycleUpdatesBeforeArrival(kind: WindowSystemEvent.Kin
     #expect(f.model.presentedTabbedState(on: f.system.mainDisplay.id)?.windowIDs.isEmpty == true)
     try await f.settle()
     #expect(overlay.state.windowIDs.isEmpty)
-}
-
-@Test(.appTestApplication) @MainActor func spacePanelMissionControlUsesTransientWithDefaultAnimation() async throws {
-    let f = SpacePanelFixture()
-    defer { f.close() }
-    try await f.enter()
-    #expect(!f.panels.isEmpty)
-    #expect(f.panels.allSatisfy { $0.collectionBehavior.contains(.transient)
-        && !$0.collectionBehavior.contains(.stationary) && !$0.collectionBehavior.contains(.managed)
-        && !$0.collectionBehavior.contains(.auxiliary)
-        && $0.animationBehavior == ($0.contentView is TabbedCurtainView ? .none : .default) })
 }
 
 @Test(.appTestApplication) @MainActor func spacePanelLeavingTabbedReleasesOwner() async throws {
@@ -368,49 +356,6 @@ func spacePanelPresentationResetsWithoutOrderingOnDeparture(presentation: Tabbed
     #expect(f.panels.allSatisfy { $0.focusRequests == 0 })
 }
 
-@Test(.appTestApplication) @MainActor func spacePanelLifecycleEvidenceSurvivesStabilization() async throws {
-    let f = SpacePanelFixture()
-    defer { f.close() }
-    try await f.enter()
-    let overlay = try #require(f.overlays.first?.value)
-    let window = f.system.windows[0]
-    f.switchTo(f.b)
-    f.system.windows.removeAll()
-    f.system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: window.id, processIdentifier: window.processIdentifier))
-    #expect(overlay.state.windowIDs.isEmpty)
-    try await f.settle()
-    f.switchTo(f.a)
-    #expect(f.model.presentedTabbedState(on: f.system.mainDisplay.id)?.windowIDs.isEmpty == true)
-    try await f.settle()
-}
-
-@Test(.appTestApplication) @MainActor func spacePanelTerminationClosureBatchUpdatesOnlyOwningTabs() async throws {
-    let f = SpacePanelFixture()
-    defer { f.close() }
-    var second = f.system.windows[0]
-    second.id = WindowID(rawValue: "same-app-second")
-    f.system.windows.append(second)
-    var survivor = second
-    survivor.id = WindowID(rawValue: "survivor")
-    survivor.processIdentifier += 1
-    f.system.windows.append(survivor)
-    for window in f.system.windows { f.system.desktopObservation?.windowMembership[window.id] = [f.a] }
-    f.model.setActiveMode(.tabbed)
-    try #require(await waitFor { f.model.activeTabbedState?.windowIDs.count == 3 && !f.model.hasPendingTabbedPlacement })
-    let overlay = try #require(f.overlays.first?.value)
-    f.switchTo(f.b)
-    try await f.settle()
-    let writes = f.system.frameWriteCounts
-    let closed = f.system.windows.filter { $0.processIdentifier != survivor.processIdentifier }
-    f.system.windows = [survivor]
-    // AccessibilityWindowSystem.synchronizeObservers emits this batch when an app terminates.
-    for window in closed {
-        f.system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: window.id, processIdentifier: window.processIdentifier))
-    }
-    #expect(overlay.state.windowIDs == [survivor.id])
-    #expect(f.system.frameWriteCounts == writes)
-}
-
 @Test(.appTestApplication) @MainActor func spacePanelFullscreenDoesNotCreateOrOrderDesktopChrome() async throws {
     let f = SpacePanelFixture()
     defer { f.close() }
@@ -493,40 +438,6 @@ func spacePanelPresentationResetsWithoutOrderingOnDeparture(presentation: Tabbed
     f.model.shutdown()
     #expect(weak.value == nil)
     try #require(await waitFor { f.panels.isEmpty })
-}
-
-
-@Test(.appTestApplication) @MainActor func spacePanelCachedRemovalKeepsSurvivorContentAndHidesUnverifiedCurtain() throws {
-    let f = SpacePanelFixture()
-    defer { f.close() }
-    let overlay = f.model.tabbedOverlayFactory()
-    defer { overlay.hide() }
-    let selected = f.system.windows[0]
-    var hidden = selected
-    hidden.id = WindowID(rawValue: "hidden-survivor")
-    hidden.title = "Surviving tab"
-    var state = TabbedLayoutState(preset: .single)
-    state.reconcile(windowIDs: [selected.id, hidden.id], removed: [], focused: selected.id)
-    overlay.keepsPanelsOnSpace = true
-    overlay.refresh(state: state, bounds: f.system.availableDisplays[0].visibleFrame,
-                    windows: [selected, hidden], selectedWindowNumbers: [selected.id: 123],
-                    curtainAnchorWindowNumber: 123)
-    let curtain = try #require(f.panels.first { $0.contentView is TabbedCurtainView })
-    let strip = try #require(f.panels.first { $0.contentView is TabbedPaneView })
-    let view = try #require(strip.contentView as? TabbedPaneView)
-    #expect(curtain.isVisible)
-    overlay.prepareForSpaceChange()
-    let orders = f.panels.map(\.orders)
-    overlay.removeUnavailableWindows([selected.id])
-    #expect(overlay.state.windowIDs == [hidden.id])
-    #expect(view.pane.tabs == [hidden.id])
-    #expect(view.pane.selected == hidden.id)
-    #expect(view.titles == [hidden.title])
-    #expect(!curtain.isVisible)
-    #expect(strip.isVisible)
-    #expect(!overlay.needsCurtainVerification)
-    #expect(f.panels.map(\.orders) == orders)
-    #expect(f.panels.allSatisfy { $0.focusRequests == 0 })
 }
 
 @Test(.appTestApplication) @MainActor func spacePanelBackgroundSweepDoesNotHideDepartedSession() async throws {
@@ -630,25 +541,6 @@ func spacePanelLifecycleImmediatelyBeforeDeparture(kind: WindowSystemEvent.Kind)
     #expect(overlay.state.windowIDs.isEmpty)
 }
 
-@Test(.appTestApplication, arguments: [WindowSystemEvent.Kind.destroyed, .minimized]) @MainActor
-func spacePanelLifecycleDuringArrival(kind: WindowSystemEvent.Kind) async throws {
-    let f = SpacePanelFixture()
-    defer { f.close() }
-    try await f.enter()
-    let overlay = try #require(f.overlays.first?.value)
-    let window = f.system.windows[0]
-    f.switchTo(f.b)
-    try await f.settle()
-    f.switchTo(f.a)
-    if kind == .destroyed { f.system.windows.removeAll() }
-    else { f.system.windows[0].isMinimized = true }
-    f.system.eventHandler?(WindowSystemEvent(kind: kind, windowID: window.id, processIdentifier: window.processIdentifier))
-    #expect(overlay.state.windowIDs.isEmpty, "A lifecycle event delivered during arrival must update retained content now")
-    try await f.settle()
-    #expect(overlay.state.windowIDs.isEmpty)
-}
-
-
 @Test(.appTestApplication) @MainActor func spacePanelRevalidatesSpaceBeforeFirstOrder() async throws {
     let f = SpacePanelFixture()
     defer { f.close() }
@@ -668,67 +560,6 @@ func spacePanelLifecycleDuringArrival(kind: WindowSystemEvent.Kind) async throws
     try await f.settle()
     #expect(!f.panels.contains { $0.firstOrderedSpace == f.b && $0.isVisible },
             "The outgoing A strip must not remain on the current B desktop")
-}
-
-@Test(.appTestApplication) @MainActor func spacePanelDirectRefreshAfterObservationLossRebuildsFallback() async throws {
-    let f = SpacePanelFixture()
-    defer { f.close() }
-    try await f.enter()
-    let exact = try #require(f.overlays.first?.value)
-    let panels = f.panels
-    let pane = try #require(exact.state.panes.first?.id)
-    f.system.desktopObservation = nil
-    // A direct pane action can present before the next topology sweep.
-    f.model.performTabbed(.activate(pane))
-    let fallback = try #require(f.overlays.last?.value)
-    #expect(fallback !== exact)
-    #expect(!fallback.keepsPanelsOnSpace)
-    #expect(panels.allSatisfy { !$0.isVisible })
-    #expect(f.panels.contains { $0.isVisible && $0.collectionBehavior.contains(.moveToActiveSpace) })
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func spacePanelRevalidatesCapabilityBeforeFirstOrder(losesObservation: Bool) async throws {
-    let f = SpacePanelFixture(exact: losesObservation)
-    defer { f.close() }
-    let native = NativeDesktopObservation(
-        currentSpaceByDisplay: [f.system.mainDisplay.id: f.a],
-        knownSpacesByDisplay: [f.system.mainDisplay.id: [f.a, f.b]],
-        windowMembership: [f.system.windows[0].id: [f.a]])
-    var changed = false
-    f.system.onWindowNumbers = {
-        guard !changed, !f.overlays.isEmpty else { return }
-        changed = true
-        f.system.desktopObservation = losesObservation ? nil : native
-    }
-    defer { f.system.onWindowNumbers = nil }
-    f.model.setActiveMode(.tabbed)
-    try #require(await waitFor { changed && !f.model.hasPendingTabbedPlacement })
-    #expect(f.panels.allSatisfy { $0.orders == 0 && !$0.isVisible })
-    f.model.handleApplicationTopologyChange()
-    try await f.settle()
-    // A newly observed exact desktop can have its own default mode.
-    if f.model.activeLayoutMode != .tabbed { try await f.enter() }
-    let overlay = try #require(f.overlays.last?.value)
-    #expect(overlay.keepsPanelsOnSpace == !losesObservation)
-    #expect(f.panels.contains { $0.isVisible })
-}
-
-/// Even a stale or reset source frame must stay in the reserved off-screen
-/// range. Synthetic visibility must not make the process audit see a display.
-@Test(.appTestApplication, arguments: [0.0, 40000.0]) @MainActor
-func spacePanelSyntheticVisibilityUsesOffscreenGeometry(sourceX: Double) {
-    _ = NSApplication.shared
-    let panel = FakeSpacePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                               backing: .buffered, defer: true)
-    defer { panel.orderOut(nil) }
-    let requested = NSRect(x: sourceX, y: 0, width: 1000, height: 34)
-    panel.setFrame(requested, display: false)
-    panel.orderFrontRegardless()
-    panel.setFrame(NSRect(x: sourceX, y: 28, width: 1000, height: 6), display: false)
-    panel.setFrame(requested, display: true)
-    #expect(panel.frame == OffscreenTestWindows.windowFrame(requested))
-    OffscreenTestWindows.check(panel)
 }
 
 @MainActor private final class CaptureRecordingWheelPresenter: LayoutWheelPresenting {

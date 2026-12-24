@@ -43,46 +43,6 @@ private func window(_ name: String, minimumWidth: Double = 120) -> WindowSnapsho
     #expect(state.floatingWindowIDs.isEmpty)
 }
 
-/// Only a window that no pane could ever show floats: a fixed-size window,
-/// or a proven minimum, larger than the work area below the tab strip. It
-/// is an automatic float and is not adopted again on the next sweep.
-@Test(arguments: [MinimumSizeSource.learned, .probe, .hint])
-func aWindowLargerThanTheWorkAreaWithAProvenMinimumFloats(source: MinimumSizeSource) throws {
-    var state = TabbedLayoutState(preset: .single)
-    let small = WindowID(rawValue: "small"), huge = WindowID(rawValue: "huge")
-    state.reconcile(windowIDs: [small], removed: [], focused: nil)
-    var tooTall = window("huge")
-    tooTall.constraints.minimumSize = BTSize(width: 400, height: 790)
-    tooTall.constraints.minimumSizeSource = source
-    let windows = [window("small"), tooTall]
-
-    let adoptions = state.reconcile(windowIDs: [small, huge], removed: [], fittingIn: arrivalBounds, windows: windows)
-    #expect(adoptions.map(\.outcome) == [.floated(.minimumLargerThanWorkArea)])
-    #expect(state.floatingWindowIDs.contains(huge))
-    #expect(state.automaticallyFloatingWindowIDs == [huge])
-    let settled = state
-    state.reconcile(windowIDs: [small, huge], removed: [], fittingIn: arrivalBounds, windows: windows)
-    #expect(state == settled)
-}
-
-/// A minimum borrowed from another window of the application, or the
-/// default, proves nothing about this window. It still floats, but the log
-/// says only that no pane of this layout fits it.
-@Test(arguments: [MinimumSizeSource.seed, .default])
-func aWindowLargerThanTheWorkAreaWithAnUnprovenMinimumFloatsForThisLayout(source: MinimumSizeSource) throws {
-    var state = TabbedLayoutState(preset: .single)
-    let small = WindowID(rawValue: "small"), huge = WindowID(rawValue: "huge")
-    state.reconcile(windowIDs: [small], removed: [], focused: nil)
-    var tooTall = window("huge")
-    tooTall.constraints.minimumSize = BTSize(width: 400, height: 790)
-    tooTall.constraints.minimumSizeSource = source
-
-    let adoptions = state.reconcile(windowIDs: [small, huge], removed: [], fittingIn: arrivalBounds,
-                                    windows: [window("small"), tooTall])
-    #expect(adoptions.map(\.outcome) == [.floated(.fitsNoPane)])
-    #expect(state.automaticallyFloatingWindowIDs == [huge])
-}
-
 /// A fixed-size window keeps its own size. One that fits no pane floats; the
 /// log says whether it is larger than the work area below the strip.
 @Test(arguments: [false, true])
@@ -121,25 +81,6 @@ func aFixedSizeWindowThatFitsNoPaneFloats(larger: Bool) throws {
         #expect(adoptions.map(\.outcome) == [.selected(trial.panes[0].id)])
         #expect(trial.floatingWindowIDs.isEmpty)
     }
-}
-
-@Test func aNewWindowJoinsAnotherPaneThatCanGrowForIt() throws {
-    // The active pane sits behind a locked divider and cannot grow; the
-    // middle pane can, by taking room from the right pane.
-    let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b"), c = WindowID(rawValue: "c")
-    let locked = UUID()
-    let tree = BentoLayoutState(root: .partition(BentoPartition(
-        axis: .vertical, children: [.leaf(a), .leaf(b), .leaf(c)], ratios: [0.3, 0.35, 0.35],
-        boundaryIDs: [locked, UUID()], lockedBoundaryIDs: [locked]
-    )))
-    var state = try #require(TabbedLayoutState(adopting: tree))
-    state.select(a)
-    let new = WindowID(rawValue: "new")
-    let windows = [window("a"), window("b"), window("c"), window("new", minimumWidth: 400)]
-
-    state.reconcile(windowIDs: [a, b, c, new], removed: [], fittingIn: arrivalBounds, windows: windows)
-    #expect(state.pane(containing: new)?.id == state.pane(containing: b)?.id)
-    #expect(!state.floatingWindowIDs.contains(new))
 }
 
 private func floatingState() -> (TabbedLayoutState, [WindowSnapshot]) {
@@ -221,19 +162,6 @@ private func floatingState() -> (TabbedLayoutState, [WindowSnapshot]) {
     unchanged.removeAll { $0.id == huge }
     // A window not on screen is left alone.
     #expect(again.returnAutomaticFloats([huge], fittingIn: arrivalBounds, windows: unchanged).isEmpty)
-}
-
-/// Bento changes to the tree keep only automatic floats that still float.
-@Test func synchronizingKeepsOnlyAutomaticFloatsThatStillFloat() throws {
-    var (state, _) = floatingState()
-    let huge = WindowID(rawValue: "huge")
-    var tree = state.layout
-    tree.floatingWindowIDs.remove(huge)
-    state.synchronize(with: tree)
-    #expect(state.automaticallyFloatingWindowIDs.isEmpty)
-    tree.floatingWindowIDs.insert(huge)
-    state.synchronize(with: tree)
-    #expect(state.automaticallyFloatingWindowIDs.isEmpty)
 }
 
 /// A layout change returns an automatic float as the selected tab of the

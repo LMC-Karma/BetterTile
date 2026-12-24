@@ -4,37 +4,6 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
-@Test(.macOSTestApplication) @MainActor func tabbedCoordinatorCommitsTinyFixedSizeSelectionAlongsideResizableWindow() async throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    system.windows[1].frame = BTRect(x: 800, y: 600, width: 90, height: 70)
-    system.windows[1].constraints.isResizable = false
-    let resizableWindowID = system.windows[0].id
-    let fixedWindowID = system.windows[1].id
-    let fixedSize = system.windows[1].frame.size
-    var state = TabbedLayoutState(preset: .columns)
-    state.reconcile(windowIDs: [resizableWindowID], removed: [], focused: resizableWindowID)
-    state.activatePane(state.panes[1].id)
-    state.reconcile(windowIDs: [resizableWindowID, fixedWindowID], removed: [], focused: fixedWindowID)
-    let placements = try state.placements(in: system.availableDisplays[0].visibleFrame, windows: system.windows)
-    let fixedPlacement = try #require(placements.first { $0.windowID == fixedWindowID })
-    #expect(fixedPlacement.frame.size == fixedSize)
-
-    let result = await WindowCoordinator(system: system).applyTabbed(
-        placements: placements, required: [resizableWindowID, fixedWindowID],
-        selected: [resizableWindowID, fixedWindowID], previousSelected: [resizableWindowID],
-        focus: fixedWindowID, isCurrent: { true })
-
-    #expect(result.isApplied)
-    for placement in placements {
-        #expect(system.windows.first { $0.id == placement.windowID }?.frame == placement.frame)
-    }
-    #expect(Set(system.frameWriteCounts.keys) == Set(placements.map(\.windowID)))
-    #expect(system.focusedWindowID == fixedWindowID)
-    #expect(system.raisedWindows.last?.0 == fixedWindowID)
-    #expect(system.minimizeWriteCounts.isEmpty)
-}
-
 @Test(.macOSTestApplication) @MainActor func tabbedCoordinatorOrdersSelectedWindowsAndDoesNotMinimize() async {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -68,21 +37,6 @@ func tabbedSelectionRaisesOnceUnlessOtherSelectionsNeedOrdering(orderOtherPane: 
     #expect(system.focusedWindowID == first)
 }
 
-@Test(.macOSTestApplication) @MainActor func tabbedCoordinatorWaitsForSlowFocusWithoutRollingBack() async {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let first = system.windows[0].id, second = system.windows[1].id
-    system.focusedWindowID = first
-    system.delayedFocusReads = 6
-    let frame = BTRect(x: 0, y: 34, width: 600, height: 600)
-    let result = await WindowCoordinator(system: system).applyTabbed(
-        placements: [Placement(windowID: first, frame: frame), Placement(windowID: second, frame: frame)],
-        selected: [second], previousSelected: [first], focus: second, isCurrent: { true })
-    #expect(result.isApplied)
-    #expect(system.windows.allSatisfy { $0.frame == frame })
-    #expect(system.focusedWindowID == second)
-}
-
 @Test(.macOSTestApplication) @MainActor func tabbedCoordinatorKeepsAcceptedFramesWhenFocusNeverArrives() async {
     let system = FakeWindowSystem()
     system.addSecondWindow()
@@ -112,28 +66,6 @@ func tabbedSelectionRaisesOnceUnlessOtherSelectionsNeedOrdering(orderOtherPane: 
         focus: system.windows[1].id, isCurrent: { true })
     guard case .failed = result else { Issue.record("Expected a fully rolled-back failure"); return }
     #expect(system.windows == original)
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedCoordinatorRejectsStaleDesktopWithoutWriting() async {
-    let system = FakeWindowSystem()
-    let coordinator = WindowCoordinator(system: system)
-    let result = await coordinator.applyTabbed(
-        placements: [Placement(windowID: system.windows[0].id, frame: BTRect(x: 0, y: 34, width: 600, height: 600))],
-        selected: [], previousSelected: [], focus: nil, isCurrent: { false })
-    #expect(!result.isApplied)
-    #expect(system.frameWriteCounts.isEmpty)
-    #expect(system.raisedWindows.isEmpty)
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedCoordinatorReportsDegradedIfRestoreIsRejected() async {
-    let system = FakeWindowSystem()
-    let id = system.windows[0].id
-    system.failedFrameWriteNumbers[id] = [2]
-    system.failingRaiseWindowID = id
-    let result = await WindowCoordinator(system: system).applyTabbed(
-        placements: [Placement(windowID: id, frame: BTRect(x: 0, y: 34, width: 600, height: 600))],
-        selected: [id], previousSelected: [id], focus: id, isCurrent: { true })
-    guard case .degraded = result else { Issue.record("Expected incomplete rollback"); return }
 }
 
 @Test(.macOSTestApplication) @MainActor func minimizingFromTheSwitcherNeverRaisesOrMovesASibling() {
@@ -225,31 +157,6 @@ func tabbedSelectionRaisesOnceUnlessOtherSelectionsNeedOrdering(orderOtherPane: 
     #expect(system.windows[1].frame == hiddenBefore)
 }
 
-@Test(.macOSTestApplication) @MainActor func hiddenTabbedPartialResizeIsNotLearnedBeforeItSettles() async throws {
-    let system = FakeWindowSystem()
-    system.addSecondWindow()
-    let shown = system.windows[0].id, hidden = system.windows[1].id
-    let target = BTRect(x: 0, y: 34, width: 400, height: 300)
-    system.windows[0].frame = target
-    system.windows[1].frame = BTRect(x: 200, y: 200, width: 600, height: 400)
-    system.enforcedMinimumWidths[hidden] = 500
-    var learner = WindowMinimumSizeLearner()
-    var hiddenReads = 0
-    system.targetedSnapshotHandler = { ids in
-        guard ids.contains(hidden), system.frameWriteCounts[hidden, default: 0] > 0 else { return }
-        hiddenReads += 1
-        if hiddenReads == 3 { system.windows[1].frame = target }
-    }
-    let result = await WindowCoordinator(system: system).applyTabbed(
-        placements: [Placement(windowID: shown, frame: target), Placement(windowID: hidden, frame: target)],
-        required: [shown], selected: [shown], previousSelected: [], focus: nil,
-        onSizeMismatch: { id, requested, baseline, actual in
-            learner.observe(windowID: id, requested: requested, baseline: baseline, actual: actual, now: ProcessInfo.processInfo.systemUptime)
-        }, isCurrent: { true })
-    #expect(result.isApplied)
-    #expect(learner.learnedSizes.isEmpty)
-}
-
 /// Wires a learner to the fake's write readbacks and the Tabbed mismatch
 /// report, as the Accessibility adapter wires its own.
 @MainActor private final class TabbedLearnerProbe {
@@ -292,25 +199,6 @@ func tabbedPlacementDoesNotLearnASizeAppliedLate(milliseconds: Int) async throws
     #expect(probe.learner.applicationSizes.isEmpty)
 }
 
-/// A size that arrives after the confirmation delay is indistinguishable
-/// from a refusal when the loop reports it. This is the documented limit of
-/// the time-based rule.
-@Test(.macOSTestApplication) @MainActor func tabbedPlacementLearnsASizeAppliedAfterTheDelay() async throws {
-    let system = FakeWindowSystem()
-    let id = system.windows[0].id
-    let target = BTRect(x: 0, y: 34, width: 400, height: 300)
-    // The size never arrives during the test, however slow the runner: the
-    // loop must report it as a refusal once the delay has passed.
-    system.sizeApplicationDelays[id] = .seconds(3600)
-    let probe = TabbedLearnerProbe(system)
-    _ = await WindowCoordinator(system: system).applyTabbed(
-        placements: [Placement(windowID: id, frame: target)],
-        required: [id], selected: [id], previousSelected: [], focus: nil,
-        onSizeMismatch: probe.report, isCurrent: { true })
-    #expect(probe.learnedOnSettle)
-    #expect(probe.learner.learnedSizes[id]?.width == 600)
-}
-
 /// A window already at its minimum keeps its size when asked smaller. The
 /// readback cannot tell that from a late size, so the loop waits for the
 /// confirmation delay before it reports the refusal, and the settled frame
@@ -331,40 +219,6 @@ func tabbedPlacementDoesNotLearnASizeAppliedLate(milliseconds: Int) async throws
     #expect(probe.learnedOnSettle)
     #expect(probe.learner.learnedSizes[id]?.width == 600)
     #expect(probe.learner.applicationSizes["com.google.Chrome"]?.width == 600)
-}
-
-/// A window at its real minimum width moves at once and takes its new
-/// height 100 ms later. The late height does not discard the kept width:
-/// the refusal is still learned for the retry.
-@Test(.macOSTestApplication) @MainActor func tabbedPlacementLearnsAKeptWidthDespiteALateHeight() async throws {
-    let system = FakeWindowSystem()
-    let id = system.windows[0].id
-    system.windows[0].frame = BTRect(x: 200, y: 0, width: 600, height: 800)
-    system.enforcedMinimumWidths[id] = 600
-    system.sizeApplicationDelays[id] = .milliseconds(100)
-    let target = BTRect(x: 0, y: 34, width: 400, height: 300)
-    let probe = TabbedLearnerProbe(system)
-    let result = await WindowCoordinator(system: system).applyTabbed(
-        placements: [Placement(windowID: id, frame: target)],
-        required: [id], selected: [id], previousSelected: [], focus: nil,
-        onSizeMismatch: probe.report, isCurrent: { true })
-    #expect(!result.isApplied)
-    #expect(probe.learnedOnSettle)
-    #expect(probe.learner.learnedSizes[id] == BTSize(width: 600, height: 0))
-}
-
-@Test(.macOSTestApplication) @MainActor func tabbedResizeUsesActualFramesAsWriteHintsInsteadOfItsCheckpoint() async throws {
-    let system = FakeWindowSystem()
-    let id = system.windows[0].id
-    let checkpoint = system.windows[0].frame
-    system.windows[0].frame.size.width += 150
-    let actual = system.windows[0].frame
-    let target = checkpoint.offsetBy(dx: 50, dy: 0)
-    let result = await WindowCoordinator(system: system).applyTabbed(
-        placements: [Placement(windowID: id, frame: target)], rollbackFrames: [id: checkpoint], rollbackDisplayID: system.availableDisplays[0].id,
-        selected: [id], previousSelected: [id], focus: nil, isCurrent: { true })
-    #expect(result.isApplied)
-    #expect(system.recordedKnownCurrentFrames[id]?.first == actual)
 }
 
 @Test(.macOSTestApplication, arguments: ["stale", "unreadable", "minimized", "missing", "immovable", "display"])

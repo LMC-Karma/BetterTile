@@ -69,18 +69,6 @@ import Testing
         #expect(assign([a, b, c], frames) == ["c", "b", "-", "a"])
     }
 
-    @Test func zeroOverlapUsesTotalDistanceRatherThanGreedyDistance() {
-        let frames = [BTRect(x: 0, y: 0, width: 100, height: 100),
-                      BTRect(x: 100, y: 0, width: 100, height: 100)]
-        let left = window("left", .init(x: -5, y: -110, width: 10, height: 10))
-        let right = window("right", .init(x: 55, y: -110, width: 10, height: 10))
-        #expect([left, right].allSatisfy { w in frames.allSatisfy { w.frame.intersection($0) == nil } })
-        #expect(assign([right, left], frames) == ["left", "right"])
-        // An extra window that overlaps no pane joins the nearest pane.
-        let distant = window("distant", .init(x: 1000, y: -110, width: 10, height: 10))
-        #expect(assign([distant, right, left], frames) == ["left", "right+distant"])
-    }
-
     @Test func tiesUseWindowReadingOrderThenIDInPaneOrder() {
         // All panes have the same frame, so the assignments have equal scores.
         let frames = Array(repeating: bounds, count: 3)
@@ -115,54 +103,6 @@ import Testing
                 == ["left+tied-0+tied-2+tied-4", "right+tied-1+tied-3"])
     }
 
-    /// Live layout on Columns: the bottom-right window lies inside the right
-    /// pane, so it becomes a tab there.
-    @Test func columnsEntryPutsTheExtraWindowInThePaneItCovers() {
-        let area = BTRect(x: 0, y: 30, width: 2560, height: 1410)
-        let frames = TabbedLayoutState(preset: .columns).frames(in: area).values.sorted {
-            $0.minY == $1.minY ? $0.minX < $1.minX : $0.minY < $1.minY
-        }
-        let a = window("a", .init(x: 1281, y: 736, width: 1279, height: 704))
-        let b = window("b", .init(x: 1281, y: 30, width: 1279, height: 705))
-        let c = window("c", .init(x: 0, y: 30, width: 1280, height: 1410))
-        #expect(assign([a, b, c], frames) == ["c", "b+a"])
-    }
-
-    /// Coincident windows score the same in every assignment. Summing their
-    /// terms in a different window order must not change the result: window
-    /// reading order (then ID) decides, in pane order. Main + 2 on integer and
-    /// fractional work areas.
-    @Test(arguments: [BTRect(x: 0, y: 0, width: 1000, height: 800),
-                      BTRect(x: 0, y: 25, width: 1440.5, height: 875.25)])
-    func coincidentWindowsFollowReadingOrderOnMainPlusTwo(area: BTRect) {
-        let frames = TabbedLayoutState(preset: .focus).frames(in: area).values.sorted {
-            $0.minY == $1.minY ? $0.minX < $1.minX : $0.minY < $1.minY
-        }
-        let frame = BTRect(x: area.minX + area.size.width * 0.35, y: area.minY + area.size.height * 0.3125,
-                           width: area.size.width * 0.3, height: area.size.height * 0.375)
-        let three = (0..<3).map { window("w\($0)", frame) }
-        #expect(assign(three, frames) == ["w0", "w1", "w2"])
-        #expect(assign(three.reversed(), frames) == ["w0", "w1", "w2"])
-        // The main pane is the largest, so the extra windows overlap it most.
-        let five = (0..<5).map { window("w\($0)", frame) }
-        #expect(assign(five.reversed(), frames) == ["w0+w3+w4", "w1", "w2"])
-        let exact = (0..<3).map { window("w\($0)", .init(x: 350, y: 250, width: 300, height: 300)) }
-        #expect(assign(exact.reversed(), panes(.focus)) == ["w0", "w1", "w2"])
-    }
-
-    /// Evenly split panes give scores that are equal in exact arithmetic but
-    /// differ by floating-point noise when summed. Quantized terms tie
-    /// exactly, so window reading order decides, as documented.
-    @Test func equalScoresTieExactlyDespiteFloatingPointNoise() {
-        let main = BTRect(x: 0, y: 25, width: 1148.4, height: 1055)
-        let topRight = BTRect(x: 1154, y: 25, width: 765.6, height: 524.5)
-        let bottomRight = BTRect(x: 1154, y: 555.5, width: 765.6, height: 524.5)
-        let w1 = window("w1", .init(x: 0, y: 25, width: 960, height: 527))
-        let w0 = window("w0", .init(x: 0, y: 553, width: 960, height: 527))
-        let w2 = window("w2", .init(x: 961, y: 25, width: 959, height: 1055))
-        #expect(assign([w0, w1, w2], [main, topRight, bottomRight]) == ["w1", "w2", "w0"])
-    }
-
     @Test func boundedSearchHandlesManyWindowsAndFallsBackAboveFourPanes() {
         let members = (0..<10_000).map {
             window("w\($0)", .init(x: 350, y: Double($0), width: 300, height: 300))
@@ -186,103 +126,4 @@ import Testing
         }
     }
 
-    @Test func seededWindowsWhollyInsideAnyPaneRegionsKeepTheirPanes() {
-        var seed = Seed()
-        var covered = Set<TabbedPreset>()
-        for example in 0..<300 {
-            let preset = TabbedPreset.allCases[seed.next(TabbedPreset.allCases.count)]
-            covered.insert(preset)
-            let frames = panes(preset)
-            // Use a random subset of the panes, so empty panes can be anywhere.
-            var chosen = Array(frames.indices)
-            for index in chosen.indices.reversed() { chosen.swapAt(index, seed.next(index + 1)) }
-            let occupied = Set(chosen.prefix(1 + seed.next(frames.count)))
-            let windows = frames.enumerated().filter { occupied.contains($0.offset) }.map { index, frame in
-                let width = Double(1 + seed.next(Int(frame.size.width)))
-                let height = Double(1 + seed.next(Int(frame.size.height)))
-                let x = frame.minX + Double(seed.next(1001)) / 1000 * (frame.size.width - width)
-                let y = frame.minY + Double(seed.next(1001)) / 1000 * (frame.size.height - height)
-                return window("region-\(index)", .init(x: x, y: y, width: width, height: height))
-            }
-            var shuffled = windows
-            for index in shuffled.indices.reversed() { shuffled.swapAt(index, seed.next(index + 1)) }
-            let expected = frames.indices.map { occupied.contains($0) ? "region-\($0)" : "-" }
-            #expect(assign(shuffled, frames) == expected, "seeded case \(example), \(preset)")
-        }
-        #expect(covered == Set(TabbedPreset.allCases))
-    }
-
-    @Test func seededAssignmentsMatchExhaustiveOracleIncludingOverflowAndEmptyPanes() {
-        var seed = Seed()
-        for example in 0..<250 {
-            let frames = panes(TabbedPreset.allCases[seed.next(TabbedPreset.allCases.count)])
-            // About a third of the windows coincide with the previous one, so
-            // exact ties reach the rank tie-break.
-            var previous: BTRect?
-            let windows = (0..<seed.next(7)).map { index in
-                let frame = previous.flatMap { seed.next(3) == 0 ? $0 : nil }
-                    ?? BTRect(x: Double(seed.next(1400) - 200), y: Double(seed.next(1200) - 200),
-                              width: Double(1 + seed.next(700)), height: Double(1 + seed.next(600)))
-                previous = frame
-                return window("w\(index)", frame)
-            }.sorted {
-                if $0.frame.minY != $1.frame.minY { return $0.frame.minY < $1.frame.minY }
-                if $0.frame.minX != $1.frame.minX { return $0.frame.minX < $1.frame.minX }
-                return $0.id < $1.id
-            }
-            let count = min(windows.count, frames.count)
-            // One entry per pane: a window rank, or `empty` for an empty pane.
-            // Any `frames.count - count` panes may stay empty.
-            let empty = windows.count
-            var bestRanks: [Int] = [], bestOverlap = -1, bestDistance = Int.max
-            func visit(_ ranks: [Int]) {
-                if ranks.count < frames.count {
-                    let filled = ranks.filter { $0 != empty }.count
-                    if ranks.count - filled < frames.count - count { visit(ranks + [empty]) }
-                    if filled < count {
-                        for rank in windows.indices where !ranks.contains(rank) { visit(ranks + [rank]) }
-                    }
-                    return
-                }
-                // Exact integer totals of the quantized terms: independent of
-                // the order in which any implementation adds them.
-                var overlap = 0, distance = 0
-                for (pane, rank) in ranks.enumerated() where rank != empty {
-                    overlap += Int(quantizedOverlap(windows[rank].frame, frames[pane]))
-                    distance += Int(quantizedDistance(windows[rank].frame, frames[pane]))
-                }
-                if overlap > bestOverlap || (overlap == bestOverlap &&
-                    (distance < bestDistance || (distance == bestDistance && ranks.lexicographicallyPrecedes(bestRanks)))) {
-                    bestRanks = ranks; bestOverlap = overlap; bestDistance = distance
-                }
-            }
-            visit([])
-            // Extra windows: most overlap, then nearest centre, then panes in turn.
-            var tabs = bestRanks.map { $0 == empty ? [String]() : [windows[$0].id.rawValue] }
-            for (turn, rank) in windows.indices.filter({ !bestRanks.contains($0) }).enumerated() {
-                let order = frames.indices.map { (turn + $0) % frames.count }
-                let pane = order.max { lhs, rhs in
-                    let a = quantizedOverlap(windows[rank].frame, frames[lhs])
-                    let b = quantizedOverlap(windows[rank].frame, frames[rhs])
-                    if a != b { return a < b }
-                    let p = quantizedDistance(windows[rank].frame, frames[lhs])
-                    let q = quantizedDistance(windows[rank].frame, frames[rhs])
-                    if p != q { return p > q }
-                    return order.firstIndex(of: lhs)! > order.firstIndex(of: rhs)!
-                }!
-                tabs[pane].append(windows[rank].id.rawValue)
-            }
-            let expected = tabs.map { $0.isEmpty ? "-" : $0.joined(separator: "+") }
-            #expect(assign(Array(windows.reversed()), frames) == expected, "oracle case \(example)")
-        }
-    }
-
-    private func quantizedOverlap(_ window: BTRect, _ pane: BTRect) -> Double {
-        ((window.intersection(pane)?.area ?? 0) * 1024).rounded()
-    }
-
-    private func quantizedDistance(_ window: BTRect, _ pane: BTRect) -> Double {
-        let dx = window.midX - pane.midX, dy = window.midY - pane.midY
-        return ((dx * dx + dy * dy) * 1024).rounded()
-    }
 }

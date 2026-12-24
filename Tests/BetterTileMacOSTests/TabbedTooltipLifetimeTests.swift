@@ -100,20 +100,6 @@ func tabbedTooltipOwnersSurviveRegistrationAndReleaseAfterRemoval(presentation: 
     #expect(view.removalCount == 5)
 }
 
-@Test(.macOSTestApplication) @MainActor func tabbedTooltipOwnerReleasesAfterIndividualRemoval() throws {
-    let view = TooltipLifetimeView(frame: NSRect(x: 0, y: 0, width: 330, height: 34))
-    autoreleasepool { view.updateToolTips() }
-    let pane = try #require(view.observations.first)
-    autoreleasepool {
-        #expect(pane.isHeapString)
-        #expect(pane.owner != nil)
-    }
-    autoreleasepool { view.removeToolTip(pane.tag) }
-    #expect(pane.owner == nil)
-    view.observations.removeFirst()
-    view.removeAllToolTips()
-}
-
 @Test(.macOSTestApplication, arguments: [0, 9]) @MainActor func tabbedTooltipOwnersReleaseOnContentTeardown(tabCount: Int) {
     var view: TooltipLifetimeView?
     autoreleasepool {

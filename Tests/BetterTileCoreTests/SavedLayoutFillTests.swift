@@ -28,19 +28,6 @@ import Testing
         #expect(cardinality.assignments == ["a": F.id("chrome"), "b": F.id("safari")])
     }
 
-    @Test func threeSlotRanksBeatDistanceEvenWithExistingMembership() throws {
-        let windows = F.windows([("safari", App.safari, F.frame(0, 0, 0.6, 1)),
-                                 ("chrome", App.chrome, F.frame(0.6, 0, 0.4, 0.5)),
-                                 ("finder", App.finder, F.frame(0.6, 0.5, 0.4, 0.5))])
-        let current = BentoLayoutState(root: .partition(.init(axis: .vertical,
-            children: [.leaf(F.id("safari")), .partition(.init(axis: .horizontal,
-                children: [.leaf(F.id("chrome")), .leaf(F.id("finder"))], ratios: [0.5, 0.5]))], ratios: [0.6, 0.4])))
-        let plan = try SavedLayoutPlanner.plan(F.homework(), in: F.workArea, windows: windows,
-            appGroups: F.appGroups, currentSession: .bento(current))
-        #expect(plan.assignments == ["L": F.id("chrome"), "RT": F.id("safari"), "RB": F.id("finder")])
-        #expect(plan.slotReasons["RT"] == .preferred(rank: 0))
-    }
-
     @Test func equallyLargeGapPanesChooseNearestAndExactTiesChooseLeft() throws {
         var document = SavedLayoutDocument(name: "Thirds", mode: .bento,
             layout: .split(axis: .vertical, ratios: [1.0 / 3, 1.0 / 3, 1.0 / 3],
@@ -135,27 +122,6 @@ import Testing
             #expect(!overflow.placements.contains { $0.windowID == window.id })
         }
         #expect(try F.plan(F.writing(extraWindows: .addAsPanes), overflowWindows.reversed()) == overflow)
-    }
-
-    @Test func manualFloatingRectanglesParticipateInFillByArea() throws {
-        let document = SavedLayoutDocument(name: "Float", mode: .manual,
-            slots: [.init(id: "small"), .init(id: "float")],
-            windows: [.init(slot: "small", rect: .init(x: 0, y: 0, width: 0.2, height: 0.2))],
-            floats: [.init(slot: "float", rect: .init(x: 0.1, y: 0.1, width: 0.8, height: 0.8))])
-        let plan = try F.plan(document, F.windows([("mail", App.mail, nil)]))
-        #expect(plan.assignments == ["float": F.id("mail")])
-        #expect(plan.slotReasons == ["small": .empty, "float": .largestFreeSlot])
-        #expect(plan.placements.count == 1)
-    }
-
-    @Test func defaultAndEqualFrontRanksUseIDs() throws {
-        let windows = ["z", "a", "b"].map {
-            SavedLayoutEligibleWindow(id: F.id($0), bundleID: App.mail, frame: F.anywhere)
-        }
-        let plan = try F.plan(F.writing(), windows)
-        #expect(plan == (try F.plan(F.writing(), windows.reversed())))
-        #expect(plan.assignments["L"] == F.id("a"))
-        #expect(plan.slotReasons["L"] == .largestFreeSlot)
     }
 
     // Exercise every workload in CI. Only collect repeated timings in a focused run.

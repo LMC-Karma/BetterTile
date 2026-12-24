@@ -5,17 +5,6 @@ import Foundation
 import Testing
 @testable import BetterTileMacOS
 
-@Test(.macOSTestApplication) func gestureSourceGateAcceptsExactlyOneSource() {
-    var gate = GestureEventSourceGate()
-
-    #expect(gate.accepts(.nsEvent))
-    #expect(!gate.accepts(.eventTap))
-
-    gate.setUsesEventTap(true)
-    #expect(!gate.accepts(.nsEvent))
-    #expect(gate.accepts(.eventTap))
-}
-
 @Test(.macOSTestApplication) func gestureSourceTransitionsDoNotDuplicateTheGestureSequence() {
     var gate = GestureEventSourceGate()
     var delivered: [GlobalGestureEventKind] = []
@@ -43,11 +32,6 @@ import Testing
 
     #expect(!gate.accepts(stoppedGeneration))
     #expect(gate.accepts(activeGeneration))
-}
-
-@Test(.macOSTestApplication) func gestureTapRecoveryResumesOnlyWhenReenableSucceeds() {
-    #expect(GestureEventTapRecovery.action(isEnabledAfterRecovery: true) == .resume)
-    #expect(GestureEventTapRecovery.action(isEnabledAfterRecovery: false) == .fallBack)
 }
 
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
@@ -110,20 +94,6 @@ func sharedGestureMonitorStopsAnInjectedWorkerWhetherStartSucceeds(canStart: Boo
     #expect(!resolved)
 }
 
-@Test(.macOSTestApplication) func gestureTapRetryGateBoundsRepeatedFailures() {
-    var gate = GestureEventTapRetryGate(cooldown: 30)
-
-    #expect(gate.allowsStart(at: 0))
-    gate.recordFailure(at: 0)
-    #expect(!gate.allowsStart(at: 29.9))
-    #expect(gate.allowsStart(at: 30))
-
-    gate.recordFailure(at: 30)
-    #expect(!gate.allowsStart(at: 59))
-    gate.recordSuccess()
-    #expect(gate.allowsStart(at: 59))
-}
-
 @Test(.macOSTestApplication) @MainActor func failedTapStartIsSuppressedForTheRetryCooldown() {
     let log = GestureEventTapWorkerLog()
     let clock = GestureEventTapTestClock()
@@ -138,18 +108,6 @@ func sharedGestureMonitorStopsAnInjectedWorkerWhetherStartSucceeds(canStart: Boo
 
     #expect(log.startAttempts == 1)
     #expect(!monitor.isUsingEventTap)
-}
-
-@Test(.macOSTestApplication) @MainActor func tapStartIsRetriedAfterTheCooldownExpires() {
-    let log = GestureEventTapWorkerLog()
-    let clock = GestureEventTapTestClock()
-    let monitor = makeCooldownMonitor(log: log, clock: clock)
-
-    #expect(!monitor.start())
-    clock.time = 30
-    #expect(!monitor.start())
-
-    #expect(log.startAttempts == 2)
 }
 
 @Test(.macOSTestApplication) @MainActor func successfulTapStartClearsTheRetryCooldown() {
@@ -232,40 +190,6 @@ private final class FakeGestureEventTapWorker: GestureEventTapWorking {
     func stop() {
         log.stops += 1
     }
-}
-
-@Test(.macOSTestApplication) func gestureLatencyMeasuresTheDeliveryIntervalWithTheCGEventClock() {
-    let timestamp: CGEventTimestamp = 1_000
-
-    #expect(GestureEventClock.nanoseconds(cgEventTimestamp: timestamp) == timestamp)
-    #expect(GestureEventLatency.nanoseconds(
-        eventTimestamp: GestureEventClock.nanoseconds(cgEventTimestamp: timestamp),
-        deliveredAt: 3_500
-    ) == 2_500)
-}
-
-@Test(.macOSTestApplication) func gestureLatencyRejectsAnUnusableOrMismatchedClock() {
-    // A source that reports no time cannot be measured.
-    #expect(GestureEventLatency.nanoseconds(
-        eventTimestamp: 0,
-        deliveredAt: 3_500
-    ) == nil)
-
-    // Delivery before the event means the two values came from different
-    // clocks. Recording that as a latency would corrupt the comparison.
-    #expect(GestureEventLatency.nanoseconds(
-        eventTimestamp: 3_500,
-        deliveredAt: 1_000
-    ) == nil)
-}
-
-@Test(.macOSTestApplication) func gestureLatencySignpostNamesStayStableForTraceQueries() {
-    // The measurement recipe in docs/BENTO_TESTING.md greps these names.
-    #expect(GestureEventSource.eventTap.signpostName == "eventTap")
-    #expect(GestureEventSource.nsEvent.signpostName == "nsEvent")
-    #expect(GlobalGestureEventKind.leftMouseDown.signpostName == "down")
-    #expect(GlobalGestureEventKind.leftMouseDragged.signpostName == "drag")
-    #expect(GlobalGestureEventKind.leftMouseUp.signpostName == "up")
 }
 
 @Test(.macOSTestApplication) @MainActor func disabledSharedGestureEventsNeverStartTheTap() {

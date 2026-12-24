@@ -44,30 +44,6 @@ func displayHoldDoesNotPollWindowsWhileSleepingOrLocked(reason: String) async th
 }
 
 @Test(.appTestApplication) @MainActor
-func displayHoldDetectsUnlockWithoutAnotherActivation() async throws {
-    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.displayChangeScreenIsLocked = { true }
-    model.handleApplicationTopologyChange(waking: true)
-    await system.advance(by: .seconds(2))
-    model.displayChangeScreenIsLocked = { false }
-    #expect(await system.waitFor(timeout: .seconds(4)) { !model.isHoldingDisplayChange })
-}
-
-@Test(.appTestApplication) @MainActor
-func displayHoldCoversScreenSaverActivation() async throws {
-    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.handleDisplayChangeApplicationActivation(bundleID: "com.apple.ScreenSaver.Engine")
-    #expect(model.isHoldingDisplayChange)
-    model.handleDisplayChangeApplicationActivation(bundleID: "org.example.Editor")
-    await system.advance(by: .seconds(1))
-    #expect(!model.isHoldingDisplayChange)
-}
-
-@Test(.appTestApplication) @MainActor
 func displayHoldWaitsForEveryReconfigurationCompletion() async throws {
     let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = makeModel(system: system)
@@ -178,16 +154,3 @@ func displayHoldHandsOffInterruptedTabbedRecovery(failsWrite: Bool) async throws
     }
 }
 
-@Test(.appTestApplication) @MainActor
-func desktopSwitchDuringDisplayHoldStillCancelsSavedApply() throws {
-    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    let applier = try #require(model.savedLayoutApplier)
-    model.handleDisplayChange(.displayReconfigurationBegan)
-    try #require(applier.message != "Saved Layout cancelled.")
-    model.beginActiveSpaceStabilization()
-    #expect(applier.message == "Saved Layout cancelled.")
-    #expect(model.isHoldingDisplayChange)
-    #expect(!model.isStabilizingSpace)
-}

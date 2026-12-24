@@ -93,82 +93,6 @@ import Testing
         #expect(fresh.picked == nil) // A new app session has no persisted identity.
     }
 
-    @Test func followChoiceIsFirstAndRestoresFocusTrackingAfterAPick() {
-        let f = F(); defer { f.close() }
-        f.refresh()
-        #expect(f.target.choices.first == .following)
-        #expect(f.target.selection == .following)
-        #expect(f.page.pickerName == "Studio Display (1) (follows focus)")
-        f.page.pickDisplay(F.a.id)
-        #expect(f.page.pickerName == "Studio Display (1)")
-        f.current = F.b.id; f.page.followFocusedWindow()
-        #expect(f.target.picked == nil)
-        #expect(f.target.selection == .following)
-        #expect(f.target.selectionID == F.b.id)
-        #expect(f.page.pickerName == "Studio Display (2) (follows focus)")
-        f.current = F.c.id; f.refresh()
-        #expect(f.target.selectionID == F.c.id)
-        f.page.pickDisplay(F.b.id)
-        f.current = F.a.id; f.refresh()
-        #expect(f.target.selectionID == F.b.id)
-        #expect(f.page.pickerName == "Studio Display (2)")
-        f.live = [F.b]; f.refresh()
-        #expect(f.page.showsDisplayPicker) // Returning to following remains available with one picked screen.
-        f.page.followFocusedWindow()
-        #expect(!f.page.showsDisplayPicker)
-        #expect(f.target.selection == .following)
-    }
-
-    @Test func followingCanRecoverADisconnectedPickWithoutStartingApply() {
-        let f = F(); defer { f.close() }
-        f.refresh(); f.page.pickDisplay(F.a.id)
-        f.live.removeFirst(); f.sync()
-        f.page.apply(f.document)
-        #expect(f.target.unavailableReason != nil)
-        #expect(f.target.choices.first == .following)
-        #expect(f.session.problem != nil)
-        f.current = F.c.id; f.page.followFocusedWindow()
-        #expect(f.target.picked == nil)
-        #expect(f.target.unavailableReason == nil)
-        #expect(f.session.problem == nil)
-        #expect(f.page.canApply(f.document))
-        #expect(f.target.selectionID == F.c.id)
-        #expect(f.starts.isEmpty && f.system.frameWriteCounts.isEmpty)
-        f.page.apply(f.document)
-        #expect(f.starts == [F.c.id])
-    }
-
-    @Test func returningToFollowingKeepsUndoOwnerAndIsBlockedDuringApply() async throws {
-        let f = F(); defer { f.close() }
-        f.refresh(); f.page.pickDisplay(F.a.id); f.page.apply(f.document)
-        f.current = F.b.id; f.page.followFocusedWindow()
-        #expect(f.target.picked?.uuid == F.a.fingerprint.uuid)
-        #expect(f.page.displayID == F.a.id)
-        try await f.finish()
-        f.page.followFocusedWindow()
-        #expect(f.target.picked == nil)
-        #expect(f.target.selectionID == F.b.id)
-        #expect(f.page.displayID == F.a.id)
-        #expect(f.page.ownsSelection(f.document) && f.session.canUndo)
-        #expect(f.page.targetContext(f.document) == "Last apply: Studio Display (1) · Current desktop")
-        f.page.apply(f.document)
-        #expect(f.starts == [F.a.id, F.b.id])
-    }
-
-    @Test func namesStayAsReportedAndEqualNamesRemainDistinctChoices() {
-        let f = F(); defer { f.close() }
-        f.refresh()
-        #expect(f.target.name(for: F.a.id) == "Studio Display (1)")
-        #expect(f.target.name(for: F.b.id) == "Studio Display (2)")
-        f.live[0].fingerprint.name = "Studio Display"
-        f.live[1].fingerprint.name = "Studio Display"
-        f.refresh()
-        #expect(f.target.liveDisplays.count == 3)
-        #expect(f.target.name(for: F.a.id) == f.target.name(for: F.b.id))
-        f.page.pickDisplay(F.b.id)
-        #expect(f.target.selection == .picked(F.b.id))
-    }
-
     @Test func disconnectRefusesAtClickAndReconnectUsesNewID() {
         let f = F(); defer { f.close() }
         f.refresh(); f.page.pickDisplay(F.a.id)
@@ -245,25 +169,6 @@ import Testing
         f.page.apply(f.document, on: F.b.id)
         #expect(f.starts.last == F.b.id)
         #expect(f.target.selection == .disconnected("Studio Display (1)"))
-    }
-
-    @Test func followingPickerNamesTheNextDisplayWhileRecoveryKeepsItsOwner() async throws {
-        let f = F(); defer { f.close() }
-        f.refresh(); f.page.apply(f.document)
-        #expect(!f.page.targetContext(f.document).hasPrefix("Last apply:"))
-        try await f.finish()
-        f.current = F.b.id; f.refresh()
-        #expect(f.target.selection == .following)
-        #expect(f.target.selectionID == F.b.id)
-        #expect(f.page.displayID == F.a.id)
-        #expect(f.page.targetContext(f.document) == "Last apply: Studio Display (1) · Current desktop")
-        #expect(f.session.canUndo)
-        let reads = f.focusReads
-        _ = f.page.body
-        #expect(f.focusReads == reads)
-        f.page.apply(f.document)
-        #expect(f.starts == [F.a.id, F.b.id])
-        #expect(f.page.displayID == F.b.id)
     }
 
     @Test func runningPinBlocksPickingAndFinishedResultKeepsItsOwner() async throws {

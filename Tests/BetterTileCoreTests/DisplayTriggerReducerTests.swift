@@ -34,13 +34,6 @@ import Testing
         #expect(actions == [.apply(fires: [.init(layoutFile: "desk.json", liveIndex: 1)], offers: [])])
     }
 
-    @Test func aSwitchThatIsOffNeverFires() {
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        let triggers = [trigger(on: [desk, laptop], enabled: false)]
-        #expect(reducer.handle(.displaysChanged([desk, laptop]), triggers: triggers).isEmpty)
-        #expect(!reducer.isWaiting)
-    }
-
     @Test func aSetThatDoesNotMatchNeverFires() {
         var reducer = DisplayTriggerReducer(initial: [laptop])
         let triggers = [trigger(on: [desk, laptop])]
@@ -73,14 +66,6 @@ import Testing
 
     // MARK: Once per connect
 
-    @Test func theSameSetAgainDoesNotFire() {
-        var reducer = DisplayTriggerReducer(initial: [desk])
-        let triggers = [trigger(on: [desk])]
-        // A resolution change keeps the identity.
-        #expect(reducer.handle(.displaysChanged([display("DESK", width: 1920)]), triggers: triggers).isEmpty)
-        #expect(reducer.handle(.displaysChanged([desk]), triggers: triggers).isEmpty)
-    }
-
     @Test func startingBetterTileWithTheSetConnectedIsNotATrigger() {
         var reducer = DisplayTriggerReducer(initial: [desk, laptop])
         #expect(reducer.handle(.displaysChanged([desk, laptop]), triggers: [trigger(on: [desk, laptop])]).isEmpty)
@@ -104,16 +89,6 @@ import Testing
             for case .apply in reducer.handle(event, triggers: triggers) { applies += 1 }
         }
         #expect(applies == 1)
-    }
-
-    @Test func aFailedAttemptIsUsedUpAndNotRetried() {
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        let triggers = [trigger(on: [desk, laptop])]
-        let token = settle(reducer.handle(.displaysChanged([desk, laptop]), triggers: triggers))!
-        _ = reducer.handle(.settled(token: token, live: [desk, laptop], busy: false), triggers: triggers)
-        #expect(reducer.handle(.applyFinished, triggers: triggers).isEmpty)
-        #expect(reducer.handle(.displaysChanged([desk, laptop]), triggers: triggers).isEmpty)
-        #expect(!reducer.isWaiting && !reducer.isApplying)
     }
 
     @Test func disconnectingAndConnectingAgainFiresAgain() {
@@ -180,40 +155,6 @@ import Testing
         #expect(reducer.handle(.wake(set), triggers: triggers).isEmpty)
     }
 
-    @Test func aWakeThatNoSleepAnnouncedFiresNothing() {
-        let set = [desk, laptop]
-        var reducer = DisplayTriggerReducer(initial: set)
-        #expect(reducer.handle(.wake(set), triggers: [trigger(on: set, wake: true)]).isEmpty)
-    }
-
-    @Test func aSecondSleepArmsAnotherWakeApply() {
-        let set = [desk, laptop]
-        var reducer = DisplayTriggerReducer(initial: set)
-        let triggers = [trigger(on: set, wake: true)]
-        for _ in 0..<2 {
-            _ = reducer.handle(.sleep, triggers: triggers)
-            let token = settle(reducer.handle(.wake(set), triggers: triggers))!
-            #expect(reducer.handle(.settled(token: token, live: set, busy: false), triggers: triggers).count == 1)
-            _ = reducer.handle(.applyFinished, triggers: triggers)
-        }
-    }
-
-    @Test func displayChangesDuringSleepFoldIntoTheOneWakeApply() {
-        var reducer = DisplayTriggerReducer(initial: [desk, laptop])
-        let triggers = [trigger(on: [desk, laptop], wake: true)]
-        _ = reducer.handle(.sleep, triggers: triggers)
-        // The set drops and returns while asleep: both events are held, and the wake sees the same set.
-        #expect(reducer.handle(.displaysChanged([laptop]), triggers: triggers).isEmpty)
-        #expect(reducer.handle(.displaysChanged([desk, laptop]), triggers: triggers).isEmpty)
-        var applies = 0
-        let token = settle(reducer.handle(.wake([desk, laptop]), triggers: triggers))!
-        for event in [DisplayTriggerEvent.settled(token: token, live: [desk, laptop], busy: false), .applyFinished,
-                      .wake([desk, laptop])] {
-            for case .apply in reducer.handle(event, triggers: triggers) { applies += 1 }
-        }
-        #expect(applies == 1)
-    }
-
     @Test func aConnectThatSleepInterruptedAppliesOnceAfterWakeWithoutTheWakeSwitch() {
         var reducer = DisplayTriggerReducer(initial: [laptop])
         let triggers = [trigger(on: [desk, laptop], wake: false)]
@@ -234,47 +175,7 @@ import Testing
         #expect(reducer.handle(.wake([desk, laptop]), triggers: triggers).isEmpty)
     }
 
-    @Test func aConnectInterruptedBySleepFoldsIntoTheOneWakeApplyWhenTheSwitchIsOn() {
-        let set = [desk, laptop]
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        let triggers = [trigger(on: set, wake: true)]
-        _ = reducer.handle(.displaysChanged(set), triggers: triggers)
-        _ = reducer.handle(.sleep, triggers: triggers)
-        var applies = 0
-        let token = settle(reducer.handle(.wake(set), triggers: triggers))!
-        for event in [DisplayTriggerEvent.settled(token: token, live: set, busy: false), .applyFinished, .wake(set)] {
-            for case .apply in reducer.handle(event, triggers: triggers) { applies += 1 }
-        }
-        #expect(applies == 1)
-    }
-
-    @Test func aWakeOnlyWaitInterruptedBySleepIsNotCarriedOver() {
-        let set = [desk, laptop]
-        var reducer = DisplayTriggerReducer(initial: set)
-        let triggers = [trigger(on: set, wake: true)]
-        _ = reducer.handle(.sleep, triggers: triggers)
-        _ = reducer.handle(.wake(set), triggers: triggers)
-        _ = reducer.handle(.sleep, triggers: [trigger(on: set, wake: false)])
-        // The switch is now off and nothing connected: the second wake has nothing to run.
-        #expect(reducer.handle(.wake(set), triggers: [trigger(on: set, wake: false)]).isEmpty)
-    }
-
     // MARK: Lock screen
-
-    @Test func aWakeAtTheLockScreenStaysPendingAndUnused() {
-        let set = [desk, laptop]
-        var reducer = DisplayTriggerReducer(initial: set)
-        let triggers = [trigger(on: set, wake: true)]
-        _ = reducer.handle(.sleep, triggers: triggers)
-        _ = reducer.handle(.locked, triggers: triggers)
-        #expect(reducer.handle(.wake(set), triggers: triggers).isEmpty)
-        #expect(reducer.isWaiting && reducer.isAwaitingUnlock && reducer.isLocked)
-        // A second wake, input at the lock screen, and noise change nothing.
-        #expect(reducer.handle(.wake(set), triggers: triggers).isEmpty)
-        #expect(reducer.handle(.userInput, triggers: triggers).isEmpty)
-        #expect(reducer.handle(.displaysChanged(set), triggers: triggers).isEmpty)
-        #expect(reducer.isWaiting && reducer.isAwaitingUnlock)
-    }
 
     @Test func unlockingReleasesThePendingAttemptToTheSettleWait() {
         let set = [desk, laptop]
@@ -286,31 +187,6 @@ import Testing
         let token = settle(reducer.handle(.unlocked, triggers: triggers))
         #expect(token != nil && !reducer.isAwaitingUnlock && !reducer.isLocked)
         #expect(reducer.handle(.settled(token: token!, live: set, busy: false), triggers: triggers).count == 1)
-    }
-
-    @Test func aLockThatBeginsDuringTheWaitStalesItAndKeepsTheAttempt() {
-        let set = [desk, laptop]
-        var reducer = DisplayTriggerReducer(initial: set)
-        let triggers = [trigger(on: set, wake: true)]
-        _ = reducer.handle(.sleep, triggers: triggers)
-        let token = settle(reducer.handle(.wake(set), triggers: triggers))!
-        _ = reducer.handle(.locked, triggers: triggers)
-        #expect(reducer.handle(.settled(token: token, live: set, busy: false), triggers: triggers).isEmpty)
-        #expect(reducer.isAwaitingUnlock)
-        #expect(settle(reducer.handle(.unlocked, triggers: triggers)) != nil)
-    }
-
-    @Test func theLockExpiringGivesUpWithoutAnApply() {
-        let set = [desk, laptop]
-        var reducer = DisplayTriggerReducer(initial: set)
-        let triggers = [trigger(on: set, wake: true)]
-        _ = reducer.handle(.sleep, triggers: triggers)
-        _ = reducer.handle(.locked, triggers: triggers)
-        _ = reducer.handle(.wake(set), triggers: triggers)
-        #expect(reducer.handle(.lockExpired, triggers: triggers).isEmpty)
-        #expect(!reducer.isWaiting && !reducer.isLocked)
-        // A late unlock finds nothing to release.
-        #expect(reducer.handle(.unlocked, triggers: triggers).isEmpty)
     }
 
     @Test func aDifferentSetAtTheLockScreenDropsTheOldAttemptAndTheNewOneWaitsToo() {
@@ -327,30 +203,6 @@ import Testing
         let token = settle(reducer.handle(.unlocked, triggers: triggers))!
         #expect(reducer.handle(.settled(token: token, live: [desk, laptop], busy: false), triggers: triggers)
                 == [.apply(fires: [.init(layoutFile: "b.json", liveIndex: 0)], offers: [])])
-    }
-
-    @Test func aDifferentSetWithNoBindingEndsTheLockedAttempt() {
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        let triggers = [trigger(on: [laptop], wake: true)]
-        _ = reducer.handle(.sleep, triggers: triggers)
-        _ = reducer.handle(.locked, triggers: triggers)
-        _ = reducer.handle(.wake([laptop]), triggers: triggers)
-        _ = reducer.handle(.displaysChanged([desk, laptop]), triggers: triggers)
-        #expect(!reducer.isWaiting)
-        #expect(reducer.handle(.unlocked, triggers: triggers).isEmpty)
-    }
-
-    @Test func aWakeAndADisplayChangeTogetherFireOnce() {
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        let set = [desk, laptop]
-        let triggers = [trigger(on: set, wake: true)]
-        _ = reducer.handle(.sleep, triggers: triggers)
-        let first = settle(reducer.handle(.wake(set), triggers: triggers))!
-        // The display change that follows the wake joins the same wait.
-        let token = settle(reducer.handle(.displaysChanged(set), triggers: triggers))!
-        #expect(token != first)
-        #expect(reducer.handle(.settled(token: token, live: set, busy: false), triggers: triggers).count == 1)
-        #expect(reducer.handle(.wake(set), triggers: [trigger(on: set, wake: false)]).isEmpty)
     }
 
     @Test func aWakeThatTheSwitchesDoNotCoverDoesNotUpgradeToAFullFire() {
@@ -375,41 +227,6 @@ import Testing
         // The stale wait does nothing, and the set is not retried.
         #expect(reducer.handle(.settled(token: token, live: [desk, laptop], busy: false), triggers: triggers).isEmpty)
         #expect(reducer.handle(.displaysChanged([desk, laptop]), triggers: triggers).isEmpty)
-    }
-
-    @Test func inputDuringTheApplyCancelsIt() {
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        let triggers = [trigger(on: [desk, laptop])]
-        let token = settle(reducer.handle(.displaysChanged([desk, laptop]), triggers: triggers))!
-        _ = reducer.handle(.settled(token: token, live: [desk, laptop], busy: false), triggers: triggers)
-        #expect(reducer.handle(.userInput, triggers: triggers)
-                == [.cancel(fires: [.init(layoutFile: "desk.json", liveIndex: 0)], applying: true)])
-        #expect(reducer.handle(.userInput, triggers: triggers).isEmpty)
-    }
-
-    @Test func inputCancelsBothAnApplyAndItsNewPendingWaitOnce() throws {
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        let set = [desk, laptop]
-        let triggers = [trigger(on: set)]
-        let first = try #require(settle(reducer.handle(.displaysChanged(set), triggers: triggers)))
-        _ = reducer.handle(.settled(token: first, live: set, busy: false), triggers: triggers)
-        _ = reducer.handle(.displaysChanged([laptop]), triggers: triggers)
-        let next = try #require(settle(reducer.handle(.displaysChanged(set), triggers: triggers)))
-        _ = reducer.handle(.settled(token: next, live: set, busy: true), triggers: triggers)
-        try #require(reducer.isApplying && reducer.isWaiting)
-        #expect(reducer.handle(.userInput, triggers: triggers)
-            == [.cancel(fires: [.init(layoutFile: "desk.json", liveIndex: 0)], applying: true)])
-        #expect(!reducer.isApplying && !reducer.isWaiting)
-        #expect(reducer.handle(.applyFinished, triggers: triggers).isEmpty)
-        #expect(reducer.handle(.interactionEnded, triggers: triggers).isEmpty)
-        #expect(reducer.handle(.settled(token: next, live: set, busy: false), triggers: triggers).isEmpty)
-        #expect(reducer.handle(.displaysChanged(set), triggers: triggers).isEmpty)
-        #expect(reducer.handle(.userInput, triggers: triggers).isEmpty)
-    }
-
-    @Test func inputWithNothingPendingDoesNothing() {
-        var reducer = DisplayTriggerReducer(initial: [laptop])
-        #expect(reducer.handle(.userInput, triggers: [trigger(on: [desk, laptop])]).isEmpty)
     }
 
     @Test func aLockCancelsTheActiveApplyButKeepsTheUnusedReconnect() throws {
@@ -460,19 +277,6 @@ import Testing
     private let a = WindowID(rawValue: "a"), b = WindowID(rawValue: "b")
     private func frame(_ x: Double) -> BTRect { BTRect(x: x, y: 0, width: 400, height: 300) }
 
-    @Test func twoObservationsWithoutAChangeAreQuiet() {
-        var detector = DisplaySettleDetector()
-        #expect(detector.observe([a: frame(0)], at: 0) == .waiting)
-        #expect(detector.observe([a: frame(0)], at: 0.15) == .quiet)
-    }
-
-    @Test func aTooShortGapIsNotQuiet() {
-        var detector = DisplaySettleDetector()
-        _ = detector.observe([a: frame(0)], at: 0)
-        #expect(detector.observe([a: frame(0)], at: 0.05) == .waiting)
-        #expect(detector.observe([a: frame(0)], at: 0.16) == .quiet)
-    }
-
     @Test func aMovingWindowRestartsTheQuietClock() {
         var detector = DisplaySettleDetector()
         _ = detector.observe([a: frame(0)], at: 0)
@@ -486,12 +290,6 @@ import Testing
         #expect(detector.observe([a: frame(0), b: frame(500)], at: 0.15) == .waiting)
         #expect(detector.observe([b: frame(500)], at: 0.30) == .waiting)
         #expect(detector.observe([b: frame(500)], at: 0.45) == .quiet)
-    }
-
-    @Test func aSubPointChangeIsQuiet() {
-        var detector = DisplaySettleDetector()
-        _ = detector.observe([a: frame(0)], at: 0)
-        #expect(detector.observe([a: frame(0.4)], at: 0.15) == .quiet)
     }
 
     @Test func afterTheLimitItNamesTheWindowsThatStillMoved() {

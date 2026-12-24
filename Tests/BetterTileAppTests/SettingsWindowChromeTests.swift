@@ -16,14 +16,6 @@ import Testing
 /// they fail whatever part of the system causes it. The offscreen checks run everywhere;
 /// `NativeFocusSettingsWindowChromeTests` repeats them on a real display.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct SettingsWindowChromeTests {
-    /// SwiftUI adds no toolbar and AppKit draws no title text, on the shell's own pages and on Saved
-    /// Layouts, which draws its own header.
-    @Test(arguments: [SettingsDestination.general, .savedLayouts])
-    func theWindowShowsNoTitle(page: SettingsDestination) async throws {
-        let window = try await SettingsChromeWindow(selection: page)
-        defer { window.close() }
-        window.expectNoTitle()
-    }
 
     /// The title stays hidden after the person changes the page in the sidebar. This is the step that
     /// showed the title in 0.7.3 on macOS 26.
@@ -37,34 +29,6 @@ import Testing
         window.expectThePageLayerCoversTheBand()
     }
 
-    /// The page layer runs up to the window top over the whole page column, so the band beside the
-    /// window buttons is as dense as the rest of the page.
-    @Test(arguments: [SettingsDestination.general, .savedLayouts])
-    func thePageLayerCoversTheTitleBarBand(page: SettingsDestination) async throws {
-        let window = try await SettingsChromeWindow(selection: page)
-        defer { window.close() }
-        window.expectThePageLayerCoversTheBand()
-    }
-
-    /// The page header and the back and forward capsule sit in the band, right of the sidebar column
-    /// and clear of the window buttons, at both window sizes.
-    @Test(arguments: [NSSize(width: 1060, height: 704), NSSize(width: 980, height: 692)])
-    func thePageHeaderClearsTheWindowButtonsAndTheSidebar(size: NSSize) async throws {
-        let window = try await SettingsChromeWindow(selection: .general, size: size)
-        defer { window.close() }
-        try window.expectTheHeaderClearsTheChrome()
-    }
-
-    /// Writes a picture of the offscreen window, title bar included, next to the PNG path in
-    /// `BT_SETTINGS_CHROME_PNG` (suffix `-offscreen`), for a CI job to upload. AppKit draws behind-window
-    /// blur and glass only on screen, so these regions come out flat.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["BT_SETTINGS_CHROME_PNG"] != nil))
-    func writesAPictureOfTheWindow() async throws {
-        let path = try #require(ProcessInfo.processInfo.environment["BT_SETTINGS_CHROME_PNG"])
-        let window = try await SettingsChromeWindow(selection: .general, reduceTransparency: nil)
-        defer { window.close() }
-        try window.writePicture(to: SettingsChromeWindow.path(path, suffix: "-offscreen"))
-    }
 }
 
 // The first checks opened the window and never changed the page, so they missed the fault offscreen

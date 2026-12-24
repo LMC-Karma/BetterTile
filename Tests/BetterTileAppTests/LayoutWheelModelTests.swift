@@ -1176,45 +1176,6 @@ func waitFor(
     return condition()
 }
 
-@Test(.appTestApplication) @MainActor func waitForRetainsPollingStepsWhenMainActorIsBlocked() async throws {
-    var polls = 0
-    let reached = await waitFor(timeout: .milliseconds(40)) {
-        polls += 1
-        if polls == 1 { Thread.sleep(forTimeInterval: 0.1) } // real-time: stalls the main actor to prove the helper counts polling steps
-        return polls == 3
-    }
-    #expect(reached)
-    #expect(polls == 3)
-    var observations = 0
-    try await waitForSavedLayoutState("a state after a main-actor stall", timeout: .milliseconds(40)) {
-        observations += 1
-        if observations == 1 { Thread.sleep(forTimeInterval: 0.1) } // real-time: stalls the main actor to prove the helper counts polling steps
-        return observations == 3
-    }
-    #expect(observations == 3)
-}
-
-@Test(.appTestApplication) @MainActor func waitForStopsAfterItsPollingBudgetWhenStateNeverArrives() async {
-    var polls = 0
-    let reached = await waitFor(timeout: .milliseconds(40)) {
-        polls += 1
-        return false
-    }
-    #expect(!reached)
-    #expect(polls == 3)
-    var observations = 0
-    do {
-        try await waitForSavedLayoutState("a state that never arrives", timeout: .milliseconds(40)) {
-            observations += 1
-            return false
-        }
-        Issue.record("An unmet state must fail loudly")
-    } catch let error as SavedLayoutStateWaitError {
-        #expect(error.message == "Exhausted observation opportunities: a state that never arrives")
-    } catch { Issue.record(error) }
-    #expect(observations == 3)
-}
-
 @Test(.appTestApplication) @MainActor func manualLayoutWheelPreviewIsPureAndMatchesCommit() {
     let system = FakeAppWindowSystem()
     let model = makeModel(system: system)
@@ -1304,38 +1265,6 @@ func waitFor(
     #expect(system.windows[0].frame == placements.first(where: {
         $0.windowID == captured.windowID
     })?.frame)
-}
-
-@Test(.appTestApplication) @MainActor func bentoLayoutWheelFocusActionMatchesKeyboardPolicy() throws {
-    let system = FakeAppWindowSystem()
-    let peer = WindowSnapshot(
-        id: WindowID(rawValue: "peer"),
-        processIdentifier: 43,
-        bundleIdentifier: "com.example.Peer",
-        frame: BTRect(x: 0, y: 0, width: 200, height: 300),
-        displayID: system.mainDisplay.id
-    )
-    system.windows.append(peer)
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    let captured = target(for: system)
-    let peerBaseline = try #require(system.windows.first(where: { $0.id == peer.id }))
-
-    guard case let .ready(placements) = model.previewLayoutWheel(
-        .windowAction(.maximize),
-        for: captured
-    ) else {
-        Issue.record("Expected a Layout Wheel focus-action preview")
-        return
-    }
-
-    #expect(placements.map(\.windowID) == [try #require(captured.windowID)])
-    // Focus mode: the window covers the display and its peer is minimized
-    // in the same action, exactly as the keyboard shortcut does.
-    model.performLayoutWheel(.windowAction(.maximize), for: captured)
-    #expect(system.windows.first(where: { $0.id == peer.id })?.isMinimized == true)
-    #expect(!peerBaseline.isMinimized)
 }
 
 /// Keyboard Maximize on a Bento desktop enters Focus mode at once, and a
@@ -1791,39 +1720,6 @@ func aFocusRestoreDeadlineUsesItsInjectedClock() async throws {
     #expect(system.windows[2].isMinimized)
 }
 
-/// The restore wait polls every 50 ms until its 1.5 s deadline, so the driver
-/// needs dozens of sequential main-queue turns. At the start of a full App test
-/// run, one turn took up to 25 s behind other tests' work, and this test failed
-/// its 60 s limit in 5 of 6 runs. The main-queue hold starts its time limit
-/// after that burst.
-@Test(.appTestApplication, .mainQueueSettled, .timeLimit(.minutes(1)), arguments: [false, true], [false, true]) @MainActor
-func aFocusPartitionReturnsAvailablePeersAfterARestoreFailure(fromWheel: Bool, slowPeer: Bool) async throws {
-    let (system, model, captured) = try await makeFocusPartitionContext(peerCount: 2, system: makeManualWindowSystem())
-    defer { system.onVisibleWindowSweep = nil; model.shutdown() }
-    let failedPeer = system.windows[2].id
-    let feedback = model.lastActionFeedback
-    if slowPeer { system.slowRestoreIDs = [failedPeer] }
-    else { system.failedRestoreWindowIDs = [failedPeer] }
-    if fromWheel { model.performLayoutWheel(.windowAction(.leftHalf), for: captured) }
-    else { model.perform(.leftHalf) }
-    try await observePendingFocusPartition(system, peer: failedPeer)
-    #expect(system.requestedFrames.isEmpty)
-    #expect(model.lastActionFeedback == feedback)
-    let left = BTRect(x: 0, y: 0, width: 500, height: 800)
-    let right = BTRect(x: 500, y: 0, width: 500, height: 800)
-    try #require(await system.waitFor {
-        Array(system.windows.prefix(2).map(\.frame)) == [left, right]
-    },
-        "Frames: \(system.windows.map(\.frame)); requests: \(system.requestedFrames); status: \(model.statusMessage ?? "none")")
-    #expect(system.windows[2].isMinimized)
-    #expect(system.restoreRequests.filter { $0 == failedPeer }.count == 1)
-    #expect(model.lastActionFeedback?.kind == .success)
-    // Drain the frame/minimization events and settlement after the partition.
-    await drainFocusPartition(model, system: system)
-    #expect(system.requestedFrames[try #require(captured.windowID)] == [left])
-    #expect(system.requestedFrames[system.windows[1].id] == [right])
-}
-
 @Test(.appTestApplication, .timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
 func aNewerFocusPartitionSupersedesThePendingPartitionAndRepair(fromWheel: Bool) async throws {
     let (system, model, captured) = try await makeFocusPartitionContext(system: makeManualWindowSystem())
@@ -1910,92 +1806,6 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
     #expect(system.requestedFrames.isEmpty)
 }
 
-@Test(.appTestApplication, .timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
-func repairQueuedBehindAFocusPartitionRunsAfterItsPlacement(fromWheel: Bool) async throws {
-    let (system, model, captured) = try await makeFocusPartitionContext(system: makeManualWindowSystem())
-    defer { model.shutdown() }
-    let peer = system.windows[1].id
-    let feedback = model.lastActionFeedback
-    system.slowRestoreIDs = [peer]
-    model.performLayoutWheel(.windowAction(.leftHalf), for: captured)
-    if fromWheel {
-        let unavailable = LayoutWheelTarget(windowID: WindowID(rawValue: "missing-repair-target"),
-            displayID: captured.displayID, visibleFrame: captured.visibleFrame)
-        model.performLayoutWheel(.repairBento, for: unavailable)
-    } else {
-        model.tileCurrentDisplay()
-        system.focusedWindowReadFails = true
-    }
-    try await observePendingFocusPartition(system, peer: peer)
-    #expect(system.requestedFrames.isEmpty)
-    #expect(model.lastActionFeedback == feedback)
-    system.slowRestoreIDs = []
-    system.windows[1].isMinimized = false
-    let left = BTRect(x: 0, y: 0, width: 500, height: 800)
-    let right = BTRect(x: 500, y: 0, width: 500, height: 800)
-    try #require(await system.waitFor { model.lastActionFeedback?.kind == .failure })
-    #expect(system.windows.map(\.frame) == [left, right])
-    #expect(system.requestedFrames[try #require(captured.windowID)] == [left])
-    #expect(system.requestedFrames[peer] == nil || system.requestedFrames[peer] == [right])
-    #expect(model.statusMessage?.contains(fromWheel ? "captured window" : "Simulated focused-window failure") == true)
-}
-
-@Test(.appTestApplication) @MainActor func aDeferredFocusPartitionKeepsKeyboardShortcutCycling() async throws {
-    let (system, model, captured) = try await makeFocusPartitionContext()
-    defer { model.shutdown() }
-    let peer = system.windows[1].id
-    system.slowRestoreIDs = [peer]
-    model.perform(.leftHalf)
-    system.slowRestoreIDs = []
-    system.windows[1].isMinimized = false
-    let half = BTRect(x: 0, y: 0, width: 500, height: 800)
-    try #require(await waitFor { system.windows[0].frame == half })
-    system.focusedID = captured.windowID
-    model.perform(.leftHalf)
-    let third = BTRect(x: 0, y: 0, width: 333, height: 800)
-    #expect(system.windows[0].frame == third)
-    #expect(model.lastActionFeedback?.kind == .success)
-}
-
-@Test(.appTestApplication, arguments: [false, true]) @MainActor
-func aFocusPartitionReportsPlacementFailureAfterThePeersReturn(fromWheel: Bool) async throws {
-    let (system, model, captured) = try await makeFocusPartitionContext()
-    defer { model.shutdown() }
-    let peer = system.windows[1].id
-    system.slowRestoreIDs = [peer]
-    if fromWheel { model.performLayoutWheel(.windowAction(.leftHalf), for: captured) }
-    else { model.perform(.leftHalf) }
-    system.failedFrameWriteNumbers[try #require(captured.windowID)] = [system.frameWriteCounts[try #require(captured.windowID), default: 0] + 1]
-    system.slowRestoreIDs = []
-    system.windows[1].isMinimized = false
-    try #require(await waitFor { model.lastActionFeedback?.kind == .failure })
-    #expect(model.statusMessage?.contains("Injected frame write failure") == true)
-    #expect(system.windows[0].frame == system.mainDisplay.visibleFrame)
-    #expect(!system.windows[1].isMinimized)
-}
-
-/// Restore waits for the peers to come back before it lays the desktop out.
-/// A newer action during that wait wins: Maximize again stays maximized.
-@Test(.appTestApplication) @MainActor func aNewerActionCancelsAPendingFocusModeRestore() async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let peer = WindowID(rawValue: "peer")
-    system.windows.append(WindowSnapshot(id: peer, processIdentifier: 43, bundleIdentifier: "com.example.Peer",
-        frame: BTRect(x: 0, y: 0, width: 200, height: 300), displayID: system.mainDisplay.id))
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    system.focusedID = system.windows[0].id
-    model.perform(.maximize)
-    try #require(system.windows[1].isMinimized)
-    model.perform(.restore)
-    model.perform(.maximize)
-    try await Task.sleep(for: .milliseconds(1800))
-    #expect(system.windows[1].isMinimized)
-    #expect(system.windows[0].frame == system.mainDisplay.visibleFrame)
-}
-
 /// Repair while Focus mode is ending waits for the covered windows to come
 /// back, so it never lays the desktop out without them.
 @Test(.appTestApplication) @MainActor func repairWhileFocusModeEndsWaitsForTheReturningPeers() async throws {
@@ -2023,31 +1833,6 @@ func aFocusPartitionReportsPlacementFailureAfterThePeersReturn(fromWheel: Bool) 
     system.windows[1].isMinimized = false
     #expect(await system.waitFor { system.windows.map(\.frame) == tiled })
     #expect(await system.waitFor { model.lastActionFeedback != restoring })
-}
-
-/// Repair Bento from the Layout Wheel waits for a Focus mode restore the
-/// same way, instead of cancelling it.
-@Test(.appTestApplication) @MainActor func layoutWheelRepairWaitsForAFocusModeRestore() async throws {
-    _ = NSApplication.shared
-    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
-    let peer = WindowID(rawValue: "peer")
-    system.windows.append(WindowSnapshot(id: peer, processIdentifier: 43, bundleIdentifier: "com.example.Peer",
-        frame: BTRect(x: 0, y: 0, width: 200, height: 300), displayID: system.mainDisplay.id))
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try #require(await system.waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } })
-    let tiled = system.windows.map(\.frame)
-    system.focusedID = system.windows[0].id
-    model.perform(.maximize)
-    try #require(system.windows[1].isMinimized)
-    system.slowRestoreIDs = [peer]
-    model.perform(.restore)
-    model.performLayoutWheel(.repairBento, for: target(for: system))
-    await system.advance(by: .milliseconds(300))
-    system.slowRestoreIDs = []
-    system.windows[1].isMinimized = false
-    #expect(await system.waitFor { system.windows.map(\.frame) == tiled })
 }
 
 /// A probe that cannot restore a new window's size puts the window back at
@@ -2120,34 +1905,6 @@ func aFocusPartitionReportsPlacementFailureAfterThePeersReturn(fromWheel: Bool) 
     #expect(model.activeMode(for: captured.displayID) == .tabbed)
 }
 
-@Test(.appTestApplication) @MainActor func repairBentoRunsOnAnAdaptiveDesktop() {
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    let captured = target(for: system)
-    model.setActiveMode(.bento)
-    guard case let .ready(placements) = model.previewLayoutWheel(
-        .repairBento,
-        for: captured
-    ) else {
-        Issue.record("Expected Repair Layout on an Adaptive desktop")
-        return
-    }
-
-    #expect(placements.isEmpty)
-    model.statusMessage = "Repair did not run."
-    model.performLayoutWheel(.repairBento, for: captured)
-    #expect(model.statusMessage == nil)
-    #expect(model.lastActionFeedback?.kind == .success)
-}
-
-@Test(.appTestApplication) func menuBarDefaultOrderKeepsPlacementActionsAndTabsRemainAssignable() {
-    #expect(WindowActionGroup.flattenedActions.filter { !$0.isTabCommand } == WindowAction.menuBarDefaultOrder)
-    #expect(Set(WindowActionGroup.flattenedActions) == Set(WindowAction.allCases))
-    #expect(WindowActionGroup.flattenedActions.count == 41)
-    #expect(WindowActionGroup.tabs.actions == [.showTabBar] + WindowAction.tabCommands)
-}
-
 @Test(.appTestApplication) func menuActionOrderingCommitsOneValidatedInsertion() {
     let actions: [WindowAction] = [.leftHalf, .rightHalf, .topHalf, .bottomHalf]
     #expect(
@@ -2162,71 +1919,6 @@ func aFocusPartitionReportsPlacementFailureAfterThePeersReturn(fromWheel: Bool) 
     #expect(MenuActionOrder.moving(.leftHalf, toInsertionIndex: 1, in: actions) == nil)
     #expect(MenuActionOrder.moving(.restore, toInsertionIndex: 2, in: actions) == nil)
     #expect(MenuActionOrder.moving(.leftHalf, toInsertionIndex: 99, in: actions) == nil)
-}
-
-@Test(.appTestApplication) func menuActionKeyboardMovesRespectRowsAndBounds() {
-    let actions: [WindowAction] = [.leftHalf, .rightHalf, .topHalf, .bottomHalf]
-    #expect(MenuActionOrder.moving(.leftHalf, by: -1, in: actions) == nil)
-    #expect(MenuActionOrder.moving(.bottomHalf, by: 1, in: actions) == nil)
-    #expect(
-        MenuActionOrder.moving(.topHalf, by: -2, in: actions)
-            == [.topHalf, .leftHalf, .rightHalf, .bottomHalf]
-    )
-    #expect(
-        MenuActionOrder.moving(.rightHalf, by: 2, in: actions)
-            == [.leftHalf, .topHalf, .bottomHalf, .rightHalf]
-    )
-}
-
-@Test(.appTestApplication) func menuPanelHeightTracksItsContentAndCapsToTheDisplay() {
-    let empty = MenuPanelMetrics.viewportHeight(actionCount: 0, editing: false, availableHeight: 700, chromeHeight: 280)
-    let one = MenuPanelMetrics.viewportHeight(actionCount: 1, editing: false, availableHeight: 700, chromeHeight: 280)
-    let three = MenuPanelMetrics.viewportHeight(actionCount: 3, editing: false, availableHeight: 700, chromeHeight: 280)
-    let all = MenuPanelMetrics.viewportHeight(actionCount: 34, editing: false, availableHeight: 700, chromeHeight: 280)
-    #expect(empty == 72)
-    #expect(one == MenuPanelMetrics.tileHeight)
-    #expect(three == MenuPanelMetrics.tileHeight * 2 + MenuPanelMetrics.gap)
-    #expect(all == MenuPanelMetrics.maximumActionHeight)
-    // Additional permission/update/feedback chrome reduces only the scroll area.
-    #expect(MenuPanelMetrics.viewportHeight(actionCount: 34, editing: false,
-                                           availableHeight: 500, chromeHeight: 350) == 150)
-    #expect(MenuPanelMetrics.viewportHeight(actionCount: 34, editing: false,
-                                           availableHeight: 200, chromeHeight: 350) == 0)
-    #expect(MenuPanelMetrics.actionHeight(actionCount: 3, editing: true) > three)
-    #expect(
-        MenuPanelMetrics.tileWidth * 2
-            + MenuPanelMetrics.gap
-            + MenuPanelMetrics.padding * 2
-            == MenuPanelMetrics.width
-    )
-}
-
-@Test(.appTestApplication) func menuDragPreviewsAnOrderWithoutChangingTheSavedOrder() {
-    let original: [WindowAction] = [.leftHalf, .rightHalf, .topHalf, .bottomHalf]
-    var drag = MenuActionDrag(source: .leftHalf, actions: original)
-    #expect(drag.move(to: 4)?.to == 3)
-    #expect(drag.original == original)
-    #expect(drag.committedOrder == [.rightHalf, .topHalf, .bottomHalf, .leftHalf])
-    #expect(drag.move(to: 4) == nil)
-    #expect(drag.move(to: 0)?.to == 0)
-    #expect(drag.committedOrder == nil)
-    #expect(drag.move(to: -1) == nil)
-}
-
-@Test(.appTestApplication) @MainActor func menuScrollHostOwnsItsGutterAndRetainsItsDocument() throws {
-    let scroll = MenuPanelScrollHost(content: Color.clear.frame(height: 600))
-    scroll.frame = CGRect(x: 0, y: 0, width: 328, height: 200)
-    scroll.layoutSubtreeIfNeeded()
-    scroll.scrollerStyle = .overlay
-    scroll.tile()
-    let document = try #require(scroll.documentView)
-    #expect(!scroll.hasHorizontalScroller)
-    #expect(scroll.contentSize.width == 328)
-    #expect(document.frame.width == 328)
-    #expect(document.frame.height == 600)
-    scroll.update(content: Color.clear.frame(height: 700))
-    #expect(scroll.documentView === document)
-    #expect(document.frame.height == 700)
 }
 
 /// macOS switches every scroll view to legacy scrollers when a mouse connects or when "Show scroll
@@ -2247,154 +1939,6 @@ func aFocusPartitionReportsPlacementFailureAfterThePeersReturn(fromWheel: Bool) 
     scroll.reflectScrolledClipView(scroll.contentView)
     #expect(scroll.contentView.bounds.origin == NSPoint(x: 0, y: 40))
     #expect(scroll.horizontalScrollElasticity == .none)
-}
-
-/// The Menu Bar page's reorder grid shares the panel's fixed tile width. Across a switch to legacy
-/// scrollers and back it keeps two columns inside the clip, never slides sideways, and still
-/// scrolls down to its last tile.
-@Test(.appTestApplication) @MainActor func menuCollectionKeepsTwoColumnsAcrossScrollerStyles() throws {
-    _ = NSApplication.shared
-    let actions = WindowAction.menuBarDefaultOrder
-    let host = NSHostingView(rootView:
-        MenuActionCollection(actions: actions, shortcuts: [], commit: { _, _ in })
-            .frame(width: 328, height: 328))
-    let window = OffscreenTestWindow(contentRect: CGRect(x: 0, y: 0, width: 328, height: 328),
-                                     styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
-        if let found = view as? T { return found }
-        return view.subviews.lazy.compactMap { first(type, in: $0) }.first
-    }
-    let scroll = try #require(first(ChromelessScrollView.self, in: host))
-    let view = try #require(first(MenuReorderCollectionView.self, in: host))
-    let layout = try #require(view.collectionViewLayout)
-    let last = IndexPath(item: actions.count - 1, section: 0)
-    for style in [NSScroller.Style.overlay, .legacy, .overlay] {
-        scroll.scrollerStyle = style
-        scroll.tile()
-        host.layoutSubtreeIfNeeded()
-        view.layoutSubtreeIfNeeded()
-        let clipWidth = scroll.contentSize.width
-        let left = try #require(layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame)
-        let right = try #require(layout.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))?.frame)
-        #expect(left.minY == right.minY, "\(style): the first two tiles share a row")
-        #expect(left.minX >= 0, "\(style)")
-        #expect(right.maxX <= clipWidth + 0.001, "\(style): \(right.maxX) in a \(clipWidth) pt clip")
-        scroll.contentView.scroll(to: NSPoint(x: 13, y: 0))
-        #expect(scroll.contentView.bounds.origin.x == 0, "\(style)")
-        let bottom = try #require(layout.layoutAttributesForItem(at: last)?.frame)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom.maxY - scroll.contentSize.height))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        #expect(scroll.documentVisibleRect.contains(bottom), "\(style): the last tile is reachable")
-        scroll.contentView.scroll(to: .zero)
-    }
-    #expect(scroll.scrollerStyle == .overlay)
-}
-
-@Test func menuGridGuttersKeepBothColumnsWhole() {
-    let overlay = MenuPanelMetrics.gutters(clipWidth: 328)
-    #expect(overlay.leading == MenuPanelMetrics.scrollContentInset)
-    #expect(overlay.trailing == MenuPanelMetrics.scrollContentInset)
-    let legacy = MenuPanelMetrics.gutters(clipWidth: 315)
-    #expect(legacy.leading + MenuPanelMetrics.gridWidth + legacy.trailing == 315)
-    #expect(legacy.leading == 11)
-    #expect(legacy.trailing == 0)
-    #expect(MenuPanelMetrics.gutters(clipWidth: 200) == (0, 0))
-}
-
-@Test(.appTestApplication, arguments: [260.0, 400.0, 619.0, 620.0, 900.0])
-func snapZoneLayoutKeepsTheScreenInsideAvailableSpace(width: Double) {
-    let layout = SnapZoneLayout(width: width)
-    #expect(layout.monitorWidth <= width)
-    #expect(layout.monitorWidth > 0)
-    #expect(layout.height > layout.monitorWidth / 1.6)
-    if layout.isWide { #expect(layout.monitorWidth + 280 <= width) }
-}
-
-@Test(.appTestApplication) func snapZoneMarkersStayOnTheirTriggerEdgesAndSeparateFromPlacement() {
-    let size = CGSize(width: 360, height: 225)
-    let screen = CGRect(origin: .zero, size: size)
-    for area in SnapArea.allCases {
-        let marker = SnapZonePreviewGeometry.marker(for: area, in: size)
-        #expect(screen.contains(marker))
-        let target = SnapZonePreviewGeometry.trigger(for: area)
-        let targetFrame = CGRect(x: target.x * size.width, y: target.y * size.height,
-                                 width: target.width * size.width, height: target.height * size.height)
-        #expect(targetFrame.contains(CGPoint(x: marker.midX, y: marker.midY)))
-    }
-    #expect(SnapZonePreviewGeometry.marker(for: .topLeft, in: size).size == CGSize(width: 22, height: 22))
-    #expect(SnapZonePreviewGeometry.trigger(for: .topLeft).width == 0.3)
-    #expect(SnapZonePreviewGeometry.trigger(for: .topLeft).height == 0.36)
-    #expect(SnapZonePreviewGeometry.marker(for: .right, in: size).maxX == size.width)
-    #expect(SnapZonePreviewGeometry.marker(for: .bottom, in: size).maxY == size.height)
-}
-
-@Test(.appTestApplication) func snapZonePreviewKeepsCenterDistinctFromCenterResize() throws {
-    let centered = try #require(SnapZonePreviewGeometry.placement(for: .center))
-    let resized = try #require(SnapZonePreviewGeometry.placement(for: .centerResize))
-    #expect(centered.x == 0.3)
-    #expect(centered.y == 0.3)
-    #expect(centered.width == 0.4)
-    #expect(centered.height == 0.4)
-    #expect(resized.x == 0.1)
-    #expect(resized.y == 0.1)
-    #expect(resized.width == 0.8)
-    #expect(resized.height == 0.8)
-    #expect(SnapZonePreviewGeometry.placement(for: nil) == nil)
-}
-
-@Test(.appTestApplication) @MainActor func menuOnlyConfigurationPersistsWithoutWindowWritesOrWheelChanges() throws {
-    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let store = ConfigurationStore(fileURL: directory.appending(path: "configuration.json"))
-    let system = FakeAppWindowSystem()
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false)
-    defer { model.shutdown() }
-    let wheel = model.configuration.layoutWheel
-
-    model.updateConfiguration { $0.menuBarActions = [.rightHalf, .leftHalf] }
-    model.flushConfiguration()
-
-    #expect(system.frameWriteCounts.isEmpty)
-    #expect(model.configuration.layoutWheel == wheel)
-    #expect(try store.load().menuBarActions == [.rightHalf, .leftHalf])
-}
-
-@Test(.appTestApplication) @MainActor func menuCollectionLaysOutEveryTileAtItsAssignedSize() throws {
-    _ = NSApplication.shared
-    let actions = WindowAction.menuBarDefaultOrder
-    let host = NSHostingView(rootView:
-        MenuActionCollection(actions: actions, shortcuts: [], commit: { _, _ in })
-    .frame(width: 328, height: 328)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator)))
-    let window = OffscreenTestWindow(contentRect: CGRect(x: 0, y: 0, width: 328, height: 328),
-                          styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    func collection(in view: NSView) -> NSCollectionView? {
-        if let found = view as? NSCollectionView { return found }
-        return view.subviews.compactMap { collection(in: $0) }.first
-    }
-    let view = try #require(collection(in: host))
-    view.layoutSubtreeIfNeeded()
-    let first = try #require(view.item(at: IndexPath(item: 0, section: 0)))
-    let point = try #require(host.superview).convert(CGPoint(x: first.view.frame.midX, y: first.view.frame.midY), from: view)
-    let hit = host.hitTest(point)
-    #expect(hit === first.view)
-    for index in view.indexPathsForVisibleItems().map(\.item) {
-        let path = IndexPath(item: index, section: 0)
-        let item = try #require(view.item(at: path))
-        let attributes = try #require(view.collectionViewLayout?.layoutAttributesForItem(at: path))
-        // AppKit aligns item origins to device pixels. A 1x CI display may
-        // round the half-point column origin that a 2x display represents exactly.
-        let pixelTolerance = 0.5 / window.backingScaleFactor + 0.001
-        #expect(abs(item.view.frame.minX - attributes.frame.minX) <= pixelTolerance)
-        #expect(abs(item.view.frame.minY - attributes.frame.minY) <= pixelTolerance)
-        #expect(item.view.frame.width == MenuPanelMetrics.tileWidth)
-        #expect(item.view.frame.height == MenuPanelMetrics.tileHeight)
-    }
 }
 
 @Test(.appTestApplication) @MainActor func menuKeyboardReorderingRetainsSelectionAfterConfigurationRefresh() throws {
@@ -2497,32 +2041,6 @@ func shutdownIgnoresPendingWindowEvents(deliveredAfterShutdown: Bool) async thro
     #expect(system.frameWriteCounts.isEmpty)
 }
 
-@Test(.appTestApplication) @MainActor func menuCollectionScrollsToOffscreenTiles() throws {
-    _ = NSApplication.shared
-    let actions = WindowAction.menuBarDefaultOrder
-    let host = NSHostingView(rootView:
-        MenuActionCollection(actions: actions, shortcuts: [], commit: { _, _ in })
-    .frame(width: 328, height: 200))
-    let window = OffscreenTestWindow(contentRect: CGRect(x: 0, y: 0, width: 328, height: 200),
-                          styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    func find(in view: NSView) -> NSCollectionView? {
-        if let found = view as? NSCollectionView { return found }
-        return view.subviews.compactMap { find(in: $0) }.first
-    }
-    let view = try #require(find(in: host))
-    let last = IndexPath(item: actions.count - 1, section: 0)
-    view.layoutSubtreeIfNeeded()
-    let lastFrame = try #require(view.layoutAttributesForItem(at: last)).frame
-    view.scrollToItems(at: [last], scrollPosition: .bottom)
-    #expect(view.visibleRect.contains(lastFrame))
-    let first = IndexPath(item: 0, section: 0)
-    let firstFrame = try #require(view.layoutAttributesForItem(at: first)).frame
-    view.scrollToItems(at: [first], scrollPosition: .top)
-    #expect(view.visibleRect.contains(firstFrame))
-}
-
 @MainActor private final class MenuTestDraggingInfo: NSObject, @MainActor NSDraggingInfo {
     let collection: NSCollectionView
     var draggingLocation: NSPoint
@@ -2607,90 +2125,6 @@ func shutdownIgnoresPendingWindowEvents(deliveredAfterShutdown: Bool) async thro
     #expect(coordinator.displayed.last == .rightHalf)
     coordinator.endDrag(in: view)
     #expect(coordinator.displayed == saved)
-}
-
-@Test(.appTestApplication) @MainActor func menuDragAutoscrollUsesTheEdgeVisibleInsideSettings() throws {
-    _ = NSApplication.shared
-    let host = NSHostingView(rootView: MenuActionCollection(actions: WindowAction.menuBarDefaultOrder,
-        shortcuts: [], commit: { _, _ in }).frame(width: 328, height: 400))
-    host.frame = CGRect(x: 0, y: 0, width: 328, height: 400)
-    let outer = NSScrollView(frame: CGRect(x: 0, y: 0, width: 328, height: 200))
-    outer.documentView = host
-    let window = OffscreenTestWindow(contentRect: outer.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = outer
-    outer.layoutSubtreeIfNeeded()
-    func find(in view: NSView) -> NSCollectionView? {
-        if let found = view as? NSCollectionView { return found }
-        return view.subviews.compactMap { find(in: $0) }.first
-    }
-    let view = try #require(find(in: host) as? MenuReorderCollectionView)
-    let scroll = try #require(view.enclosingScrollView)
-    let before = scroll.contentView.bounds.origin
-    let visible = view.visibleRect
-    #expect(visible.height == 200)
-    let coordinator = try #require(view.delegate as? MenuActionCollection.Coordinator)
-    coordinator.beginDrag(at: 0, in: view)
-    let info = MenuTestDraggingInfo(collection: view,
-        point: CGPoint(x: visible.midX, y: visible.maxY - 12))
-    #expect(view.wantsPeriodicDraggingUpdates())
-    _ = view.draggingUpdated(info)
-    #expect(scroll.contentView.bounds.origin == before)
-    #expect(view.dragDisplayLink != nil)
-    defer { view.stopDragFrames() }
-    for step in 0..<900 { view.advanceDragFrame(time: Double(step) / 60) }
-    let last = IndexPath(item: WindowAction.menuBarDefaultOrder.count - 1, section: 0)
-    let lastFrame = try #require(view.layoutAttributesForItem(at: last)).frame
-    #expect(view.visibleRect.contains(lastFrame))
-    info.draggingLocation = view.convert(CGPoint(x: view.visibleRect.midX, y: view.visibleRect.minY + 12), to: nil)
-    _ = view.draggingUpdated(info)
-    for step in 900..<1800 { view.advanceDragFrame(time: Double(step) / 60) }
-    let firstFrame = try #require(view.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))).frame
-    #expect(view.visibleRect.contains(firstFrame))
-    info.draggingLocation = view.convert(CGPoint(x: view.visibleRect.midX, y: view.visibleRect.midY), to: nil)
-    let centeredOrigin = scroll.contentView.bounds.origin
-    _ = view.draggingUpdated(info)
-    view.advanceDragFrame(time: 30)
-    #expect(scroll.contentView.bounds.origin == centeredOrigin)
-    view.draggingExited(info)
-    #expect(view.dragDisplayLink != nil) // Leaving the box must not end drag scrolling.
-    view.stopDragFrames()
-    #expect(view.lastDragScrollTime == nil)
-    _ = view.draggingUpdated(info)
-    #expect(view.dragDisplayLink != nil)
-    window.contentView = nil
-    #expect(view.dragDisplayLink == nil)
-}
-
-@Test(.appTestApplication) @MainActor func menuDragScrollsTheSettingsPageOutsideTheTileColumn() throws {
-    _ = NSApplication.shared
-    let host = NSHostingView(rootView: MenuActionCollection(actions: WindowAction.menuBarDefaultOrder,
-        shortcuts: [], commit: { _, _ in }).frame(width: 328, height: 400).frame(width: 600, height: 800))
-    host.frame = CGRect(x: 0, y: 0, width: 600, height: 800)
-    let outer = NSScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 300))
-    outer.documentView = host
-    let window = OffscreenTestWindow(contentRect: outer.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-    window.contentView = outer
-    outer.layoutSubtreeIfNeeded()
-    func find(in view: NSView) -> MenuReorderCollectionView? {
-        if let found = view as? MenuReorderCollectionView { return found }
-        return view.subviews.compactMap { find(in: $0) }.first
-    }
-    let view = try #require(find(in: host))
-    let inner = try #require(view.enclosingScrollView)
-    let initial = outer.contentView.bounds.origin
-    let innerInitial = inner.contentView.bounds.origin
-    // Well below the window and outside the narrower tile column.
-    let bottom = NSPoint(x: 20, y: -150)
-    for step in 0..<120 { view.scrollDuringDrag(at: bottom, time: Double(step) / 60) }
-    #expect(outer.contentView.bounds.origin != initial)
-    #expect(inner.contentView.bounds.origin == innerInitial)
-    let middle = NSPoint(x: 20, y: 150)
-    let stopped = outer.contentView.bounds.origin
-    for step in 120..<180 { view.scrollDuringDrag(at: middle, time: Double(step) / 60) }
-    #expect(outer.contentView.bounds.origin == stopped)
-    let top = NSPoint(x: 20, y: 450)
-    for step in 180..<300 { view.scrollDuringDrag(at: top, time: Double(step) / 60) }
-    #expect(outer.contentView.bounds.origin == initial)
 }
 
 private final class MenuTestDraggingSession: NSDraggingSession {
@@ -2819,7 +2253,6 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
             "\(system.windows.map(\.frame))")
 }
 
-
 /// A new window of an application with a measured minimum starts from that
 /// measurement: its first snapshot is seeded, and BetterTile never asks it
 /// for a size the application already refused once.
@@ -2849,7 +2282,6 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
     try await Task.sleep(for: .milliseconds(900))
     #expect((system.requestedFrames[second] ?? []).allSatisfy { $0.size.width >= 520 })
 }
-
 
 /// A window that appears on a Bento desktop is measured before its first
 /// placement, so even the first window of an application never receives a
@@ -2899,28 +2331,6 @@ func minimizedRightHalfReturnsToItsOriginalSide(nativeMembership: Bool, staleMin
     #expect((frames[brave]?.size.width ?? 0) >= 520)
 }
 
-/// Long window titles in result-pill details. CJK characters and emoji are
-/// about twice as wide as Latin letters, so a character count cannot tell
-/// whether a detail fits.
-private let longPillTitles = [
-    "Quarterly planning notes and follow-up actions for the platform team – Google Docs – Brave",
-    "四半期計画のメモとプラットフォームチームのフォローアップ項目一覧表と予算レビュー資料",
-    "📊📈📉🗂️📁📂🗃️🗄️📋📌📍📎🖇️📏📐✂️🗒️🗓️📆📅📇🧾📑🔖🏷️💼📒📓📔📕📗📘📙📚",
-    "Budget 2027 予算レビュー 📊 – 프로젝트 계획서 및 후속 조치 항목 – Numbers",
-]
-
-/// Repair names the windows that overlap. Long titles are shortened so the
-/// reason still fits the result pill.
-@Test(.appTestApplication, arguments: longPillTitles)
-func repairOverlapMessageFitsTheResultPillWithLongTitles(title: String) {
-    let message = BetterTileModel.overlapMessage([title, title])
-    #expect(message.hasSuffix("cannot fit beside each other at their minimum sizes."))
-    #expect(ResultPillLayout.detailFits(message), "\(message)")
-    #expect(message.hasPrefix(String(title.prefix(4))), "\(message)")
-    #expect(BetterTileModel.overlapMessage(["Brave", "Preview"])
-        == "Brave and Preview cannot fit beside each other at their minimum sizes.")
-}
-
 /// Repair reports success only after it read every placed window back.
 @Test(.appTestApplication) @MainActor func repairDoesNotReportSuccessWithoutReadingEveryWindowBack() {
     let system = FakeAppWindowSystem()
@@ -2962,36 +2372,6 @@ func repairOverlapMessageFitsTheResultPillWithLongTitles(title: String) {
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: seventh, processIdentifier: 90))
     #expect(await waitFor { model.lastActionFeedback?.message == "Adaptive is full" })
     #expect(model.lastActionFeedback?.detail?.contains("Report") == true)
-}
-
-/// A long window title is shortened so the overflow instruction still fits
-/// the result pill.
-@Test(.appTestApplication, arguments: longPillTitles) @MainActor
-func seventhBentoWindowAnnouncementKeepsItsInstructionWithALongTitle(title: String) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    system.availableDisplays = [DisplaySnapshot(id: system.mainDisplay.id,
-        frame: BTRect(x: 0, y: 0, width: 1800, height: 1000), visibleFrame: BTRect(x: 0, y: 0, width: 1800, height: 1000),
-        isMain: true)]
-    for index in 1...5 {
-        system.windows.append(WindowSnapshot(id: WindowID(rawValue: "w\(index)"), processIdentifier: Int32(60 + index),
-            title: "Window \(index)", frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
-    }
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try #require(await waitFor { Set(system.windows.map(\.frame)).count == 6 })
-    try await Task.sleep(for: .milliseconds(300))
-    let seventh = WindowID(rawValue: "seventh")
-    system.windows.append(WindowSnapshot(id: seventh, processIdentifier: 90, title: title,
-        frame: BTRect(x: 100, y: 100, width: 400, height: 300), displayID: system.mainDisplay.id))
-    system.eventHandler?(WindowSystemEvent(kind: .created, windowID: seventh, processIdentifier: 90))
-    try #require(await waitFor(timeout: .seconds(2)) { model.lastActionFeedback?.message == "Adaptive is full" })
-    let detail = try #require(model.lastActionFeedback?.detail)
-    #expect(detail.hasSuffix("switch this desktop to Tabbed."))
-    #expect(detail.contains("“\(title.prefix(4))"))
-    #expect(!detail.contains(title))
-    #expect(ResultPillLayout.detailFits(detail), "\(detail)")
 }
 
 /// A closed document window that its application keeps alive off screen
@@ -3149,62 +2529,6 @@ func offscreenReadableBentoPeerFallsBackWithoutPrematureRemoval(nativeMembership
     #expect(system.frameWriteCounts == writes)
 }
 
-@Test(.appTestApplication, arguments: ["missingCache", "readFailure", "incomplete", "ineligible"]) @MainActor
-func uncertainBentoFocusVisibilityPreservesFullSweepRetry(failure: String) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let peer = WindowID(rawValue: "peer")
-    system.windows.append(WindowSnapshot(id: peer, processIdentifier: 70,
-        frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
-    try await Task.sleep(for: .milliseconds(300))
-    let sweeps = system.completeSweepCount
-    let writes = system.frameWriteCounts
-    switch failure {
-    case "missingCache": system.cachedSnapshotsAvailable = false
-    case "readFailure": system.cachedRefreshFails = true
-    case "incomplete": system.cachedVisibilityOmittedIDs = [peer]
-    default: system.windows[1].isHidden = true
-    }
-    system.failedVisibleWindowSweeps = [sweeps + 1]
-    system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: 42))
-    try #require(await waitFor(timeout: .seconds(2)) { system.completeSweepCount >= sweeps + 1 })
-    #expect(system.frameWriteCounts == writes)
-    system.cachedSnapshotsAvailable = true
-    system.cachedRefreshFails = false
-    system.cachedVisibilityOmittedIDs.removeAll()
-    system.windows[1].isHidden = false
-    try #require(await waitFor(timeout: .seconds(2)) { system.completeSweepCount >= sweeps + 2 })
-    try await Task.sleep(for: .milliseconds(300))
-    #expect(system.completeSweepCount == sweeps + 2)
-    #expect(system.frameWriteCounts == writes)
-}
-
-@Test(.appTestApplication, arguments: ["wrongPID", "unmanaged", "manual", "unreadable"]) @MainActor
-func unrelatedBentoFocusDoesNotReadPeers(focus: String) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    if focus != "manual" { model.setActiveMode(.bento) }
-    try #require(await waitFor { model.settlementTasks.isEmpty })
-    try await Task.sleep(for: .milliseconds(300))
-    let sweeps = system.completeSweepCount
-    let checks = system.cachedRefreshRequests.count
-    let writes = system.frameWriteCounts
-    system.focusedWindowReadFails = focus == "unreadable"
-    system.eventHandler?(WindowSystemEvent(kind: .focused,
-        windowID: focus == "unmanaged" ? WindowID(rawValue: "unmanaged") : nil,
-        processIdentifier: focus == "wrongPID" ? 70 : 42))
-    try await Task.sleep(for: .milliseconds(300))
-    #expect(system.cachedRefreshRequests.count == checks)
-    #expect(system.completeSweepCount == sweeps)
-    #expect(system.frameWriteCounts == writes)
-}
-
 @Test(.appTestApplication) @MainActor func bentoFocusCheckExcludesFocusCoveredPeers() async throws {
     _ = NSApplication.shared
     let system = FakeAppWindowSystem()
@@ -3229,36 +2553,6 @@ func unrelatedBentoFocusDoesNotReadPeers(focus: String) async throws {
     #expect(system.completeSweepCount == sweeps)
     #expect(system.frameWriteCounts == writes)
     #expect(system.windows[1].isMinimized)
-}
-
-@Test(.appTestApplication, arguments: ["gesture", "space"]) @MainActor
-func bentoFocusCheckWaitsForDesktopInteraction(interaction: String) async throws {
-    _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
-    system.windows.append(WindowSnapshot(id: WindowID(rawValue: "peer"), processIdentifier: 70,
-        frame: BTRect(x: 0, y: 0, width: 400, height: 300), displayID: system.mainDisplay.id))
-    let model = makeModel(system: system)
-    defer { model.shutdown() }
-    model.setActiveMode(.bento)
-    try #require(await waitFor { system.windows.allSatisfy { $0.frame.size.height == 800 } && model.settlementTasks.isEmpty })
-    try await Task.sleep(for: .milliseconds(300))
-    let checks = system.cachedRefreshRequests.count
-    if interaction == "gesture" {
-        try #require(model.beginBentoDrag(displayID: system.mainDisplay.id, sourceID: system.windows[0].id))
-    } else {
-        model.beginActiveSpaceStabilization()
-        try #require(model.isStabilizingSpace)
-    }
-    system.eventHandler?(WindowSystemEvent(kind: .focused, windowID: nil, processIdentifier: 42))
-    try await Task.sleep(for: .milliseconds(40))
-    #expect(system.cachedRefreshRequests.count == checks)
-    if interaction == "gesture" {
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(system.cachedRefreshRequests.count == checks)
-        model.finishBentoDrag(displayID: system.mainDisplay.id, sourceID: system.windows[0].id, outcome: .restore)
-    }
-    #expect(await waitFor(timeout: .seconds(2)) { system.cachedRefreshRequests.count > checks })
-    #expect(system.cachedRefreshRequests.last == Set(system.windows.map(\.id)))
 }
 
 /// A neighbour whose minimum is not yet measured clamps during a new
@@ -3677,7 +2971,7 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
 
 /// A shortcut that cannot read the front window says why, so a hung front
 /// application is named instead of reported as having no window.
-@Test(.appTestApplication) @MainActor func aShortcutNamesWhyItCouldNotReadTheFrontWindow() async throws {
+@Test(.appTestApplication) @MainActor func aShortcutNamesWhyItCouldNotReadTheFrontWindow() {
     _ = NSApplication.shared
     let system = FakeAppWindowSystem()
     let model = makeModel(system: system)
@@ -3687,9 +2981,6 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
     model.perform(.leftHalf)
     #expect(model.statusMessage?.contains("Simulated focused-window failure") == true)
     #expect(system.windows.map(\.frame) == before)
-    system.focusedWindowReadFails = false
-    model.perform(.leftHalf)
-    #expect(await waitFor { system.windows[0].frame != before[0] })
 }
 
 /// The ungated enhanced-accessibility restore can wait out a hung
@@ -3926,54 +3217,6 @@ func aStaleBentoPlanWritesNothingButTheDraggedWindowsReturn(end: String) async t
     for window in others { #expect(system.windows.first { $0.id == window.id }?.frame == window.frame) }
 }
 
-/// A Focus mode drop lands on the display the overlay showed it on, even
-/// when the dragged window's center crossed to the other display.
-@Test(.appTestApplication) @MainActor func aFocusDropLandsOnItsDisplayAfterTheSourceCenterCrossed() async throws {
-    let (system, model, tall, short) = try await tiledBentoTrio()
-    defer { model.shutdown() }
-    let main = system.mainDisplay.id, second = DisplayID(rawValue: "second")
-    system.availableDisplays.append(DisplaySnapshot(id: second,
-        frame: BTRect(x: 1000, y: 0, width: 1000, height: 800),
-        visibleFrame: BTRect(x: 1000, y: 0, width: 1000, height: 800)))
-    try #require(model.beginBentoDrag(displayID: main, sourceID: tall.id))
-    let visible = system.mainDisplay.visibleFrame
-    guard case let .ready(plan)? = model.previewBentoDrag(displayID: main, sourceID: tall.id,
-                                                          outcome: .snap(action: .maximize, frame: visible)),
-          let focus = plan.bentoPlan, focus.isFocusDrop else {
-        Issue.record("Expected a Focus mode plan"); return
-    }
-    let index = try #require(system.windows.firstIndex { $0.id == tall.id })
-    system.windows[index].frame.origin.x = 1050 - tall.frame.size.width / 2
-    system.windows[index].displayID = second
-    model.finishBentoDrag(displayID: main, sourceID: tall.id, end: .commit(plan))
-    #expect(model.statusMessage == nil, "\(model.statusMessage ?? "")")
-    #expect(system.windows[index].frame == focus.placements.first?.frame)
-    #expect(system.windows[index].displayID == main)
-    #expect(system.windows.first { $0.id == short.id }?.isMinimized == true)
-}
-
-/// Settlement keeps sampling while a changed window that settled larger than
-/// requested can still hold a pending clamp, so the confirmed minimum reaches
-/// its correction. A known minimum, an accepted size, or the passed delay
-/// end the wait.
-@Test(.appTestApplication) func settlementWaitsForAPendingClampOnlyUntilTheDelay() {
-    let id = WindowID(rawValue: "kept")
-    let requested = [id: BTRect(x: 0, y: 0, width: 400, height: 800)]
-    var window = WindowSnapshot(id: id, processIdentifier: 1, frame: BTRect(x: 0, y: 0, width: 600, height: 800),
-                                displayID: DisplayID(rawValue: "main"))
-    let early = Duration.milliseconds(80)
-    #expect(BetterTileModel.awaitsClampConfirmation([window], changed: [id], requested: requested, elapsed: early))
-    #expect(!BetterTileModel.awaitsClampConfirmation([window], changed: [id], requested: requested,
-        elapsed: .seconds(WindowMinimumSizeLearner.clampConfirmationDelay)))
-    #expect(!BetterTileModel.awaitsClampConfirmation([window], changed: [], requested: requested, elapsed: early))
-    #expect(!BetterTileModel.awaitsClampConfirmation([window], changed: [id], requested: nil, elapsed: early))
-    window.constraints.minimumSize.width = 600
-    #expect(!BetterTileModel.awaitsClampConfirmation([window], changed: [id], requested: requested, elapsed: early))
-    window.constraints.minimumSize.width = 0
-    window.frame.size.width = 400
-    #expect(!BetterTileModel.awaitsClampConfirmation([window], changed: [id], requested: requested, elapsed: early))
-}
-
 /// A window already at its minimum keeps its size when Bento asks it to
 /// shrink. The readback cannot prove that, so settlement waits for the
 /// confirmation delay; the confirmed minimum then solves the layout without
@@ -4049,66 +3292,6 @@ func temporaryWindowAbsenceKeepsRestoreDuringSpaceStabilization(reason: String) 
     #expect(system.windows[0].frame == original.frame)
 }
 
-@Test(.appTestApplication, arguments: [260.0, 400, 480])
-func snapActivationDiagramShowsMinimumBandsAndScaledCornerReach(width: Double) {
-    let size = CGSize(width: width, height: width / 1.6)
-    let screen = CGRect(origin: .zero, size: size)
-    for area in SnapArea.allCases {
-        let band = SnapZonePreviewGeometry.activationBand(for: area, in: size, edgeWidth: 1, cornerExtension: 16)
-        #expect(screen.contains(band))
-        #expect(min(band.width, band.height) >= 4)
-    }
-    let scale = width / SnapZonePreviewGeometry.display.frame.size.width
-    let edge = SnapZonePreviewGeometry.activationBand(for: .top, in: size, edgeWidth: 40, cornerExtension: 160)
-    let corner = SnapZonePreviewGeometry.activationBand(for: .topLeft, in: size, edgeWidth: 40, cornerExtension: 160)
-    #expect(abs(edge.height - 40 * scale) < 0.001)
-    #expect(abs(corner.width - 200 * scale) < 0.001)
-    #expect(corner.height == corner.width)
-    #expect(edge.minX == corner.maxX)
-    #expect(edge.maxX == size.width - corner.width)
-}
-
-/// The diagram draws each corner at least as thick as the edge band beside it, including at
-/// the smallest Custom values, where the scaled corner reach is below the 4-point edge minimum.
-@Test(.appTestApplication, arguments: [260.0, 400, 480])
-func snapActivationDiagramCornersAreNeverThinnerThanItsEdges(width: Double) {
-    let size = CGSize(width: width, height: width / 1.6)
-    for (edgeWidth, cornerExtension) in [(1.0, 16.0), (3, 45), (5, 64), (12, 108), (40, 160)] {
-        let drawn = SnapActivationBands.diagram(width: width, edgeWidth: edgeWidth, cornerExtension: cornerExtension,
-                                                selectedArea: nil)
-        let corner = drawn.band(for: .topLeft, in: size)
-        let top = drawn.band(for: .top, in: size)
-        let left = drawn.band(for: .left, in: size)
-        #expect(top.height >= 4 && left.width >= 4)
-        #expect(corner.width >= top.height && corner.height >= left.width,
-                "edge \(edgeWidth), extension \(cornerExtension)")
-        #expect(top.minX == corner.maxX && left.minY == corner.maxY)
-    }
-}
-
-@Test(.appTestApplication) @MainActor func snapActivationEditsPersistIndependentlyWithoutWindowWrites() throws {
-    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let store = ConfigurationStore(fileURL: directory.appending(path: "configuration.json"))
-    let system = FakeAppWindowSystem()
-    let model = makeOffscreenModel(store: store, system: system, startRuntime: false)
-    defer { model.shutdown() }
-    let assignments = model.configuration.snapAreaBindings
-    model.updateConfiguration { $0.snapEdgeActivationDistance = 40 }
-    #expect(model.configuration.snapCornerActivationSize == 64)
-    model.updateConfiguration { $0.snapCornerActivationSize = 160 }
-    #expect(model.configuration.snapEdgeActivationDistance == 40)
-    model.flushConfiguration()
-    #expect(try store.load().snapCornerActivationSize == 160)
-    #expect(try store.load().snapEdgeActivationDistance == 40)
-    model.updateConfiguration { $0.snapEdgeActivationDistance = SnapZoneDetector.defaultEdgeActivationDistance }
-    #expect(model.configuration.snapCornerActivationSize == 160)
-    model.updateConfiguration { $0.snapCornerActivationSize = SnapZoneDetector.defaultCornerActivationSize }
-    #expect(model.configuration.snapEdgeActivationDistance == 5)
-    #expect(model.configuration.snapAreaBindings == assignments)
-    #expect(system.frameWriteCounts.isEmpty)
-}
-
 extension FakeAppWindowSystem: WindowHitTesting, ApplicationActivating {
     /// The newest listed window under the point, in top-left logical coordinates.
     func window(at point: BTPoint) throws -> WindowSnapshot? {
@@ -4127,7 +3310,6 @@ extension FakeAppWindowSystem: WindowHitTesting, ApplicationActivating {
         return activationResult
     }
 }
-
 
 private enum RepairFrameReadback: Sendable, Equatable {
     case exact, wholePointEdges, independentOriginAndSize

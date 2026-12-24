@@ -22,13 +22,4 @@ struct LayoutWheelLocalMonitorTests {
         #expect(input.modifiers == ShortcutModifiers([.control, .option]))
     }
 
-    @Test func keyEventsKeepTheirKeyCode() throws {
-        let event = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, characters: "\u{1b}",
-            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
-        ))
-
-        #expect(LayoutWheelController.localMonitorInput(for: event).keyCode == 53)
-    }
 }

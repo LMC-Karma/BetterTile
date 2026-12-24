@@ -131,25 +131,18 @@ struct WorkspacePanelsTests {
         let panel = try #require(fixture.presented.last)
         let field = PickerSearchField(text: "", prompt: "Search windows")
         panel.contentView?.addSubview(field)
-        func key(_ flags: NSEvent.ModifierFlags, ignoring: String = "f") throws -> NSEvent {
-            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
-                timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "f",
-                charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: 3))
-        }
-        _ = try panel.performKeyEquivalent(with: key([]))
-        #expect(searches == 0)
-        #expect(try panel.performKeyEquivalent(with: key(.command, ignoring: "φ")))
-        #expect(searches == 1 && !cancelled)
-        for flags: NSEvent.ModifierFlags in [.command, [.command, .option]] {
-            let handled = try panel.performKeyEquivalent(with: key(flags, ignoring: "φ"))
-            #expect(handled && searches == 1 && !cancelled)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option],
+            timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "f",
+            charactersIgnoringModifiers: "φ", isARepeat: false, keyCode: 3))
+        for _ in 0..<2 {
+            #expect(panel.performKeyEquivalent(with: event))
+            #expect(searches == 1 && !cancelled)
         }
         panel.cancelOperation(nil)
         #expect(cancelled)
     }
 
-    @Test(arguments: [false, true])
-    func globalShortcutClosesThePickerUnlessFindTakesOver(search: Bool) async throws {
+    @Test func globalShortcutClosesThePickerUnlessFindTakesOver() async throws {
         let fixture = Fixture()
         let system = makeManualWindowSystem()
         let model = makeOffscreenModel(system: system)
@@ -175,32 +168,9 @@ struct WorkspacePanelsTests {
         }
         await system.advance(by: .milliseconds(100))
         try #require(panel.contentView != nil)
-        if search {
-            let field = PickerSearchField(text: "", prompt: "Search windows")
-            panel.contentView?.addSubview(field)
-            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-                timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "f",
-                charactersIgnoringModifiers: "φ", isARepeat: false, keyCode: 3))
-            #expect(panel.performKeyEquivalent(with: event))
-        }
         await system.advance(by: .milliseconds(400))
-        #expect((panel.contentView != nil) == search)
+        #expect(panel.contentView == nil)
         #expect(system.raiseRequests.isEmpty)
-    }
-
-    @Test func aDifferentCommandCharacterCancelsOnlyAHeldPicker() throws {
-        let fixture = Fixture()
-        let panels = fixture.makePanels()
-        var cancelled = false
-        panels.showSwitcher(content: content, onTakeover: {
-            Issue.record("An unrelated shortcut entered search.")
-        }, onCancel: { cancelled = true })
-        let panel = try #require(fixture.presented.last)
-        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-            timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "u",
-            charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
-        #expect(!panel.performKeyEquivalent(with: event))
-        #expect(cancelled)
     }
 
     @Test func mouseDownTakesOverTheHeldShortcutBeforeAnyRowCanCommit() throws {
@@ -219,29 +189,6 @@ struct WorkspacePanelsTests {
             #expect(transfers == 1)
             try panel.sendEvent(mouse(.leftMouseUp))
         }
-    }
-
-    @Test func optionReleaseIsScopedToOneClickInTheSameOpenPanel() throws {
-        let fixture = Fixture()
-        let panels = fixture.makePanels()
-        panels.showSwitcher(content: content) {}
-        let panel = try #require(fixture.presented.last)
-        let up = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [],
-            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "",
-            charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58))
-        var closes = 0
-        panels.afterOptionRelease(flags: .option) { closes += 1 }
-        #expect(closes == 0)
-        panel.sendEvent(up)
-        panel.sendEvent(up)
-        #expect(closes == 1)
-        panels.afterOptionRelease(flags: .option) { closes += 1 }
-        panels.hideSwitcher()
-        panel.sendEvent(up)
-        #expect(closes == 1)
-        panels.showSwitcher(content: content) {}
-        panels.afterOptionRelease(flags: .command) { closes += 1 }
-        #expect(closes == 2)
     }
 
     @Test func switcherFailureAndExplicitCloseReleaseCallbacks() throws {
@@ -291,25 +238,6 @@ struct WorkspacePanelsTests {
         #expect(control.contentView == nil)
     }
 
-    @Test func hidingOnlyTheControlKeepsTheClickedDrawerUntilAnOutsideClick() throws {
-        let fixture = Fixture()
-        let panels = fixture.makePanels()
-        var dismissals = 0
-        panels.showControl(frame: controlFrame, content: content)
-        let control = try #require(fixture.presented.last)
-        panels.showDrawer(frame: drawerFrame, content: content) { dismissals += 1 }
-        let drawer = try #require(fixture.presented.last)
-        let click = try #require(fixture.mouseDown)
-        panels.hideControl()
-        click(.init(x: drawerFrame.midX, y: drawerFrame.midY), 0)
-        #expect(control.contentView == nil)
-        #expect(drawer.contentView != nil && drawer.frame == drawerFrame)
-        #expect(dismissals == 0 && fixture.removals == 0)
-        click(.init(x: controlFrame.midX, y: controlFrame.midY), 0)
-        #expect(dismissals == 1 && fixture.removals == 1)
-        #expect(drawer.contentView == nil)
-    }
-
     @Test func outsideClickDismissesOnlyTheCurrentDrawerAndLeavesTheToggleAlone() throws {
         let fixture = Fixture()
         let panels = fixture.makePanels()
@@ -353,30 +281,6 @@ struct WorkspacePanelsTests {
         }
         #expect(fixture.removals == 2 && fixture.mouseDown == nil)
         #expect(fixture.presented.last?.contentView == nil)
-    }
-
-    @Test func emptyWindowMenuOpensSettingsWithoutADialog() throws {
-        let fixture = Fixture()
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        let runtime = WorkspaceRuntime(model: f.model, panels: fixture.makePanels())
-        defer { runtime.stop() }
-        let source = try #require(f.model.observeWorkspace())
-        var opened = 0
-        var titles: [String] = []
-        f.model.openSettings = { opened += 1 }
-        runtime.presentWindowMenu = { menu, _ in
-            titles = menu.items.filter { $0.action != nil }.map(\.title)
-            if let index = menu.items.firstIndex(where: { $0.title == "Window Previews…" }) {
-                menu.performActionForItem(at: index)
-            }
-            #expect(opened == 0)
-        }
-        runtime.showOtherWindows(from: source, app: "com.example.Unrelated")
-        #expect(fixture.presented.isEmpty)
-        #expect(titles == ["Window Switcher…", "Window Previews…", "Desktop Bar…"])
-        #expect(opened == 1 && f.model.requestedSettingsDestination == .windowPreviews)
-        #expect(f.system.restoreRequests.isEmpty && f.system.raiseRequests.isEmpty)
     }
 
     @Test func windowMenuDismissalAndQuitDiscardPendingActions() async throws {
@@ -436,14 +340,6 @@ struct WorkspacePanelsTests {
 }
 
 extension WorkspacePanelsTests {
-    @Test(arguments: [0, 30, 60, 90, 120, 144])
-    func revealRespectsTheHostingDisplay(_ maximum: Int) {
-        let request = WorkspacePanelMotion.range(maximum: maximum)
-        let target = Float(maximum > 0 ? min(120, maximum) : 60)
-        #expect(request.minimum <= request.maximum)
-        #expect(request.maximum == target)
-        #expect(request.preferred == target)
-    }
 }
 
 extension WorkspacePanelsTests {

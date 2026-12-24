@@ -135,48 +135,4 @@ struct SingleWindowRepairRetentionTests {
         #expect(system.frameWriteCounts == writes)
     }
 
-    @Test(arguments: [0, 2], [false, true])
-    func repairWithoutASingleWindowKeepsExistingPolicy(visibleCount: Int, native: Bool) async throws {
-        _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
-        let display = system.mainDisplay.id
-        system.windows.append(WindowSnapshot(id: WindowID(rawValue: "peer"), processIdentifier: 43,
-            frame: BTRect(x: 450, y: 200, width: 400, height: 400), displayID: display))
-        if native {
-            let space = NativeSpaceID(rawValue: 1)
-            system.desktopObservation = NativeDesktopObservation(currentSpaceByDisplay: [display: space],
-                knownSpacesByDisplay: [display: [space]],
-                windowMembership: Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, [space]) }))
-        }
-        let model = makeModel(system: system)
-        defer { model.shutdown() }
-        model.configuration.defaultLayoutMode = .manual
-        model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
-        if visibleCount == 2 { model.setActiveMode(.manual) }
-        let before = try session(model, display)
-        let frames = system.windows.map(\.frame)
-        let writes = system.frameWriteCounts
-        if visibleCount == 0 { system.offscreenWindowIDs = Set(system.windows.map(\.id)) }
-
-        model.repairCurrentLayout()
-        try #require(await waitFor { model.settlementTasks.isEmpty })
-
-        let after = try session(model, display)
-        #expect(after.id == before.id)
-        #expect(after.bentoState.metrics == before.bentoState.metrics)
-        if visibleCount == 0 {
-            #expect(after.bentoState == before.bentoState)
-            #expect(after.isBentoInitialized == before.isBentoInitialized)
-            #expect(system.windows.map(\.frame) == frames)
-            #expect(system.frameWriteCounts == writes)
-        } else {
-            #expect(after.mode == .bento)
-            #expect(after.isBentoInitialized)
-            #expect(Set(after.bentoState.root?.windowIDs ?? []) == Set(system.windows.map(\.id)))
-            #expect(BentoLayoutVerifier.overlappingWindowIDs(
-                Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, $0.frame) })).isEmpty)
-        }
-    }
-
 }

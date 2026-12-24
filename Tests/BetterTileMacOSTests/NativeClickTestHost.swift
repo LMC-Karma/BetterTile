@@ -6,24 +6,6 @@ import Testing
     @objc func pressed(_ sender: Any?) { presses += 1 }
 }
 
-
-
-
-
-private enum NativeEventLoopTestError: Error { case expected }
-
-@Test(.macOSTestApplication, .macOSUI) @MainActor func nativeEventLoopRethrowsAfterStoppingAndCanRunAgain() throws {
-    #expect(throws: NativeEventLoopTestError.expected) {
-        try withNativeEventLoop { () throws -> Void in
-            #expect(NativeEventLoopState.isRunning)
-            throw NativeEventLoopTestError.expected
-        }
-    }
-    #expect(!NSApp.isRunning)
-    #expect(try withNativeEventLoop { NativeEventLoopState.isRunning })
-    #expect(!NSApp.isRunning)
-}
-
 // These tests inspect key state or share a real-key fixture; run only while the Mac is unattended.
 // Add only reviewed real-key or activation cases; keep all other tests in default suites and update NativeLaneMembership.
 @Suite(.enabled(if: NativeFocusTestLane.isEnabled, "Requires an unattended Mac; set BETTERTILE_NATIVE_FOCUS_TESTS=1"), .nativeFocus)

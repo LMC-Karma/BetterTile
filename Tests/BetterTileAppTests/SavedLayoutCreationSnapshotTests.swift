@@ -36,7 +36,7 @@ import Testing
             if scene == .saved { #expect(flow.save(editor: editor)) }
             if scene == .saveError { editor.reportFailure("Couldn’t save: Folder access is unavailable. Your draft was kept. Check folder access, retry, or Save As.") }
         }
-        let palette = SavedLayoutPaletteSource(installed: { SavedLayoutPageSnapshotTests.installed }, running: { [] }, recent: RecentApplications(defaults: MemoryDefaults()))
+        let palette = SavedLayoutPaletteSource(installed: { SavedLayoutTestApplications.installed }, running: { [] }, recent: RecentApplications(defaults: MemoryDefaults()))
         let page: AnyView
         if [.setup, .manualSetup, .tabbedSetup].contains(scene) {
             page = AnyView(SavedLayoutNewLayoutSheet(setup: .init(mode: scene == .manualSetup ? .manual : scene == .tabbedSetup ? .tabbed : .bento), onCancel: {}, onContinue: { _ in })

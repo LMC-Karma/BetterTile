@@ -1,0 +1,49 @@
+#!/bin/bash
+# Run the built test products at the same time, each in its own process.
+# Separate processes also keep AppKit rendering tests from delaying app-model
+# tasks. The App tests need the main thread, so they run in two halves. The
+# second half skips exactly what the first half selects: no test is left out.
+# Tools/test.sh sets each product's parallel width, the same one that a release
+# run uses.
+set -uo pipefail
+if [[ $# -ne 1 ]]; then
+    echo "Usage: $0 LOG_DIRECTORY (build first with swift build --build-tests)" >&2
+    exit 2
+fi
+cd "$(dirname "$0")/../.."
+logs="$1"
+mkdir -p "$logs"
+first_half='BetterTileAppTests\.[A-R]'
+
+names=()
+pids=()
+start() {
+    local name="$1"
+    shift
+    # Print every line at once, with the name of its part. A part that hangs then
+    # still shows its last test and the watchdog's report in the CI log.
+    Tools/test.sh "$logs/$name.log" --expected-runs 1 --skip-build --ignore-lock "$@" 2>&1 |
+        awk -v name="$name" '{ print "[" name "] " $0; fflush() }' &
+    names+=("$name")
+    pids+=("$!")
+}
+start Core --filter BetterTileCoreTests
+start MacOS --filter BetterTileMacOSTests
+start App-1 --filter "$first_half"
+start App-2 --filter BetterTileAppTests --skip "$first_half"
+
+failed=0
+statuses=()
+for pid in "${pids[@]}"; do
+    status=0
+    wait "$pid" || status=$?
+    statuses+=("$status")
+    (( status == 0 )) || failed=1
+done
+echo
+for index in "${!names[@]}"; do
+    log="$logs/${names[$index]}.log"
+    echo "${names[$index]}: exit ${statuses[$index]}. $(grep -h 'Test run with' "$log" || true)"
+    (( statuses[index] == 0 )) || grep -hE '✘ Test ' "$log" || true
+done
+exit "$failed"
