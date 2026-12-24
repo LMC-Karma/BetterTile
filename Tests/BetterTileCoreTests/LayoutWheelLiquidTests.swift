@@ -123,7 +123,7 @@ private func scriptedGesture(hz: Double, reduceMotion: Bool = false,
     }
 
     @Test func reduceMotionHasNoRingingNoStretchAndShortFades() {
-        let frames = scriptedGesture(hz: 120, reduceMotion: true)
+        let frames = scriptedGesture(hz: 60, reduceMotion: true)
         for frame in frames {
             #expect(outline(frame.outer).allSatisfy { $0 == 0 })
             #expect(frame.scale == 1)
@@ -143,7 +143,7 @@ private func scriptedGesture(hz: Double, reduceMotion: Bool = false,
         var elapsed = 0.0
         while model.phase != .closed, elapsed < 1 { model.advance(1 / 120); elapsed += 1 / 120 }
         #expect(elapsed <= 0.13)
-        let commit = scriptedGesture(hz: 120, reduceMotion: true, ending: .commit)
+        let commit = scriptedGesture(hz: 60, reduceMotion: true, ending: .commit)
         #expect(commit.last?.phase == .closed)
     }
 

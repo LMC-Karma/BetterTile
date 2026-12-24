@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite(.appTestApplication)
 struct OtherWindowsTests {
     @Test(arguments: ["ready", "delayed", "animating", "unstable", "input", "read", "app", "desktop",
-                      "popup", "missing", "timeout", "alreadyFocused"])
+                      "popup", "missing", "timeout", "alreadyFocused", "late rebind"])
     func choosingARestoreCardFocusesOnlyTheOriginalVisibleWindow(_ change: String) async throws {
         let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let f = try SavedLayoutActionFixture(system: system)
@@ -40,6 +40,9 @@ struct OtherWindowsTests {
             let update = Task { @MainActor in
                 try await system.clock.sleep(for: .milliseconds(change == "delayed" ? 110 : 20))
                 switch change {
+                case "late rebind":
+                    system.pickerBindingRevision = source.bindingRevision + 1
+                    system.pickerReboundAt[target.id] = system.pickerBindingRevision
                 case "app": system.frontmostOverride = 88
                 case "alreadyFocused": system.focusedID = target.id
                 case "delayed": system.windows[1].isMinimized = false
@@ -65,6 +68,32 @@ struct OtherWindowsTests {
         #expect(system.raiseRequests.map(\.0) == system.focusRequests)
         #expect(system.frameWriteCounts.isEmpty)
         #expect(system.windowSnapshotRequests.count >= reads + 1)
+    }
+
+    @Test(arguments: ["same desktop", "before visit", "missing reference", "unrelated"])
+    func aMinimizedCardRequiresItsOriginalBinding(_ change: String) async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        f.system.windows[0].isMinimized = true
+        let id = f.system.windows[0].id
+        let here = NativeSpaceID(rawValue: 2)
+        let away = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [here, away]
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [here, away]
+        if change == "before visit" { f.system.desktopObservation?.windowMembership[id] = [away] }
+        let source = try #require(f.model.observeWorkspace())
+        let choice = try #require(f.model.otherWindows(from: source, running: { [] }).first)
+        f.system.pickerBindingRevision = source.bindingRevision + 1
+        if change == "missing reference" { f.system.unavailablePickerReferences.insert(id) }
+        else if change != "unrelated" { f.system.pickerReboundAt[id] = f.system.pickerBindingRevision }
+        if change == "before visit" {
+            #expect(f.model.restoreVisitOrigin(choice, generation: source.generation) == nil)
+        } else {
+            let result = await f.model.restoreOtherWindow(choice, generation: source.generation)
+            #expect(result == (change == "unrelated"))
+        }
+        #expect(f.system.restoreRequests == (change == "unrelated" ? [id] : []))
+        #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
     }
 
     @Test func onlyExplicitRestoreUnminimizesTheChosenWindow() async throws {
@@ -145,21 +174,92 @@ struct OtherWindowsTests {
         await refused()
     }
 
-    @Test func fullScreenOnlyOffersMissionControlAndUnknownMembershipHidesRows() async throws {
+    @Test(arguments: ["exact", "rebound", "process", "membership", "order", "sibling", "popup", "input",
+                      "unknownFocus", "foreground", "lostFullScreen", "wrongFocus", "wrongSpace", "lateRebind", "timeout"])
+    func fullScreenSelectionRequiresTheExactWindowAndSpace(_ change: String) async throws {
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+        let f = try SavedLayoutActionFixture(system: system)
+        defer { f.close() }
+        let home = NativeSpaceID(rawValue: 2), away = NativeSpaceID(rawValue: 3)
+        let sibling = system.windows[0]
+        var target = sibling
+        target.id = .init(rawValue: "42:1:2")
+        target.title = "Outline"
+        target.isFullScreen = true
+        system.windows.append(target)
+        system.focusedID = target.id
+        system.frontmostOverride = 88
+        system.desktopObservation?.knownSpacesByDisplay[target.displayID] = [home, away]
+        system.desktopObservation?.desktopOrder[target.displayID] = [home, away]
+        system.desktopObservation?.fullscreenSpaceIDs = [away]
+        system.desktopObservation?.windowMembership[target.id] = [away]
+        let source = try #require(f.model.observeWorkspace())
+        #expect(f.model.otherWindows(from: source, includeRemote: false, running: { [] }).isEmpty)
+        let choices = f.model.otherWindows(from: source, running: { [] })
+        let choice = try #require(choices.first)
+        #expect(OtherWindow.labels(choices).first?.title == "Switch to “Outline”")
+        #expect(system.raiseRequests.isEmpty)
+        switch change {
+        case "rebound": system.pickerReboundAt[target.id] = source.bindingRevision + 1
+        case "process": system.windows[1].processIdentifier += 1
+        case "membership": system.desktopObservation?.windowMembership[target.id] = [home, away]
+        case "order": system.desktopObservation?.desktopOrder[target.displayID] = [away, home]
+        case "sibling": system.focusedID = sibling.id
+        case "unknownFocus": system.focusedWindowIsUnknown = true
+        case "foreground": system.frontmostOverride = 89
+        case "lostFullScreen": system.desktopObservation?.fullscreenSpaceIDs = []
+        case "popup": system.transientPopupIDs.insert(target.id)
+        case "wrongFocus": system.activationFocusesInstead = sibling.id
+        default: break
+        }
+        system.onRaise = { [weak system, weak model = f.model] in
+            guard let system, change != "timeout" else { return }
+            system.frontmostOverride = target.processIdentifier
+            system.desktopObservation?.currentSpaceByDisplay[target.displayID] = change == "wrongSpace" ? home : away
+            if change == "lateRebind" { system.pickerReboundAt[target.id] = source.bindingRevision + 1 }
+            model?.beginActiveSpaceStabilization()
+        }
+        let result = await system.drive(budget: .seconds(3)) {
+            await f.model.restoreOtherWindow(choice, generation: source.generation) { change != "input" }
+        }
+        #expect(result == (change == "exact"))
+        let requested = ["exact", "wrongFocus", "wrongSpace", "lateRebind", "timeout"].contains(change)
+        #expect(system.focusRequests == (requested ? [target.id] : []))
+        #expect(system.raiseRequests.map(\.0) == system.focusRequests)
+        #expect(system.applicationActivations.isEmpty && system.restoreRequests.isEmpty)
+        #expect(system.frameWriteCounts.isEmpty && system.windows[1].isFullScreen)
+    }
+
+    @Test(arguments: [true, false])
+    func aDesktopVisitCannotRenewAMinimizedWindowBinding(rebound: Bool) async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
-        f.system.windows[0].isFullScreen = true
         f.system.windows[0].isMinimized = true
+        let id = f.system.windows[0].id
+        let here = NativeSpaceID(rawValue: 2), away = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [here, away]
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [here, away]
+        f.system.desktopObservation?.windowMembership[id] = [away]
         let source = try #require(f.model.observeWorkspace())
-        let choices = f.model.otherWindows(from: source, running: { [] })
-        #expect(OtherWindow.labels(choices).first?.title == "Open Mission Control")
-        let fullScreen = try #require(choices.first)
-        #expect(await !f.model.restoreOtherWindow(fullScreen, generation: source.generation))
-        #expect(f.system.restoreRequests.isEmpty)
-        f.system.desktopObservation?.windowMembership = [:]
-        let unknown = try #require(f.model.observeWorkspace())
-        #expect(f.model.otherWindows(from: unknown, running: { [] }).isEmpty)
-        #expect(OtherWindow.labels([]).isEmpty)
+        let choice = try #require(f.model.otherWindows(from: source, running: { [] }).first)
+        try #require(f.model.restoreVisitOrigin(choice, generation: source.generation) != nil)
+        f.system.pickerBindingRevision = source.bindingRevision + 1
+        if rebound { f.system.pickerReboundAt[id] = f.system.pickerBindingRevision }
+        f.system.desktopObservation?.currentSpaceByDisplay[f.other.id] = away
+        let desktop = try #require(f.system.desktopObservation)
+        let arrival = BetterTileModel.WorkspaceArrival(desktop: .init(displayID: f.other.id, spaceID: away),
+            observation: desktop, generation: source.generation, inputSince: 0)
+        let arrived = f.model.minimizedAfterVisit(choice, arrival: arrival)
+        if rebound {
+            #expect(arrived == nil && f.system.restoreRequests.isEmpty)
+        } else {
+            let card = try #require(arrived)
+            guard case let .minimized(_, _, revision, nil) = card else { Issue.record("Expected an arrived card"); return }
+            #expect(revision == source.bindingRevision)
+            #expect(await f.model.restoreOtherWindow(card, generation: source.generation))
+            #expect(f.system.restoreRequests == [id])
+        }
+        #expect(f.system.raiseRequests.isEmpty && f.system.frameWriteCounts.isEmpty)
     }
 
     @Test func aMinimizedWindowOnAnotherDesktopNeverRestoresHere() async throws {
@@ -195,17 +295,6 @@ struct OtherWindowsTests {
         #expect(f.model.restoreVisitOrigin(choice, generation: source.generation) == nil)
         #expect(f.system.restoreRequests.isEmpty)
         #expect(f.system.applicationActivations.isEmpty)
-    }
-
-    @Test func nativeFullScreenMembershipStaysOutOfQuickSwitching() throws {
-        let f = try SavedLayoutActionFixture()
-        defer { f.close() }
-        f.system.desktopObservation?.fullscreenSpaceIDs = [.init(rawValue: 2)]
-        let source = try #require(f.model.observeWorkspace())
-        #expect(WorkspaceRows(source, bindings: .init()).rows.isEmpty)
-        let choices = f.model.otherWindows(from: source, running: { [] })
-        #expect(choices.count == 1)
-        #expect(OtherWindow.labels(choices).first?.title == "Open Mission Control")
     }
 
 }

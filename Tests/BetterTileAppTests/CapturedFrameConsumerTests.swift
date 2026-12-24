@@ -51,7 +51,7 @@ import Testing
 
     @Test func aForeignMoveHidesTheDividerBeforeTheTrailingSweep() async throws {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         var peer = system.windows[0]
         peer.id = .init(rawValue: "peer")
         peer.processIdentifier = 43
@@ -61,7 +61,7 @@ import Testing
         defer { model.shutdown() }
         model.configuration.singleWindowPlacement = nil
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         let divider = try #require(Mirror(reflecting: model).children.first {
             $0.label?.hasSuffix("dividerResize") == true
         }?.value as? DividerOverlayController)
@@ -84,7 +84,7 @@ import Testing
 
     @Test func recoveryKeepsTheCapturedFrameIdentityWhileTheApplicationIsHeld() async throws {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         system.applicationHoldDuration = 60
         var held = system.windows[0]
         held.processIdentifier = 43
@@ -104,13 +104,13 @@ import Testing
         }
         await delivery.send(.resized, for: id)?.value
         #expect(retainedAtDelivery)
-        await model.windowEventTask?.value
+        await system.joinWindowEvent(on: model)
         #expect(system.frameWriteCounts[id] == nil)
     }
 
     @Test func manualDragSnapRetainsKnownUnmanagedFrameEventsUntilRelease() async throws {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let bounds = BTRect(x: -30000, y: -30000, width: 1000, height: 800)
         system.availableDisplays = [.init(id: system.mainDisplay.id, frame: bounds, visibleFrame: bounds, isMain: true)]
         system.windows[0].frame.origin.x += bounds.minX
@@ -138,7 +138,7 @@ import Testing
         drag.displayTick()
         drag.handleSharedGestureEvent(.init(kind: .leftMouseUp, position: .init(x: bounds.minX + 1, y: bounds.midY),
             button: 0, modifiers: [], timestamp: 2))
-        await model.windowEventTask?.value
+        await system.joinWindowEvent(on: model)
         #expect(!drag.isGestureActive)
         #expect(system.windows[0].frame == BTRect(x: bounds.minX, y: bounds.minY, width: 500, height: 800))
     }

@@ -45,7 +45,7 @@ import Testing
         defer { model.shutdown() }
         model.hasAccessibilityPermission = true
         let original = model.configuration
-        for dark in [false, true] {
+        for dark in ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] == nil ? [false] : [false, true] {
             let shown = try rows(WindowLayoutSettings(model: model, settingsMode: mode), dark: dark,
                                  snapshot: "window-layout-\(mode.title.lowercased())")
             for title in Self.windowModeRows + Self.allModeRows + (Self.modeRows[mode] ?? []) {

@@ -449,8 +449,10 @@ defaults delete com.lmckarma.BetterTile disablePrivateAPIs
 - Configuration: `~/Library/Application Support/BetterTile/configuration.json`.
 - Saved Layouts, App Groups, and display bindings: other files in
   `~/Library/Application Support/BetterTile/`.
-- If you enable **Keep Workspaces on This Mac**, BetterTile stores
-  `Workspaces.json` alongside the Saved Layouts folder.
+- **Save Current Setup** stores workspace names, desktop positions, apps,
+  window positions and modes in `Workspaces.json` beside the Saved Layouts
+  folder. **Forget Setup…** clears these records. See
+  [Workspaces and Restore Setup](docs/SAVED_LAYOUTS.md#desktop-workspaces).
 - Some preferences: the `com.lmckarma.BetterTile` defaults domain, in
   `~/Library/Preferences/com.lmckarma.BetterTile.plist`.
 

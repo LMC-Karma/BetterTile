@@ -19,14 +19,14 @@ import Testing
 }
 
 /// These completed or invalidated scenarios have no delayed recovery left to replay.
-@MainActor private func assertRecoveryRemainsIdle(_ model: BetterTileModel, clock: ManualClock) async throws {
-    try #require(await waitFor { !model.isStabilizingSpace && !model.hasPendingTabbedPlacement })
-    try await waitForWindowEventsToDrain(model)
+@MainActor private func assertRecoveryRemainsIdle(_ model: BetterTileModel, on system: FakeAppWindowSystem, clock: ManualClock) async throws {
+    try #require(await system.waitFor { !model.isStabilizingSpace && !model.hasPendingTabbedPlacement })
+    try await waitForWindowEventsToDrain(model, system)
     try #require(model.applicationRecoveryTask == nil, "Completed or invalidated recovery must have no retry timer")
     clock.advance(by: .milliseconds(450))
-    await model.tabbedFocusTask?.value
+    await system.join(model.tabbedFocusTask)
     model.watchdog()
-    try await waitForWindowEventsToDrain(model)
+    try await waitForWindowEventsToDrain(model, system)
     #expect(model.applicationRecoveryTask == nil, "The later sweep must not restart recovery")
 }
 
@@ -42,7 +42,7 @@ struct TabbedRecoveryDegradationTests {
     @Test(arguments: ["none", "generation", "session", "sameModeCommand", "drag"])
     func tabbedEntryRecoveryDegradationKeepsOwner(invalidation: String) async throws {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay.id
         let first = NativeSpaceID(rawValue: 1), second = NativeSpaceID(rawValue: 2)
         let held = WindowID(rawValue: "held")
@@ -59,7 +59,7 @@ struct TabbedRecoveryDegradationTests {
         model.configuration.tabbedEntryPlacement = .keepAdaptivePanes
         model.configuration.bentoInnerGap = 0
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         let focused = system.windows[0].id
         let owner = try #require(recoveryCompletionStore(model)?.session(for: display))
         let baseline = system.windows.map(\.frame)
@@ -88,7 +88,7 @@ struct TabbedRecoveryDegradationTests {
         system.failedVisibleWindowSweeps.insert(system.completeSweepCount + 1)
         model.setActiveMode(.tabbed)
         try #require(recoveryCompletionPending(model)[held] == 43, "Entry must start with a returning recovery identity.")
-        try #require(await waitFor { hitRollback && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { hitRollback && !model.hasPendingTabbedPlacement })
         let damaged = try #require(recoveryCompletionStore(model)?.allSessions(for: display).first { $0.id == owner.id })
         if invalidation == "none" || invalidation == "sameModeCommand" {
             #expect(system.windows.map(\.frame) == baseline, "The current entry gets its second baseline restoration.")
@@ -112,7 +112,7 @@ struct TabbedRecoveryDegradationTests {
             #expect(recoveryCompletionStore(model)?.session(for: display)?.automaticWritesSuspended == false)
         }
         let after = system.frameWriteCounts
-        try await assertRecoveryRemainsIdle(model, clock: recoveryClock)
+        try await assertRecoveryRemainsIdle(model, on: system, clock: recoveryClock)
         #expect(system.frameWriteCounts == after, "No automatic replay is allowed after the damaged entry.")
     }
 }
@@ -121,19 +121,19 @@ struct TabbedRecoveryDegradationTests {
 struct TabbedRecoveryEntryCompletionTests {
     @Test(arguments: TabbedStripPresentation.allCases)
     func successfulRecoveryEntryRetiresBaselineAndPendingIdentity(presentation: TabbedStripPresentation) async throws {
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         var added = system.windows[0]; added.id = WindowID(rawValue: "tab-1"); added.processIdentifier += 1; system.windows.append(added)
         let (model, _) = recoveryCompletionModel(system); defer { model.shutdown() }
         model.configuration.defaultTabbedPreset = .columns
         model.configuration.tabbedStripPresentation = presentation
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         let returning = system.windows[1]
         system.applicationHoldsUntil[returning.processIdentifier] = 999
         system.failedVisibleWindowSweeps.insert(system.completeSweepCount + 1)
         model.setActiveMode(.tabbed)
         try #require(recoveryCompletionPending(model)[returning.id] == returning.processIdentifier)
-        try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeLayoutMode == .tabbed })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement && model.activeLayoutMode == .tabbed })
         #expect(recoveryCompletionPending(model).isEmpty)
         let baselines = Mirror(reflecting: model).children.first { $0.label?.hasSuffix("tabbedEntryBaselines") == true }?.value as? [DesktopSessionID: LayoutSession]
         #expect(baselines?.isEmpty == true)
@@ -141,7 +141,7 @@ struct TabbedRecoveryEntryCompletionTests {
         let selected = try #require(state.selectedWindowIDs.first)
         system.failedFrameWriteNumbers[selected] = [system.frameWriteCounts[selected, default: 0] + 1]
         model.performTabbed(.preset(.rows))
-        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
         #expect(model.activeLayoutMode == .tabbed, "A later rejection must not reuse the retired entry baseline.")
         #expect(model.activeTabbedState == state)
     }
@@ -151,7 +151,7 @@ struct TabbedRecoveryEntryCompletionTests {
 struct TabbedRecoveryCancellationTests {
     @Test(arguments: [false, true])
     func entryCancelledBeforeDispatchDoesNotSuspend(changesSpace: Bool) async throws {
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay.id
         let first = NativeSpaceID(rawValue: 1), second = NativeSpaceID(rawValue: 2)
         system.desktopObservation = NativeDesktopObservation(currentSpaceByDisplay: [display: first],
@@ -159,7 +159,7 @@ struct TabbedRecoveryCancellationTests {
         let (model, _) = recoveryCompletionModel(system)
         defer { model.shutdown() }
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         let owner = try #require(recoveryCompletionStore(model)?.session(for: display))
         let frames = system.windows.map(\.frame), writes = system.frameWriteCounts
         var cancelled = false
@@ -173,7 +173,7 @@ struct TabbedRecoveryCancellationTests {
             }
             model.beginActiveSpaceStabilization()
         }
-        try #require(await waitFor { cancelled && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { cancelled && !model.hasPendingTabbedPlacement })
         let stored = try #require(recoveryCompletionStore(model)?.allSessions(for: display).first { $0.id == owner.id })
         #expect(!stored.automaticWritesSuspended)
         #expect(system.windows.map(\.frame) == frames)
@@ -183,7 +183,7 @@ struct TabbedRecoveryCancellationTests {
 
     @Test(arguments: ["none", "generation", "session"])
     func rejectedDropRetainsDegradedRestoration(invalidation: String) async throws {
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay.id
         let first = NativeSpaceID(rawValue: 1), second = NativeSpaceID(rawValue: 2)
         system.desktopObservation = NativeDesktopObservation(currentSpaceByDisplay: [display: first],
@@ -191,7 +191,7 @@ struct TabbedRecoveryCancellationTests {
         let (model, recoveryClock) = recoveryCompletionModel(system)
         defer { model.shutdown() }
         model.setActiveMode(.tabbed)
-        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
         let source = system.windows[0].id
         let owner = try #require(recoveryCompletionStore(model)?.session(for: display))
         try #require(model.beginBentoDrag(displayID: display, sourceID: source))
@@ -210,7 +210,7 @@ struct TabbedRecoveryCancellationTests {
             if invalidation != "none" { model.beginActiveSpaceStabilization() }
         }
         model.finishBentoDrag(displayID: display, sourceID: source, end: .failed(reason: "That pane cannot hold it."))
-        try #require(await waitFor { failedRestore && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { failedRestore && !model.hasPendingTabbedPlacement })
         let stored = try #require(recoveryCompletionStore(model)?.allSessions(for: display).first { $0.id == owner.id })
         #expect(stored.automaticWritesSuspended)
         #expect(system.windows[0].frame == displaced)
@@ -220,7 +220,7 @@ struct TabbedRecoveryCancellationTests {
             #expect(recoveryCompletionStore(model)?.session(for: display)?.automaticWritesSuspended == false)
         }
         let after = system.frameWriteCounts
-        try await assertRecoveryRemainsIdle(model, clock: recoveryClock)
+        try await assertRecoveryRemainsIdle(model, on: system, clock: recoveryClock)
         #expect(system.frameWriteCounts == after)
     }
 }
@@ -229,7 +229,7 @@ struct TabbedRecoveryCancellationTests {
 struct TabbedRecoveryStaleRestorationTests {
     @Test(arguments: [false, true])
     func rejectedDropWithStaleRestoreKeepsDamagedOwner(changesSpace: Bool) async throws {
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay.id
         let first = NativeSpaceID(rawValue: 1), second = NativeSpaceID(rawValue: 2)
         system.desktopObservation = NativeDesktopObservation(currentSpaceByDisplay: [display: first],
@@ -237,7 +237,7 @@ struct TabbedRecoveryStaleRestorationTests {
         let (model, recoveryClock) = recoveryCompletionModel(system)
         defer { model.shutdown() }
         model.setActiveMode(.tabbed)
-        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
         let owner = try #require(recoveryCompletionStore(model)?.session(for: display))
         let source = system.windows[0].id
         try #require(model.beginBentoDrag(displayID: display, sourceID: source))
@@ -255,7 +255,7 @@ struct TabbedRecoveryStaleRestorationTests {
             }
             model.beginActiveSpaceStabilization()
         }
-        try #require(await waitFor { invalidated && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { invalidated && !model.hasPendingTabbedPlacement })
         let stored = try #require(recoveryCompletionStore(model)?.allSessions(for: display).first { $0.id == owner.id })
         #expect(stored.automaticWritesSuspended)
         #expect(system.windows[0].frame == displaced)
@@ -265,7 +265,7 @@ struct TabbedRecoveryStaleRestorationTests {
             #expect(model.statusMessage?.contains("other desktop") == true)
             #expect(recoveryCompletionStore(model)?.session(for: display)?.automaticWritesSuspended == false)
         }
-        try await assertRecoveryRemainsIdle(model, clock: recoveryClock)
+        try await assertRecoveryRemainsIdle(model, on: system, clock: recoveryClock)
         #expect(system.frameWriteCounts == writes)
     }
 }

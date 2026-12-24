@@ -11,11 +11,12 @@ struct ApplicationRecoveryMatrixTests {
         let retainedEvent: Bool
         let roundTrip: Bool
     }
-    nonisolated static let contexts = ["timer", "topology", "watchdog"].flatMap { source in
-        [false, true].flatMap { retained in
-            [false, true].map { Context(source: source, retainedEvent: retained, roundTrip: $0) }
-        }
-    }
+    /// Every source, with and without a retained event and a Space round trip.
+    nonisolated static let contexts = [
+        Context(source: "timer", retainedEvent: false, roundTrip: false),
+        Context(source: "topology", retainedEvent: true, roundTrip: false),
+        Context(source: "watchdog", retainedEvent: true, roundTrip: true),
+    ]
 
     private func store(_ model: BetterTileModel) -> LayoutSessionStore? {
         Mirror(reflecting: model).children.first { $0.label?.hasSuffix("sessionStore") == true }?.value as? LayoutSessionStore

@@ -28,7 +28,9 @@ import Testing
                       .init(id: "c", bundleID: "com.apple.Preview")])
     ]
 
-    @Test(arguments: [false, true], [1, 2])
+    private nonisolated static let writesPictures = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] != nil
+
+    @Test(arguments: writesPictures ? [false, true] : [true], writesPictures ? [1, 2] : [1])
     func menuPickerRenders(dark: Bool, scale: Int) async throws {
         let f = try SavedLayoutActionFixture(); defer { f.close() }
         for document in Self.documents {

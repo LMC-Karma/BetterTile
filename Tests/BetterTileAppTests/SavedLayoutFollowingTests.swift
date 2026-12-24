@@ -16,25 +16,25 @@ import Testing
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed]) func applyStartsFollowingAndRepeatKeepsIt(mode: LayoutMode) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier)
         applier.observesKeyboard = false
         let document = document(h, mode: mode)
-        _ = await applier.apply(document, layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Work.json") })
         let first = try #require(try store(model).session(for: h.system.mainDisplay.id)?.followed)
         #expect(first.layoutName == document.name)
         let writes = h.system.frameWriteCounts
         let revision = try store(model).session(for: h.system.mainDisplay.id)?.revision
-        _ = await applier.apply(document, layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Work.json") })
         #expect(try store(model).session(for: h.system.mainDisplay.id)?.followed == first)
         #expect(try store(model).session(for: h.system.mainDisplay.id)?.revision == revision)
         #expect(h.system.frameWriteCounts == writes)
-        await applier.undoLastApply()
+        _ = await h.system.drive { await applier.undoLastApply() }
         #expect(try store(model).session(for: h.system.mainDisplay.id)?.followed == nil)
         let undoneWrites = h.system.frameWriteCounts
-        await applier.undoLastApply()
+        _ = await h.system.drive { await applier.undoLastApply() }
         #expect(h.system.frameWriteCounts == undoneWrites)
     }
 
@@ -67,7 +67,7 @@ import Testing
         let before = try store(model).session(for: h.system.mainDisplay.id)
         let writes = h.system.frameWriteCounts
         if let event { h.system.eventHandler?(event) }
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         #expect(try store(model).session(for: h.system.mainDisplay.id) == before)
         #expect(h.system.frameWriteCounts == writes)
     }
@@ -83,20 +83,20 @@ import Testing
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed]) func closeAndReopenFillThePreferredPane(mode: LayoutMode) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow(id: "editor")
         h.addWindow("com.example.Browser", id: "browser", pid: 43)
         h.system.focusedID = .init(rawValue: "browser")
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
         let document = twoPanes(mode: mode)
-        _ = await applier.apply(document, layoutFileID: "Homework.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Homework.json") })
         try #require(try session(model, h.system.mainDisplay.id).followed != nil)
         let editorFrame = h.system.windows[0].frame
         let browserFrame = h.system.windows[1].frame
         let removed = h.system.windows.removeFirst()
         h.system.eventHandler?(.init(kind: .destroyed, windowID: removed.id, processIdentifier: removed.processIdentifier))
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         let closed = try session(model, h.system.mainDisplay.id)
         #expect(closed.followed != nil)
         #expect(h.system.windows[0].frame == browserFrame)
@@ -104,7 +104,7 @@ import Testing
         try await repeatSweep(model, h, event: .init(kind: .destroyed, windowID: removed.id, processIdentifier: removed.processIdentifier))
         h.addWindow(id: "editor-reopened", pid: 44)
         h.system.eventHandler?(.init(kind: .created, windowID: h.system.windows.last!.id, processIdentifier: 44))
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         #expect(h.system.windows.last?.frame == editorFrame)
         #expect(h.system.requestedFrames[.init(rawValue: "editor-reopened")]?.last == editorFrame)
         #expect(h.system.windows[0].frame == browserFrame)
@@ -113,15 +113,15 @@ import Testing
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed]) func secondWindowOfSameAppUsesSecondPreferredPane(mode: LayoutMode) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow(id: "editor")
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
-        _ = await applier.apply(twoPanes(mode: mode, sameApp: true), layoutFileID: "Homework.json")
+        _ = try #require(await h.system.drive { await applier.apply(twoPanes(mode: mode, sameApp: true), layoutFileID: "Homework.json") })
         try #require(try session(model, h.system.mainDisplay.id).followed != nil)
         h.addWindow(id: "second", pid: 43)
         h.system.eventHandler?(.init(kind: .created, windowID: h.system.windows.last!.id, processIdentifier: 43))
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         let current = try session(model, h.system.mainDisplay.id)
         #expect(current.followed != nil)
         let right = try #require(current.bentoState.placements(in: h.system.mainDisplay.visibleFrame).last?.frame)
@@ -132,65 +132,65 @@ import Testing
     }
 
     @Test(arguments: [false, true]) func metadataOnlyApplyChangesFollowingWithoutUndoOrWrites(turnOff: Bool) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
         var document = document(h)
         if !turnOff { document.keepForNewWindows = false }
-        _ = await applier.apply(document, layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Work.json") })
         let baseline = h.system.windows.map(\.frame)
         let writes = h.system.frameWriteCounts
         document.keepForNewWindows = !document.keepForNewWindows
-        _ = await applier.apply(document, layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Work.json") })
         #expect(applier.lastPlan?.isEmpty == true)
         #expect((try session(model, h.system.mainDisplay.id).followed != nil) == !turnOff)
         #expect(h.system.windows.map(\.frame) == baseline && h.system.frameWriteCounts == writes)
         #expect(applier.lastRun?.offersUndo == false)
         let revision = try session(model, h.system.mainDisplay.id).revision
-        _ = await applier.apply(document, layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Work.json") })
         #expect(try session(model, h.system.mainDisplay.id).revision == revision)
         #expect(h.system.frameWriteCounts == writes && applier.lastRun?.offersUndo == false)
         // The older placement Undo remains the only step.
-        await applier.undoLastApply()
+        _ = await h.system.drive { await applier.undoLastApply() }
         #expect(model.activeMode(for: h.system.mainDisplay.id) == .manual)
         #expect(try session(model, h.system.mainDisplay.id).followed == nil)
     }
 
     @Test func anotherLayoutAndUndoNeverRestoreFollowing() async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
         let a = twoPanes(mode: .bento)
-        _ = await applier.apply(a, layoutFileID: "A.json")
+        _ = try #require(await h.system.drive { await applier.apply(a, layoutFileID: "A.json") })
         let framesA = h.system.windows.map(\.frame)
         var b = a; b.name = "Other"; b.keepForNewWindows = false
-        _ = await applier.apply(b, layoutFileID: "B.json")
+        _ = try #require(await h.system.drive { await applier.apply(b, layoutFileID: "B.json") })
         #expect(try session(model, h.system.mainDisplay.id).followed == nil)
         #expect(h.system.windows.map(\.frame) == framesA)
         let writes = h.system.frameWriteCounts, revision = try session(model, h.system.mainDisplay.id).revision
-        _ = await applier.apply(b, layoutFileID: "B.json")
+        _ = try #require(await h.system.drive { await applier.apply(b, layoutFileID: "B.json") })
         #expect(h.system.frameWriteCounts == writes)
         #expect(try session(model, h.system.mainDisplay.id).revision == revision)
         b.keepForNewWindows = true
         b.layout = .split(axis: .vertical, ratios: [0.3, 0.7], children: [.slot("left"), .slot("right")])
-        _ = await applier.apply(b, layoutFileID: "B.json")
+        _ = try #require(await h.system.drive { await applier.apply(b, layoutFileID: "B.json") })
         #expect(try session(model, h.system.mainDisplay.id).followed?.layoutFileID == "B.json")
-        await applier.undoLastApply()
+        _ = await h.system.drive { await applier.undoLastApply() }
         #expect(h.system.windows.map(\.frame) == framesA)
         #expect(try session(model, h.system.mainDisplay.id).followed == nil)
         let undone = h.system.frameWriteCounts
-        await applier.undoLastApply()
+        _ = await h.system.drive { await applier.undoLastApply() }
         #expect(h.system.frameWriteCounts == undone)
     }
 
     @Test func stopOnlyClearsFollowingAndRepeatsWithoutRevision() async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
-        _ = await applier.apply(document(h), layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(document(h), layoutFileID: "Work.json") })
         model.handleApplicationActivation()
         #expect(model.followedSavedLayout?.layoutName == "Test")
         let original = try session(model, h.system.mainDisplay.id)
@@ -208,31 +208,31 @@ import Testing
         model.stopFollowingSavedLayout()
         #expect(try session(model, h.system.mainDisplay.id) == stopped)
         #expect(h.system.frameWriteCounts == writes)
-        await applier.undoLastApply()
+        _ = await h.system.drive { await applier.undoLastApply() }
         #expect(model.activeMode(for: h.system.mainDisplay.id) == .manual)
     }
 
     @Test(arguments: [LayoutMode.bento, .tabbed]) func minimizeAndUnpreferredArrivalUseNormalPolicy(mode: LayoutMode) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow(id: "editor")
         h.addWindow("com.example.Browser", id: "browser", pid: 43)
         h.system.focusedID = .init(rawValue: "browser")
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
-        _ = await applier.apply(twoPanes(mode: mode), layoutFileID: "Homework.json")
+        _ = try #require(await h.system.drive { await applier.apply(twoPanes(mode: mode), layoutFileID: "Homework.json") })
         model.handleApplicationActivation()
         #expect(model.followedSavedLayout != nil)
         h.system.windows[0].isMinimized = true
         h.system.eventHandler?(.init(kind: .minimized, windowID: h.system.windows[0].id, processIdentifier: 42))
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         #expect(try session(model, h.system.mainDisplay.id).followed == nil)
         #expect(model.followedSavedLayout == nil)
         try await repeatSweep(model, h, event: .init(kind: .minimized, windowID: h.system.windows[0].id, processIdentifier: 42))
         h.system.windows[0].isMinimized = false
-        _ = await applier.apply(twoPanes(mode: mode), layoutFileID: "Homework.json")
+        _ = try #require(await h.system.drive { await applier.apply(twoPanes(mode: mode), layoutFileID: "Homework.json") })
         h.addWindow("com.example.Unlisted", id: "extra", pid: 44)
         h.system.eventHandler?(.init(kind: .created, windowID: h.system.windows.last!.id, processIdentifier: 44))
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         let current = try session(model, h.system.mainDisplay.id)
         if mode == .bento {
             #expect(current.bentoState.root?.windowIDs.count == 3)
@@ -247,14 +247,14 @@ import Testing
 
     @Test(arguments: ["repair", "preset", "float", "cancelled drag", "snap"])
     func explicitActionsEndOnlyAfterSuccess(action: String) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let mode: LayoutMode = ["preset", "float"].contains(action) ? .tabbed : .bento
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
-        _ = await applier.apply(twoPanes(mode: mode), layoutFileID: "Homework.json")
+        _ = try #require(await h.system.drive { await applier.apply(twoPanes(mode: mode), layoutFileID: "Homework.json") })
         model.handleApplicationActivation()
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         let before = try #require(try session(model, h.system.mainDisplay.id).followed)
         switch action {
         case "repair": model.repairCurrentLayout()
@@ -264,7 +264,7 @@ import Testing
         default:
             #expect(model.completeBentoDrag(displayID: h.system.mainDisplay.id, sourceID: h.system.windows[0].id, outcome: .restore))
         }
-        try #require(await waitFor { idle(model) })
+        try #require(await h.system.waitFor { idle(model) })
         #expect(try session(model, h.system.mainDisplay.id).followed == (action == "cancelled drag" ? before : nil))
         try await repeatSweep(model, h)
         if action == "cancelled drag" {
@@ -276,12 +276,12 @@ import Testing
 
     @Test(arguments: ["fit", "write", "cancel", "refused before write"])
     func unsuccessfulApplyKeepsFollowing(reason: String) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
         var document = twoPanes(mode: .bento)
-        _ = await applier.apply(document, layoutFileID: "A.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "A.json") })
         let before = try #require(try session(model, h.system.mainDisplay.id).followed)
         let frames = h.system.windows.map(\.frame)
         document.name = "B"; document.keepForNewWindows = false
@@ -301,13 +301,13 @@ import Testing
                 return await commit(plan, desktop, snapshot, valid)
             }
         }
-        let result = await applier.apply(document, layoutFileID: "B.json")
+        let result = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "B.json") })
         #expect(result.placed == 0 && !result.issues.isEmpty)
         #expect(try session(model, h.system.mainDisplay.id).followed == before)
         if reason != "refused before write" { #expect(h.system.windows.map(\.frame) == frames) }
         let revision = try session(model, h.system.mainDisplay.id).revision
         if reason == "cancel" { h.system.onFrameWrite = { _, _ in applier.cancel() } }
-        _ = await applier.apply(document, layoutFileID: "B.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "B.json") })
         #expect(try session(model, h.system.mainDisplay.id).followed == before)
         #expect(try session(model, h.system.mainDisplay.id).revision == revision)
     }
@@ -317,12 +317,12 @@ import Testing
 extension SavedLayoutFollowingTests {
 
     @Test func followingIsScopedToTheCurrentDesktopAndFocusedDisplay() async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow(id: "first")
         h.system.focusedID = h.system.windows[0].id
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
-        _ = await applier.apply(twoPanes(mode: .bento), layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(twoPanes(mode: .bento), layoutFileID: "Work.json") })
         model.handleApplicationActivation()
         let followed = try #require(model.followedSavedLayout)
         let firstSessionID = try session(model, h.system.mainDisplay.id).id
@@ -339,7 +339,7 @@ extension SavedLayoutFollowingTests {
         try await repeatSweep(model, h)
         #expect(h.system.frameWriteCounts == writes)
         h.arrive(1); h.system.focusedID = h.system.windows[0].id
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         model.handleApplicationActivation()
         #expect(model.followedSavedLayout == followed)
         let otherArea = BTRect(x: 1000, y: 0, width: 1000, height: 800)
@@ -352,7 +352,7 @@ extension SavedLayoutFollowingTests {
         h.system.windows[h.system.windows.count - 1].frame.origin.x += 1000
         h.system.desktopObservation?.windowMembership[h.system.windows.last!.id] = [h.space(3)]
         h.system.focusedID = h.system.windows.last!.id
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         model.handleApplicationActivation()
         #expect(model.followedSavedLayout == nil)
         model.stopFollowingSavedLayout()
@@ -361,7 +361,7 @@ extension SavedLayoutFollowingTests {
     }
 
     @Test func automaticTriggerStartsFollowingWithTheLibraryFileIdentity() async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
@@ -383,7 +383,7 @@ extension SavedLayoutFollowingTests {
             await Task.yield()
         }
         runtime.displaysChanged()
-        try #require(await waitFor { runtime.isIdle && runtime.runs["Work.json"] != nil })
+        try #require(await h.system.waitFor { runtime.isIdle && runtime.runs["Work.json"] != nil })
         #expect(try session(model, display).followed?.layoutFileID == "Work.json")
         #expect(h.system.windows[0].frame == h.system.mainDisplay.visibleFrame)
         let writes = h.system.frameWriteCounts, revision = try session(model, display).revision
@@ -397,12 +397,12 @@ extension SavedLayoutFollowingTests {
 extension SavedLayoutFollowingTests {
 
     @Test(arguments: [false, true]) func applyAcceptsBookkeepingSweepButRefusesChangedTree(changesTree: Bool) async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
         let document = twoPanes(mode: .bento)
-        _ = await applier.apply(document, layoutFileID: "Work.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Work.json") })
         let before = try session(model, h.system.mainDisplay.id)
         let snapshot = applier.snapshot
         var inventories = 0
@@ -420,7 +420,7 @@ extension SavedLayoutFollowingTests {
             return result
         }
         var replacement = document; replacement.keepForNewWindows = false
-        let result = await applier.apply(replacement, layoutFileID: "Work.json")
+        let result = try #require(await h.system.drive { await applier.apply(replacement, layoutFileID: "Work.json") })
         let changed = try #require(changedSession)
         #expect(changed.revision > before.revision)
         if changesTree {
@@ -434,7 +434,7 @@ extension SavedLayoutFollowingTests {
             #expect(try session(model, h.system.mainDisplay.id).followed == nil)
         }
         #expect(h.system.frameWriteCounts == writesBeforeCommit)
-        try await sweep(model)
+        try await sweep(model, on: h.system)
         try await repeatSweep(model, h)
     }
 }
@@ -448,20 +448,20 @@ extension SavedLayoutFollowingTests {
 extension SavedLayoutFollowingTests {
 
     @Test func unsavedDraftAppliesWithoutStartingFollowing() async throws {
-        let h = ApplyHarness(); defer { h.close() }
+        let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
         let model = h.model(); defer { model.shutdown() }
         let applier = try #require(model.savedLayoutApplier); applier.observesKeyboard = false
         let document = document(h)
-        _ = await applier.apply(document)
+        _ = try #require(await h.system.drive { await applier.apply(document) })
         #expect(h.system.windows[0].frame == h.system.mainDisplay.visibleFrame)
         #expect(try session(model, h.system.mainDisplay.id).followed == nil)
         #expect(applier.followingFailureCount == 0 && applier.followingIssue == nil)
         let current = try session(model, h.system.mainDisplay.id), writes = h.system.frameWriteCounts
-        _ = await applier.apply(document)
+        _ = try #require(await h.system.drive { await applier.apply(document) })
         #expect(try session(model, h.system.mainDisplay.id) == current)
         #expect(h.system.frameWriteCounts == writes)
-        _ = await applier.apply(document, layoutFileID: "Saved.json")
+        _ = try #require(await h.system.drive { await applier.apply(document, layoutFileID: "Saved.json") })
         model.handleApplicationActivation()
         #expect(model.followedSavedLayout != nil)
         let inventories = h.system.completeSweepCount, focusReads = h.system.focusedWindowReadCount

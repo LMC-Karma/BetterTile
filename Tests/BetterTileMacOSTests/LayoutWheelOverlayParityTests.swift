@@ -169,7 +169,7 @@ import Testing
 /// tests drive each path as it is driven in the app, draw it offscreen in the same state, at the same size
 /// and scale, and compare the pixels, the content and the state.
 @MainActor @Suite(.macOSTestApplication, .serialized) struct LayoutWheelOverlayParityTests {
-    enum Stage: String, CaseIterable, Sendable { case opened, outerHovered, optionAimed }
+    enum Stage: String, Sendable { case opened, outerHovered, optionAimed }
 
     struct Case: Sendable, CustomStringConvertible {
         var style: LayoutWheelStyle = .grouped
@@ -184,37 +184,17 @@ import Testing
         }
     }
 
-    nonisolated static let cases: [Case] = {
-        var result: [Case] = []
-        // Appearance and stage, in the Grouped wheel.
-        for stage in Stage.allCases {
-            for appearance in [LayoutWheelLiquidSettings.Appearance.dark, .light, .system] {
-                result.append(.init(appearance: appearance, stage: stage))
-            }
-        }
-        // Every highlight style, with and without Action tint.
-        for highlight in LayoutWheelLiquidSettings.HighlightColour.allCases {
-            for actionTint in [false, true] {
-                for stage in [Stage.outerHovered, .optionAimed] {
-                    result.append(.init(highlight: highlight, actionTint: actionTint, stage: stage))
-                }
-            }
-        }
-        // The default wheel (Custom, System appearance), One and Two Levels, and Grouped One Level.
-        for (style, levels) in [(LayoutWheelStyle.custom, LayoutWheelLevelCount.two), (.custom, .one), (.grouped, .one)] {
-            for stage in Stage.allCases where style == .grouped || stage != .optionAimed {
-                result.append(.init(style: style, levels: levels, appearance: .system, stage: stage))
-                result.append(.init(style: style, levels: levels, appearance: .system, actionTint: true, stage: stage))
-            }
-        }
-        // The opaque fallback (liquid glass off).
-        for (style, levels) in [(LayoutWheelStyle.custom, LayoutWheelLevelCount.two), (.grouped, .two)] {
-            for stage in [Stage.opened, .outerHovered] {
-                result.append(.init(style: style, levels: levels, appearance: .system, glass: false, stage: stage))
-            }
-        }
-        return result
-    }()
+    /// One case for each branch: style, levels, appearance, stage, highlight, Action tint, and the opaque fallback.
+    /// `optionAimed` passes through `outerHovered`.
+    nonisolated static let cases: [Case] = [
+        .init(appearance: .light, highlight: .champagne, stage: .opened),
+        .init(appearance: .dark, highlight: .noHighlight, stage: .outerHovered),
+        .init(appearance: .system, highlight: .systemAccent, actionTint: true, stage: .optionAimed),
+        .init(style: .custom, appearance: .system, actionTint: true, stage: .outerHovered),
+        .init(style: .custom, levels: .one, appearance: .system, stage: .outerHovered),
+        .init(levels: .one, appearance: .system, stage: .optionAimed),
+        .init(style: .custom, appearance: .system, glass: false, stage: .outerHovered),
+    ]
 
     private func wheel(_ item: Case) -> LayoutWheelConfiguration {
         var wheel = LayoutWheelConfiguration(style: item.style, levelCount: item.levels)

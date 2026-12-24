@@ -28,6 +28,9 @@ struct WindowIdentityRecord: Equatable {
     // It never participates in placement or in the visible window cache.
     var pickerReference: AXUIElement?
     var bindingRevision: UInt64 = 0
+    // Only a first exact promotion may carry a visit's Restore approval.
+    // A subsequent bind changes bindingRevision, even if the number returns.
+    var promotedAt: UInt64?
 
     func needsPickerRead(observed: Set<CFHashCode>?, desktop: NativeDesktopObservation,
                          server: WindowServerIndex) -> Bool {
@@ -67,6 +70,10 @@ struct WindowIdentityRegistry {
     // Survives removeAll(), like the window sequence.
     private(set) var bindingRevision: UInt64 = 0
 
+    func registeredWindow(application: ApplicationLaunchInstance, number: CGWindowID) -> WindowID? {
+        exactIDs[ExactKey(application: application, exactWindowID: number)]
+    }
+
     mutating func reserveVisit(application: ApplicationLaunchInstance, number: CGWindowID) -> WindowID? {
         let key = ExactKey(application: application, exactWindowID: number)
         guard number != 0, exactIDs[key] == nil else { return nil }
@@ -77,8 +84,12 @@ struct WindowIdentityRegistry {
         return id
     }
 
-    func hasReservation(_ id: WindowID, application: ApplicationLaunchInstance, number: CGWindowID) -> Bool {
-        visits[ExactKey(application: application, exactWindowID: number)] == id
+    func matchesVisit(_ id: WindowID, application: ApplicationLaunchInstance, number: CGWindowID,
+                      asOf revision: UInt64) -> Bool {
+        let key = ExactKey(application: application, exactWindowID: number)
+        if visits[key] == id { return true }
+        guard exactIDs[key] == id, let record = pickerRecord(for: id, asOf: revision) else { return false }
+        return record.application == application && record.exactWindowID == number
     }
 
     private mutating func nextID(_ application: ApplicationLaunchInstance) -> WindowID {
@@ -90,6 +101,14 @@ struct WindowIdentityRegistry {
         guard let record = records[id], let number = record.exactWindowID, number != 0,
               record.bindingRevision > 0, record.bindingRevision <= revision else { return nil }
         return record
+    }
+
+    /// The opaque ID is never reused. Only an exact launch and window number
+    /// can promote a reservation to an Accessibility record with that same ID.
+    func restoreBindingIsCurrent(_ id: WindowID, asOf revision: UInt64, visit: Bool) -> Bool {
+        guard revision <= bindingRevision else { return false }
+        guard let record = records[id] else { return visit && visits.values.contains(id) }
+        return record.bindingRevision <= revision || (visit && record.promotedAt == record.bindingRevision)
     }
 
     mutating func resolve(
@@ -132,6 +151,7 @@ struct WindowIdentityRegistry {
         )
         elementIDs[elementKey] = windowID
         bind(exactWindowID, to: windowID, reference: pickerReference)
+        if reserved != nil { records[windowID]?.promotedAt = bindingRevision }
         return windowID
     }
 
@@ -317,21 +337,30 @@ struct WindowServerRecord: Equatable {
     var isOnscreen: Bool
     var alpha: Double?
 
-    /// A normal offscreen layer may also be a menu bar, shadow or a
-    /// palette. Exclude small or malformed frames before looking up Spaces.
-    var isVisitCandidate: Bool {
-        windowID != 0 && processIdentifier > 0 && layer == 0 && !isOnscreen
-            && alpha.map { $0 > 0 && $0 <= 1 } == true
+    var isVisitCandidate: Bool { !isOnscreen && isOrdinaryWindow }
+
+    /// Both visible and remote lists can contain menu bars, shadows and palettes.
+    var isOrdinaryWindow: Bool {
+        guard let alpha, alpha > 0, alpha <= 1 else { return false }
+        return windowID != 0 && processIdentifier > 0 && layer == 0
             && frame.size.width >= 80 && frame.size.height >= 48
             && frame.minX.isFinite && frame.minY.isFinite && frame.maxX.isFinite && frame.maxY.isFinite
     }
 
-    func destination(in desktop: NativeDesktopObservation, spaces: Set<NativeSpaceID>) -> SavedLayoutDesktop? {
-        guard isVisitCandidate, spaces.count == 1, let space = spaces.first,
-              !desktop.currentSpaceByDisplay.values.contains(space),
-              let display = desktop.knownSpacesByDisplay.first(where: { $0.value.contains(space) })?.key,
-              let navigation = DesktopNavigation(desktop, display: display),
-              navigation.order.contains(space) else { return nil }
+    func destination(in desktop: NativeDesktopObservation, spaces: Set<NativeSpaceID>?,
+                     unlocated: () -> Void = {}) -> SavedLayoutDesktop? {
+        guard isVisitCandidate else { return nil }
+        guard let spaces, spaces.count == 1, let space = spaces.first,
+              let display = desktop.knownSpacesByDisplay.first(where: { $0.value.contains(space) })?.key else {
+            unlocated()
+            return nil
+        }
+        guard !desktop.currentSpaceByDisplay.values.contains(space),
+              !desktop.fullscreenSpaceIDs.contains(space) else { return nil }
+        guard let navigation = DesktopNavigation(desktop, display: display), navigation.order.contains(space) else {
+            unlocated()
+            return nil
+        }
         return SavedLayoutDesktop(displayID: display, spaceID: space)
     }
 }
@@ -341,10 +370,12 @@ struct WindowServerIndex {
     private enum Visibility { case onScreen, offScreen, otherLayer }
     private var recordsByID: [CGWindowID: (processIdentifier: pid_t, visibility: Visibility)] = [:]
     private var framesByPID: [pid_t: [BTRect]] = [:]
+    private var visibleWindows: [CGWindowID: WindowServerRecord] = [:]
     private(set) var visitCandidates: [WindowServerRecord] = []
+    private var duplicates = Set<CGWindowID>()
+    private(set) var ambiguousProcesses = Set<pid_t>()
 
     init(records: [WindowServerRecord], collectVisits: Bool = false) {
-        var duplicates = Set<CGWindowID>()
         for record in records {
             let visibility: Visibility = if record.layer != 0 {
                 .otherLayer
@@ -355,7 +386,12 @@ struct WindowServerIndex {
             // matching still considers every visible normal-layer record.
             if recordsByID[record.windowID] == nil {
                 recordsByID[record.windowID] = (record.processIdentifier, visibility)
-                if collectVisits && record.isVisitCandidate { visitCandidates.append(record) }
+                // Only a full picker read supplies alpha for onscreen windows.
+                if record.isOnscreen {
+                    if record.isOrdinaryWindow { visibleWindows[record.windowID] = record }
+                } else if collectVisits && record.isVisitCandidate {
+                    visitCandidates.append(record)
+                }
             } else if collectVisits {
                 duplicates.insert(record.windowID)
             }
@@ -363,10 +399,104 @@ struct WindowServerIndex {
                 framesByPID[record.processIdentifier, default: []].append(record.frame)
             }
         }
-        if !duplicates.isEmpty { visitCandidates.removeAll { duplicates.contains($0.windowID) } }
+        if !duplicates.isEmpty {
+            // Discarding a repeated number must not make its owner appear
+            // to have a complete list. Either record can be the ordinary one.
+            for row in records where duplicates.contains(row.windowID) && row.isOrdinaryWindow {
+                ambiguousProcesses.insert(row.processIdentifier)
+            }
+            visitCandidates.removeAll { duplicates.contains($0.windowID) }
+        }
     }
 
     var isEmpty: Bool { framesByPID.isEmpty }
+
+    /// An app can fail its first AXWindows read before it has an opaque
+    /// window identity. A visible layer-zero window still counts as evidence.
+    func hasOnScreenWindow(of pid: pid_t) -> Bool {
+        framesByPID[pid]?.isEmpty == false
+    }
+
+    /// If AX cannot identify a failed read, an ordinary visible window of
+    /// that launch is enough to prevent treating the inventory as complete.
+    func needsVisibleRead(_ number: CGWindowID?, processIdentifier: pid_t) -> Bool {
+        guard let number, containsIdentity(number, processIdentifier: processIdentifier) else {
+            return hasOnScreenWindow(of: processIdentifier)
+        }
+        return isOnScreen(number, processIdentifier: processIdentifier)
+    }
+
+    /// Filtering an unverified window out of the picker cannot prove its
+    /// process has only one destination. Compare numbers with their owner,
+    /// including all visit-only rows, without making another server request.
+    static func omittedPickerProcesses(_ candidates: [WindowServerRecord], windows: [WindowSnapshot],
+                                       number: (WindowID) -> CGWindowID?) -> Set<pid_t> {
+        guard !candidates.isEmpty else { return [] }
+        var owners = [CGWindowID: pid_t]()
+        for window in windows {
+            if let id = number(window.id) { owners[id] = window.processIdentifier }
+        }
+        var omitted = Set<pid_t>()
+        for row in candidates where owners[row.windowID] != row.processIdentifier {
+            omitted.insert(row.processIdentifier)
+        }
+        return omitted
+    }
+
+    func unreportedVisibleApplications(_ snapshots: [WindowSnapshot], number: (WindowID) -> CGWindowID?) -> Set<pid_t> {
+        guard !visibleWindows.isEmpty else { return [] }
+        var pending = visibleWindows
+        var frames: [pid_t: [BTRect]] = [:]
+        var seen = Set<WindowID>()
+        for window in snapshots where !window.isMinimized && !window.isHidden {
+            guard seen.insert(window.id).inserted else { continue }
+            let pid = window.processIdentifier
+            if let id = number(window.id) {
+                if pending[id]?.processIdentifier == pid { pending[id] = nil }
+            } else {
+                frames[pid, default: []].append(window.frame)
+            }
+        }
+        guard !pending.isEmpty else { return [] }
+        let remaining = Dictionary(grouping: pending.values, by: \.processIdentifier)
+        return Set(remaining.compactMap { pid, rows in
+            Self.covers(rows, with: frames[pid] ?? []) ? nil : pid
+        })
+    }
+
+    /// Match unnumbered AX windows once each. If two rows overlap, move
+    /// an earlier match to another frame before declaring the list incomplete.
+    private static func covers(_ rows: [WindowServerRecord], with frames: [BTRect]) -> Bool {
+        guard rows.count <= frames.count else { return false }
+        var assigned = [Int?](repeating: nil, count: frames.count)
+        func match(_ row: Int, visited: inout Set<Int>) -> Bool {
+            for index in frames.indices where !visited.contains(index) {
+                guard OnscreenWindowMatcher.matches(accessibilityFrame: frames[index],
+                                                    windowServerFrame: rows[row].frame) else { continue }
+                visited.insert(index)
+                if let previous = assigned[index], !match(previous, visited: &visited) { continue }
+                assigned[index] = row
+                return true
+            }
+            return false
+        }
+        for row in rows.indices {
+            var visited = Set<Int>()
+            guard match(row, visited: &visited) else { return false }
+        }
+        return true
+    }
+
+    /// A process activation can expose any of its windows. Reject a
+    /// newly surfaced sibling or a change to a reviewed number or owner.
+    func confirmsActivation(of pid: pid_t, onScreen: Set<CGWindowID>, offScreen: Set<CGWindowID>) -> Bool {
+        guard !ambiguousProcesses.contains(pid), !offScreen.isEmpty, onScreen.isDisjoint(with: offScreen),
+              duplicates.isDisjoint(with: onScreen), duplicates.isDisjoint(with: offScreen),
+              onScreen.allSatisfy({ isOnScreen($0, processIdentifier: pid) }),
+              offScreen.allSatisfy({ isOffscreenWindow($0, processIdentifier: pid) }) else { return false }
+        return visibleWindows.values.allSatisfy { $0.processIdentifier != pid || onScreen.contains($0.windowID) }
+            && visitCandidates.allSatisfy { $0.processIdentifier != pid || offScreen.contains($0.windowID) }
+    }
 
     func containsIdentity(_ windowID: CGWindowID, processIdentifier: pid_t) -> Bool {
         recordsByID[windowID]?.processIdentifier == processIdentifier

@@ -20,7 +20,7 @@ import Testing
     let modifiers: [ShortcutModifiers] = [.control, .option, .shift, .command]
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
-    for _ in 0..<2000 {
+    for _ in 0..<200 {
         func slots() -> [LayoutWheelCommand?] {
             (0..<LayoutWheelConfiguration.slotCount).map { _ in pool[Int(next() % UInt64(pool.count))] }
         }

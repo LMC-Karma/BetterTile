@@ -43,8 +43,10 @@ enum NativeLaneMembership {
         for (product, names) in expected {
             let directory = tests.appendingPathComponent(product)
             let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            let actual = try files.filter { $0.pathExtension == "swift" }.flatMap {
-                functions(in: try String(contentsOf: $0, encoding: .utf8))
+            let actual = try files.filter { $0.pathExtension == "swift" }.flatMap { file in
+                let source = try String(contentsOf: file, encoding: .utf8)
+                // Only a file that names a lane marker can hold a lane test. Reading tokens is slow.
+                return ["nativeFocus", "NativeFocusTestLane"].contains { source.contains($0) } ? functions(in: source) : []
             }.sorted()
             #expect(actual == names.sorted(), "Native focus membership changed in \(product); review the default-coverage change and update the documented lane list.")
         }

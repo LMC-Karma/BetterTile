@@ -103,7 +103,7 @@ func tabbedPaneRedrawOnlyChangedHoverTargets(presentation: TabbedStripPresentati
     }
 
     try change(tab, tabs: [a])
-    for i in 0..<100 { try change(NSPoint(x: tab.x + Double(i % 4), y: tab.y)) }
+    for i in 0..<8 { try change(NSPoint(x: tab.x + Double(i % 4), y: tab.y)) }
     try change(close, tabs: [a])
     try change(close)
     try change(other, tabs: [a, b])

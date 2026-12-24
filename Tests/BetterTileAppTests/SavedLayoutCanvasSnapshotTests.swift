@@ -183,7 +183,10 @@ import Testing
             [false, true].flatMap { glass in [980.0, 1280.0].map { Variant(dark: dark, glass: glass, width: $0) } }
         }
 
-    @Test(arguments: Scene.allCases.filter { $0 != .customGrid }, variants)
+    nonisolated static let scenes: [Scene] = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] == nil
+        ? [.selected, .tabbed, .manual] : Scene.allCases.filter { $0 != .customGrid }
+
+    @Test(arguments: scenes, variants)
     func rendersEveryStateAtBothWidths(scene: Scene, variant: Variant) async throws {
         let (dark, glass, width) = (variant.dark, variant.glass, variant.width)
         let host = try await makeHost(scene, dark: dark, glass: glass, width: width)

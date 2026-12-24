@@ -10,17 +10,40 @@ public struct WorkspaceID: Hashable, Sendable {
     public init(rawValue: UUID = UUID()) { self.rawValue = rawValue }
 }
 
+/// Workspace files use the names in Settings. Older internal mode names
+/// and retired modes are not valid choices for a new workspace.
+public enum WorkspaceDefaultMode: String, CaseIterable, Codable, Sendable {
+    case manual, adaptive, tabbed
+
+    public var mode: LayoutMode {
+        switch self {
+        case .manual: .manual
+        case .adaptive: .bento
+        case .tabbed: .tabbed
+        }
+    }
+}
+
 public struct WorkspaceCatalog: Sendable {
     public struct Entry: Identifiable, Equatable, Sendable {
         public let id: WorkspaceID
         public var name: String
+        /// A generated storage name must never override the live number
+        /// when a desktop is rearranged or appears on a different display.
+        public internal(set) var usesDesktopNumber = false
+        public var customName: String? { usesDesktopNumber ? nil : name }
         public var remindAtSignIn: Bool
+        /// A new session inherits the app default when no override is saved.
+        public var defaultMode: WorkspaceDefaultMode?
         public private(set) var defaultLayoutFile: String?
 
-        public init(id: WorkspaceID = WorkspaceID(), name: String, remindAtSignIn: Bool = false) {
+        public init(id: WorkspaceID = WorkspaceID(), name: String, remindAtSignIn: Bool = false,
+                    defaultMode: WorkspaceDefaultMode? = nil, usesDesktopNumber: Bool = false) {
             self.id = id
             self.name = name
+            self.usesDesktopNumber = usesDesktopNumber && name.hasPrefix("Desktop ")
             self.remindAtSignIn = remindAtSignIn
+            self.defaultMode = defaultMode
         }
 
         /// The app supplies current Saved Layout library filenames. A failed edit keeps the old choice.

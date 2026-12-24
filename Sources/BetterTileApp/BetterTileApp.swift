@@ -744,8 +744,10 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         category: "ApplicationUI"
     )
 
+    private var launchedWorkspaces: WorkspaceRuntime?
     private lazy var model = BetterTileModel(
-        store: .defaultStore(directoryName: BetterTileVariant.configurationDirectoryName)
+        store: .defaultStore(directoryName: BetterTileVariant.configurationDirectoryName),
+        prepareWorkspaces: { [unowned self] in self.launchedWorkspaces = Self.makeWorkspaces(for: $0) }
     )
 #if !DEBUG
     private lazy var updatePresentation = UpdatePresentationModel(
@@ -758,9 +760,19 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     )
     private var mainUpdateMenuItem: NSMenuItem?
 #endif
-    private lazy var workspaces = WorkspaceRuntime(model: model, defaults: .standard, store: WorkspaceStore(
-        url: model.savedLayoutActions.files.directory.deletingLastPathComponent().appendingPathComponent("Workspaces.json")
-    ))
+    private static func makeWorkspaces(for model: BetterTileModel) -> WorkspaceRuntime {
+        let folder = model.savedLayoutActions.files.directory.deletingLastPathComponent()
+        return WorkspaceRuntime(model: model, defaults: .standard, store: WorkspaceStore(url: folder.appendingPathComponent("Workspaces.json")))
+    }
+
+    private var workspaces: WorkspaceRuntime {
+        let ready = model
+        if let launchedWorkspaces { return launchedWorkspaces }
+        // Tests may inject a previously constructed model.
+        let runtime = Self.makeWorkspaces(for: ready)
+        launchedWorkspaces = runtime
+        return runtime
+    }
     private var modelStarted = false
     private var menuPanel: MenuPanelController<BetterTileMenuPanel>?
     private var statusItem: NSStatusItem!
@@ -847,7 +859,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             DispatchQueue.main.async { [weak self] in self?.presentSetupAssistant(page: page) }
         } else {
             let launch = NSAppleEventManager.shared().currentAppleEvent
-            workspaces.reviewLogin(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
+            workspaces.reviewLaunch(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
                 launch?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)
         }
     }
@@ -1053,6 +1065,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     private func showPopover() {
+        workspaces.cancelLaunchOffer()
         let interval = Self.signposter.beginInterval("showPopover")
         defer { Self.signposter.endInterval("showPopover", interval) }
         guard let button = statusItem.button,
@@ -1216,6 +1229,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     @objc private func showSettings() {
+        workspaces.cancelLaunchOffer()
         let interval = Self.signposter.beginInterval("showSettings")
         defer { Self.signposter.endInterval("showSettings", interval) }
         closePopover(reason: .settings)

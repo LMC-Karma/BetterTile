@@ -12,7 +12,15 @@ struct PaneApplicationInstance: Equatable {
     var isFrontmost = false
 }
 
+/// A running process may receive one inactive reopen request only when
+/// both the process and its empty window inventory were verified.
+enum SetupAppOpening: Equatable {
+    case start
+    case reopen(PaneApplicationInstance)
+}
+
 @MainActor protocol PaneApplicationLaunching {
+    func setupOpening(for application: ApplicationChoice) -> SetupAppOpening?
     func runningApplicationBundleIdentifiers() -> Set<String>
     func runningInstances(of application: ApplicationChoice) -> [PaneApplicationInstance]
     /// Whether this exact process (PID and launch date) still runs, whatever its activation policy.
@@ -23,6 +31,12 @@ struct PaneApplicationInstance: Equatable {
 }
 
 extension PaneApplicationLaunching {
+    func setupOpening(for application: ApplicationChoice) -> SetupAppOpening? {
+        guard !runningApplicationBundleIdentifiers().contains(where: {
+            $0.caseInsensitiveCompare(application.id) == .orderedSame
+        }), runningInstances(of: application).isEmpty else { return nil }
+        return .start
+    }
     func reopen(_ application: ApplicationChoice, instance: PaneApplicationInstance, activating: Bool) async throws {
         try await reopen(application, instance: instance, activating: activating, timeout: 10)
     }
@@ -41,6 +55,24 @@ extension PaneApplicationLaunching {
 }
 
 @MainActor struct WorkspacePaneApplicationLauncher: PaneApplicationLaunching {
+    func setupOpening(for application: ApplicationChoice) -> SetupAppOpening? {
+        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: application.id)
+            .filter { !$0.isTerminated }
+        let listed = NSWorkspace.shared.runningApplications.filter {
+            !$0.isTerminated && $0.bundleIdentifier?.caseInsensitiveCompare(application.id) == .orderedSame
+        }
+        if matches.isEmpty && listed.isEmpty { return .start }
+        guard matches.count == 1, listed.count == 1, let running = matches.first,
+              let date = running.launchDate, running.processIdentifier == listed.first?.processIdentifier,
+              date == listed.first?.launchDate, running.activationPolicy == .regular,
+              running.isFinishedLaunching, !running.isHidden,
+              let url = running.bundleURL, url.standardizedFileURL.resolvingSymlinksInPath()
+                == application.url.standardizedFileURL.resolvingSymlinksInPath(),
+              AccessibilityWindowSystem.confirmsWindowlessProcess(running.processIdentifier)
+        else { return nil }
+        return .reopen(.init(processIdentifier: running.processIdentifier, launchDate: date))
+    }
+
     func runningApplicationBundleIdentifiers() -> Set<String> {
         Set(NSWorkspace.shared.runningApplications.filter { !$0.isTerminated && $0.activationPolicy == .regular }
             .compactMap(\.bundleIdentifier))

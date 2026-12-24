@@ -647,3 +647,27 @@ private func lateWindow(_ name: String, pid: Int32 = 42, floating: Bool = false,
     #expect(unidentifiedSplash.shown.isEmpty && !unidentifiedSplash.hasUnidentifiedWindow)
 }
 
+@Test(.macOSTestApplication) func restoreAcceptsOnlyTheFirstExactPromotionOfAReviewedVisit() throws {
+    let launch = ApplicationLaunchInstance(processIdentifier: 53, generation: 1)
+    var registry = WindowIdentityRegistry()
+    let reservation = registry.reserveVisit(application: launch, number: 19)
+    let id = try #require(reservation)
+    let reviewed = registry.bindingRevision
+    #expect(registry.restoreBindingIsCurrent(id, asOf: reviewed, visit: true))
+    #expect(!registry.restoreBindingIsCurrent(id, asOf: reviewed, visit: false))
+    _ = registry.resolve(application: .init(processIdentifier: 53, generation: 2), accessibilityHash: 88, exactWindowID: 19)
+    #expect(registry.resolve(application: launch, accessibilityHash: 99, exactWindowID: 19) == id)
+    #expect(registry.restoreBindingIsCurrent(id, asOf: reviewed, visit: true))
+    #expect(!registry.restoreBindingIsCurrent(id, asOf: reviewed, visit: false))
+    #expect(registry.pickerRecord(for: id, asOf: reviewed) == nil)
+    let established = registry.bindingRevision
+    for number: CGWindowID in [81, 19] {
+        #expect(registry.resolve(application: launch, accessibilityHash: 99, exactWindowID: number) == id)
+        #expect(!registry.restoreBindingIsCurrent(id, asOf: reviewed, visit: true))
+        #expect(!registry.restoreBindingIsCurrent(id, asOf: established, visit: false))
+    }
+    let refreshed = registry.bindingRevision
+    #expect(registry.restoreBindingIsCurrent(id, asOf: refreshed, visit: false))
+    registry.removeAll()
+    #expect(!registry.restoreBindingIsCurrent(id, asOf: refreshed, visit: false))
+}

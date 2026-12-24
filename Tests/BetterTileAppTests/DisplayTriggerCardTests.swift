@@ -135,7 +135,10 @@ import Testing
         ? [Variant(dark: false, width: 640)]
         : [false, true].flatMap { dark in [640.0, 440.0].map { Variant(dark: dark, width: $0) } }
 
-    @Test(arguments: Scene.allCases, variants)
+    nonisolated static let scenes: [Scene] = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] == nil
+        ? [.matching, .autoApplied] : Scene.allCases
+
+    @Test(arguments: scenes, variants)
     func rendersEveryState(scene: Scene, variant: Variant) throws {
         let host = try makeHost(scene, dark: variant.dark, width: variant.width)
         defer { host.window.close(); try? FileManager.default.removeItem(at: host.directory) }

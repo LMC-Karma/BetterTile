@@ -24,7 +24,7 @@ private final class TabMoveGestureWorker: GestureEventTapWorking, @unchecked Sen
 
 @Test(.appTestApplication) @MainActor func sharedTabStripPressDoesNotStartANativeWindowGestureUnderTheBar() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     var peer = system.windows[0]
     peer.id = WindowID(rawValue: "tab-move-peer")
     system.windows.append(peer)
@@ -39,8 +39,8 @@ private final class TabMoveGestureWorker: GestureEventTapWorking, @unchecked Sen
     try #require(model.refreshPermission(recoverWindows: false))
     model.configuration.tabbedStripPresentation = .autoHide
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    await model.tabbedFocusTask?.value
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 })
+    await system.join(model.tabbedFocusTask)
     try #require(monitor.isUsingEventTap)
     let tap = try #require(worker)
     let before = try #require(model.activeTabbedState)

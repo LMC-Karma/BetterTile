@@ -46,23 +46,40 @@ An in-memory flag records whether another regular app activated during
 a desktop change. Settlement consumes the flag. It stores no app identity.
 No additional permission, saved history or network access is required.
 
-Debug timing events for window motion use fixed names and elapsed times.
-They contain no typed text, app names, window IDs or images.
+Debug timing events for placement and switching use fixed names and
+elapsed times. Command-Tab uses the event timestamp. Option-Tab estimates
+release using the age of the most recent modifier change. These timings
+contain no typed text, app names, window IDs or images.
 
 Window Switcher and Desktop Bar use Accessibility to identify eligible
 windows. Both lists include verified windows on other desktops by default.
 Turn off **Include windows on other desktops** in Window Switcher to limit
-both lists. Hovering over the Dock can expose window titles and, with previews
-enabled, window content to people nearby. Turn off **Show Desktop Bar**
-when sharing sensitive work. BetterTile reads the Dock bounds and the app
-under the pointer. It reads that tile's position and size with its URL to
-place the preview. Its panel is separate from the Dock. It installs no
-Dock plug-in. The numbered controls and miniature diagrams use the existing
+both lists. The Desktop Bar and **Show windows on hover** work independently.
+Turn off both to stop watching the Dock. An upgrade preserves the previous
+effective hover choice. A preview can show titles and window content to
+people nearby. The bar can sit beside the Dock or on one screen edge.
+The edge bar uses the public display bounds and clears a revealed Dock.
+It adds no Dock plug-in.
+
+BetterTile reads the Dock list bounds and the frame of a magnified tile.
+It reads a tile URL only to identify a hovered app. Geometry-only samples
+need no URL. The numbered controls and miniature diagrams use the existing
 desktop order, window positions and app icons. They need no capture access.
 Desktop hover cards discard window identities when dismissed. When the
-pointer stops away from the Dock, a temporary listener lets the bar sleep.
-It reads no event fields. It releases both local and global listeners on
-movement, a drag, dismissal or shutdown.
+pointer stops, a temporary listener wakes geometry sampling on movement or
+dragging. It reads no event fields. A short display-link burst follows
+the Dock's position. The bar needs no new permission or window images
+for this motion. It removes both local and global listeners
+on wake, dismissal or shutdown. A clicked drawer observes mouse-downs to
+dismiss on an outside click. The clicked drawer and Window Switcher listen
+for pointer movement while open. They check the current pointer position
+against their visible shapes so another app can receive a click in a
+transparent corner or below the search field. The listeners read no keys,
+record no pointer history and stop when the panel closes. The open drawer
+keeps a separate query for each section in memory. Closing search or the
+drawer discards them. A click on an overflow arrow can give the bar
+keyboard focus for navigation. Only the visible bar receives these
+keys, drags and wheel events. Hover alone never takes keyboard focus.
 
 Window Switcher and Dock previews offer Close and Minimize for one verified
 window. Moving the pointer changes the switcher highlight. Only an explicit
@@ -89,15 +106,20 @@ foreground application must still be active. Hidden tabs, hidden apps,
 minimized windows and full-screen windows are excluded. A remote window
 can use its app icon and title without capturing the desktop.
 
-Before the first visit, an app may report no Accessibility window on
-another desktop. The picker can then use the normal-layer window number,
-owner, visibility, opacity and bounds already returned by WindowServer. It requires
-a successful Accessibility list read, a known app launch and one verified
-inactive desktop. It reads no WindowServer titles. A temporary identifier
-ties the card to that launch and number. The card cannot close, minimize
-or move the window. Selecting it visits the desktop and requires an exact
-Accessibility match before focus. A changed or missing identity cancels
-the action. No new private API, permission or persistent record is involved.
+Before the first visit, the picker can supplement a successful Accessibility
+window-list read with the same app's focused and main windows. It checks the
+launch and exact window number before reading a title or geometry. Supplemental
+reads share a 50 ms budget. These references stay out of the layout inventory.
+No other process's Accessibility token is constructed or scanned.
+
+When Accessibility omits a window, the picker checks its normal-layer
+WindowServer number, owner, visibility, opacity and bounds. It requires a
+known process instance and one verified inactive desktop. It reads no
+WindowServer titles. The temporary identity permits a visit and an opted-in
+picture. It cannot authorize Close, Minimize or a move. After arrival the
+same launch and number must resolve to an Accessibility window. A stale,
+ambiguous or missing identity cancels the action. Neither the title nor the
+window number is saved.
 
 ### Optional window previews
 
@@ -125,15 +147,20 @@ its own process, nonshareable windows, hidden tabs, hidden apps, minimized
 windows and full-screen windows. If an identity
 cannot be verified, the row keeps its icon. Each batch requests at most
 12 windows, two at a time, at up to 360 by 220 pixels. BetterTile starts
-no video or audio stream. It drops images when a row leaves the list,
+no video or audio stream. A visible remote row can retry a missing
+picture once, behind fresh requests. A result from an earlier request
+cannot replace a newer one. BetterTile drops images when a row leaves the list,
 the panel closes or a permission check fails. Images stay in memory.
 They never enter files, diagnostics, traces or network requests.
 
 **Pictures from other desktops** can expose content that is not currently
-on screen. Earlier opt-ins keep their current-desktop scope. New opt-ins
-explain the wider scope before permission is requested. Both this option
-and **Include windows on other desktops** must be on. Disabling either
-clears outstanding pictures. Both preferences are local to this Mac.
+on screen. Earlier opt-ins keep their current-desktop scope. When
+previews are turned off, BetterTile keeps that limit in the local picture
+preference. It still applies after a restart and a new request to enable
+previews. New opt-ins explain the wider scope before permission is
+requested. Both this option and **Include windows on other desktops**
+must be on. Disabling either clears outstanding pictures. Both
+preferences are local to this Mac.
 
 Only batches with a verified target on another desktop ask ScreenCaptureKit
 to include offscreen windows. Results outside the requested window numbers
@@ -156,8 +183,28 @@ They do not start a capture or change permission.
 
 ### Shortcuts, storage and desktop navigation
 
-- **Option-Tab** and **Command-Tab** are opt-in choices. Replacement
-  uses a session event tap to handle the shortcut, release and cancellation.
+- **Option-Tab** and **Command-Tab** are opt-in choices. Option-Tab uses
+  registered Carbon hotkeys. It compares hotkey times in memory to group
+  queued presses within a gesture. Command-Tab uses a session event tap
+  to handle the shortcut, release and cancellation. The switcher keeps
+  only a time in memory to check for newer input while opening or closing
+  the picker. Command uses the release timestamp. Option uses its last
+  positive modifier observation or the time of the shortcut press.
+  Option samples the clock before checking the modifier and reads uptime
+  before converting Carbon time. A stall can make the boundary earlier
+  and cancel the pick. It cannot move the boundary past later typing.
+  During the gesture, Option checks the age of the last modifier change.
+  If two polls could have missed a release, it checks keyboard, mouse
+  button and scroll idle times before accepting the later sample. It
+  does not collect event contents or install an additional listener.
+  If the time is unavailable, releasing the modifier cancels the pick.
+  A local hidden-tab choice can correct focus once within one second
+  if the same app focuses a sibling in the same pane. This requires the
+  original tab selection, window binding and quiet input. New input, a
+  replacement picker or Secure Input blocks the correction and any late
+  focus highlight. Waiting for native confirmation after a correction
+  grants no further raise and does not extend the deadline.
+  A missing focused-element role cannot authorize a raise.
   It can suppress the native switcher. It records no keystrokes. Choose
   **Off** to release it. A failed event tap returns control to macOS.
   The first press requires a positive reply within 12 ms. A refusal
@@ -167,44 +214,122 @@ They do not start a capture or change permission.
   gesture but reads no characters. Only the key panel handles typing.
   While the shortcut is held, the panel ignores its modifier for search
   text. No text is posted to another app. Search text remains in memory
-  for that session. Shortcut, List or Grid, desktop inclusion, bar style,
-  Dock hover, preview labels, sizes and orientation use local defaults.
-- Workspace names and checkpoints start in memory. **Keep Workspaces on
-  This Mac** saves a versioned, owner-only (0600) `Workspaces.json` beside
-  the Saved Layouts folder in Application Support. Records contain a UUID,
-  name, optional default layout filename and reminder choice. Optional
-  fields store a display UUID and desktop number for reconnection at
-  sign-in and a flag for **Keep arrangement updated**. Older records
-  enable neither.
-  Checkpoints contain app bundle IDs, generated roles, layout structure and
-  positions. This can reveal which apps you use. Automatic remembering
-  updates geometry for the same live windows after a capture or restore.
-  Pending changes use in-memory window IDs to check the affected desktops
-  even if focus moves to another display. An interruption clears those changes.
-  Records contain no window titles, document paths, pictures, process IDs,
-  window IDs, transient display IDs or Space IDs. Invalid or externally
-  changed files block saving. **Forget All Workspaces** clears records
-  and disables storage. Saved Layout files and macOS desktops remain intact.
+  for that session. A drawer search filters the existing in-memory rows.
+  Return can focus only a matching window. A layout or workspace needs a
+  separate click. Closing the drawer discards the query and matches.
+  Shortcut, display choice, List or Grid, desktop inclusion, bar style,
+  Dock hover, placement, main or pointer display, stay-visible choice,
+  overflow mode, chevron visibility and fold state, preview labels, sizes
+  and orientation use local defaults. The bar saves no physical display ID.
+  The bar and passive previews share the current pointer sample to let
+  clicks pass through transparent corners. The app discards the sample
+  when it dismisses the Dock panels and keeps no movement history.
+- **Save Current Setup** opts in to local storage. It saves eligible windows
+  on regular desktops across connected displays and can briefly visit a
+  desktop to verify incomplete window data. Another desktop can therefore
+  become visible on a shared screen. It does not take pictures for the save.
+  Disconnected displays retain their last records. The next save replaces
+  positions on connected displays. Replacing the last saved windows
+  of any desktop with an empty state requires confirmation and a second
+  check. A full read compares the app’s list with visible normal-layer
+  windows even when the app reports success. It checks the process and
+  exact window number. An unnumbered window must have its own matching
+  frame. An in-memory bundle ID lets Application Rules exclude the app.
+  If a remote window has no verified desktop, its app identifier stays
+  in memory and blocks Save and Restore for managed apps. An incomplete
+  remote read with a known desktop retains the identity and desktop for
+  verification. It cannot supply a preview or a position.
+- When a visible app reports an incomplete list, Save and Restore can
+  explain that an attached dialog needs attention. The diagnostic checks
+  the roles of up to 16 direct Accessibility children per window of that
+  app. The reads share a 40 ms budget. It reads no dialog text, dismisses
+  nothing and cannot authorize a save or a move.
+- BetterTile stores a versioned, owner-only (0600) `Workspaces.json` beside
+  the Saved Layouts folder in Application Support. Records hold workspace
+  UUIDs, names, a flag for numbered desktops, default modes, optional
+  layout filenames, display UUIDs,
+  desktop positions and saved modes, including modes on empty desktops.
+  Window records use app bundle identifiers, generated roles, layout
+  structure and positions. This can reveal which apps you use. Records
+  contain no window titles, document paths, pictures, process IDs, window
+  IDs, transient display IDs or Space IDs. Older records can carry reminder
+  and update preferences. The first full save ends automatic updates.
+  Invalid data or a changed file blocks replacement. Reload revalidates
+  the file before replacing in-memory records.
+- Local defaults hold the Restore on Launch choice and a list of SHA-256 digests
+  of explicitly saved snapshots. Each digest covers a checkpoint, workspace
+  UUID, display UUID and desktop position. This separates a local choice
+  to reopen apps from imported or changed records. It does not authenticate
+  a user or protect against software that can also change local defaults.
+  For Restore Last, local defaults also hold a digest of the explicit
+  setup and an in-progress marker.
+  The setup digest covers workspace IDs, reservations, modes and saved
+  checkpoints, including modes for empty desktops. Only confirming in
+  Workspaces or saving again with that choice active can bind a setup.
+  **Forget Setup…** clears records and launch approvals after confirmation.
+  Saved Layout files, macOS desktops and open windows remain intact.
 - **Import Workspace Setup…** reads one selected regular JSON file up to
   1 MiB. Review names, app preferences and defaults before importing. It
   creates new Saved Layout files. Imported workspace names last until quit
   unless storage is enabled. A login request in this file enables a reminder
   only. Import cannot reserve a desktop, run commands, grant permissions,
   start an app or replace a layout.
-- **Remind Me** lists workspaces at sign-in. A reminder cannot authorize
-  an assignment or an addition, even if a reconnect request was pending.
-  **Reconnect to Desktop** saves the position you choose in Workspace Continuity. It uses the
-  current occupant of that position even after a reorder. It can add one
-  desktop per missing workspace in Mission Control. **Reconnect Desktops
-  Now** runs the same check on demand. BetterTile verifies each addition
-  and returns to the original desktop. You enable Launch at login and
-  request app launches or window placement separately. Choose **Do Nothing**
-  to remove a reservation. After a lock or sleep, the app verifies the
-  original display and desktop before reusing any in-memory link. Loss of
-  Accessibility access discards these links.
-- An explicit visit can activate a verified running app or use Mission
-  Control to select a desktop. BetterTile checks arrival and the exact
-  window again. A stale selection cannot switch to a substitute window.
+- A full save can link workspace names and defaults to existing desktops
+  by verified display and position after relaunch. A desktop number can
+  refer to a different desktop after reordering. A missing desktop stays
+  reserved until the next explicit save for its display.
+- **Ask to Restore** offers the last explicit save once on a normal launch
+  or login launch. The offer shows counts without window titles. Only
+  **Restore** starts the existing reviewed operation. **Not Now** and
+  Escape leave the save and windows alone. Off is the default. An
+  unknown value suppresses the offer. Forgetting the setup also clears the choice.
+- **Restore Last** requires an explicit save and a separate confirmation.
+  It visits desktops and applies saved positions and modes at manual or
+  login launch. A missing or mismatched consent record disables it.
+  Workspaces reports a change to the approved setup. A read error
+  blocks restoration and preserves consent until the file can be
+  checked. Workspaces shows the paused choice. Turn Off clears local
+  consent and any interruption flag even if the file remains unreadable.
+  It does not change the file. A deleted or replaced setup revokes consent.
+  Startup checks for new input while waiting for two stable observations.
+  An initial offer or automatic restore must start before six seconds
+  elapse. A queued restore rechecks the stored choice, persistence,
+  approval, display map, desktop generation and input before changing
+  bindings or marking a start. An unattended restore also rechecks the
+  interruption flag and deadline. The deadline does not cut short an open
+  review. An unfinished restore requires review. The review does not clear
+  the pending interruption. A local flag guards manual
+  and startup restores. Cancelling
+  during an app launch or between displays leaves the flag set. A restore
+  that reaches its end clears it, even if it reports desktops that need
+  attention. A new explicit save or a change of launch choice also clears it.
+  Both launch choices ask before opening or reopening apps, even when
+  an explicit save permits opening them during a manual Restore Setup.
+  Neither option moves a window to another desktop or enables login.
+  BetterTile rechecks the saved file and approval before each desktop
+  visit. A changed file stops the restore.
+  Display checks use existing desktop evidence. An idle-time check and
+  Secure Input can suppress the operation. No keystroke content is read.
+  Earlier reminders can list names. Neither a reminder nor automatic
+  reconnection can visit, create, open apps or move windows. After a lock,
+  sleep or loss of Accessibility access, BetterTile pauses in-memory links.
+  It links a desktop again only after display and desktop evidence show that
+  the desktop is unchanged. Loss of access also stops automatic arrangement
+  updates until the user resumes them.
+- An explicit visit can activate an app whose windows have a single known
+  destination. An app spanning desktops must
+  already report the selected window as focused before activation. A missing
+  sibling or unknown desktop blocks activation of the whole app. The
+  comparison uses in-memory process and window numbers from the same
+  picker read. Before each activation request, BetterTile checks the launch,
+  window numbers, desktop memberships, foreground app and intervening input
+  again. It discards the result after the request.
+  A successful request alone does not establish arrival. BetterTile cannot
+  switch to an empty desktop, because no app has a window there. An
+  ambiguous choice, an empty desktop or an unverified result stops the
+  action. BetterTile does not move the pointer.
+  Switching never opens the Mission Control overview. Another
+  desktop's contents can become visible on a shared screen.
   Desktop Bar offers a separate review before applying a layout here.
   It identifies transfers from other displays. A changed target, layout
   or placement plan cancels the operation.
@@ -218,8 +343,9 @@ They do not start a capture or change permission.
   focus request. The menu’s **Restore** action does not request focus.
   **Show** checks the original running app and launch date before
   unhiding it. This action can reveal all of that app’s windows. The picker
-  reads no hidden window titles. A full-screen choice opens Mission Control
-  without leaving full screen. None of these choices starts an app or
+  reads no hidden window titles. A full-screen choice can request focus
+  once, then check the exact window and its original full-screen Space.
+  It cannot take a window out of full screen. None of these choices starts an app or
   requests Screen Recording.
 - **Open Apps…** in a layout preview shows the names of installed apps
   for empty positions. It requires separate confirmation. Before each
@@ -229,35 +355,51 @@ They do not start a capture or change permission.
   the layout or place a window.
 - **Add a Desktop…** and **Create Desktop for…** require a display choice
   and confirmation. They open Mission Control and use Accessibility to
-  press Add once. An explicit workspace or window visit can also select
-  a desktop through Mission Control when app activation is ambiguous,
-  declined or leaves the original desktop active. Before a delayed visit,
-  BetterTile checks for new input, the foreground app, the original window
-  and the desktop order again. It inspects the Spaces bar only in the
-  system Dock and WindowManager. It finds the controls by the Accessibility
-  identifiers `mc`, `mc.display`, `mc.spaces`, `mc.spaces.list` and
-  `mc.spaces.add`. Apple does not document them, so a macOS update can change
-  them. It also checks the display frame, control roles, button count and
-  ordered desktop IDs from the existing read-only observation. A changed or
-  missing control cancels the operation.
-  No new private symbol or permission is required. No window
-  titles are needed to identify the buttons. It never posts navigation
-  keystrokes or removes desktops.
-  Full-screen Spaces count toward button positions but cannot be selected
-  by number. They prevent automatic creation on that display. An unknown
-  control layout, shared Spaces across displays or unavailable observation
-  requires manual selection.
-  A timed-out request may have added a desktop. Check before trying again.
-  A visit can expose the contents of another desktop on a shared screen.
-- **Reopen Missing Apps…** lists installed apps from the remembered roles
-  and asks for confirmation. The launcher checks the bundle again and skips
-  running apps. It passes no document paths. Apps control their own restored
-  documents. **Reopen Apps** only launches apps. **Reopen & Restore** can
-  also place verified windows on the original desktop. It waits for two
-  stable matches with the launched processes. An ambiguous result requires
-  manual Restore. During preparation and pending restore, BetterTile checks
-  time since clicks, scrolls or key presses to stop on user input. This
-  check reads no key values and needs no Input Monitoring permission.
+  press Add at most once. Only explicit creation uses the overview.
+  BetterTile checks the display, control roles, button count and desktop
+  order in the system Dock and WindowManager before pressing a button.
+  It finds the controls by the Accessibility identifiers `mc`,
+  `mc.display`, `mc.spaces`, `mc.spaces.list` and `mc.spaces.add`. Apple does
+  not document them, so a macOS update can change them. A changed or missing
+  control cancels the operation.
+  It cannot remove a desktop. A timeout may still have created one.
+  Full-screen Spaces or uncertain control ownership prevent creation.
+- **Restore Setup** starts all available saved desktops with one click.
+  For an unchanged local save the click authorizes reopening missing apps
+  and restoring positions and modes. Earlier or modified snapshots need
+  review. BetterTile rechecks the installed app and its running instances
+  before launch. With multiple displays, a launch on an already visible
+  desktop requires a confirmed key window on its display. Restore stops if
+  a missing app belongs on an empty desktop that is not on screen. An app
+  still chooses where its windows open. A window on another display stops Restore.
+  For a running app with no windows, both running app
+  lists must identify the same visible process, launch and installed URL.
+  BetterTile checks the public Accessibility window count and checks for
+  layer-zero windows by process ID across desktops. An incomplete read
+  prevents reopening. The app receives at most one inactive NSWorkspace
+  reopen request and controls which documents open. BetterTile supplies
+  no saved document path or title. It checks process identity, launch time
+  and two matching observations before leaving the desktop. Similar windows
+  require a choice. These choices stay in memory for this Restore.
+  A failed visible window list or missing window geometry can block
+  the operation before it opens an app or moves a window. Several
+  missing windows of one app require the user to open them first,
+  including when the windows belong to different connected displays.
+- Restore cannot move a window to another desktop. A saved window on a
+  different desktop stops the restore of that display before anything opens
+  or moves. The message names the app.
+  The app checks the exact binding, eligible window set, assignments,
+  display and desktop before placing windows. It checks the full eligible
+  set against the visible WindowServer inventory before the first write
+  and after the last asynchronous placement check. Restore checks input
+  before applying a saved mode to each empty desktop. Rollback and Undo
+  keep the reviewed bindings in memory and check them before writing. A desktop
+  awaiting Repair Layout cannot supply or receive windows. Additional or replaced windows
+  can stop Restore. A new click, keystroke or scroll can stop the next step.
+  This check uses elapsed idle time without reading key values. Finished
+  placements and launches remain. BetterTile reports partial completion.
+  Restore never hides unrelated apps or closes extra windows. A linked
+  Saved Layout keeps its own mode and Apply action.
 
 ## Window motion and focus
 
@@ -366,8 +508,8 @@ They require no Screen Recording access. BetterTile does not read the real
 corner radius of a window. It draws every window outline with a radius of
 16 points, so an outline can differ from a window with other corners.
 While a halo plays, public Core Graphics metadata for that one window keeps
-the halo on it. BetterTile reads only the number, bounds and on-screen
-state, and saves nothing. These reads never authorize a window mutation.
+the halo on it. BetterTile reads only the number, bounds and on-screen state,
+and saves nothing. These reads never authorize a window mutation.
 
 ## Debug arrival diagnostics
 
@@ -485,14 +627,16 @@ an identity from PID and frame. Known exact identities that are absent from
 the on-screen list do not force this fallback. Hover caches the result for at
 most 150 ms; an active drag retains its starting coverage until release.
 
-BetterTile reads the Dock's `orientation` and `autohide` preferences. When
-Leave space for Dock is on, which it is not by default, or when the Dock never
-hides, it also reads the position and size of the Dock's Accessibility list,
-at most once a second, through public APIs only. It reads no Dock item names.
-It keeps the last measured thickness for each Dock edge in its own user
-defaults, so a Dock not yet shown after login still gets its space. With the
-setting off and the Dock hiding automatically, BetterTile does not read the
-Dock list.
+To measure the work area, BetterTile reads the Dock's `orientation` and
+`autohide` preferences. When Leave space for Dock is on or the Dock never
+hides, this measurement also reads the position and size of the Dock's
+Accessibility list through public APIs, at most once a second. It reads
+no Dock item names. BetterTile keeps the last measured thickness for
+each Dock edge in its own user defaults so a Dock not yet shown after
+login still gets its space. With the setting off (the default) and the
+Dock hiding automatically, work-area measurement skips the Dock list.
+Desktop Bar and Dock hover previews read the list separately as described
+above.
 
 The `defaults` commands below use the public app's domain. For BetterTile Debug,
 replace `com.lmckarma.BetterTile` with

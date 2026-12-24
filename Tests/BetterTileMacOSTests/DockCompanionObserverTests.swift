@@ -56,6 +56,7 @@ struct DockCompanionObserverTests {
         var hits: [BTPoint] = []
         var urls: [URL] = []
         var reads = 0
+        var urlReads = 0
 
         func attributes(_ element: NSString, _ names: [String]) -> [Any]? {
             reads += 1
@@ -67,21 +68,24 @@ struct DockCompanionObserverTests {
             case "menu": return [kAXMenuRole, NSNull(), NSNull()]
             case "malformed": return [kAXListRole, NSNull(), "invalid"]
             case "tile":
-                if names.first == kAXURLAttribute {
-                    guard let url else { return nil }
-                    guard let tile else { return [url, NSNull(), NSNull()] }
-                    var point = CGPoint(x: tile.minX, y: tile.minY)
-                    var size = CGSize(width: tile.size.width, height: tile.size.height)
-                    return [url, AXValueCreate(.cgPoint, &point)!, AXValueCreate(.cgSize, &size)!]
+                if names.contains(kAXURLAttribute) {
+                    urlReads += 1
+                    return url.map { [$0] }
                 }
-                return [role, subrole, parent]
+                let identity: [Any] = [role, subrole, parent]
+                guard let tile else { return identity + [NSNull(), NSNull()] }
+                var point = CGPoint(x: tile.minX, y: tile.minY)
+                var size = CGSize(width: tile.size.width, height: tile.size.height)
+                return identity + [AXValueCreate(.cgPoint, &point)!, AXValueCreate(.cgSize, &size)!]
             default: return nil
             }
         }
 
-        @MainActor func sample(_ pointer: BTPoint? = nil, tracking: BTRect? = nil) -> Observer.Sample? {
+        @MainActor func sample(_ pointer: BTPoint? = nil, tracking: BTRect? = nil,
+                               resolveApplication: Bool = true, followMotion: Bool = false) -> Observer.Sample? {
             Observer.read(
-                pointer: pointer, screens: screens, children: children, tracking: tracking, attributes: attributes,
+                pointer: pointer, screens: screens, children: children, tracking: tracking,
+                resolveApplication: resolveApplication, followMotion: followMotion, attributes: attributes,
                 hitTest: { self.hits.append($0); return self.hit },
                 bundleID: { self.urls.append($0); return "org.example.App" },
                 isCurrent: { self.current }
@@ -100,23 +104,22 @@ struct DockCompanionObserverTests {
         #expect(dock.reads == 3)
     }
 
-    @Test func readsOnlyTheHitTileAndUsesThePointerIfItsFrameWentStale() throws {
+    @Test func followsAMagnifiedTileBeyondTheListOnlyWithFreshGeometry() {
         let dock = Dock()
-        let tile = BTRect(x: 550, y: 798, width: 90, height: 90)
+        let pointer = BTPoint(x: 1255, y: 788)
+        let tile = BTRect(x: 1160, y: 780, width: 116, height: 108)
         dock.tile = tile
-        let pointer = BTPoint(x: 559, y: 830)
         #expect(dock.sample(pointer)?.hoveredFrame == tile)
-        #expect(dock.reads == 3)
-        for invalid in [tile.offsetBy(dx: 120, dy: 0), BTRect(x: 500, y: 750, width: 140, height: 400),
-                        BTRect(x: 520, y: 790, width: .nan, height: 84)] {
-            dock.tile = invalid
-            let sample = try #require(dock.sample(pointer))
-            #expect(sample.hoveredBundleID == "org.example.App")
-            #expect(sample.hoveredFrame == nil)
-        }
+        #expect(dock.urls.count == 1)
+        dock.tile = tile.offsetBy(dx: 84, dy: 0)
+        #expect(dock.sample(pointer) == Observer.Sample(dock: dock.frame, hoveredBundleID: nil))
+        dock.tile = nil
+        #expect(dock.sample(pointer) == Observer.Sample(dock: dock.frame, hoveredBundleID: nil))
+        #expect(dock.urls.count == 1)
+        #expect(dock.urlReads == 1)
     }
 
-    @Test func skipsHitTestingOutsideTheListAndClearsHoverOnBackground() {
+    @Test func skipsDistantHitTestingAndClearsHoverOnBackground() {
         let dock = Dock()
         let idle = Observer.Sample(dock: dock.frame, hoveredBundleID: nil)
         #expect(dock.sample() == idle)
@@ -158,20 +161,6 @@ struct DockCompanionObserverTests {
             dock.children = children
             #expect(dock.sample() == nil)
         }
-    }
-
-    @Test func refusesMenuSeparatorAndUnrelatedItemsWithoutReadingTheirURLs() {
-        let dock = Dock()
-        dock.role = kAXMenuItemRole
-        #expect(dock.sample(dock.frame.center) == nil)
-        dock.role = kAXDockItemRole
-        dock.subrole = kAXSeparatorDockItemSubrole
-        #expect(dock.sample(dock.frame.center) == nil)
-        dock.subrole = kAXApplicationDockItemSubrole
-        dock.parent = "different list"
-        #expect(dock.sample(dock.frame.center) == nil)
-        #expect(dock.urls.isEmpty)
-        #expect(dock.reads == 6)
     }
 
     @Test func dropsTheWholeSampleAfterHitTestFailureOrDockRelaunch() {

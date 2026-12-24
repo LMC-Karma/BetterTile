@@ -31,7 +31,7 @@ extension WorkspaceRuntime {
     static func importPrompt(_ setup: WorkspaceSetup, keepsWorkspaces: Bool) -> WorkspacePrompt {
         var detail = "Add Saved Layouts to your library. No desktops are created and no apps open."
         if !keepsWorkspaces && !setup.desktops.isEmpty {
-            detail += " Workspace names and defaults last until you quit unless you turn on Keep Workspaces on This Mac."
+            detail += " Choose Save Current Setup to keep these workspaces after you quit."
         }
         let prompt = WorkspacePrompt("Import workspace setup", detail: detail,
                                      icon: "square.and.arrow.down", action: "Import")
@@ -68,7 +68,8 @@ extension WorkspaceRuntime {
                 names[layout.name] = url.lastPathComponent
             }
             for desktop in setup.desktops {
-                var entry = WorkspaceCatalog.Entry(name: desktop.name, remindAtSignIn: desktop.remindAtSignIn)
+                var entry = WorkspaceCatalog.Entry(name: desktop.name, remindAtSignIn: desktop.remindAtSignIn,
+                                                   defaultMode: desktop.defaultMode)
                 if let layout = desktop.layout {
                     guard let file = names[layout], entry.setDefaultLayoutFile(file, in: Set(names.values)) else {
                         throw SavedLayoutFileError(message: "Check the default layout for “\(desktop.name)”.")
@@ -106,7 +107,9 @@ private struct WorkspaceSetupPreview: View {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(desktop.name).fontWeight(.medium)
-                                Text((desktop.layout ?? "No default") + (desktop.remindAtSignIn ? " · Remind me at sign-in" : ""))
+                                Text([desktop.defaultMode?.mode.title ?? "App default", desktop.layout,
+                                      desktop.remindAtSignIn ? "Remind me at sign-in" : nil]
+                                    .compactMap { $0 }.joined(separator: " · "))
                                     .foregroundStyle(.primary.opacity(0.85))
                             }
                         } icon: {

@@ -10,7 +10,7 @@ import Testing
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func balancedPlacementContainsAnUnreportedApplicationMinimum(balances: Bool) async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     let mainID = system.windows[0].id
     system.windows[0].frame = BTRect(x: 0, y: 0, width: 400, height: 800)
@@ -26,7 +26,7 @@ func balancedPlacementContainsAnUnreportedApplicationMinimum(balances: Bool) asy
     defer { model.shutdown() }
     model.configuration.bentoBalancesNewWindows = balances
     model.setActiveMode(.bento)
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     try #require(system.windows.first { $0.id == peerID }?.frame.size.width == 600)
 
     let newID = WindowID(rawValue: "new")
@@ -36,7 +36,7 @@ func balancedPlacementContainsAnUnreportedApplicationMinimum(balances: Bool) asy
     ), at: 0)
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: newID, processIdentifier: 44))
 
-    let contained = await waitFor {
+    let contained = await system.waitFor {
         let frames = system.windows.map(\.frame)
         let disjoint = frames.indices.allSatisfy { first in
             frames.indices.allSatisfy { second in first == second || frames[first].intersection(frames[second]) == nil }
@@ -54,7 +54,7 @@ func balancedPlacementContainsAnUnreportedApplicationMinimum(balances: Bool) asy
         #expect(system.requestedFrames[peerID, default: []].contains { $0.size.width < 600 })
     }
     let settled = system.windows.map(\.frame)
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     #expect(system.windows.map(\.frame) == settled)
 }
 

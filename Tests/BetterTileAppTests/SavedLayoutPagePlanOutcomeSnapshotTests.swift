@@ -20,7 +20,9 @@ import Testing
 
 @Suite(.appTestApplication, .serialized, .settingsUI) @MainActor struct SavedLayoutPagePlanOutcomeSnapshotTests {
     enum Scene: String, CaseIterable { case plan, portrait, ultrawide, manual, disconnected, captureName, single }
-    @Test(arguments: Scene.allCases, [false, true])
+    private nonisolated static let writesPictures = ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] != nil
+
+    @Test(arguments: writesPictures ? Scene.allCases : [.plan, .disconnected], writesPictures ? [false, true] : [false])
     func targetShapeAndOutcomeLines(_ scene: Scene, dark: Bool) async throws {
         let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
         let launcher = PlanOutcomePreviewLauncher()

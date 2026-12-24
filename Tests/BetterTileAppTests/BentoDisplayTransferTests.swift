@@ -447,7 +447,9 @@ enum MonitorTransferTiming: CaseIterable {
     case omittedFocus, omittedActivation, refreshedOverhang, omittedWithClosure
 }
 
-@Test(.appTestApplication, arguments: [WindowAction.center, .maximize, nil], MonitorTransferTiming.allCases) @MainActor
+/// Every timing with one placement, then the other placements once.
+@Test(.appTestApplication, arguments: MonitorTransferTiming.allCases.map { (WindowAction.maximize as WindowAction?, $0) }
+    + [(.center, .immediate), (nil, .immediate)]) @MainActor
 func movedWindowOnEmptyDisplayUsesSinglePlacement(singlePlacement: WindowAction?, timing: MonitorTransferTiming) async throws {
     let (system, model) = try await displayTransferFixture(destinationCount: 0)
     defer { model.shutdown() }

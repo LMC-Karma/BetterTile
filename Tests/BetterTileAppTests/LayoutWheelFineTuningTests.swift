@@ -37,9 +37,11 @@ import Testing
         #expect(wheel.triggers == original.triggers)
     }
 
-    @Test func rowAndEverySheetTabRenderAtMinimumAndWideSizesWithoutMutations() async throws {
-        for dark in [false, true] {
-            for (width, height) in [(980.0, 640.0), (1280.0, 800.0)] {
+    /// The other theme and size are only for pictures: `BT_WHEEL_FINE_TUNING_SNAPSHOTS` writes them.
+    @Test func rowAndEverySheetTabRenderWithoutMutations() async throws {
+        let writesPictures = ProcessInfo.processInfo.environment["BT_WHEEL_FINE_TUNING_SNAPSHOTS"] != nil
+        for dark in writesPictures ? [false, true] : [false] {
+            for (width, height) in writesPictures ? [(980.0, 640.0), (1280.0, 800.0)] : [(980.0, 640.0)] {
                 let model = makeModel(system: FakeAppWindowSystem())
                 defer { model.shutdown() }
                 let before = model.configuration
@@ -50,7 +52,7 @@ import Testing
                     width: width, height: height, fitHeight: false)
                 defer { page.close() }
                 try capture(page, name: "page-top-\(dark ? "dark" : "light")-\(Int(width))")
-                if ProcessInfo.processInfo.environment["BT_WHEEL_FINE_TUNING_SNAPSHOTS"] != nil {
+                if writesPictures {
                     let fullPage = try SettingsSnapshotHost(SettingsTestFactory.makeSettingsView(
                     model: model, openSetup: {}, selection: .layoutWheel), dark: dark,
                         width: width, height: 2400, fitHeight: false)

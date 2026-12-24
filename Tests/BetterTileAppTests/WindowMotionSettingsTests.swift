@@ -66,13 +66,6 @@ import Testing
     #expect(applied.isEmpty)
 }
 
-extension WindowMotionState {
-    static let allForTests: [WindowMotionState] = [
-        .spring, .instant(.setting), .instant(.springUnavailable), .instant(.identityChecksDisabled),
-        .instant(.reduceMotion), .instant(.screenRecordingNotAllowed),
-    ]
-}
-
 @Test(.appTestApplication) @MainActor func glideNeedsApprovalOnThisMacAndInstantRevokesIt() throws {
     let name = "GlideChoice-" + UUID().uuidString
     let defaults = MemoryDefaults()

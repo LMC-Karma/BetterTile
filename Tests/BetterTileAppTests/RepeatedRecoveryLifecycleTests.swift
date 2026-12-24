@@ -18,7 +18,7 @@ struct RepeatedRecoveryLifecycleTests {
     func recoveryAfterSingleWindowRepair(identity: String, context: Context) async throws {
         let native = context.native, placesSingleWindow = context.placesSingleWindow
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay
         let frames = [BTRect(x: 100, y: 100, width: 400, height: 300),
                       BTRect(x: 550, y: 400, width: 400, height: 300)]
@@ -60,7 +60,7 @@ struct RepeatedRecoveryLifecycleTests {
             #expect(system.windows[0].frame == (placesSingleWindow ? display.visibleFrame : frames[0]))
             system.unresponsiveProcessIDs.removeAll()
             // No event, command, or refresh after return: only the scheduled recovery may act.
-            let recovered = await waitFor(timeout: .milliseconds(600)) {
+            let recovered = await system.waitFor(timeout: .milliseconds(600)) {
                 system.applicationHoldsUntil[returning.processIdentifier] == nil
                     && system.frameWriteCounts[returning.id, default: 0] > writes
                     && system.windows[1].frame != frames[1]
@@ -69,7 +69,7 @@ struct RepeatedRecoveryLifecycleTests {
                     ).isEmpty
             }
             #expect(recovered, "Cycle \(cycle) must place the current returning identity after single-window Repair")
-            try #require(await waitFor { model.settlementTasks.isEmpty })
+            try #require(await system.waitFor { model.settlementTasks.isEmpty })
             let session = try #require(self.session(model, display: display.id))
             #expect(session.mode == .bento)
             #expect(!session.automaticWritesSuspended)

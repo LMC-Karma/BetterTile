@@ -6,14 +6,18 @@ import BetterTileCore
 import BetterTileMacOS
 import SwiftUI
 
-enum DesktopBarFinish: String, CaseIterable { case clear, regular, solid }
+enum DesktopBarFinish: String, CaseIterable {
+    case clear, regular, solid
+}
 
-/// Each panel uses one native glass surface. Keep its controls and pictures
-/// at full opacity even when the user turns up transparency.
+/// Apply glass behind the controls and pictures. They keep full opacity
+/// even when the user turns up transparency.
 private struct WorkspaceGlass: ViewModifier {
     let appearance: OverlayAppearance
     let radius: CGFloat
     var bar: DesktopBarFinish?
+    enum Surface { case panel, desktopBar, sampleDock }
+    var surface: Surface = .panel
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -23,40 +27,47 @@ private struct WorkspaceGlass: ViewModifier {
         if !appearance.useLiquidGlass || reduceTransparency || contrast == .increased || bar == .solid {
             content.background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.65 : 0.2)).allowsHitTesting(false))
-        } else if let bar {
-            if bar == .clear {
-                // Keep the center transparent. The glint follows only the rim,
-                // strongest on the upper and lower edges of the Dock.
-                let rim = LinearGradient(colors: [.white, .white.opacity(0.10), .clear, .white.opacity(0.10), .white],
-                                         startPoint: .top, endPoint: .bottom)
-                let shadow = scheme == .dark ? Color.black : .white
-                content
-                    .shadow(color: shadow.opacity(0.48), radius: 0.8, y: 0.4)
-                    .background {
-                        Color.clear.glassEffect(.clear, in: shape).opacity(0.34 + appearance.glassBackingOpacity)
-                        // Adjust brightness and saturation without tinting the wallpaper.
-                        shape.fill(Color(nsColor: .windowBackgroundColor).opacity(0.17)).blendMode(.luminosity)
-                        shape.fill(.tint.opacity(0.12)).blendMode(.saturation)
-                        shape.strokeBorder(rim.opacity(0.36), lineWidth: 0.75)
-                            .shadow(color: .white.opacity(0.85), radius: 1.8).clipShape(shape)
-                    }
-            } else {
-                content.glassEffect(.regular, in: shape)
-            }
+        } else if surface != .panel {
+            publicBar(content, in: shape)
         } else {
-            let dark = scheme == .dark
-            let tint = dark ? Color(red: 0.08, green: 0.085, blue: 0.12) : Color.white
-            let opacity = (dark ? 0.17 : 0.23) + appearance.glassBackingOpacity
-            content
-                .background(tint.opacity(opacity), in: shape)
-                .glassEffect(.clear, in: shape)
-                .overlay {
-                    shape.strokeBorder(LinearGradient(colors: [
-                        .white.opacity(dark ? 0.48 : 0.85), .white.opacity(0.10), .white.opacity(0.34)
-                    ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
+            // Titles and search results need a neutral base even against
+            // detailed wallpaper. Keep the foreground outside the material.
+            let tint = scheme == .dark ? Color(red: 0.09, green: 0.095, blue: 0.11) : .white
+            let opacity = (bar == .regular ? 0.53 : 0.40) + appearance.glassBackingOpacity
+            content.background {
+                shape.fill(tint.opacity(opacity))
+                    .glassEffect(.regular, in: shape)
                     .allowsHitTesting(false)
-                }
+            }
         }
+    }
+
+    private func publicBar(_ content: Content, in shape: RoundedRectangle) -> some View {
+        // A full-strength floating glass panel obscures more wallpaper
+        // than the adjacent Dock. Keep the controls outside the material
+        // so their ink and selection stay at full contrast.
+        let dark = scheme == .dark
+        let clear = bar == .clear
+        let base = dark ? Color.black : Color.white
+        let backing = appearance.glassBackingOpacity * (clear ? (dark ? 0.8 : 1.3) : 1)
+        return content.clipShape(shape)
+            .background {
+                ZStack {
+                    Color.clear.glassEffect(clear ? .clear : .regular, in: shape)
+                        .opacity(clear ? (dark ? 0.55 : 0.65) : 1)
+                    shape.fill(base.opacity(backing))
+                    if clear {
+                        // Keep the soft reflection inside the panel. The
+                        // system owns the tint, blur and refraction.
+                        shape.stroke(.white.opacity(0.20), lineWidth: 1.7)
+                            .blur(radius: 2).clipShape(shape)
+                        shape.strokeBorder(
+                            LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.08), .white.opacity(0.23)],
+                                           startPoint: .top, endPoint: .bottom), lineWidth: 1.15)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
     }
 }
 
@@ -65,14 +76,18 @@ extension View {
         modifier(WorkspaceGlass(appearance: appearance, radius: radius))
     }
 
-    func dockGlass(_ appearance: OverlayAppearance = .init(), radius: CGFloat = 22,
+    func dockGlass(_ appearance: OverlayAppearance = .init(), radius: CGFloat = DetachedSearchGeometry.radius,
                    finish: DesktopBarFinish = .clear) -> some View {
         modifier(WorkspaceGlass(appearance: appearance, radius: radius, bar: finish))
     }
 
     func desktopBarGlass(_ appearance: OverlayAppearance, bar: DesktopBarMetrics,
-                         finish: DesktopBarFinish) -> some View {
-        dockGlass(appearance, radius: bar.cornerRadius, finish: finish)
+                         finish: DesktopBarFinish, foldedRadius: CGFloat? = nil) -> some View {
+        modifier(WorkspaceGlass(appearance: appearance, radius: foldedRadius ?? bar.cornerRadius, bar: finish, surface: .desktopBar))
+    }
+
+    func sampleDockGlass(_ appearance: OverlayAppearance, thickness: CGFloat) -> some View {
+        modifier(WorkspaceGlass(appearance: appearance, radius: (thickness * 0.32).rounded(), bar: .clear, surface: .sampleDock))
     }
 
     /// Extend just the glass behind the traffic lights. Text, controls and
@@ -165,6 +180,7 @@ extension SettingsWindowChrome {
     let action: String
     var alternative: String?
     var dismissible = true
+    var cancelLabel = "Cancel"
     var destructive = false
     var canSubmit = true
     var name: String?
@@ -193,6 +209,8 @@ extension SettingsWindowChrome {
     var choices: [Choice] = []
     var selection = 0
     var accessory: AnyView?
+    /// One line under the name field.
+    var nameNote: String?
     weak var panel: WorkspaceDialogPanel?
 
     init(_ title: String, detail: String, icon: String, action: String) {
@@ -282,9 +300,13 @@ private struct WorkspaceForm: View {
                                 .allowsHitTesting(false)
                         }
                         .onAppear { editing = !prompt.nameOptional }
+                    if let note = prompt.nameNote {
+                        Text(note).font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if !prompt.layouts.isEmpty || prompt.defaultFile != nil {
-                    Picker("Default layout", selection: $prompt.defaultFile) {
+                    Picker("Saved Layout", selection: $prompt.defaultFile) {
                         Text("None").tag(String?.none)
                         if let selected = prompt.defaultFile, !prompt.layouts.contains(where: { $0.file == selected }) {
                             Text("Unavailable layout").tag(Optional(selected))
@@ -299,7 +321,7 @@ private struct WorkspaceForm: View {
             prompt.accessory
             HStack(spacing: 10) {
                 if prompt.dismissible {
-                    Button("Cancel") { prompt.panel?.finish(.cancel) }.keyboardShortcut(.cancelAction)
+                    Button(prompt.cancelLabel) { prompt.panel?.finish(.cancel) }.keyboardShortcut(.cancelAction)
                 }
                 Spacer()
                 if let alternative = prompt.alternative {

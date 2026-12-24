@@ -40,6 +40,8 @@ import Testing
     var runningInstanceReadCount = 0
     /// Suspends a launch after it is recorded, as a slow NSWorkspace launch would.
     var launchHold: FakeLaunchHold?
+    /// Its manual clock drives a request that waits for a Tabbed placement.
+    weak var system: FakeAppWindowSystem?
     func runningApplicationBundleIdentifiers() -> Set<String> { Set(instances.filter { !$0.value.isEmpty }.map(\.key)) }
     func runningInstances(of application: ApplicationChoice) -> [PaneApplicationInstance] {
         runningInstanceReadCount += 1
@@ -75,7 +77,8 @@ private let paneTestApp = ApplicationChoice(bundleIdentifier: "com.example.Launc
     guard let request = model.paneApplicationRequest, let app = request.application,
           let launcher = model.paneApplicationLauncher as? FakePaneApplicationLauncher,
           !launcher.runningInstances(of: app).isEmpty else { return }
-    await model.paneApplicationLaunchTask?.value
+    if let system = launcher.system { await system.join(model.paneApplicationLaunchTask) }
+    else { await model.paneApplicationLaunchTask?.value }
     if expireReopen, !launcher.reopens.isEmpty, request.phase == .waiting {
         request.deadline = model.paneApplicationUptime()
         model.advancePaneApplicationRequest()
@@ -87,7 +90,7 @@ private let paneTestApp = ApplicationChoice(bundleIdentifier: "com.example.Launc
 func paneLauncherReadinessDiscoversReservedAndOrdinaryArrivals(cancelled: Bool) async throws {
     let (system, model, launcher, right) = try await paneLauncherFixture()
     defer { model.shutdown() }
-    try await waitForWindowEventsToDrain(model)
+    try await waitForWindowEventsToDrain(model, system)
     let clock = WindowArrivalTestClock(model)
     // Under full-suite load the main actor can stall for longer than the 30-second arrival guard.
     _ = PaneApplicationTestClock(model)
@@ -108,13 +111,13 @@ func paneLauncherReadinessDiscoversReservedAndOrdinaryArrivals(cancelled: Bool) 
     for (id, pid) in [(reserved, Int32(701)), (ordinary, Int32(702))] {
         system.eventHandler?(WindowSystemEvent(kind: .created, windowID: id, processIdentifier: pid))
     }
-    await model.windowEventTask?.value
+    await system.joinWindowEvent(on: model)
     #expect(model.windowEventTask != nil, "The picker reservation must not discard readiness scheduling")
     clock.elapsed = 0.24
     system.offscreenWindowIDs.subtract([reserved, ordinary])
-    await model.windowEventTask?.value
-    try await waitForWindowEventsToDrain(model)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeTabbedState?.windowIDs.contains(ordinary) == true })
+    await system.joinWindowEvent(on: model)
+    try await waitForWindowEventsToDrain(model, system)
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement && model.activeTabbedState?.windowIDs.contains(ordinary) == true })
     #expect(system.frameWriteCounts[ordinary, default: 0] > 0)
     #expect(system.probeRequests.contains { $0.contains(ordinary) })
     if cancelled {
@@ -129,10 +132,10 @@ func paneLauncherReadinessDiscoversReservedAndOrdinaryArrivals(cancelled: Bool) 
     } else {
         model.advancePaneApplicationRequest()
 
-        try #require(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
         #expect(model.activeTabbedState?.paneID(containing: reserved) == right)
         model.performTabbed(.undo)
-        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
         #expect(system.windows.first { $0.id == reserved }?.frame == original)
     }
 }
@@ -150,7 +153,7 @@ func paneLauncherReadinessDiscoversReservedAndOrdinaryArrivals(cancelled: Bool) 
                                                     gestureEvents: SharedGestureEventMonitor? = nil) async throws
     -> (FakeAppWindowSystem, BetterTileModel, FakePaneApplicationLauncher, UUID, PaneApplicationTestClock) {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     if populated {
         var window = system.windows[0]
         window.id = WindowID(rawValue: "peer")
@@ -165,7 +168,9 @@ func paneLauncherReadinessDiscoversReservedAndOrdinaryArrivals(cancelled: Bool) 
             windowMembership: Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, [space]) }))
     }
     let model = makeModel(system: system, gestureEvents: gestureEvents)
+    model.paneApplicationClock = system.clock
     let launcher = FakePaneApplicationLauncher()
+    launcher.system = system
     model.paneApplicationLauncher = launcher
     model.paneApplicationTimeout = 60
     // Full-suite load can hold the main actor for longer than any runtime budget. Pane deadlines, click
@@ -173,13 +178,13 @@ func paneLauncherReadinessDiscoversReservedAndOrdinaryArrivals(cancelled: Bool) 
     let clock = PaneApplicationTestClock(model)
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == system.windows.count && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == system.windows.count && !model.hasPendingTabbedPlacement })
     let right = try #require(model.activeTabbedState?.panes[1].id)
     if populated {
         model.performTabbed(.move(WindowID(rawValue: "peer"), pane: right, index: nil))
-        try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeTabbedState?.panes[1].selected?.rawValue == "peer" })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement && model.activeTabbedState?.panes[1].selected?.rawValue == "peer" })
         model.performTabbed(.select(system.windows[0].id))
-        try #require(await waitFor { !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
     }
     return (system, model, launcher, right, clock)
 }
@@ -201,7 +206,7 @@ func paneLauncherStoppedAppAutoFillsCapturedPaneAndSelects(populated: Bool) asyn
     let request = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: request.id)
     await waitForPaneMenuRequest(model)
-    try #require(await waitFor { launcher.launches.count == 1 && request.instance != nil })
+    try #require(await system.waitFor { launcher.launches.count == 1 && request.instance != nil })
     #expect(model.activeTabbedState == baseline)
     // Process launch is not window arrival. Let 0.65 s of pane time pass without a window, as for a slow first
     // window. Pane time moves only when the test moves it, so real elapsed time cannot change this.
@@ -209,12 +214,12 @@ func paneLauncherStoppedAppAutoFillsCapturedPaneAndSelects(populated: Bool) asyn
     model.advancePaneApplicationRequest()
     #expect(request.phase == .waiting)
     let id = appendPaneArrival(system, id: "launched")
-    try #require(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState?.pane(containing: id)?.id == right)
     #expect(model.activeTabbedState?.pane(containing: id)?.selected == id)
     #expect(model.activeTabbedState?.panes[0] == baseline.panes[0])
     model.performTabbed(.undo)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement && model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement && model.activeTabbedState?.floatingWindowIDs.contains(id) == true })
     #expect(system.windows.first(where: { $0.id == id })?.frame == BTRect(x: 80, y: 150, width: 320, height: 240))
     #expect(launcher.launches.count == 1) // Undo leaves the launched process available.
 }
@@ -237,10 +242,10 @@ func paneLauncherStoppedAppAutoFillsCapturedPaneAndSelects(populated: Bool) asyn
     #expect(launcher.launches.isEmpty)
     #expect(system.newWindowRequests.count == 1)
     model.useExistingPaneApplicationWindow(existing, requestID: request.id)
-    try #require(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState?.panes[1].selected == existing)
     model.performTabbed(.undo)
-    #expect(await waitFor { model.activeTabbedState == baseline && !model.hasPendingTabbedPlacement })
+    #expect(await system.waitFor { model.activeTabbedState == baseline && !model.hasPendingTabbedPlacement })
 }
 
 @Test(.appTestApplication) @MainActor func paneLauncherRunningSupportedAutoPlacesAndExcludesUnrelatedApp() async throws {
@@ -255,7 +260,7 @@ func paneLauncherStoppedAppAutoFillsCapturedPaneAndSelects(populated: Bool) asyn
     let other = ApplicationChoice(bundleIdentifier: "com.example.Other", name: "Other", url: URL(filePath: "/fixture/Other.app"))
     let unrelated = appendPaneArrival(system, id: "unrelated", app: other, pid: 810)
     let arrived = appendPaneArrival(system, id: "new-window", pid: 42)
-    try #require(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState?.paneID(containing: arrived) == right)
     #expect(model.activeTabbedState?.paneID(containing: system.windows[0].id) != right)
     #expect(model.activeTabbedState?.paneID(containing: unrelated) != right)
@@ -268,7 +273,7 @@ func paneLauncherStoppedAppAutoFillsCapturedPaneAndSelects(populated: Bool) asyn
     let first = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: first.id)
     await waitForPaneMenuRequest(model)
-    try #require(await waitFor { requestInstance(first) })
+    try #require(await system.waitFor { requestInstance(first) })
     let left = try #require(model.activeTabbedState?.panes[0].id)
     let second = try #require(model.beginPaneApplicationPicker(paneID: left, on: system.mainDisplay.id))
     let other = ApplicationChoice(bundleIdentifier: "com.example.Other", name: "Other", url: URL(filePath: "/fixture/Other.app"))
@@ -278,10 +283,10 @@ func paneLauncherStoppedAppAutoFillsCapturedPaneAndSelects(populated: Bool) asyn
     await waitForPaneMenuRequest(model)
     #expect(second.application == other)
     let late = appendPaneArrival(system, id: "old-arrival")
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(late) == true })
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(late) == true })
     #expect(system.frameWriteCounts[late, default: 0] == 0)
     #expect(first.onChoose == nil)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     #expect(launcher.launches.count == 2)
 }
 
@@ -330,7 +335,7 @@ func paneLauncherCancellationInvalidatesOwner(ending: String) async throws {
     }
     model.choosePaneApplication(paneTestApp, requestID: request.id)
     await waitForPaneMenuRequest(model)
-    if ending != "preflight" { try #require(await waitFor { request.instance != nil }) }
+    if ending != "preflight" { try #require(await system.waitFor { request.instance != nil }) }
     switch ending {
     case "pane": model.performTabbed(.removePane(right))
     case "space": model.beginActiveSpaceStabilization()
@@ -353,7 +358,7 @@ func paneLauncherCancellationInvalidatesOwner(ending: String) async throws {
     let writes = system.frameWriteCounts
     model.choosePaneApplication(paneTestApp, requestID: request.id)
     await waitForPaneMenuRequest(model)
-    try #require(await waitFor { if case .fallback = request.phase { return true }; return false })
+    try #require(await system.waitFor { if case .fallback = request.phase { return true }; return false })
     #expect(system.frameWriteCounts == writes)
     #expect(request.existingWindows.isEmpty)
     model.cancelPaneApplicationRequest()
@@ -379,10 +384,10 @@ func paneLauncherPlacementFailurePreservesMembershipAndRecordsDegradation(rollba
     sibling.id = WindowID(rawValue: "a-sibling")
     system.windows.append(sibling)
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: sibling.id, processIdentifier: sibling.processIdentifier))
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 3 && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 3 && !model.hasPendingTabbedPlacement })
     let source = system.windows[0].id
     model.performTabbed(.select(source))
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
     let application = ApplicationChoice(bundleIdentifier: "com.example.Test", name: "Test", url: URL(filePath: "/fixture/Test.app"))
     launcher.instances[application.id] = [PaneApplicationInstance(processIdentifier: 42, launchDate: nil)]
     let baseline = try #require(model.activeTabbedState)
@@ -397,7 +402,7 @@ func paneLauncherPlacementFailurePreservesMembershipAndRecordsDegradation(rollba
     system.failedFrameWriteNumbers[source] = [sourceCount + 1]
     if rollbackFails { system.failedFrameWriteNumbers[sibling.id] = Set((siblingCount + 2)...(siblingCount + 50)) }
     model.useExistingPaneApplicationWindow(source, requestID: request.id)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState == baseline)
     if rollbackFails {
         #expect(model.statusMessage?.contains("Repair") == true, "\(model.statusMessage as Any) counts=\(system.frameWriteCounts) writes=\(system.requestedFrames)")
@@ -423,7 +428,7 @@ func paneLauncherPlacementFailurePreservesMembershipAndRecordsDegradation(rollba
         system.desktopObservation?.windowMembership[existing] = [NativeSpaceID(rawValue: 2)]
     }
     model.useExistingPaneApplicationWindow(existing, requestID: request.id)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
     #expect(system.frameWriteCounts == writes)
     #expect(model.activeTabbedState?.paneID(containing: existing) != right)
 }
@@ -441,7 +446,7 @@ func paneLauncherPlacementFailurePreservesMembershipAndRecordsDegradation(rollba
         frame: BTRect(x: 50, y: 40, width: 300, height: 200), displayID: system.mainDisplay.id))
     system.eventHandler?(WindowSystemEvent(kind: .restored, windowID: old, processIdentifier: 701))
     request.deadline = model.paneApplicationUptime()
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         model.advancePaneApplicationRequest()
         if case .fallback = request.phase { return !model.hasPendingTabbedPlacement }
         return false
@@ -542,14 +547,14 @@ func paneLauncherLateOutOfBoundsArrivalRemainsUntouched(ending: String) async th
         guard case .fallback = request.phase else { Issue.record("Timeout must offer choice"); return }
     default:
         let selected = appendPaneArrival(system, id: "explicitly-selected")
-        try #require(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
         #expect(model.activeTabbedState?.paneID(containing: selected) == right)
     }
     let late = appendPaneArrival(system, id: "late-out-of-bounds")
     let index = try #require(system.windows.firstIndex { $0.id == late })
     system.windows[index].frame.origin.x = -50
     let frame = system.windows[index].frame
-    try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(late) == true && !model.hasPendingTabbedPlacement },
+    try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(late) == true && !model.hasPendingTabbedPlacement },
                  "floating=\(model.activeTabbedState?.floatingWindowIDs ?? []), pending=\(model.hasPendingTabbedPlacement), phase=\(request.phase), sweeps=\(system.completeSweepCount)")
     #expect(system.frameWriteCounts[late, default: 0] == 0)
     #expect(system.probeRequests.allSatisfy { !$0.contains(late) })
@@ -587,7 +592,7 @@ func paneLauncherLateOutOfBoundsArrivalRemainsUntouched(ending: String) async th
         }
     }
     model.useExistingPaneApplicationWindow(existing, requestID: request.id)
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
     #expect(moved)
     #expect(system.frameWriteCounts[existing, default: 0] == writes + 1)
     #expect(system.windows[0].frame == relocated)
@@ -599,7 +604,7 @@ func paneLauncherLateOutOfBoundsArrivalRemainsUntouched(ending: String) async th
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func paneLauncherUnrelatedManualDisplayCannotCancelPicker(peerPreviouslyTabbed: Bool) async throws {
     _ = NSApplication.shared
-    let s = FakeAppWindowSystem()
+    let s = makeManualWindowSystem(drivingPolicyDeadlines: true)
     // Keep real test-owned panels away from other fake models' divider handles.
     let offset = 12000.0
     s.availableDisplays[0].frame.origin.x += offset
@@ -616,7 +621,7 @@ func paneLauncherUnrelatedManualDisplayCannotCancelPicker(peerPreviouslyTabbed: 
     m.configuration.defaultTabbedPreset = .columns
     m.setActiveMode(.tabbed)
     defer { m.shutdown() }
-    try #require(await waitFor { !m.hasPendingTabbedPlacement && m.activeTabbedState?.panes.count == 2 })
+    try #require(await s.waitFor { !m.hasPendingTabbedPlacement && m.activeTabbedState?.panes.count == 2 })
     let right = try #require(m.activeTabbedState?.panes[1].id)
     let ownedPanels = NSApp.windows.filter { ($0.contentView as? TabbedPaneView)?.pane.id == right }
     try #require(ownedPanels.count == 1 && ownedPanels[0].isVisible)
@@ -636,15 +641,15 @@ func paneLauncherUnrelatedManualDisplayCannotCancelPicker(peerPreviouslyTabbed: 
     s.focusedID = peerWindow
     if peerPreviouslyTabbed {
         m.setActiveMode(.tabbed)
-        try #require(await waitFor { !m.hasPendingTabbedPlacement && m.activeMode(for: peerDisplay.id) == .tabbed })
+        try #require(await s.waitFor { !m.hasPendingTabbedPlacement && m.activeMode(for: peerDisplay.id) == .tabbed })
         #expect(m.presentedTabbedState(on: peerDisplay.id) != nil)
     }
     m.setActiveMode(.manual)
-    try #require(await waitFor { !m.hasPendingTabbedPlacement && m.activeMode(for: peerDisplay.id) == .manual })
+    try #require(await s.waitFor { !m.hasPendingTabbedPlacement && m.activeMode(for: peerDisplay.id) == .manual })
     s.focusedID = mainWindow
     m.setActiveMode(.tabbed)
-    try #require(await waitFor { !m.hasPendingTabbedPlacement && m.activeMode(for: s.mainDisplay.id) == .tabbed })
-    try await waitForWindowEventsToDrain(m)
+    try #require(await s.waitFor { !m.hasPendingTabbedPlacement && m.activeMode(for: s.mainDisplay.id) == .tabbed })
+    try await waitForWindowEventsToDrain(m, s)
     let clock = WindowArrivalTestClock(m)
     launcher.instances[paneTestApp.id] = [PaneApplicationInstance(processIdentifier: 701, launchDate: nil)]
     s.newWindowRequestResult = .requested
@@ -656,16 +661,16 @@ func paneLauncherUnrelatedManualDisplayCannotCancelPicker(peerPreviouslyTabbed: 
     let lateIndex = try #require(s.windows.firstIndex { $0.id == late })
     s.windows[lateIndex].frame.origin.x += offset
     s.offscreenWindowIDs.insert(late)
-    await m.windowEventTask?.value
+    await s.joinWindowEvent(on: m)
     #expect(m.paneApplicationRequest?.id == request.id,
         "An inventory pass on another display's old hidden overlay must not cancel the current destination")
     clock.elapsed = 0.24
     s.offscreenWindowIDs.remove(late)
-    await m.windowEventTask?.value
-    try await waitForWindowEventsToDrain(m)
-    try #require(await waitFor { !m.hasPendingTabbedPlacement })
+    await s.joinWindowEvent(on: m)
+    try await waitForWindowEventsToDrain(m, s)
+    try #require(await s.waitFor { !m.hasPendingTabbedPlacement })
     m.advancePaneApplicationRequest()
-    try #require(await waitFor { m.advancePaneApplicationRequest(); return !m.hasPendingTabbedPlacement && m.paneApplicationRequest == nil })
+    try #require(await s.waitFor { m.advancePaneApplicationRequest(); return !m.hasPendingTabbedPlacement && m.paneApplicationRequest == nil })
     #expect(m.activeTabbedState?.paneID(containing: late) == right)
     // The same callback must still cancel immediately when its own display is removed.
     _ = try #require(m.beginPaneApplicationPicker(paneID: right, on: s.mainDisplay.id))
@@ -696,7 +701,7 @@ func paneLauncherChoosingExistingWindowRevalidatesDestination(location: String) 
     let writes = system.frameWriteCounts
     model.useChoosingPaneApplicationWindow(id, application: app, requestID: request.id)
     if location == "same" {
-        #expect(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+        #expect(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
         #expect(model.activeTabbedState?.pane(containing: id)?.id == right)
     } else {
         #expect(request.phase == .choosing)
@@ -714,7 +719,7 @@ func paneLauncherPopoverDismissalCancelsOnlyChoosing(chosen: Bool) async throws 
     if chosen {
         model.choosePaneApplication(paneTestApp, requestID: request.id)
         await waitForPaneMenuRequest(model)
-        try #require(await waitFor { !launcher.launches.isEmpty })
+        try #require(await system.waitFor { !launcher.launches.isEmpty })
     }
     model.dismissPaneApplicationPicker(requestID: request.id)
     #expect((model.paneApplicationRequest != nil) == chosen)
@@ -786,7 +791,7 @@ func paneLauncherPopoverDismissalCancelsOnlyChoosing(chosen: Bool) async throws 
         system.eventHandler?(.init(kind: .created, windowID: id, processIdentifier: 701))
     }
     let writes = system.frameWriteCounts[id, default: 0]
-    try await waitForWindowEventsToDrain(model)
+    try await waitForWindowEventsToDrain(model, system)
     model.advancePaneApplicationRequest()
     #expect(model.activeTabbedState?.paneID(containing: id) != right)
     #expect(system.frameWriteCounts[id, default: 0] == writes)
@@ -805,7 +810,7 @@ func paneLauncherJustWorksRespectsAppSwitchBeforeAndDuringPlacement(duringWrite:
     if duringWrite { system.onFrameWrite = { _, _ in request.focusIntent?.activated("com.example.MovedOn") } }
     else { request.focusIntent?.activated("com.example.MovedOn") }
     let id = appendPaneArrival(system, id: "place-without-raising")
-    try #require(await waitFor { model.advancePaneApplicationRequest(); return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.advancePaneApplicationRequest(); return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState?.paneID(containing: id) == right)
     #expect(system.raiseRequests.allSatisfy { $0.0 != id })
 }
@@ -822,7 +827,7 @@ func paneLauncherJustWorksColdLaunchWaitsThirtySecondsAndKeepsLateSuccess(runnin
     let request = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: request.id)
     #expect(request.deadline == now + (running ? 10 : 30))
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     now += 11
     model.advancePaneApplicationRequest()
     if running {
@@ -834,7 +839,7 @@ func paneLauncherJustWorksColdLaunchWaitsThirtySecondsAndKeepsLateSuccess(runnin
         #expect(request.status?.message.isEmpty == true)
         now += 10
         let id = appendPaneArrival(system, id: "cold-window-after-twenty-seconds")
-        try #require(await waitFor {
+        try #require(await system.waitFor {
             model.advancePaneApplicationRequest()
             return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement
         })
@@ -851,7 +856,7 @@ func paneLauncherJustWorksSeveralCopiesNeedsFrontmostEvidence(frontmost: Bool) a
         .init(processIdentifier: 701, launchDate: nil, isFrontmost: frontmost)]
     let request = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: request.id)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     if frontmost {
         #expect(request.phase == .waiting)
         #expect(system.newWindowRequests.map(\.0) == [701])
@@ -893,7 +898,7 @@ func paneLauncherJustWorksSeveralCopiesNeedsFrontmostEvidence(frontmost: Bool) a
 func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async throws {
     let (system, model, launcher, right) = try await paneLauncherFixture(native: true)
     defer { model.shutdown() }
-    try await waitForWindowEventsToDrain(model)
+    try await waitForWindowEventsToDrain(model, system)
     let clock = WindowArrivalTestClock(model)
     system.newWindowRequestResult = .requested
     launcher.instances[paneTestApp.id] = [.init(processIdentifier: 701, launchDate: nil)]
@@ -922,7 +927,7 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
     system.windows[system.windows.firstIndex { $0.id == id }!].isFloating = false
     system.notReadyReads[88] = 0
     model.processPendingWindowEvents()
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         model.advancePaneApplicationRequest()
         return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement
     }, "phase=\(request.phase), arrivals=\(request.arrivals), baseline=\(request.baseline), status=\(model.statusMessage ?? "nil")")
@@ -943,7 +948,7 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
 
 @Test(.appTestApplication, .settingsUI) @MainActor func paneLauncherNativeControlsSurviveTimeoutRetryAndClosedLateArrival() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.availableDisplays[0].frame.origin.x = 40000
     system.availableDisplays[0].visibleFrame.origin.x = 40000
     system.windows[0].frame.origin.x += 40000
@@ -975,7 +980,7 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
     }
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
     let right = try #require(model.activeTabbedState?.panes[1].id)
     let view = try #require(panels.compactMap { $0.contentView as? TabbedPaneView }.first { $0.pane.id == right })
     func open(_ button: NSButton) throws -> PaneApplicationRequest {
@@ -1004,7 +1009,7 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
         let wi = try #require(system.windows.firstIndex { $0.id == late })
         system.windows[wi].frame.origin.x += 40000
         system.desktopObservation?.windowMembership[late] = [space]
-        try #require(await waitFor {
+        try #require(await system.waitFor {
             model.advancePaneApplicationRequest()
             return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement
         })
@@ -1012,7 +1017,7 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
         #expect(model.activeTabbedState?.paneID(containing: late) == right)
         system.windows.removeAll { $0.id == late }
         system.eventHandler?(.init(kind: .destroyed, windowID: late, processIdentifier: 701))
-        try #require(await waitFor { model.activeTabbedState?.windowIDs.contains(late) == false && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.activeTabbedState?.windowIDs.contains(late) == false && !model.hasPendingTabbedPlacement })
         let next = try open(view.content.emptyAddButton)
         model.cancelPaneApplicationRequest(id: next.id)
         #expect(model.paneApplicationPopover == nil)
@@ -1022,7 +1027,7 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
     #expect(!overlay.acceptsTabDrags)
     try #require(NSApp.sendAction(try #require(view.content.addButton.action),
         to: view.content.addButton.target, from: view.content.addButton))
-    try #require(await waitFor { model.paneApplicationPopover?.presenter.isPresented == true })
+    try #require(await system.waitFor { model.paneApplicationPopover?.presenter.isPresented == true })
     #expect(model.paneApplicationRequest?.phase == .choosing)
     model.cancelPaneApplicationRequest()
 }
@@ -1063,7 +1068,7 @@ func paneLauncherSecurityUnlistedCommandReopensThenOffersDesktopChoice(title: St
     launcher.instances[paneTestApp.id] = [.init(processIdentifier: 701, launchDate: nil)]
     let request = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: request.id)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     let polling = try #require(model.paneApplicationTask)
     clock.advance(by: .milliseconds(10))
     request.windowAtPoint = { _ in WindowSnapshot(id: .init(rawValue: "source-choice"),
@@ -1088,12 +1093,12 @@ func paneLauncherSecurityUnlistedCommandReopensThenOffersDesktopChoice(title: St
             timestamp: UInt64(model.paneApplicationUptime() * 1_000_000_000)))
     }
     let id = appendPaneArrival(system, id: "late-activation")
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         model.advancePaneApplicationRequest()
         return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement
     })
     await polling.value // Completion cancels the poll; do not leave it competing with the expiry timer.
-    try await waitForWindowEventsToDrain(model)
+    try await waitForWindowEventsToDrain(model, system)
     #expect(model.activeTabbedState?.paneID(containing: id) == right)
     if order != "early" {
         // The only remaining pane-clock sleeper is the completed request's two-second expiry timer.
@@ -1124,7 +1129,7 @@ func paneLauncherSecurityUnlistedCommandReopensThenOffersDesktopChoice(title: St
         clock.advance(by: order == "late2500" ? .milliseconds(2_500)
             : order == "late100" ? .milliseconds(100) : .milliseconds(40))
         if order == "late2500" {
-            try #require(await waitFor { model.registeredApplicationRequestFocusCount == 0 })
+            try #require(await system.waitFor { model.registeredApplicationRequestFocusCount == 0 })
         }
         front = paneTestApp.id
         model.requestApplicationActivated(front)
@@ -1140,7 +1145,7 @@ func paneLauncherSecurityUnlistedCommandReopensThenOffersDesktopChoice(title: St
     #expect(restored.count <= 1)
     clock.advance(by: .milliseconds(2_500))
     // Observe the expiry task itself, without a notification that would expire the deadline for it.
-    try #require(await waitFor { model.registeredApplicationRequestFocusCount == 0 })
+    try #require(await system.waitFor { model.registeredApplicationRequestFocusCount == 0 })
     #expect(restored.count <= 1)
 }
 
@@ -1158,12 +1163,12 @@ func paneLauncherSecurityUnlistedCommandReopensThenOffersDesktopChoice(title: St
     system.newWindowRequestResult = path == "failure" ? .unsupported : .requested
     let request = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: request.id)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     if path != "failure" { #expect(model.registeredApplicationRequestFocusCount == 1) }
     switch path {
     case "success":
         let id = appendPaneArrival(system, id: "success")
-        try #require(await waitFor {
+        try #require(await system.waitFor {
             model.advancePaneApplicationRequest()
             return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement
         })
@@ -1248,7 +1253,7 @@ private final class FakeKeyDownCounter: KeyboardEventCounting {
     launcher.instances[paneTestApp.id] = [.init(processIdentifier: 701, launchDate: nil)]
     let request = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: request.id)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     #expect(system.newWindowRequests.count == 1)
     let tap = try #require(worker)
     #expect(tap.started, "A pending request keeps the shared tap running with snapping off")
@@ -1296,7 +1301,7 @@ private final class FakeKeyDownCounter: KeyboardEventCounting {
     } else {
         id = appendPaneArrival(system, id: "arrival")
     }
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         model.advancePaneApplicationRequest()
         return model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement
     })
@@ -1345,12 +1350,12 @@ private final class FakeKeyDownCounter: KeyboardEventCounting {
     print("PANE_PICKER_READS rows=150 redraws=3 spaceRefreshes=\(system.nativeDesktopRefreshCount - refreshes) instanceReads=\(launcher.runningInstanceReadCount - instanceReads)")
 
     let added = appendPaneArrival(system, id: "picker-window", app: sourceApp, pid: source.processIdentifier)
-    try #require(await waitFor {
+    try #require(await system.waitFor {
         Set(request.windows?(sourceApp)?.map(\.id) ?? []) == [source.id.rawValue, added.rawValue]
     })
     system.windows.removeAll { $0.id == added }
     system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: added, processIdentifier: source.processIdentifier))
-    try #require(await waitFor { request.windows?(sourceApp)?.map(\.id) == [source.id.rawValue] })
+    try #require(await system.waitFor { request.windows?(sourceApp)?.map(\.id) == [source.id.rawValue] })
     // The event-driven owner check also handles permission loss.
     system.permission = false
     model.refreshPermission(recoverWindows: false)
@@ -1373,7 +1378,7 @@ private final class FakeKeyDownCounter: KeyboardEventCounting {
         if state == "failed" { launcher.failure = true }
         model.choosePaneApplication(paneTestApp, requestID: request.id)
         poll = model.paneApplicationTask
-        await model.paneApplicationLaunchTask?.value
+        await system.join(model.paneApplicationLaunchTask)
         if state == "timedOut" {
             request.deadline = model.paneApplicationUptime()
             model.advancePaneApplicationRequest()
@@ -1402,19 +1407,19 @@ private final class FakeKeyDownCounter: KeyboardEventCounting {
     system.newWindowRequestResult = .requested
     let request = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: request.id)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     request.deadline = model.paneApplicationUptime()
     model.advancePaneApplicationRequest()
     #expect(!model.isPollingPaneApplicationRequest)
     let id = appendPaneArrival(system, id: "idle-late")
     // No manual request advance: the normal window event refreshes the fallback list.
-    try #require(await waitFor { request.existingWindows.contains { $0.id == id } })
+    try #require(await system.waitFor { request.existingWindows.contains { $0.id == id } })
     #expect(!model.isPollingPaneApplicationRequest)
     system.onFrameWrite = { written, _ in
         if written == id { #expect(model.isPollingPaneApplicationRequest, "Placement retains its bounded poll") }
     }
     model.useExistingPaneApplicationWindow(id, requestID: request.id)
-    try #require(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState?.paneID(containing: id) == right)
     #expect(!model.isPollingPaneApplicationRequest)
 }
@@ -1454,9 +1459,9 @@ private let paneEarlierRequestPrefix = "An earlier request may still open a wind
                                                      _ launcher: FakePaneApplicationLauncher, pane: UUID) async throws -> WindowID {
     let first = try #require(model.beginPaneApplicationPicker(paneID: pane, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: first.id)
-    try #require(await waitFor { launcher.launches.count == 1 && first.instance != nil })
+    try #require(await system.waitFor { launcher.launches.count == 1 && first.instance != nil })
     let id = appendPaneArrival(system, id: "launched")
-    try #require(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
     #expect(model.activeTabbedState?.paneID(containing: id) == pane)
     return id
 }
@@ -1478,13 +1483,13 @@ func paneLauncherEndedInstanceDoesNotRefuseNextRequest(ending: String) async thr
     }
     system.windows.removeAll { $0.id == placed }
     system.eventHandler?(WindowSystemEvent(kind: .destroyed, windowID: placed, processIdentifier: 701))
-    try await waitForWindowEventsToDrain(model)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.contains(placed) == false && !model.hasPendingTabbedPlacement })
+    try await waitForWindowEventsToDrain(model, system)
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.contains(placed) == false && !model.hasPendingTabbedPlacement })
 
     clock.now += 2
     let next = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: next.id)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     if case let .fallback(reason) = next.phase {
         Issue.record("An ended instance must not refuse the next request: \(reason)")
     }
@@ -1512,7 +1517,7 @@ func paneLauncherLiveEarlierRequestStillRefusesNextRequest(earlier: String) asyn
         launcher.launchHold = hold
         let first = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
         model.choosePaneApplication(paneTestApp, requestID: first.id)
-        try #require(await waitFor { launcher.launches.count == 1 })
+        try #require(await system.waitFor { launcher.launches.count == 1 })
         let launch = model.paneApplicationLaunchTask
         model.cancelPaneApplicationRequest()
         await launch?.value
@@ -1543,7 +1548,7 @@ func paneLauncherLiveEarlierRequestStillRefusesNextRequest(earlier: String) asyn
     clock.now += 2
     let next = try #require(model.beginPaneApplicationPicker(paneID: right, on: system.mainDisplay.id))
     model.choosePaneApplication(paneTestApp, requestID: next.id)
-    await model.paneApplicationLaunchTask?.value
+    await system.join(model.paneApplicationLaunchTask)
     guard case let .fallback(reason) = next.phase else {
         Issue.record("A live earlier request must still refuse the next request")
         return
@@ -1558,7 +1563,7 @@ func paneLauncherLiveEarlierRequestStillRefusesNextRequest(earlier: String) asyn
         launcher.backgroundInstances[paneTestApp.id] = []
         launcher.instances[paneTestApp.id] = [.init(processIdentifier: 701, launchDate: Date(timeIntervalSince1970: 1))]
         let late = appendPaneArrival(system, id: "late-after-accessory")
-        try #require(await waitFor { model.activeTabbedState?.floatingWindowIDs.contains(late) == true && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.activeTabbedState?.floatingWindowIDs.contains(late) == true && !model.hasPendingTabbedPlacement })
         #expect(system.frameWriteCounts[late, default: 0] == 0)
         #expect(model.activeTabbedState?.paneID(containing: late) == nil)
     }
@@ -1631,7 +1636,7 @@ func paneLauncherClickRequiresArrivedWindowMouseDownAndUp(evidence: String) asyn
     model.choosePaneApplication(paneTestApp, requestID: request.id)
     await waitForPaneMenuRequest(model)
     let id = appendUnconfirmedPaneArrival(system, id: "click-arrival")
-    try #require(await waitFor { request.fallbackReason == .arrived })
+    try #require(await system.waitFor { request.fallbackReason == .arrived })
     model.advancePaneApplicationRequest() // Refresh the unconfirmed fallback's click candidates.
     #expect(system.frameWriteCounts[id, default: 0] == 0)
     request.windowAtPoint = { _ in system.windows.first { $0.id == (evidence == "other-window" ? system.windows[0].id : id) } }
@@ -1703,7 +1708,7 @@ func paneLauncherClickRequiresArrivedWindowMouseDownAndUp(evidence: String) asyn
         await confirmation.value
     }
     if ["click", "already-focused", "slow-click"].contains(evidence) {
-        #expect(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+        #expect(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
         #expect(model.activeTabbedState?.pane(containing: id)?.id == right)
     } else {
         // Any scheduled confirmation has completed, so a late confirmation cannot pass unnoticed.
@@ -1724,7 +1729,7 @@ func paneLauncherFallbackCompletesArrivedWindowClick(snapping: Bool, gesture: St
     model.choosePaneApplication(paneTestApp, requestID: request.id)
     await waitForPaneMenuRequest(model)
     let id = appendUnconfirmedPaneArrival(system, id: "fallback-click-arrival")
-    try #require(await waitFor { request.fallbackReason == .arrived })
+    try #require(await system.waitFor { request.fallbackReason == .arrived })
     model.advancePaneApplicationRequest() // Refresh the unconfirmed fallback's click candidates.
     #expect(system.frameWriteCounts[id, default: 0] == 0)
     #expect(model.observesApplicationRequestMouseDown && model.observesApplicationRequestMouseSequence)
@@ -1750,7 +1755,7 @@ func paneLauncherFallbackCompletesArrivedWindowClick(snapping: Bool, gesture: St
         await manual.waitForSleepers(count: 1)
         manual.advance(by: .milliseconds(50))
         await confirmation.value
-        #expect(await waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
+        #expect(await system.waitFor { model.paneApplicationRequest == nil && !model.hasPendingTabbedPlacement })
         #expect(model.activeTabbedState?.pane(containing: id)?.id == right)
         #expect(!model.observesApplicationRequestMouseSequence)
     } else {
@@ -1775,12 +1780,12 @@ func paneLauncherFallbackCompletesArrivedWindowClick(snapping: Bool, gesture: St
     model.choosePaneApplication(paneTestApp, requestID: request.id)
     await waitForPaneMenuRequest(model)
     let id = appendUnconfirmedPaneArrival(system, id: "unclicked-arrival")
-    try #require(await waitFor { request.fallbackReason == .arrived })
+    try #require(await system.waitFor { request.fallbackReason == .arrived })
     model.advancePaneApplicationRequest() // Refresh the unconfirmed fallback's click candidates.
     #expect(request.clickDeadline != nil)
     #expect(model.paneApplicationRequest != nil, "The request waits until the click timeout passes")
     clock.now += model.paneApplicationClickTimeout
-    #expect(await waitFor { model.paneApplicationRequest == nil })
+    #expect(await system.waitFor { model.paneApplicationRequest == nil })
     #expect(model.lastActionFeedback?.message == "Stopped waiting for a click")
     #expect(system.frameWriteCounts[id, default: 0] == 0)
     #expect(model.activeTabbedState?.pane(containing: id) == nil)
@@ -1797,7 +1802,7 @@ func paneLauncherFallbackCompletesArrivedWindowClick(snapping: Bool, gesture: St
 /// clock. Tests move both by hand, so this is the one place that checks the real clocks share a time base.
 /// The model reads before and after the tap clock, so the result cannot depend on load.
 @Test(.appTestApplication) @MainActor func clickTimestampsAndThePaneClockShareOneTimeBase() {
-    let model = makeModel(system: FakeAppWindowSystem())
+    let model = makeModel(system: makeManualWindowSystem(drivingPolicyDeadlines: true))
     defer { model.shutdown() }
     let before = model.paneApplicationUptime()
     let stamp = Double(GestureEventClock.uptimeNanoseconds) / 1_000_000_000
@@ -1810,7 +1815,7 @@ func paneLauncherFallbackCompletesArrivedWindowClick(snapping: Bool, gesture: St
 func paneRequestArrivalSurvivesOtherSavedLayoutApplies(previousApply: Bool, cancelled: Bool) async throws {
     let (system, model, launcher, right) = try await paneLauncherFixture(native: true)
     defer { model.shutdown() }
-    try await waitForWindowEventsToDrain(model)
+    try await waitForWindowEventsToDrain(model, system)
     _ = PaneApplicationTestClock(model)
     let applier = try #require(model.savedLayoutApplier)
     applier.observesKeyboard = false

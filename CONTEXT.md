@@ -48,28 +48,32 @@ single-window placement; Repair Layout places its lone window on request.
 
 One macOS desktop reported by the validated native observation capability.
 BetterTile pairs its process-local identity with a display to select a runtime
-layout session. It never persists the identity or uses it to move a window.
+layout session. It never persists the identity.
 
 ## Desktop Workspace
 
-A name for a Native Space on a display. A Desktop Workspace can refer to one
-default Saved Layout. Several workspaces can use the same Saved Layout.
-A remembered arrangement is a separate checkpoint of the windows and panes
-the user chose to remember. Pairing a workspace never applies a layout.
+A name for a Native Space on a display. The workspace can set a default
+window mode for new sessions. A linked Saved Layout is a reusable arrangement
+that the user can apply. Several workspaces can use the same layout.
+Changing the default or linking a layout leaves open windows in place.
 
-## Workspace Continuity
+## Saved setup
 
-The choices for keeping a Desktop Workspace on this Mac, updating its
-remembered arrangement and reconnecting it at sign-in. A reconnection
-uses a display and a desktop number. Restoring windows is a separate action.
+One local save of the regular desktops on all connected displays. It keeps
+workspace names and defaults, desktop positions, apps, window positions and
+the mode on each desktop. **Save Current Setup** updates this save.
+**Restore Setup** reopens missing apps and restores positions and modes.
+The user chooses between similar windows. A disconnected display keeps its
+last save. A sign-in offer starts nothing until the user chooses Restore.
 
 ## Desktop Bar
 
 The optional control beside the visible macOS Dock. It switches desktops
 on that display and opens windows, workspaces and Saved Layouts. Its
-miniatures show window positions. **Window Previews** adds optional still
-pictures to hover cards, window lists and **Window Switcher**, the keyboard
-picker for individual windows.
+miniatures show window positions. **Window Previews** can show windows
+when the pointer rests on an app in the Dock, independently of the bar.
+Optional still pictures help identify windows in hover cards, window lists
+and **Window Switcher**, the keyboard picker for individual windows.
 
 ## Stage group
 
@@ -220,10 +224,11 @@ It needs approval to include the visible background in the snap area.
 ## Focus halo
 
 A brief outline around the window that received focus. The default shows
-it after a BetterTile action: a shortcut, the Layout Wheel, a menu command,
-the Repair Layout icon, a title-bar double click, or Saved Layout Apply. A
-drag shows no halo, because the pointer already marks the window. The halo
-can also follow every focus change or stay off.
+it after a BetterTile action: the Window Switcher, a window preview, a
+shortcut, the Layout Wheel, a menu command, the Repair Layout icon, a
+title-bar double click, or Saved Layout Apply. A drag shows no halo, because
+the pointer already marks the window. The halo can also follow every focus
+change or stay off.
 
 ## Result pill
 

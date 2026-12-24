@@ -7,12 +7,12 @@ import BetterTileCore
 extension WindowCoordinator {
     /// Restoration is separate from focus. Wait for the normal window
     /// notifications instead of raising another window while an app animates.
-    public func restoreMinimizedWindow(_ expected: WindowSnapshot, validating isCurrent: () -> Bool) -> Bool {
+    /// The picker pins the observed element across this read and write.
+    public func restoreMinimizedWindow(_ expected: WindowSnapshot, live: WindowSnapshot,
+                                      validating isCurrent: () -> Bool) -> Bool {
         guard expected.isMinimized, !expected.isHidden, !expected.isFullScreen,
               let bundle = expected.bundleIdentifier, !bundle.isEmpty,
-              let targeted = system as? any TargetedWindowSystem,
               !system.isApplicationUnresponsive(for: expected.id), !popupHasFocus(),
-              let live = try? targeted.windowSnapshots(ids: [expected.id]).first,
               live.id == expected.id, live.bundleIdentifier == bundle,
               live.displayID == expected.displayID, live.processIdentifier == expected.processIdentifier,
               live.isMinimized, !live.isFullScreen, !live.isHidden,

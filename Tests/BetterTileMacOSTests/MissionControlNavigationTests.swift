@@ -34,7 +34,7 @@ struct MissionControlNavigationTests {
         #expect(sent == [.add, .desktop(1)])
     }
 
-    @Test func visitsOrdinaryDesktopAfterFullScreenWithoutRenumberingButtons() async throws {
+    @Test func existingAndFullScreenTargetsDoNotUseTheCreationControls() async throws {
         let full = NativeSpaceID(rawValue: 7)
         let ids = [home, full, new]
         var observation = NativeDesktopObservation(currentSpaceByDisplay: [display: home],
@@ -53,20 +53,10 @@ struct MissionControlNavigationTests {
                 return .issued
             }, pause: {})
         #expect(await operation.run(from: home, destination: full) == nil)
-        #expect(await operation.run(from: home, destination: new) == new)
-        #expect(sent == [.desktop(2)])
+        #expect(await operation.run(from: home, destination: new) == nil)
+        #expect(sent.isEmpty)
         observation.currentSpaceByDisplay[display] = full
         #expect(DesktopNavigation(observation, display: display) == nil)
-    }
-
-    @Test func existingVisitDoesNotAddOrRetry() async {
-        var sent: [MissionControlNavigation.Button] = []
-        let operation = MissionControlNavigation(snapshot: { read([6, 4, 12]) }, open: { true }, press: { button, _ in
-            sent.append(button)
-            return .issued
-        }, pause: {})
-        #expect(await operation.run(from: home, destination: new) == nil)
-        #expect(sent == [.desktop(2)])
     }
 
     @Test(arguments: [[6, 4], [6, 12, 4, 14], [4, 6, 12], [6, 12], [6, 12, 12]])
@@ -107,51 +97,15 @@ struct MissionControlNavigationTests {
 }
 
 extension MissionControlNavigationTests {
-    @Test func loginUsesOneAuthorizedSpareAddsOnlyOneAndKeepsCurrentDesktop() async throws {
-        var live = try #require(read([6, 4, 7]))
-        let entries = ["Open", "Spare", "New"].map { WorkspaceCatalog.Entry(name: $0) }
-        var bindings = WorkspaceBindings(entries: entries)
-        func observation(_ proof: DesktopNavigation) -> NativeDesktopObservation {
-            var value = NativeDesktopObservation(currentSpaceByDisplay: [display: home],
-                knownSpacesByDisplay: [display: Set(proof.order)])
-            value.desktopOrder = [display: proof.order]
-            return value
-        }
-        let paired = bindings.rebind(entries[0].id, to: .init(displayID: display, spaceID: home), observation: observation(live))
-        #expect(paired)
-        let positions = [entries[0].id: 1, entries[1].id: 3, entries[2].id: 5]
-        let plan = try #require(WorkspacePreparation(baseline: live, positions: positions, bindings: bindings))
-        #expect(plan.missing == [entries[2].id])
-        var sent: [MissionControlNavigation.Button] = []
-        let operation = MissionControlNavigation(snapshot: { live }, open: { true }, press: { button, _ in
-            sent.append(button)
-            if button == .add { live = read([6, 4, 7, 12])! }
-            return .issued
-        }, pause: {})
-        let additions = try #require(await operation.prepare(plan))
-        #expect(sent == [.add, .desktop(0)])
-        let finished = bindings.finishPreparation(plan, additions: additions, observation: observation(live))
-        #expect(finished)
-        #expect(bindings.desktop(for: entries[2].id)?.spaceID == new)
-        #expect(bindings.desktop(for: entries[1].id)?.spaceID.rawValue == 7)
-        #expect(bindings.entry(for: .init(displayID: display, spaceID: .init(rawValue: 4))) == nil)
-        let again = try #require(WorkspacePreparation(baseline: live, positions: positions, bindings: bindings))
-        #expect(again.missing.isEmpty)
-    }
 
-    @Test(arguments: [[6, 4], [6, 4, 12, 13], [6, 12, 4], [4, 6, 12]])
-    func loginStopsAfterAnUnverifiablePress(next: [UInt64]) async throws {
-        var live = try #require(read([6, 4]))
-        let item = WorkspaceCatalog.Entry(name: "Research")
-        let plan = try #require(WorkspacePreparation(baseline: live, positions: [item.id: 3],
-                                                      bindings: .init(entries: [item])))
-        var sent: [MissionControlNavigation.Button] = []
-        let operation = MissionControlNavigation(snapshot: { live }, open: { true }, press: { button, _ in
-            sent.append(button)
-            live = read(next)!
-            return .issued
-        }, pause: {})
-        #expect(await operation.prepare(plan) == nil)
-        #expect(sent == [.add])
+    @Test func anExistingChoiceDoesNotPressEvenWhenButtonsAreReady() async {
+        let operation = MissionControlNavigation(snapshot: { read([6, 4, 7, 12]) },
+            open: { Issue.record("Unexpected overview"); return true },
+            press: { _, _ in Issue.record("Unexpected press"); return .issued }, pause: {})
+        for value in [4, 6, 7, 12, 99] {
+            let destination = NativeSpaceID(rawValue: UInt64(value))
+            let result = await operation.run(from: home, destination: destination)
+            #expect(result == (destination == home ? home : nil))
+        }
     }
 }

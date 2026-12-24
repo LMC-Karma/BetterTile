@@ -18,7 +18,7 @@ import Testing
     /// Two peers beside the focused window on an Adaptive desktop.
     init(mode: LayoutMode = .bento) async throws {
         _ = NSApplication.shared
-        system = FakeAppWindowSystem()
+        system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         for index in 0..<2 {
             system.windows.append(WindowSnapshot(
                 id: WindowID(rawValue: "peer-\(index)"), processIdentifier: 43 + Int32(index),
@@ -36,7 +36,7 @@ import Testing
         if mode == .bento {
             model.setActiveMode(.bento)
             let system = system
-            try #require(await waitFor { system.frameWriteCounts.count == 3 && model.settlementTasks.isEmpty })
+            try #require(await system.waitFor { system.frameWriteCounts.count == 3 && model.settlementTasks.isEmpty })
         }
         tiled = system.windows.map(\.frame)
         setupHalos = halo.shown.count
@@ -95,7 +95,7 @@ import Testing
         #expect(bench.motion.kinds == [.keyboardSnap])
 
         try await bench.doubleClickTitleBar(event: 8)
-        #expect(await waitFor(timeout: .seconds(3)) { bench.isTiled }, "\(bench.system.windows.map(\.frame))")
+        #expect(await bench.system.waitFor(timeout: .seconds(3)) { bench.isTiled }, "\(bench.system.windows.map(\.frame))")
         #expect(bench.model.lastActionFeedback?.message == "Layout restored")
     }
 
@@ -113,7 +113,7 @@ import Testing
 
         // The same action again ends Focus mode, as Maximize does.
         try bench.perform(action, wheel: wheel)
-        #expect(await waitFor(timeout: .seconds(3)) { bench.isTiled }, "\(bench.system.windows.map(\.frame))")
+        #expect(await bench.system.waitFor(timeout: .seconds(3)) { bench.isTiled }, "\(bench.system.windows.map(\.frame))")
     }
 
     @Test(arguments: [false, true])
@@ -127,7 +127,7 @@ import Testing
         #expect(bench.model.lastActionFeedback?.kind == .success)
         // Maximize is now the action to repeat.
         try bench.perform(.maximize, wheel: wheel)
-        #expect(await waitFor(timeout: .seconds(3)) { bench.isTiled }, "\(bench.system.windows.map(\.frame))")
+        #expect(await bench.system.waitFor(timeout: .seconds(3)) { bench.isTiled }, "\(bench.system.windows.map(\.frame))")
     }
 
     @Test(arguments: [false, true])
@@ -179,7 +179,7 @@ import Testing
 
     @Test func aRefusedWindowShortcutIsReported() throws {
         let hotKeys = FakeSavedLayoutHotKeys()
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = makeOffscreenModel(store: .init(fileURL: root.appendingPathComponent("config.json")), system: system,

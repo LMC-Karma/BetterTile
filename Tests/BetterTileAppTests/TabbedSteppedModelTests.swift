@@ -29,14 +29,14 @@ private let rowStep = 14.0
     let model = makeModel(system: system)
     model.configuration.defaultTabbedPreset = preset
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == names.count })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == names.count })
     let second = try #require(model.activeTabbedState?.panes[1].id)
     let first = WindowID(rawValue: names[0]), other = WindowID(rawValue: names[1])
     model.performTabbed(.move(other, pane: second, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == other })
+    try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == other })
     model.performTabbed(.select(first))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == first })
-    try await Task.sleep(for: .milliseconds(400))
+    try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == first })
+    await system.advance(by: .milliseconds(400))
     return model
 }
 
@@ -71,7 +71,7 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
 /// A new Terminal joins the top pane and rounds its height up 4 points. The
 /// pane grows by 4 and the pane below gives them up; nothing fails.
 @Test(.appTestApplication) @MainActor func aNewSteppedWindowThatRoundsUpGrowsItsPane() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .rows, ["upper", "lower"])
     defer { model.shutdown() }
     let slot = try #require(content(0, model, system))
@@ -79,10 +79,10 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
     let terminal = addTerminal(system, heightGrid: slot.size.height + 4)
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: terminal, processIdentifier: 399))
 
-    #expect(await waitFor(timeout: .seconds(3)) {
+    #expect(await system.waitFor(timeout: .seconds(3)) {
         model.activeTabbedState?.panes[0].selected == terminal && near(content(0, model, system)?.size.height, slot.size.height + 4)
     })
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     let placed = try #require(frame("terminal", system))
     #expect(near(placed.size.height, slot.size.height + 4))
     #expect(placed.approximatelyEquals(try #require(content(0, model, system)), tolerance: 0.6))
@@ -92,14 +92,14 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
     #expect(model.statusMessage == nil)
     #expect(model.activeTabbedState?.floatingWindowIDs.contains(terminal) == false)
     let writes = system.frameWriteCounts
-    try await Task.sleep(for: .milliseconds(500))
+    await system.advance(by: .milliseconds(500))
     #expect(system.frameWriteCounts == writes)
 }
 
 /// A Terminal dropped on the centre of the right column joins it. Its width
 /// rounds up; the right pane grows to the left and the left pane gives way.
 @Test(.appTestApplication) @MainActor func aDroppedSteppedWindowGrowsItsPane() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .columns, ["left", "right", "terminal"])
     defer { model.shutdown() }
     let terminal = WindowID(rawValue: "terminal")
@@ -109,10 +109,10 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
     #expect(model.completeBentoDrag(displayID: system.mainDisplay.id, sourceID: terminal,
                                     outcome: .swap(targetWindowID: WindowID(rawValue: "right"))))
 
-    #expect(await waitFor(timeout: .seconds(3)) {
+    #expect(await system.waitFor(timeout: .seconds(3)) {
         model.activeTabbedState?.panes[1].selected == terminal && near(content(1, model, system)?.size.width, slot.size.width + 4)
     }, "\(String(describing: frame("terminal", system)))")
-    try await Task.sleep(for: .milliseconds(300))
+    await system.advance(by: .milliseconds(300))
     #expect(near(frame("terminal", system)?.minX, slot.minX - 4))
     #expect(near(frame("terminal", system)?.size.width, slot.size.width + 4))
     #expect(near(frame("left", system)?.size.width, leftBefore.size.width - 4))
@@ -124,12 +124,12 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
 /// no longer fit stacked. A size within one step of a Tabbed request is the
 /// window's step, never a minimum, so the second Terminal can still move.
 @Test(.appTestApplication) @MainActor func aSteppedSizeIsNotLearnedAsAMinimum() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .rows, ["upper", "lower"])
     defer { model.shutdown() }
     model.performTabbed(.select(WindowID(rawValue: "lower")))
-    try #require(await waitFor { model.activeTabbedState?.activeWindowID == WindowID(rawValue: "lower") })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.activeWindowID == WindowID(rawValue: "lower") })
+    await system.advance(by: .milliseconds(300))
     let slot = try #require(content(1, model, system))
     system.measuresOnWrite = true
     func arrive(_ name: String) -> WindowID {
@@ -144,24 +144,24 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
         return WindowID(rawValue: name)
     }
     let first = arrive("first")
-    try #require(await waitFor(timeout: .seconds(3)) {
+    try #require(await system.waitFor(timeout: .seconds(3)) {
         model.activeTabbedState?.panes[1].selected == first && near(content(1, model, system)?.size.height, slot.size.height + 5)
     }, "\(String(describing: model.activeTabbedState?.panes.map(\.tabs))) \(String(describing: frame("first", system))) \(slot) \(model.statusMessage ?? "-") \(String(describing: system.windows.first { $0.id == first }?.constraints))")
-    try await Task.sleep(for: .milliseconds(500))
+    await system.advance(by: .milliseconds(500))
     _ = try system.windowSnapshots(ids: [first]) // A late snapshot that could confirm a clamp.
     #expect((system.windows.first { $0.id == first }?.constraints.minimumSize.height ?? 0) < 200)
 
     // The second Terminal is never measured, so it plans with the seed.
     system.unprobeableWindowIDs = [WindowID(rawValue: "second")]
     let second = arrive("second")
-    try #require(await waitFor(timeout: .seconds(3)) { model.activeTabbedState?.panes[1].selected == second })
-    try await Task.sleep(for: .milliseconds(500))
+    try #require(await system.waitFor(timeout: .seconds(3)) { model.activeTabbedState?.panes[1].selected == second })
+    await system.advance(by: .milliseconds(500))
     let upper = try #require(model.activeTabbedState?.panes[0].id)
     model.performTabbed(.move(first, pane: upper, index: nil))
-    #expect(await waitFor(timeout: .seconds(3)) {
+    #expect(await system.waitFor(timeout: .seconds(3)) {
         model.activeTabbedState?.panes[0].selected == first && model.activeTabbedState?.panes[1].selected == second
     }, "\(model.statusMessage ?? "")")
-    try await Task.sleep(for: .milliseconds(500))
+    await system.advance(by: .milliseconds(500))
     #expect(model.statusMessage == nil)
 }
 
@@ -171,7 +171,7 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
 /// arrival is placed by the usual rules, here as a hidden tab of the pane
 /// that can show it, instead of failing the same way on every placement.
 @Test(.appTestApplication) @MainActor func aRealMinimumJustAboveThePaneIsLearned() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .rows, ["upper", "lower"])
     defer { model.shutdown() }
     let slot = try #require(content(0, model, system))
@@ -191,7 +191,7 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
     system.unprobeableWindowIDs = [big]
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: big, processIdentifier: 398))
 
-    #expect(await waitFor(timeout: .seconds(5)) {
+    #expect(await system.waitFor(timeout: .seconds(5)) {
         (system.windows.first { $0.id == big }?.constraints.minimumSize.height ?? 0) >= slot.size.height + 9
             && model.activeTabbedState?.panes[1].tabs.contains(big) == true
     }, "\(String(describing: system.windows.first { $0.id == big }?.constraints)) \(String(describing: model.activeTabbedState?.panes.map(\.tabs))) \(model.statusMessage ?? "-")")
@@ -205,7 +205,7 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
 /// fills its pane at 454 and T1 takes 439, and then writes no Terminal again.
 @Test(.appTestApplication) @MainActor func liveTwoTerminalsInTwoRowsSettleOnTheirGrids() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.availableDisplays[0].frame = BTRect(x: 0, y: 0, width: 1920, height: 1080)
     system.availableDisplays[0].visibleFrame = BTRect(x: 0, y: 30, width: 1920, height: 968)
     let base = system.windows[0]
@@ -225,17 +225,17 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
     defer { model.shutdown() }
     model.configuration.defaultTabbedPreset = .rows
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 3 })
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 3 })
     let lower = try #require(model.activeTabbedState?.panes[1].id)
     model.performTabbed(.move(t2, pane: lower, index: nil))
-    try #require(await waitFor { model.activeTabbedState?.panes[1].selected == t2 })
-    try await Task.sleep(for: .milliseconds(500))
+    try #require(await system.waitFor { model.activeTabbedState?.panes[1].selected == t2 })
+    await system.advance(by: .milliseconds(500))
 
     var failures = 0
     func select(_ id: WindowID) async throws {
         model.performTabbed(.select(id))
-        try #require(await waitFor { model.activeTabbedState?.panes[0].selected == id })
-        try await Task.sleep(for: .milliseconds(600))
+        try #require(await system.waitFor { model.activeTabbedState?.panes[0].selected == id })
+        await system.advance(by: .milliseconds(600))
         if model.statusMessage != nil { failures += 1; model.statusMessage = nil }
     }
     try await select(t1)
@@ -277,13 +277,13 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
 /// test: every placement has finished and no window moved for 300 ms.
 @MainActor private func waitForIdle(_ model: BetterTileModel, _ system: FakeAppWindowSystem) async throws {
     var frames = system.windows.map(\.frame)
-    let settled = await waitFor(timeout: .seconds(20)) {
+    let settled = await system.waitFor(timeout: .seconds(20)) {
         guard !model.hasPendingTabbedPlacement else { frames = system.windows.map(\.frame); return false }
         return true
     }
     try #require(settled, "a Tabbed placement never finished")
     for _ in 0..<100 {
-        try await Task.sleep(for: .milliseconds(300))
+        await system.advance(by: .milliseconds(300))
         let now = system.windows.map(\.frame)
         if now == frames, !model.hasPendingTabbedPlacement { return }
         frames = now
@@ -295,16 +295,16 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
 /// the length it was asked for on its old grid, so its lengths start again
 /// from the new one, and the retry fits its pane to it without a failure.
 @Test(.appTestApplication) @MainActor func aFontChangeStartsTheGridAgain() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .rows, ["upper", "lower"])
     defer { model.shutdown() }
     let slot = try #require(content(0, model, system))
     let terminal = addTerminal(system, heightGrid: slot.size.height + 4)
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: terminal, processIdentifier: 399))
-    try #require(await waitFor(timeout: .seconds(3)) {
+    try #require(await system.waitFor(timeout: .seconds(3)) {
         model.activeTabbedState?.panes[0].selected == terminal && near(content(0, model, system)?.size.height, slot.size.height + 4)
     })
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     // A larger font: rows of 17 points.
     system.sizeGrids[terminal] = (BTSize(width: 0, height: 17), BTSize(width: 0, height: slot.size.height + 9))
     var failures = 0
@@ -319,7 +319,7 @@ private func near(_ lhs: Double?, _ rhs: Double?, _ tolerance: Double = 0.6) -> 
 /// grid, so the drag sticks and the window fills its new area.
 @Test(.appTestApplication, arguments: [10.0, 1.5]) @MainActor
 func aSmallDragBesideAMinimumHeldWindowSticks(minimumAbovePane: Double) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .rows, ["upper", "lower"])
     defer { model.shutdown() }
     let slot = try #require(content(0, model, system))
@@ -332,7 +332,7 @@ func aSmallDragBesideAMinimumHeldWindowSticks(minimumAbovePane: Double) async th
     system.windows.append(window)
     system.enforcedMinimumHeights[big] = slot.size.height + minimumAbovePane
     system.eventHandler?(WindowSystemEvent(kind: .created, windowID: big, processIdentifier: 398))
-    try #require(await waitFor(timeout: .seconds(5)) { model.activeTabbedState?.panes[0].selected == big })
+    try #require(await system.waitFor(timeout: .seconds(5)) { model.activeTabbedState?.panes[0].selected == big })
     try await waitForIdle(model, system)
     let before = try #require(content(0, model, system))
     // About 12 points: less than one step.
@@ -351,7 +351,7 @@ func aSmallDragBesideAMinimumHeldWindowSticks(minimumAbovePane: Double) async th
 @Test(.appTestApplication, arguments: ["keyboard", "wheel", "native"], [(false, false), (false, true), (true, false), (true, true)]) @MainActor
 func aSteppedSnapKeepsItsExactLogicalRegion(entry: String, variant: (height: Bool, neighbour: Bool)) async throws {
     let (height, neighbour) = variant
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, height ? .rows : .columns, ["source", "peer", "hidden"])
     defer { model.shutdown() }
     let source = WindowID(rawValue: "source")
@@ -392,7 +392,7 @@ func aSteppedSnapKeepsItsExactLogicalRegion(entry: String, variant: (height: Boo
         #expect(actual.maxX <= area.maxX + 0.6 && actual.maxY <= area.maxY + 0.6)
     }
     let writes = system.frameWriteCounts
-    try await Task.sleep(for: .milliseconds(350)) // Catch queued self-event reapplication after settlement.
+    await system.advance(by: .milliseconds(350)) // Catch queued self-event reapplication after settlement.
     #expect(system.frameWriteCounts == writes)
     #expect(model.activeTabbedState == state)
     model.performTabbed(.undo)
@@ -404,7 +404,7 @@ func aSteppedSnapKeepsItsExactLogicalRegion(entry: String, variant: (height: Boo
 /// A nearby minimum can look like one cell. Asking for less proves the
 /// refusal; it must reject the fixed snap and restore all original frames.
 @Test(.appTestApplication) @MainActor func aMinimumHeldSnapRejectsAndRestoresBeforeALargerSnap() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .columns, ["source", "peer", "hidden"])
     defer { model.shutdown() }
     let source = WindowID(rawValue: "source")
@@ -433,7 +433,7 @@ func aSteppedSnapKeepsItsExactLogicalRegion(entry: String, variant: (height: Boo
 /// without committing provisional pane membership or an Undo step.
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func aFailedSteppedSnapCorrectionRestoresItsCheckpoint(native: Bool) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .columns, ["source", "peer", "hidden"])
     defer { model.shutdown() }
     let source = WindowID(rawValue: "source")
@@ -461,7 +461,7 @@ func aFailedSteppedSnapCorrectionRestoresItsCheckpoint(native: Bool) async throw
 /// A native gesture takes ownership while the smaller-cell write settles.
 /// The cancelled fixed snap cannot later commit over the gesture's recovery.
 @Test(.appTestApplication) @MainActor func aNativeDragInterruptsASteppedSnapCorrection() async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .columns, ["source", "peer"])
     defer { model.shutdown() }
     let source = WindowID(rawValue: "source"), display = system.mainDisplay.id
@@ -471,10 +471,10 @@ func aFailedSteppedSnapCorrectionRestoresItsCheckpoint(native: Bool) async throw
     system.frameApplicationDelays[source] = .milliseconds(60)
     let correctionWrite = system.frameWriteCounts[source, default: 0] + 2
     model.perform(.rightHalf)
-    try #require(await waitFor { system.frameWriteCounts[source, default: 0] >= correctionWrite })
+    try #require(await system.waitFor { system.frameWriteCounts[source, default: 0] >= correctionWrite })
     try #require(model.beginBentoDrag(displayID: display, sourceID: source))
     // The application's in-flight correction finishes during the held drag.
-    try await Task.sleep(for: .milliseconds(100))
+    await system.advance(by: .milliseconds(100))
     model.finishBentoDrag(displayID: display, sourceID: source, end: .restore)
     try await waitForIdle(model, system)
     let state = try #require(model.activeTabbedState)
@@ -484,7 +484,7 @@ func aFailedSteppedSnapCorrectionRestoresItsCheckpoint(native: Bool) async throw
     #expect(state.logicalFrames(in: system.mainDisplay.visibleFrame)[pane]?.minX == 0)
     #expect(model.statusMessage == nil)
     let writes = system.frameWriteCounts
-    try await Task.sleep(for: .milliseconds(350))
+    await system.advance(by: .milliseconds(350))
     #expect(system.frameWriteCounts == writes)
     #expect(model.activeTabbedState == state)
 }
@@ -493,7 +493,7 @@ func aFailedSteppedSnapCorrectionRestoresItsCheckpoint(native: Bool) async throw
 /// checkpoint recovery, report degradation and stop automatic frame writes.
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
 func anImpossibleMinimumHeldSnapRollbackStopsAutomaticWrites(native: Bool) async throws {
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     let model = try await makeTabbed(system, .columns, ["source", "peer"])
     defer { model.shutdown() }
     let source = WindowID(rawValue: "source")
@@ -509,6 +509,6 @@ func anImpossibleMinimumHeldSnapRollbackStopsAutomaticWrites(native: Bool) async
     #expect(model.activeTabbedState == before)
     let writes = system.frameWriteCounts
     system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: source, processIdentifier: system.windows[0].processIdentifier))
-    try await Task.sleep(for: .milliseconds(350)) // A degraded transaction must not trigger a background correction.
+    await system.advance(by: .milliseconds(350)) // A degraded transaction must not trigger a background correction.
     #expect(system.frameWriteCounts == writes)
 }

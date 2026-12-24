@@ -9,7 +9,7 @@ import Testing
 struct NonRecoverySettlementTests {
     private func twoWindows() -> FakeAppWindowSystem {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         system.windows.append(WindowSnapshot(id: WindowID(rawValue: "peer"), processIdentifier: 43,
             bundleIdentifier: "com.example.Peer", frame: BTRect(x: 300, y: 200, width: 600, height: 400),
             displayID: system.mainDisplay.id))
@@ -28,7 +28,7 @@ struct NonRecoverySettlementTests {
         let model = makeModel(system: system)
         defer { model.shutdown() }
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         system.enforcedMinimumWidths[system.windows[0].id] = 510
         model.perform(.rightHalf)
         let owned = try #require(model.settlementTasks[system.mainDisplay.id])
@@ -47,7 +47,7 @@ struct NonRecoverySettlementTests {
         try #require(model.settlementTasks[system.mainDisplay.id] != nil, "The event must run during active settlement.")
         #expect(!owned.isCancelled, "An ordinary frame event must leave settlement in control.")
         #expect(system.frameWriteCounts == writes, "The event pass must not start a second transaction.")
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         report(kind, system)
     }
 
@@ -66,7 +66,7 @@ struct NonRecoverySettlementTests {
         model.processPendingWindowEvents()
         try #require(model.settlementTasks[system.mainDisplay.id] != nil, "The event must run during active settlement.")
         #expect(!owned.isCancelled)
-        try #require(await waitFor {
+        try #require(await system.waitFor {
             system.windows[0].constraints.minimumSize.width == 600 && model.settlementTasks.isEmpty
         })
         #expect(BentoLayoutVerifier.overlappingWindowIDs(Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, $0.frame) })).isEmpty)
@@ -78,7 +78,7 @@ struct NonRecoverySettlementTests {
         let model = makeModel(system: system)
         defer { model.shutdown() }
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         let source = system.windows[0].id, display = system.mainDisplay.id
         try #require(model.beginBentoDrag(displayID: display, sourceID: source))
         system.windows[0].frame.origin.x += 70
@@ -86,8 +86,8 @@ struct NonRecoverySettlementTests {
         let frame = BTRect(x: 500, y: 0, width: 500, height: 800)
         model.finishBentoDrag(displayID: display, sourceID: source, outcome: .snap(action: .rightHalf, frame: frame))
         system.eventHandler?(WindowSystemEvent(kind: .resized, windowID: source, processIdentifier: 42))
-        await model.windowEventTask?.value
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        await system.joinWindowEvent(on: model)
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         #expect(system.windows[0].frame.approximatelyEquals(frame, tolerance: 1))
         report("dragSnap", system)
     }

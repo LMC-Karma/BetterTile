@@ -8,7 +8,7 @@ import Testing
 struct DockCompanionInteractionTests {
     private let start = ManualClock().now
 
-    @Test func idleSleepWaitsForStillnessAwayFromTheDockAndRespectsTheTopologyDeadline() {
+    @Test func idleSleepWaitsForStillnessAndRespectsTheTopologyDeadline() {
         var schedule = DockProbeSchedule()
         func move(_ ms: Int, nearDock: Bool) {
             _ = schedule.read(at: start + .milliseconds(ms), moved: true, nearDock: nearDock,
@@ -16,10 +16,13 @@ struct DockCompanionInteractionTests {
         }
         #expect(schedule.idleDelay(at: start) == nil)
         move(0, nearDock: false)
-        #expect(schedule.idleDelay(at: start + .milliseconds(649)) == nil)
+        // The short pointer-only display link stops away from the Dock.
+        // Arm the listener then so the next move to the edge wakes at once.
+        #expect(schedule.idleDelay(at: start + .milliseconds(124)) == nil)
+        #expect(schedule.idleDelay(at: start + .milliseconds(125)) == .seconds(1))
         #expect(schedule.idleDelay(at: start + .milliseconds(650)) == .seconds(1))
         move(700, nearDock: true)
-        #expect(schedule.idleDelay(at: start + .milliseconds(1500)) == nil)
+        #expect(schedule.idleDelay(at: start + .milliseconds(1500)) == .seconds(1))
         move(1550, nearDock: false)
         #expect(schedule.idleDelay(at: start + .milliseconds(1700)) == nil)
         #expect(schedule.idleDelay(at: start + .milliseconds(2800)) == .milliseconds(200))
@@ -56,6 +59,23 @@ struct DockCompanionInteractionTests {
         #expect(read(4200, moved: false) == .dock)
         schedule.invalidateTopology()
         #expect(read(4210, moved: false) == .topology)
+    }
+
+    @Test func firstRevealProjectsOnlyUnambiguousOffscreenLists() throws {
+        let screen = BTRect(x: 0, y: 0, width: 1210, height: 834)
+        let shown = BTRect(x: 164, y: 752, width: 882, height: 72)
+        #expect(DockSlide(dock: shown, tracking: nil, screens: [screen]) == nil)
+        for y in [834.0, 833, 825, 817, 808, 799, 779, 763] {
+            var frame = shown
+            frame.origin.y = y
+            let slide = try #require(DockSlide(dock: frame, tracking: nil, screens: [screen]))
+            #expect(slide.shown == shown && slide.edge == .bottom)
+            #expect(DockSlide(dock: frame, tracking: nil, screens: [screen, screen]) == nil)
+        }
+        for invalid in [shown.offsetBy(dx: 0, dy: 100), shown.offsetBy(dx: -300, dy: 30),
+                        BTRect(x: 0, y: .nan, width: 882, height: 72), BTRect(x: 0, y: 819, width: 8, height: 8)] {
+            #expect(DockSlide(dock: invalid, tracking: shown, screens: [screen]) == nil)
+        }
     }
 
     @Test func onlyContinuousHoverOnOneItemOpensPreview() {

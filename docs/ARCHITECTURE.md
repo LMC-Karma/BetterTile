@@ -2737,8 +2737,8 @@ a neighbouring window. Release always checks the last source frame.
 
 `WindowCoordinator.withWindowMotion` scopes one discrete action.
 Keyboard and drag snaps, the Layout Wheel, Adaptive changes, Saved
-Layout Apply and Repair Layout can use Glide. Live resize, recovery and
-Tabbed placement stay instant.
+Layout Apply and Repair Layout can use Glide. Live resize, recovery,
+Tabbed placement, reviewed workspace Restore and its Undo stay instant.
 A floating window on a Tabbed desktop is not a Tabbed placement.
 Entering Focus mode moves only its own window with motion. The minimize
 requests and any rollback run inside that motion's one commit, and macOS
@@ -2889,6 +2889,7 @@ cannot mask a neighbouring source. Other app windows still block capture.
 
 The Focus halo requires the foreground app to confirm keyboard focus on
 the exact window. A main-window fallback cannot start or continue it.
+A remote picker selection must reach the intended desktop and window.
 A verified moving picture carries a narrow highlight from its first frame.
 The model checks the owner, window number and focus again on landing.
 A click-through panel
@@ -2901,10 +2902,9 @@ panel draws one refresh late, so this lets the still halo replace the
 moving picture in one Core Animation transaction at landing.
 The rim, its light and the glow follow a continuous corner, the curve that
 macOS uses. BetterTile does not read a window's real corner radius. The halo,
-Resize Preview and the Glide shells use 16 points for every window. Titled
-windows measured 16 on macOS 27.0.1. macOS 26 rounds a window with a toolbar
-more, so the outline can differ there. The glow's strength depends on the
-distance to that outline.
+Resize Preview and the Glide shells use 16 points for every window. Titled windows measured 16 on macOS 27.0.1. macOS 26 rounds a window
+with a toolbar more, so the outline can differ there. The glow's strength
+depends on the distance to that outline.
 While a halo plays, it compares its frame with the bounds WindowServer
 shows for that one window. It moves without restarting its fade, so an app
 that resizes late, in steps or twice keeps its halo. The halo ends when the
@@ -3411,45 +3411,177 @@ design review, approval, fallback, testing and disclosure defined in
 
 ## Desktop Workspaces
 
-The app delegate owns one `WorkspaceRuntime`. The menu, switcher and Dock
-panels share its bindings. A workspace names a verified desktop. Its default
-references one existing Saved Layout. Apply and Restore use the normal
-Saved Layout transaction with a required desktop. Neither happens on a
-visit. Explicit Remember captures roles and geometry. Optional local storage
-restores an unbound catalog. Pairing requires a fresh native observation.
-Workspace Continuity offers three choices at sign-in. Do Nothing leaves the
-workspace unbound. Remind Me lists selected names. Reconnect records the
-display UUID and numbered desktop position, which can change after a reorder.
-Setup takes priority over automatic reconnection. A normal launch skips
-reconnection. Reconnect Desktops Now runs the check on request.
+The app delegate owns one `WorkspaceRuntime`. It loads saved bindings
+before the model creates the first layout session. The menu, switcher
+and Dock panels share those bindings. An unnamed desktop follows its
+current number. A custom name stays with the live workspace. An optional
+starting mode overrides the app default for a new session on this desktop.
+Saving a default leaves an existing session intact. Use Now runs the normal
+mode transition. An optional link refers to a reusable Saved Layout.
+The link and the saved setup each have their own mode. Applying a layout
+or restoring positions requires a verified current desktop. Visiting a
+desktop never applies a layout.
 
-At sign-in, two consecutive desktop lists must agree. `WorkspacePreparation`
-keeps verified bindings, matches positions and counts missing reservations.
-An entry with a sign-in reminder cannot authorize a position. Check this
-both before requesting an addition and before committing the display.
-The version 1 workspace file keeps the original `prepareAtLogin` key for
-the reminder. Only a separate reservation identifies a display and position.
-Mission Control can append one ordinary desktop per missing workspace.
-Each press must add exactly one. The coordinator returns to the original
-desktop. `WorkspaceBindings` checks the entire display before linking any
-names. The store saves actual positions if a gap closed. Neither linking nor
-visiting opens apps or applies a layout. Across sleep and lock, a live link
-requires fresh desktop evidence. Permission loss clears that evidence.
+**Save Current Setup** stages one snapshot for all connected displays.
+`WorkspaceSetupMap` requires unique display UUIDs and complete, distinct
+desktop orders. `WorkspaceSetupCapture` compares two inventories. A
+managed app can fail its first window-list read or omit a window’s
+position or size before it has a registered identity. An unread visible
+window then blocks Save and Restore unless Application Rules exclude
+the app. A verified tiny surface or non-window role does not count.
+A sheet can have its own window number while Accessibility lists it
+under the parent window. If a visible app has an incomplete list, a
+bounded check of child roles can explain the refusal. It cannot turn
+the refusal into a successful read.
+A missing remote membership blocks setup operations for managed apps.
+With verified membership, an incomplete supplemental read retains the
+reserved identity and desktop only. It supplies no picker card or
+picture. Save can visit that desktop, wait for layout settlement and
+check those same identities twice. It
+returns to the starting desktop if input, identity and topology allow.
+Save stops before its first visit if a starting desktop has no window to
+return to.
+An empty desktop keeps its mode without a layout document. A visible
+desktop keeps the mode it used when Save started. For an inactive desktop
+without a session, Save uses the default from the same edit. Replacing a
+previously populated desktop with an empty one requires confirmation
+and a new check, even when another display still has windows.
 
-Automatic remembering follows only the live window IDs from an explicit
-capture or successful restore. A move or resize records the affected ID
-without reading any windows. After 800 ms of quiet, the affected workspaces
-with desktop links share one fresh inventory. Each must still own its desktop
-and the same windows. A focus change cannot redirect a checkpoint to another
-display. If a window gesture or the Window Switcher outlasts the delay, the
-release or dismissal restarts the delay. No polling runs while waiting.
-An interruption discards pending changes. A failed save rolls back the batch.
+A live binding takes priority over a saved position. A missing desktop
+does not displace its neighbor. Restore reports missing desktops and
+leaves their records intact. The next explicit save replaces positions
+on connected displays, retaining detached custom names and defaults.
+Unplugged displays keep their records. The runtime commits the staged
+catalog only after the owner-only file has been replaced. Saving ends
+legacy automatic updates. After Forget Setup, only a verified empty
+document can become the initial baseline for a new save.
 
-Reopen & Restore waits up to 30 checks at 350 ms intervals. It requires two
-matching complete window sets, the original windows at unchanged frames,
-the expected live processes and a verified desktop before a normal Apply.
-After an app restart, Keep arrangement updated waits for Remember Arrangement
-or a successful Restore Arrangement to supply a new set of live identities.
+At startup, `WorkspaceBindings` can link a saved desktop to its current
+position on the same display. An earlier individual reminder can still
+reconnect at sign-in. Missing positions stay reserved. Reconnection
+never visits desktops, moves windows or creates desktops.
+Create Desktop, Use This Desktop and Connect Workspace update an existing
+reservation to its verified new position on the same display. A workspace
+without a reservation, or one linked on another display, stays linked until
+quit. Workspaces and the Result pill say so. After sleep, lock or a loss of
+Accessibility access, links return only after fresh desktop evidence shows
+the same desktops. Lost access also pauses automatic updates. Earlier version 1
+records keep their optional reminder, position and checkpoint fields.
+
+**Restore on Launch** defaults to Off. Unknown values and a
+bare `last` value stay off. A legacy checkpoint alone stays available
+for manual restore. Only **Save Current Setup** makes a setup eligible.
+Ask offers that setup once on a manual or login launch.
+
+**Restore Last** requires confirmation in Workspaces. Local defaults bind
+that choice to a digest of the saved workspace IDs, reservations, modes
+and checkpoints. A later explicit save renews that choice. Replacing the
+file cannot grant it. Quitting never takes a new snapshot. An unfinished
+restore requires an offer. With Restore
+Last enabled, both manual and startup restores set a marker before work
+begins. A restore that reaches its end clears it for that save, even with
+notes about a skipped display or a missing desktop. Cancelling, new input or
+quitting during the operation leaves the marker in place. Not Now keeps the
+offer for the next launch.
+Saving a new setup or changing the launch choice resets the marker.
+
+A replacement or a change to a saved checkpoint outside Save Current
+Setup turns Restore Last off. Workspaces explains that change. A failed
+read suspends launch restore without rewriting the saved preference or
+interruption flag. Workspaces shows the paused choice and lets the user turn
+it off while the file is unreadable. Turning it off removes the approval
+and interruption flag without writing the file. Otherwise, Reload and the
+next launch check the digest again.
+
+Both launch choices require two agreeing display and desktop maps within
+six seconds. The monotonic deadline includes scheduling delays, desktop
+reads and automatic restore preflight. The prompt must appear before the
+deadline. The user can take as long as needed to answer it.
+Desktop stabilization, pending windows and layout settlement reset the
+count within that limit. A timeout sets a status message.
+Restore Last also reports a busy app, unavailable desktop or missing
+Accessibility access in its status. It never queues a later attempt.
+Opening Settings, new input or another workspace operation
+supersedes the request. The count summary grants no authority. Preflight
+compares the choice, revision, file, desktop map, display geometry and
+Space generation. It checks input since launch review began or the user
+chose **Restore**. The queued task repeats these checks against the original
+approval before installing bindings. It reads consent without migrating
+preferences or clearing an interruption marker. Neither choice gives
+permission to open or reopen apps. Those actions require review even for a
+saved setup. Each desktop visit rechecks the saved file, display geometry and
+original approval. During a restore, the reviewed window identities must still
+match. Only an answer to a review advances the input boundary.
+
+**Restore Setup** runs one operation across displays. `WorkspaceSetupRestore`
+carries the input boundary and completion counts from one display to the
+next. It groups nonempty destinations by display.
+Display identity, order, scale, frame and usable
+area must match across a visit. AppKit’s main screen can change with
+keyboard focus, so this check ignores only the main-screen flag.
+Restore never moves the pointer. Launches
+check the display of the key window separately.
+
+A separate local digest
+records which snapshots the user saved on this Mac. A matching save can
+reopen missing installed apps with the click that starts Restore.
+Older or modified snapshots need review. Each app chooses its documents.
+A running app must have one verified, visible process and no windows
+in either Accessibility or WindowServer. The same launch and empty
+inventory must still be present after visiting the destination. A visit needs
+an app with a window there, so Restore cannot open a missing app on an empty
+desktop that is not on screen. It stops with that reason. Check the
+launch or reopen decision again after reading the key window's display.
+A cancelled request with an unknown outcome asks the user to check the
+app. Only confirmed launches count as opened.
+BetterTile sends one inactive reopen request to that copy. It never
+sends a new-document command or retries an unconfirmed request.
+When an app has no windows, Restore counts its saved windows across
+all available displays. If several are missing, Restore asks the user
+to open them on their saved desktops. An unavailable display does not
+prevent a single launch on a connected one.
+`WorkspaceRestoration` waits for the exact process to supply a stable
+window on the destination before leaving. The bound is 30 samples at
+350 ms intervals for each launch. The final inventory must stabilize too.
+An extra window, excluded app or other conflict found before starting a
+display can skip that display. Restore verifies input and the complete
+display map before continuing. A failed visit, cancellation or uncertain
+write stops the operation. A desktop with no retained members can clear
+a stale focus only after another desktop on the same display reports
+that exact window.
+
+`WorkspaceRestorePlan` matches each saved position with a window on the same
+desktop. The user resolves ambiguous assignments. The dialog offers
+only windows from the frozen inventory and disables a window that another
+position took. Restore checks the complete answer again before any move.
+The plan must account for every eligible window on the target desktops. Save
+and matching share the same Application Rules. Restore checks blocked targets before
+opening apps for the display. On multiple displays, the review names
+the display as well as the desktop.
+`WorkspaceRestoreInventory` checks identity, desktop membership, target
+occupants and siblings across observations. The app keeps the reviewed
+window binding revision through Apply. Each forward write
+requires exact desktop membership. The final check after settlement
+compares the complete eligible set with the reviewed set again.
+Rollback retains its separate session, frame and ownership checks.
+Both immediate and deferred recovery keep the Restore binding revision.
+A replacement window cannot inherit the prior window’s rollback frame.
+A first visit may promote a provisional identity once for that exact
+process and window number. Completed Tabbed desktops retain their
+verified membership while later desktops are restored.
+
+A window can fill only a position on its own desktop. If a
+saved window is on another desktop, Restore names the app and skips that
+display before it opens or moves anything. The Saved Layout
+transaction pins recipients and roles through preparation
+and the pre-write check. On success the operation returns to its
+starting desktop, applying it last if it was a target. If the starting
+desktop has no window that BetterTile can activate, the operation stays on
+the last restored desktop, adds a note and continues with the other displays.
+Previously empty
+desktops must still be empty. Restore changes only the exact session's
+mode and leaves its starting default intact. Earlier changes stay in
+place after interruption.
 
 WorkspaceSetup decodes a portable recipe into validated Saved Layouts
 and unbound catalog entries. The app previews those values, checks names
@@ -3458,28 +3590,55 @@ unchanged files created by that import. The optional `remindAtSignIn` key
 requests a reminder. A setup file can use the older `prepareAtLogin` spelling
 instead. Supplying both keys is an error. Neither reserves a desktop.
 
-Workspaces, Window Switcher, Window Previews and Desktop Bar are destinations
+Workspaces, Window Previews, Window Switcher and Desktop Bar are destinations
 in the main Settings window. Requests from the menu or Saved Layouts use
 the same navigator, clear the sidebar search and preserve Back and Forward.
 The Settings window retains a workspace draft across page changes. A request
-from Saved Layouts supplies a desktop and a proposed layout. Only Save
-Workspace commits the draft, after checking the desktop and catalog again.
+from Saved Layouts supplies a desktop and a proposed layout. Done commits
+the selected defaults. Save Current Setup can include the draft. Both
+recheck the desktop and catalog. A failed save leaves the edits in place.
 
 The three Switching & Dock pages and Setup share the same preferences,
-sample artwork and permission controls. Setup keeps its own guided flow.
+sample artwork and permission controls. Window Previews owns picture
+access, including the separate choice for other desktops. Window Switcher
+controls which windows can appear. Excluding other desktops there also
+excludes their pictures. Setup keeps its own guided flow.
 Only its glass background ignores the safe area. Workspace dialogs,
-the switcher and Desktop Bar use a single outer glass surface per panel.
-The appearance setting controls the picker backing tint. Desktop Bar
-uses Clear or Regular glass without the picker backing, or a Solid finish.
-Glass off, Reduce Transparency and Increase Contrast use an opaque
-system background. The panel reveal uses a short Core Animation fade capped
-at the display refresh rate or 120 Hz, whichever is lower. Reduce Motion
-skips it. Dismissal and keyboard selection never wait for that animation.
+the switcher and Desktop Bar use one outer glass surface per panel.
+The Clear and Regular finishes of the Desktop Bar use SwiftUI glass and a light
+backing. Clear adds a soft reflection and a thin rim. The bar has its own
+finish setting and does not follow **Glass transparency**. The sample Dock
+uses the Clear treatment too. The glass and the panel
+share the continuous corner radius from the bar geometry.
+For a 72-point Dock the radius is 23 points. A folded handle stays a capsule.
+
+Idle desktop numbers have no tile. Hover, the current desktop and keyboard selection show
+feedback inside each hit region. Text panels keep labels outside the
+regular glass and use a tinted backing. Solid, Reduce Transparency,
+increased contrast or disabled glass use an opaque system background. The reveal follows the
+Dock edge. Its frame rate is capped at the display rate or 120 Hz. With
+Reduce Motion, Dock panels only fade and the switcher appears at once. Keyboard selection never waits for animation.
+The Settings samples use the same cards and layout calculations with
+invented windows. Sample actions change only those windows. After Close or
+Minimize a sample panel closes, like the real one, and offers Show Again.
+
+Reset to Default on each Switching & Dock page restores the choices of that
+page only. It keeps the shortcut choice, the window picture choices, the
+Screen Recording access and the saved workspaces. Desktop Bar and Dock hover
+are separate choices. An older version turned hover on with the bar. The
+first change of the bar stores the hover state in use as its own choice.
 
 The new desktop form distinguishes identically named displays by their
 index. It checks the selected display again after confirmation. An optional
 workspace name and default take effect only after verified arrival. The app
-does not apply the default on arrival.
+does not apply the default on arrival. With a workspaces file, the name and
+the position of the new desktop are saved together. Without one, the form
+says that the name lasts until quit.
+
+Failures, skipped automatic restores and every outcome of Add a Desktop use
+a Result pill on the display concerned. Workspaces also shows the full
+status line. A success that is already visible has no pill. The sign-in
+check stays quiet about success and about an unplugged display.
 
 Command-Tab checks readiness before taking the first Tab. The tap allows
 up to 12 ms for the main actor to check workspace availability and trust.
@@ -3494,6 +3653,37 @@ shortcut takes the event before it reaches the panel, BetterTile dismisses
 the picker after 250 ms. Typing, Find or a click cancels that dismissal. A shortcut
 before presentation cancels the pending picker. Recording a shortcut pauses switching.
 Finishing recording or enabling shortcuts rechecks registration and conflicts.
+A conflict with another BetterTile shortcut pauses the switcher. It returns
+when the conflict ends. If macOS takes over Command-Tab, a changed shortcut
+does not resume the switcher. While the shortcut is paused, Settings and
+Setup name the reason from the live state.
+Losing focus retires the matching gesture. Held Tab repeats cannot reopen
+it after release. A late callback cannot retire a newer session.
+
+Typing or clicking hands control to the panel. Further shortcut presses
+cycle through the filtered windows in that same session. A picker opened
+from the menu behaves the same way. Each step cancels a pending window
+action, even if the panel never receives the Tab key. Escape closes the
+panel during a hold. Releasing the modifier after a search leaves the
+panel open for Return or Escape.
+
+Option-Tab uses registered Carbon hotkeys. If Option is already up during a
+Tab event, the switcher allows one 10 ms poll interval for queued Tab pairs.
+It compares the Carbon event time with the first observed release. A later
+press starts a new gesture. Two separate taps that both reach the queue
+before the first observed release can still look like one gesture.
+
+A held shortcut keeps the input check anchored to the original release
+through picker dismissal, activation and arrival. The Command tap checks
+the event timestamp before queuing delivery. Option uses the last time
+the modifier was known to be down, including a queued Carbon Tab press.
+It converts the age to uptime and allows one millisecond for the press
+itself. Two polls can both see Option held even when it was released and
+pressed again. If a modifier changed between them, advance the boundary
+only after checking for later input. A registered Tab press, including a
+repeat, supplies its own event time. An invalid boundary or new input
+cancels the pick. A click or
+Return in an interactive picker starts a separate request.
 
 Window Switcher uses one sweep and its native desktop observation. Each Tab
 advances one window, including siblings in the same app. A single tap can
@@ -3507,9 +3697,10 @@ from the document title. List puts the display under the desktop name.
 Grid and the Dock keep the icon and document in place while buttons
 appear beside the destination. Search and VoiceOver use the full label.
 List and Grid share a session, recency order and search field. Grid is the
-default for new preferences. The panel centers in the focused window's
-visible display area. Missing display information falls back to the pointer
-display and then the first usable screen. The unfiltered window count,
+default for new preferences. The panel centers in the visible area of the
+pointer's display by default. Users can choose the active window's display
+or the main display. Missing screen information falls back to the other
+usable display and then the first screen. The unfiltered window count,
 available area, picture slots and size preference determine the panel size.
 Each row keeps its height as pictures arrive. The panel records the
 pointer position at presentation and on Tab. Motion of two points or more within a
@@ -3518,6 +3709,8 @@ pointer and loading images cannot override Tab. Moving the pointer never
 takes over the held gesture. Releasing the key selects the highlight.
 Selection scrolls only the clipped edge into view.
 The browsing responder handles arrows until the user starts editing.
+The first text event goes to the native field editor, including an input
+method composition. Typing, Find or the magnifier reveals the search field.
 Typing, Find or a mouse press in the panel ends the held shortcut.
 Releasing the modifier then
 leaves control with the panel, even before the mouse button comes up.
@@ -3526,20 +3719,90 @@ a current observation. If Settings is in front, Accessibility can report
 a previous app's window. The switcher keeps that window available to select.
 A change of foreground app before selection cancels the switch. After an
 explicit visit, verify the new foreground and the original window again.
-A hidden tab uses the Tabbed transaction on the owning display. Other local windows
-use WindowCoordinator. Only a single verified application destination can
-request activation for a remote window. Ambiguous destinations and declined
-activations use the verified desktop. If an activation has left the desktop
-unchanged for half a second, validate the foreground, window and order again
-before requesting one visit. New user input cancels the pending operation.
-Wait for a single Space transition, settlement and a matching target. The
-Accessibility window list can lag behind the Space notification. Wait for
+Only the application's focused-window attribute can confirm keyboard
+focus. A main-window fallback cannot complete a visit, record the
+confirmation or show the halo. When the foreground app reports no focused
+window, the switcher can request focus on the chosen window once. It
+rechecks that state after resolving the target. An inconclusive read
+waits for another observation within the original deadline. It leaves
+the single request available if a later read confirms no window has
+focus. If focus remains unconfirmed after arrival,
+BetterTile shows a warning, not a failed visit.
+A hidden tab uses the Tabbed transaction on the owning display. A remote
+visit waits for any current placement before it requests selection once.
+Completion wakes the waiting visit. Both local and remote picker choices
+verify the committed session and revision, the selected tab, the original
+binding and keyboard focus before showing the halo. Both carry the release
+time through placement. Input, cancellation or a new picker prevents a
+later raise or highlight. The halo rechecks the request after reading the
+window number. A local picker reports unconfirmed focus
+even with the halo off. For one second after a local selection commits,
+BetterTile can correct one focus change to a sibling in the same pane
+and application. The original input boundary, binding, desktop and
+committed revision must still hold. After a correction, the original
+deadline still applies. A late positive focus observation clears the
+warning and can show the first halo. The Result pill for a local pick waits
+until that second ends, so a late confirmation shows no pill. The warning
+belongs to one window. It ends when that window gets verified focus at any
+later time, or when focus moves to a different window. Input during the
+halo lookup ends the pick, so the stacking repair after a correction does
+not run for it. Duplicate sibling notifications
+cannot repeat the correction. A remote visit uses its own confirmation
+deadline.
+Other local windows use WindowCoordinator. Prefer a single verified destination for the
+whole app. A picker read also checks for visible omissions and offscreen
+window numbers missing from that process. An incomplete list blocks
+activation. When the app spans desktops, require the
+app to confirm the exact selected window as its focused window. Check the
+binding and input again before each activation request. Compare the same
+launch, every reviewed window number, the on-screen and off-screen sets,
+and their desktop memberships just before each send. A minimized sibling
+on a visible desktop still belongs to the off-screen set. A repeated
+window number for any ordinary window in the app blocks activation.
+Query those numbers together without another Accessibility sweep.
+A stale decision cancels travel. Never raise a remote sibling to try to
+make it the focused window.
+An exact first-visit match can use its new Accessibility handle only
+while the original reservation still agrees. A declined or unanswered
+activation is not sent again. If an activation has left the desktop
+unchanged for half a second, BetterTile validates the foreground, window and
+order again, then reports that it could not verify the switch. New user input
+cancels the pending operation.
+Each visit waits for a notification and settlement. Settlement wakes the
+pending check. Focus and inventory events also wake the window check for
+the chosen app. A wake ends one sleep and grants no authority to write or
+activate. The elapsed time bounds the fallback and the final deadline even
+if many notifications arrive. Each check verifies input, generation, window
+binding and foreground again. Quiet periods still use bounded polling.
+The Accessibility window list can lag behind the Space notification. Wait for
 the selected ID without raising a sibling. A failed switch uses status
 feedback and leaves the user in control.
 
+A desktop visit has one route: a single app activation.
+`requestDesktopActivation` looks for an app whose windows are all on the
+destination. Without one, it accepts an app that reports a window there as its
+focused window. macOS then shows that desktop. BetterTile waits up to 2,200 ms
+for the change to settle. It never tries a second route.
+
+- An empty desktop has no app to activate, so BetterTile cannot switch to it.
+  A Result pill asks the user to switch manually.
+- macOS must follow an activated app to its desktop. System Settings can turn
+  that off. BetterTile does not read the setting. The visit then ends without a
+  desktop change, and BetterTile reports it.
+- An app can be in front although its only window is on the destination. The
+  Accessibility request then still moves the desktop. The fallback request
+  does not.
+
+Desktop Bar lights the destination from the click on. When a name needs another
+size of bar, it waits until the desktops are read again.
+
 Hover exposes Close and Minimize on the pointed window in Window Switcher
 and Dock app previews. These controls are siblings of the selection button.
-Both actions are available to accessibility clients. Grid shows the app
+Each has a 28 point target and a 15 point mark. Small cards place both
+marks at the top left of the picture without a backing. Wider cards
+reserve trailing caption space on hover. Only a larger compact picture
+needs a shared backing for the controls. Hidden controls cannot receive
+clicks. Both actions are available to accessibility clients. Grid shows the app
 icon and name below a picture. An icon also identifies windows without pictures.
 Option can make applications act on all windows. The key panel waits for
 release and drops the pending action on dismissal or other input. A passive
@@ -3568,13 +3831,17 @@ The WindowServer index distinguishes on-screen and offscreen windows on
 the normal layer from other layers. Only the first record for each window
 number supplies its owner and visibility. Frame matching still considers
 every visible normal-layer frame.
-Before the first visit there may be no Accessibility reference to recheck.
+Before a first visit, an app may omit inactive windows. The picker
+batches its Accessibility window list, focused window and main window.
+Supplemental checks share a 50 ms budget. A verified, omitted window can
+supply a title and geometry to the picker without entering layout caches.
+A missing reference can still permit a first visit.
 Only a successful app window list read can admit a new offscreen candidate.
 Require a known launch, a unique normal-layer window number, nonzero
 opacity, usable bounds and one verified ordinary desktop. Reserve an ID for that launch and number
 outside the Accessibility registry. The picker alone sees this provisional
-membership. It uses numbered fallback labels without reading WindowServer
-titles. Close and Minimize remain unavailable. A later exact Accessibility
+membership. When Accessibility supplies no usable title, it uses a
+numbered fallback label. It never reads WindowServer titles. Close and Minimize remain unavailable. A later exact Accessibility
 match can claim the reserved ID. Losing the window number or the launch
 retires it. A window with a live Accessibility binding cannot become a first-visit
 candidate when its recheck fails.
@@ -3609,28 +3876,56 @@ until the pointer moves off that app or a window notification arrives.
 WindowCoordinator validates the launch before unhiding an app. A restore
 requires the same minimized window, process, bundle, display, offscreen
 WindowServer evidence and current Space. A remote restore rechecks the exact
-owner and desktop order before a visit. It requires one settled transition
-and a new observation on arrival. The menu does not send a separate raise.
+owner and desktop order before a visit. It requires verified transitions
+and a fresh observation on arrival. The menu does not send a separate raise.
 For a direct Dock selection, WindowServer can report a window on screen
 while the Dock still animates it. Wait for two matching frames before
 asking the app for its windows. Recheck the current Space, app and exact
 visible window before requesting focus once. New input cancels pending
 focus. The restore request is never repeated.
 An Adaptive Focus transition blocks individual restores.
+A full-screen selection requests focus on one verified window and checks
+the same full-screen Space, process, topology and focused window. Failure
+does not open the overview or take the window out of full screen.
 
-Desktop Bar uses the display containing the Dock. Match Dock size uses
-the full thickness of its Accessibility list, including in Buttons mode.
-The bar estimates the visible glass edge halfway between the outer list edge
-and the display edge. The corner radius scales with the shorter dimension.
-A manual size overrides the thickness and stays within the display.
-Numbered styles reserve at least 24 points of thickness. They first try
-one line beside the Dock, then two rows or columns. If neither end fits
-the requested style, the bar can move inward, clear of the Dock and the
-drawer. A narrow display can use two rows there even with a thin Dock.
-Missing desktop order or insufficient space can still leave just the list
-and grid. Settings reports this without changing the preference.
+Desktop Bar can follow the Dock or use one screen edge. Beside Dock
+uses the display containing the Dock. Match Dock size reads the full
+thickness of its Accessibility list and estimates the center of the
+visible glass from its outer gap. Fit the tools and optional fold button
+at both ends of the list. Keep the same end while it fits. Try a single
+row, then two rows at least 58 points tall, even on a thin Dock. When
+neither end fits all desktops, Pages uses the fewest pages that fit.
+It distributes desktops evenly across those pages and centers each row.
+The widest row sets the strip length, so the tools stay still when the
+page changes. Scroll keeps all available columns, pairs adjacent desktops
+and settles on whole columns.
+Navigation never changes the desktop. Both modes share geometry with
+the pointer and the Settings sample. An unverified order or a very narrow
+gap leaves the tools. A full Dock leaves a side handle with list and grid
+actions. This fallback leaves the saved style and placement intact.
+
+Left Edge and Right Edge use the main or pointer display. Fit a single
+vertical bar in the visible frame, leaving room to cross the display
+seam and clearing a revealed Dock. Stay visible keeps it there without a
+Dock hover. Otherwise the pointer reveals it at the chosen edge. Hide it
+when the display disconnects or shows a full-screen Space. App preview
+hover resolves the Dock display separately. The bar slides in from its
+edge and fades over the outer half of the way, in about 300 ms, and leaves
+the same way. It turns around from its current position and speed. Clicks
+pass through until it rests.
+
+A desktop change, a window drag, an open switcher or Secure Input can stop
+workspace actions for a moment. The bar keeps its panel and its last
+snapshot meanwhile and refuses actions. The drawer closes. The panel joins
+every desktop of its display, so it arrives with the next desktop instead
+of after it. It never joins a full-screen Space. The number of
+the chosen desktop lights up at once. Lost
+Accessibility access, a removed display, a full-screen Space on that
+display and turning the bar off remove the bar.
+
 A desktop click checks the displayed identity and order again before a
-visit. It cannot add a desktop. Miniatures keep their number and use session
+visit. It cannot add a desktop. If the desktops changed, BetterTile draws
+the bar again and asks for a new choice. Miniatures keep their number and use session
 geometry. Hover diagrams clip verified frames to the display, use cached
 app icons and request optional snapshots for eligible windows. An unnamed
 desktop keeps its number in the bar, the list and the grid. Opening any of
@@ -3638,34 +3933,109 @@ these views creates no workspace records. The four-column grid uses the
 same desktop destinations as the list. Its Add button opens the creation
 form with the Dock display selected. Creation still requires confirmation.
 
-An idle Desktop Bar checks Dock geometry and desktop order every three
-seconds. The topology read omits per-window membership. For 650 ms after
-a geometry change it follows the Dock as it hides or appears. After 650 ms
-of stillness away from the Dock, a one-shot mouse listener wakes the bar
-on movement or a drag. The next check is at most one second away. If the listener is
-unavailable the bar keeps checking every 115 ms. An app or desktop
-preview opens after 230 ms of hover. A 200 ms grace period
-lets the pointer cross the gap or the other row of a wrapped bar.
-Dock app previews center on the app tile, desktop cards on the desktop
-button and the drawer on the list and grid controls. Each panel fits the
-visible display and clears the Dock. An app preview can still fit when
-the bar has no room. A Dock that grows into the panel dismisses it even
-when the bar is hidden. Side by Side and Stacked use the same ordered windows.
-A horizontal page fits up to eight columns and two rows. Stacked uses
-one column. Pages differ by at most one window.
-Only multiple pages reserve a row for navigation. Pictures preserve their
-aspect ratio. Regular reserves 38 points below each picture for the app
-icon, name and title before calculating page capacity. Compact overlays
-the actions only on hover. An icon and title identify any window without
-a picture. The Dock alone requests a title bar measurement for
-a captured window. The provider trims a standard title bar only when
-the app exposes a title element and a close button at the expected position.
-A hidden title bar can put real content under those buttons. It keeps the
-full image. This adds no work to switcher browsing.
-The list and grid share one inventory for the open drawer. If the same
-Dock slides out across its display edge, the drawer or hovered card keeps
-its position. A clicked drawer also keeps its outside-click monitor.
-A missing or invalid Dock observation dismisses both panels.
+**Show chevron** reserves a button at the end closest to the Dock or
+at the bottom of a side bar. Beside the Dock, the bar folds along the Dock
+toward that end and the chevron turns in place. A side bar folds from both
+ends to a small upright tab at its center, against its own screen edge.
+The chevron of a closed bar points where the bar opens. The tab opens
+both ways, so it has a chevron at each end and the number between them. In
+the open side bar two chevrons point at each other. That pair fades out
+first, and the closed pair rides in on the two ends of the glass. The folded handle
+shows the current number when the desktop order is verified. Its highlight
+keeps an even inset inside the whole handle.
+
+`DesktopBarFold` in Core gives the frame, radius, highlight and content
+positions for any point of a fold. One 0.38 s spring without bounce drives
+them all, so a second click turns back from the current shape. The pointer
+region is the shape on screen during the whole fold. The panel shrinks to
+the handle only when a closing fold rests. It grows before an opening fold
+starts. Reduce Motion replaces the movement with a 0.16 s cross-fade
+between the two finished shapes.
+
+Dock preview placement, magnification and collision checks reserve just
+the handle while folded. Revealing the bar also reveals the active
+desktop. The panel clips the host to the visible rectangle. Its rounded
+corners pass clicks through. A partial slide exposes neither mouse nor
+accessibility targets. A drag of five points or more cancels a desktop
+click. An explicit overflow arrow press can give the panel keyboard
+focus. Hover and scrolling leave focus alone.
+
+For Beside Dock, `DesktopBarSlide` in Core follows the Dock. The observer
+reads the Dock's list on a background queue and stamps each position with
+its time. The samples set position and speed. A display link asks the
+slide for a position at the time each frame appears, so no frame waits for
+the Dock, and a missed read does not stop the motion. The slide assumes no
+duration or curve. After 30 ms without an answer a leaving bar finishes on
+its own. The link runs only while the bar moves. Reduce Motion replaces
+the slide with a short fade.
+
+A hidden list on one unambiguous edge can prepare an offscreen panel.
+The initial estimate uses a 10 pt list inset until the actual resting
+position is known. Each frame translates a fixed-size view and clips the
+panel against its display. Partial controls ignore input. A previously
+visible bar stays reachable while crossing to it, using it or an open
+drawer, even when the Dock retreats. A 220 ms grace interval covers the
+crossing. Motion toward the destination renews that interval. The system
+composites the two processes separately.
+
+Geometry-only samples can track a magnified tile without reading its URL.
+A projecting tile affects the bar, preview and drawer clearance. The
+topology read skips window membership. A stationary bar refreshes the
+desktop order every three seconds. A temporary mouse listener wakes
+it on movement. If the display stops delivering frames, the next regular
+check places the bar at the end of its motion.
+
+An app or desktop preview opens after 230 ms of hover. A 200 ms grace
+period covers short gaps. The path from a magnified tile to any visible
+card stays inside the preview. Center the preview on the tile and leave
+six points beside the nearest usable edge. A bar adds clearance only
+where its projection crosses the strip. Moving the panel with the same
+tile preserves the current cards, their bindings and the scroll position.
+The panel clears the Dock, tile, bar and display bounds. It can appear
+independently of the bar.
+
+An open preview belongs to the pointer, not to the Dock. It stays while
+the pointer is inside, while it holds the keyboard or while its window
+menu is open, even after the Dock hides. The path from a hidden tile stops
+holding it after 500 ms. A desktop change reads the windows again into the
+same panel. Until then every card refuses actions, because its revision
+and generation are old. A removed display, a full-screen Space, lost
+access or turning the feature off closes the preview. When the pointer
+leaves, the preview gives up its role at once, takes no clicks and fades
+toward the Dock in 140 ms. Its pictures are released after the last frame.
+
+Side by Side
+and Stacked use a single scrolling strip with up to eight whole cards,
+an app header and a visible range. Keyboard navigation requires an explicit
+request. A passive hover does not take focus. App and desktop previews
+exclude their transparent corners from panel and view hit testing. They
+reuse the Dock observer's pointer sample on appearance, movement and resize.
+The app installs no extra monitor for a passive preview. Regular shows the title and
+desktop. Compact keeps the caption until an image arrives. The Dock alone
+requests a title bar measurement. Only standard title and close button
+geometry permits trimming. A hidden title bar keeps the whole picture.
+
+The explicit drawer opens on Windows in either List or Grid. The Desktops
+section includes linked and unlinked workspaces. Layouts opens the existing
+Saved Layout review for the current desktop. Changing sections or switching
+views retains the inventory and the in-memory query for each section. Tab
+and Shift-Tab cycle sections in the search field. Closing search clears the
+queries. The drawer and Window Switcher reserve room above their results
+for a 40-point search
+field and a 10-point gap. Opening adds 50 points to the top of the panel.
+The glass alone stretches. The field uses its final size for immediate
+input. Text fades in once the glass reaches the magnifier. Reduce Motion
+places it at the final size immediately. The panel has no rectangular
+shadow. Its input region tracks the rounded field as it grows or shrinks,
+even under a stationary pointer. The corners and the gap pass clicks through.
+Closing the drawer search releases keyboard focus after the animation.
+The switcher returns to browsing. A revision distinguishes two toggles in
+a single update.
+A refreshed inventory rebuilds the index and keeps valid selection.
+Return can focus a matching window. A workspace, layout or desktop needs
+an explicit click. The drawer keeps its outside-click monitor while the
+Dock slides away. One missed Dock read changes nothing. A Dock that stays
+away parks the bar behind the edge.
 
 The drawer checks Saved Layout use across independently verified displays.
 A layout reference must still match a committed session. An Undo or
@@ -3680,17 +4050,14 @@ Open Apps lists the first preference for each missing app. A separate
 confirmation rechecks the saved document, desktop and installed app.
 Running apps are skipped. This path never submits a placement plan.
 
-For an empty workspace or an ambiguous app destination, WindowCoordinator
-can use the Mission Control Accessibility controls. DesktopNavigation
-validates the desktop order from the existing topology read. It rejects
-shared display lists and unknown types. Only ordinary desktops get numbers.
-The Mission Control button order also accounts for full-screen Spaces.
-Full-screen Spaces cannot be destinations. Creation and workspace preparation
-still require an ordinary-only list. The adapter checks the system Dock and
-WindowManager for a single matching display group. It verifies the frame,
-button roles and count, then rechecks the topology before pressing. It
-queries no window membership during polling. After a selection, a missing
-sample during the animation can delay confirmation but cannot repeat a press.
+DesktopNavigation validates the desktop order. DesktopRoute snapshots
+the origin, the destination and the desktops of all displays. Only ordinary
+desktops get numbers.
+A visit requires fresh evidence. Only a verified
+app or exact window can request activation. A failed attempt never opens
+Mission Control. The adapter uses the system Dock and WindowManager
+Accessibility controls only during explicit creation. It checks the display,
+button roles, control count and desktop order again before each press.
 
 A confirmed creation presses Add once. A new ID must appear on the chosen
 display with all previous IDs in their original order. Only then can the
@@ -3706,6 +4073,9 @@ The macOS adapter checks the grant off the main actor before enumerating
 windows, before capture and before delivering an image. These checks do
 not prompt. On return, cancellation and revocation take precedence over
 a pending result. The app checks that the same row is still visible.
+New visible requests keep their arrival order. A missing offscreen picture
+can retry once after fresh requests. A stale callback cannot supply an image
+to the retry or a recycled row.
 The macOS adapter checks window identity and sharing state before
 and after each ScreenCaptureKit request. General and the switching pages
 use an asynchronous system preflight on appearance and reactivation. They
@@ -3723,11 +4093,9 @@ requests. Visible local pictures survive. Interrupted local requests can
 resume. Revoking access or turning off previews clears both. The same session supplies
 the Dock preview, desktop diagram or switcher currently on screen.
 
-Desktop Bar, its drawer and Dock previews share a native glass style.
-Clear uses one even layer of Liquid Glass with a thin rim. The system
-window color adjusts brightness while the backdrop supplies the color.
-Solid, Reduce Transparency, Increase Contrast and turning off Liquid Glass
-use opaque system colors.
+The Clear bar draws its reflection and rim inside its own edge. The system
+glass supplies tint, blur and refraction. Drawers and previews keep a separate
+backing for readability.
 
 Hover lights the control under the pointer. Its label, icon and hit area
 stay in place. The accent color marks the current desktop. Reduce Motion

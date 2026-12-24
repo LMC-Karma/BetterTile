@@ -3,11 +3,76 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileTestSupport
 import SwiftUI
 import Testing
 @testable import BetterTileApp
 
 @MainActor @Suite(.appTestApplication) struct DesktopBarTests {
+
+    @Test func theLiveChevronShrinksThePanelThenOpensOnTheSameHost() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        var presented: NSPanel?
+        let panels = WorkspacePanels(present: { presented = $0; return true }, switcherArea: { _ in nil },
+                                     observeClicks: { _ in {} })
+        let runtime = WorkspaceRuntime(model: f.model, panels: panels)
+        defer { runtime.stop() }
+        runtime.setShowsChevron(true)
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [.init(rawValue: 2)]
+        let main = try #require(NSScreen.screens.first?.frame)
+        let dock = BTRect(x: 1200, y: 730, width: 600, height: 60)
+        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: true))
+        let panel = try #require(presented)
+        let clip = try #require(panel.contentView as? WorkspaceControlClipView)
+        let host = try #require(clip.hostedView as? NSHostingView<AnyView>)
+        host.rootView = AnyView(host.rootView.environment(\.accessibilityEnabled, true))
+        let expanded = panel.frame
+        func button(_ name: String) -> NSObject? {
+            AXProbe.all(under: host).first {
+                AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0) == name
+            }
+        }
+        for _ in 0..<2 {
+            try await waitForSettingsUI("the expanded bar", in: host, timeout: .seconds(3)) {
+                panel.frame == expanded && button("Collapse Desktop Bar") != nil
+            }
+            #expect(AXProbe.press(try #require(button("Collapse Desktop Bar"))))
+            try await waitForSettingsUI("the folded bar", in: host, timeout: .seconds(3)) {
+                panel.frame.width == 60 && button("Expand Desktop Bar") != nil
+            }
+            #expect(runtime.switching.barFolded)
+            #expect(panel.frame.minX == expanded.minX && panel.frame.height == 42 && panel.frame.midY == expanded.midY)
+            #expect(!panel.ignoresMouseEvents && clip.hostedView === host && host.frame.size == expanded.size)
+            #expect(AXProbe.press(try #require(button("Expand Desktop Bar"))))
+            #expect(!runtime.switching.barFolded && panel.frame == expanded)
+        }
+        #expect(f.system.frameWriteCounts.isEmpty && f.system.applicationActivations.isEmpty)
+    }
+
+    @Test func numbersRequireUniqueOwnershipAndCompleteOrderIncludingFullscreenSpaces() throws {
+        let display = DisplayID(rawValue: "dock")
+        let other = DisplayID(rawValue: "other")
+        let frame = BTRect(x: 0, y: 0, width: 1200, height: 800)
+        let screen = DisplaySnapshot(id: display, frame: frame, visibleFrame: frame, scaleFactor: 2)
+        let here = NativeSpaceID(rawValue: 9), full = NativeSpaceID(rawValue: 4), away = NativeSpaceID(rawValue: 3)
+        var observation = NativeDesktopObservation(currentSpaceByDisplay: [display: here],
+            knownSpacesByDisplay: [display: [here, full, away]], fullscreenSpaceIDs: [full])
+        func snapshot() -> DesktopBarSnapshot? {
+            DesktopBarSnapshot(display: screen, observation: observation, bindings: .init(), sessions: [], thumbnails: false)
+        }
+        #expect(snapshot() == nil)
+        observation.desktopOrder[display] = [away, here]
+        #expect(snapshot() == nil)
+        observation.desktopOrder[display] = [away, full, here]
+        let bar = try #require(snapshot())
+        #expect(bar.items.map(\.label) == ["Desktop 1", "Desktop 2"])
+        #expect(bar.items.map(\.current) == [false, true])
+        #expect(bar.navigation.destination(away, in: bar.navigation) == away)
+        observation.currentSpaceByDisplay[other] = away
+        #expect(snapshot() == nil)
+    }
+
     @Test func missingOrderExplainsTheFallbackAndRestoresTheChosenStyleWhenOrderReturns() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -29,26 +94,36 @@ import Testing
         #expect(f.system.completeSweepCount == reads)
     }
 
-    @Test func growingFullDockDismissesAnOverlappingPreviewWithoutAnotherWindowSweep() throws {
+    @Test(arguments: [false, true])
+    func aMagnifyingTileKeepsTheOpenPreviewAndItsControl(full: Bool) throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
-        var panel: NSPanel?
-        let panels = WorkspacePanels(present: { panel = $0; return false }, switcherArea: { _ in nil },
+        var presentations: [NSPanel] = []
+        let panels = WorkspacePanels(present: { presentations.append($0); return false }, switcherArea: { _ in nil },
                                      observeClicks: { _ in {} })
         let runtime = WorkspaceRuntime(model: f.model, panels: panels)
+        defer { runtime.stop() }
+        runtime.switching.hoverApps = true
         let main = NSRect(x: 0, y: 0, width: 1000, height: 800)
-        let dock = BTRect(x: 1008, y: 740, width: 984, height: 60)
-        let area = try #require(DockPreviewArea(dock: dock, display: f.other))
-        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: true))
-        #expect(panel == nil)
-        runtime.showAppPreview("com.example.Test", in: area, anchor: dock.center, main: main)
-        let preview = try #require(panel)
+        let dock = BTRect(x: full ? 1008 : 1200, y: 740, width: full ? 984 : 600, height: 60)
+        let tile = BTRect(x: 1390, y: 700, width: 100, height: 100)
+        let area = try #require(DockPreviewArea(dock: dock, display: f.other, tile: tile))
+        try #require(runtime.placeDesktopBar(dock: dock, main: main, refresh: true, tile: tile))
+        runtime.showAppPreview("com.example.Test", in: area, anchor: tile.center, main: main, tile: tile)
+        let preview = try #require(presentations.last)
+        let content = try #require(preview.contentView)
+        let count = presentations.count
         let sweeps = f.system.completeSweepCount
-        #expect(preview.contentView != nil)
-        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: false))
-        #expect(preview.contentView != nil)
-        let enlarged = BTRect(x: 1008, y: 688, width: 984, height: 112)
-        #expect(runtime.placeDesktopBar(dock: enlarged, main: main, refresh: false))
+        let enlarged = BTRect(x: 1386, y: 692, width: 108, height: 108)
+        #expect(runtime.placeDesktopBar(dock: dock, main: main, refresh: false, tile: enlarged))
+        #expect(preview.contentView === content)
+        let bottom = Double(main.maxY) - enlarged.minY + DockWindowPreviewLayout.clearance
+        #expect(Double(preview.frame.minY) == bottom)
+        #expect(Double(preview.frame.midX) == enlarged.midX)
+        #expect(presentations.count == count)
+        #expect(runtime.drawerRows != nil)
+        let largerDock = BTRect(x: 1008, y: 630, width: 984, height: 170)
+        #expect(runtime.placeDesktopBar(dock: largerDock, main: main, refresh: false))
         #expect(preview.contentView == nil)
         #expect(f.system.completeSweepCount == sweeps)
     }

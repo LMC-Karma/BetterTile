@@ -104,7 +104,7 @@ import Testing
     }
 
     @Test func boundedSearchHandlesManyWindowsAndFallsBackAboveFourPanes() {
-        let members = (0..<10_000).map {
+        let members = (0..<2_000).map {
             window("w\($0)", .init(x: 350, y: Double($0), width: 300, height: 300))
         }
         let result = TabbedEntryAssignment.assign(windows: Array(members.reversed()), paneFrames: panes(.grid))

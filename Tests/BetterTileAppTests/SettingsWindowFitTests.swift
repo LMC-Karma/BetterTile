@@ -41,7 +41,7 @@ import Testing
         let content = try #require(window.contentView)
         for page in [SettingsDestination.savedLayouts, .general, .savedLayouts] {
             fixture.model.requestedSettingsDestination = page
-            turnNativeRunLoop(10, layout: content)
+            turnNativeRunLoop(each: 0.01, layout: content)
             let split = try #require(Self.splitView(in: content))
             let frame = split.convert(split.bounds, to: content)
             #expect(content.bounds.height == 704, "\(page)")
@@ -94,7 +94,7 @@ import Testing
         #expect(hit.isDescendant(of: content), "The click lands on \(type(of: hit)), not on the page")
         #expect(!NSApp.isActive || !window.isKeyWindow)
         try performNativeMouseClick(at: point, in: window)
-        turnNativeRunLoop(20, layout: content)
+        turnNativeRunLoop(10, each: 0.01, layout: content)
         #expect(element(SettingsDestination.shortcuts.subtitle) != nil, "The activating click pressed Back")
         // The button itself still works.
         #expect(AXProbe.press(try #require(AXProbe.all(under: content).first { AXProbe.label($0) == "Back" })))
@@ -119,20 +119,22 @@ import Testing
         window.setContentSize(NSSize(width: 1060, height: 812))
         window.orderFrontRegardless()
         let content = try #require(window.contentView)
-        turnNativeRunLoop(20, layout: content)
+        try await waitForSettingsUI("the split view", in: content) { Self.splitView(in: content)?.arrangedSubviews.count ?? 0 >= 2 }
+        turnNativeRunLoop(each: 0.01, layout: content)
         let split = try #require(Self.splitView(in: content))
         let before = window.frame
         func sidebarWidth() -> CGFloat { split.arrangedSubviews.first?.frame.width ?? 0 }
         #expect(sidebarWidth() >= 198)
-        for position in [CGFloat(0), 40, 120] {
+        for position in [CGFloat(0), 120] {
             split.setPosition(position, ofDividerAt: 0)
-            turnNativeRunLoop(20, layout: content)
+            turnNativeRunLoop(each: 0.01, layout: content)
             #expect(window.frame.size == before.size, "Divider at \(position): window \(window.frame.size), was \(before.size)")
             #expect(sidebarWidth() >= 198, "Divider at \(position): sidebar \(sidebarWidth()) pt")
         }
         let controller = try #require(split.delegate as? NSSplitViewController)
         controller.toggleSidebar(nil)
-        turnNativeRunLoop(30, layout: content)
+        // The sidebar slides for about a quarter of a second.
+        turnNativeRunLoop(20, each: 0.02, layout: content)
         #expect(window.frame.size == before.size, "Toggle: window \(window.frame.size), was \(before.size)")
         #expect(sidebarWidth() >= 198, "Toggle: sidebar \(sidebarWidth()) pt")
     }

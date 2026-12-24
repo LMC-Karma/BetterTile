@@ -39,6 +39,46 @@ import Testing
         #expect(requests == 0 && !defaults.bool(forKey: "BetterTileWindowThumbnails"))
     }
 
+    @Test(arguments: ["new", "earlier", "current only", "other desktops"])
+    func turningPreviewsOffAndRelaunchingPreservesTheirScope(_ choice: String) async throws {
+        let defaults = MemoryDefaults()
+        if choice != "new" { defaults.set(true, forKey: "BetterTileWindowThumbnails") }
+        if choice == "current only" || choice == "other desktops" {
+            defaults.set(choice == "other desktops", forKey: "BetterTileOtherDesktopPictures")
+        }
+        let expected = choice == "new" || choice == "other desktops"
+        var prompts = 0
+        func launch() -> WindowPreviewAccess {
+            .init(defaults: defaults, preflight: { true }, request: { prompts += 1; return false })
+        }
+
+        let first = launch()
+        if choice == "new" { first.enable() }
+        #expect(first.requested && first.includeOtherDesktops == expected)
+        first.disable()
+        let reopened = launch()
+        #expect(!reopened.requested && !reopened.enabled)
+        #expect(reopened.includeOtherDesktops == expected)
+        reopened.enable()
+        #expect(reopened.enabled && reopened.includeOtherDesktops == expected)
+        #expect(launch().includeOtherDesktops == expected)
+        #expect(prompts == 0)
+
+        let id = WindowID(rawValue: "remote")
+        let target = Target(number: 7, pid: 42, bundleID: "test.app", otherDesktop: .init(rawValue: 5))
+        var calls = 0
+        let image = try pixel()
+        let panel = WindowThumbnails(access: reopened, targets: [id: target], verify: { _, _ in true }) { batch, receive in
+            calls += 1
+            for item in batch { receive(item, image) }
+        }
+        defer { panel.close() }
+        panel.show(id, visible: true)
+        await panel.finishRequests()
+        #expect(calls == (expected ? 1 : 0))
+        #expect((panel.images[id] != nil) == expected)
+    }
+
     @Test func olderPreviewConsentOnlyCoversCurrentDesktopsUntilExplicitlyExpanded() async throws {
         let defaults = MemoryDefaults()
         let id = WindowID(rawValue: "remote")
@@ -114,6 +154,53 @@ import Testing
         #expect(panel.images[remote] == nil)
         access.disable()
         #expect(panel.images.isEmpty)
+    }
+
+    @Test(.settingsUI, arguments: WindowSwitcherStyle.allCases)
+    func browsingRequestsPicturesForNewlyVisibleRemoteWindows(style: WindowSwitcherStyle) async throws {
+        let access = WindowPreviewAccess(preflight: { true }, captureCheck: { true })
+        access.enable()
+        access.setOtherDesktops(true)
+        let items = (1...40).map {
+            WindowSwitcherRow(id: .init(rawValue: "draft-\($0)"), appName: "Editor",
+                              title: "Draft \($0)", workspaceLabel: "Writing")
+        }
+        let targets = Dictionary(uniqueKeysWithValues: items.enumerated().map { index, item in
+            (item.id, Target(number: UInt32(index + 1), pid: 42, bundleID: "test.app", otherDesktop: .init(rawValue: 3)))
+        })
+        let image = try pixel()
+        var requested = Set<UInt32>()
+        let pictures = WindowThumbnails(access: access, targets: targets, verify: { targets[$0] == $1 }) { batch, receive in
+            for target in batch {
+                requested.insert(target.number)
+                receive(target, image)
+            }
+        }
+        defer { pictures.close() }
+        let session = WindowSwitcherSession(rows: items, focusedID: nil) { _ in }
+        session.beginBrowsing()
+        let view = WindowSwitcherView(session: session, style: style, thumbnails: pictures)
+        let window = OffscreenTestWindow(contentRect: .init(origin: .init(x: 12000, y: 0), size: view.layout.size),
+                                         styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+
+        // Let SwiftUI report actual visibility. Never call show(_:visible:) from this test.
+        func check(_ number: Int) async throws {
+            let id = items[number - 1].id
+            try await waitForSettingsUI("the selected thumbnail", in: host) { pictures.images[id] != nil }
+            #expect(session.selectedID == id && requested.contains(UInt32(number)))
+        }
+        try await check(1)
+        #expect(!requested.contains(40))
+        session.move(.reverse)
+        try await check(40)
+        session.move(.forward)
+        try await check(1)
+        session.search("Draft 29")
+        try await check(29)
     }
 
     @Test func displayingPicturesDoesNotRunTheSettingsPermissionCheck() async throws {
@@ -195,6 +282,60 @@ import Testing
         #expect(batches.map(\.count) == [12, 12, 3])
         #expect(Set(batches.joined()) == Set(targets.values))
         #expect(Set(session.images.keys) == Set(ids.dropFirst(12)))
+    }
+
+    @Test func missingRemotePicturesGetOneRetryAfterFreshRowsAndRejectOlderResults() async throws {
+        let access = WindowPreviewAccess(preflight: { true })
+        access.enable()
+        var targets = rows(WindowThumbnailProvider.batchLimit + 1)
+        let ids = targets.keys.sorted()
+        let cold = Target(number: 21, pid: 42, bundleID: "test.app", otherDesktop: .init(rawValue: 5))
+        let unavailable = Target(number: 22, pid: 42, bundleID: "test.app", otherDesktop: .init(rawValue: 5))
+        targets[ids[0]] = cold
+        targets[ids[1]] = unavailable
+        let image = try pixel()
+        var batches: [[Target]] = []
+        var stale: WindowThumbnails.Receiver?
+        let session = WindowThumbnails(access: access, targets: targets, verify: { _, _ in true }) { batch, receive in
+            batches.append(batch)
+            if batches.count == 1 { stale = receive }
+            for target in batch where target.otherDesktop == nil || (batches.count > 1 && target == cold) {
+                receive(target, image)
+            }
+        }
+        defer { session.close() }
+        for id in ids { session.show(id, visible: true) }
+        await session.finishRequests()
+        #expect(batches.map(\.count) == [12, 1, 2])
+        #expect(Set(batches.last ?? []) == [cold, unavailable])
+        let current = try #require(session.images[ids[0]])
+        stale?(cold, image)
+        stale?(unavailable, image)
+        #expect(session.images[ids[0]] === current)
+        #expect(session.images[ids[1]] == nil)
+        #expect(session.images.count == ids.count - 1)
+    }
+
+    @Test(arguments: [false, true])
+    func remoteRetryRechecksVisibilityAndIdentity(scrollAway: Bool) async throws {
+        let access = WindowPreviewAccess(preflight: { true })
+        access.enable()
+        let id = WindowID(rawValue: "remote")
+        let target = Target(number: 7, pid: 42, bundleID: "test.app", otherDesktop: .init(rawValue: 5))
+        var valid = true
+        var attempts = 0
+        weak var panel: WindowThumbnails?
+        let session = WindowThumbnails(access: access, targets: [id: target], verify: { _, _ in valid }) { _, _ in
+            attempts += 1
+            if scrollAway { panel?.show(id, visible: false) }
+            else { valid = false }
+        }
+        panel = session
+        defer { session.close() }
+        session.show(id, visible: true)
+        await session.finishRequests()
+        #expect(attempts == 1)
+        #expect(session.images.isEmpty)
     }
 
     @Test func scrollingRetainsAnInFlightRowAndRejectsARecycledRowsOldImage() async throws {

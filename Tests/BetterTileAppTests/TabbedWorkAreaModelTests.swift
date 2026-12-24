@@ -12,7 +12,7 @@ import Testing
 /// desktop: Tabbed must fit the windows to it.
 @Test(.appTestApplication) @MainActor func tabbedFitsAWorkAreaThatSettlesDuringAPlacement() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     system.windows.append(WindowSnapshot(
         id: WindowID(rawValue: "peer"), processIdentifier: 43,
@@ -22,8 +22,8 @@ import Testing
     defer { model.shutdown() }
     model.configuration.defaultTabbedPreset = .single
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 })
+    await system.advance(by: .milliseconds(300))
     try #require(system.windows.allSatisfy { $0.frame.size.width == 1000 })
 
     // The Dock is still moving: macOS reports 920 points, the screen settles
@@ -32,13 +32,13 @@ import Testing
     for window in system.windows { system.frameApplicationDelays[window.id] = .milliseconds(300) }
     system.availableDisplays[0].visibleFrame.size.width = 920
     model.watchdog()
-    try await Task.sleep(for: .milliseconds(50))
+    await system.advance(by: .milliseconds(50))
     try #require(model.hasPendingTabbedPlacement)
     system.availableDisplays[0].visibleFrame.size.width = 918
     model.watchdog()
 
     let selected = try #require(model.activeTabbedState?.panes.first?.selected)
-    #expect(await waitFor {
+    #expect(await system.waitFor {
         system.windows.first { $0.id == selected }.map { $0.frame.maxX <= 918 } == true
     }, "\(system.windows.map { ($0.id, $0.frame, $0.constraints.minimumSize) })")
 }
@@ -47,7 +47,7 @@ import Testing
 /// Learned as one, it would make every later pane too small for the window.
 @Test(.appTestApplication) @MainActor func aWidthAppKitKeptIsNoTabbedMinimum() async throws {
     _ = NSApplication.shared
-    let system = FakeAppWindowSystem()
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
     system.measuresOnWrite = true
     system.windows.append(WindowSnapshot(
         id: WindowID(rawValue: "peer"), processIdentifier: 43,
@@ -57,15 +57,15 @@ import Testing
     defer { model.shutdown() }
     model.configuration.defaultTabbedPreset = .single
     model.setActiveMode(.tabbed)
-    try #require(await waitFor { model.activeTabbedState?.windowIDs.count == 2 })
-    try await Task.sleep(for: .milliseconds(300))
+    try #require(await system.waitFor { model.activeTabbedState?.windowIDs.count == 2 })
+    await system.advance(by: .milliseconds(300))
 
     system.appKitWidthLimit = 918
     system.availableDisplays[0].visibleFrame.size.width = 920
     model.watchdog()
-    try #require(await waitFor { !model.hasPendingTabbedPlacement })
+    try #require(await system.waitFor { !model.hasPendingTabbedPlacement })
     // A later read sees the kept width after the confirmation delay.
-    try await Task.sleep(for: .milliseconds(400))
+    await system.advance(by: .milliseconds(400))
     _ = try system.visibleWindows()
     #expect(system.windows.allSatisfy { $0.constraints.minimumSize.width < 918 },
             "\(system.windows.map { ($0.id, $0.constraints.minimumSize) })")
@@ -73,7 +73,7 @@ import Testing
     system.availableDisplays[0].visibleFrame.size.width = 918
     model.watchdog()
     let selected = try #require(model.activeTabbedState?.panes.first?.selected)
-    #expect(await waitFor {
+    #expect(await system.waitFor {
         system.windows.first { $0.id == selected }.map { $0.frame.maxX <= 918 } == true
     }, "\(system.windows.map { ($0.id, $0.frame, $0.constraints.minimumSize) })")
 }

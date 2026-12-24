@@ -49,10 +49,6 @@ import Testing
         return try #require(result)
     }
 
-    private func brightness(_ image: NSBitmapImageRep, x: Int, y: Int) throws -> Double {
-        try #require(image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)).brightnessComponent
-    }
-
 }
 
 /// `MenuPanelContent` in an offscreen window, for accessibility and geometry reads.

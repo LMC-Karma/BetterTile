@@ -9,6 +9,7 @@ public struct WorkspaceSetup: Sendable {
     public struct Desktop: Sendable {
         public let name: String
         public let layout: String?
+        public let defaultMode: WorkspaceDefaultMode?
         public let remindAtSignIn: Bool
     }
 
@@ -24,6 +25,7 @@ public struct WorkspaceSetup: Sendable {
         }
         struct Desktop: Decodable {
             var defaultLayout: String?
+            var defaultMode: WorkspaceDefaultMode?
             var remindAtSignIn: Bool?
             var prepareAtLogin: Bool? // Version 1 spelling. This has always meant a reminder.
         }
@@ -89,7 +91,7 @@ public struct WorkspaceSetup: Sendable {
             try SavedLayoutValidator.requireValid(document)
             return document
         }
-        desktops = try names("desktops", allowed: ["defaultLayout", "remindAtSignIn", "prepareAtLogin"]).map { name in
+        desktops = try names("desktops", allowed: ["defaultLayout", "defaultMode", "remindAtSignIn", "prepareAtLogin"]).map { name in
             let spec = file.desktops?[name]
             if let reference = spec?.defaultLayout, !layoutNames.contains(reference) {
                 throw savedLayoutError(name, "Use a layout name from this setup.")
@@ -97,7 +99,7 @@ public struct WorkspaceSetup: Sendable {
             guard spec?.remindAtSignIn == nil || spec?.prepareAtLogin == nil else {
                 throw savedLayoutError(name, "Use only remindAtSignIn. Remove the older prepareAtLogin key.")
             }
-            return Desktop(name: name, layout: spec?.defaultLayout,
+            return Desktop(name: name, layout: spec?.defaultLayout, defaultMode: spec?.defaultMode,
                            remindAtSignIn: spec?.remindAtSignIn ?? spec?.prepareAtLogin ?? false)
         }
     }

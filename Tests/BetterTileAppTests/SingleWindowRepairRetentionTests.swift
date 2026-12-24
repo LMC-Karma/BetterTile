@@ -14,23 +14,23 @@ struct SingleWindowRepairRetentionTests {
     @Test(arguments: [false, true], [false, true])
     func manualRepairKeepsStoredTabbedLayout(places: Bool, repairs: Bool) async throws {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let model = makeModel(system: system)
         defer { model.shutdown() }
         model.configuration.defaultLayoutMode = .manual
         model.configuration.defaultTabbedPreset = .columns
         model.configuration.singleWindowPlacement = places ? .maximize : nil
         model.setActiveMode(.tabbed)
-        try #require(await waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
         let original = try #require(model.activeTabbedState)
         let originalSession = try session(model, system.mainDisplay.id)
         model.setActiveMode(.manual)
-        try #require(await waitFor { model.activeLayoutMode == .manual && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.activeLayoutMode == .manual && !model.hasPendingTabbedPlacement })
         if repairs { model.repairCurrentLayout() }
         #expect(model.activeLayoutMode == .manual)
         #expect(try session(model, system.mainDisplay.id).id == originalSession.id)
         model.setActiveMode(.tabbed)
-        try #require(await waitFor { model.activeLayoutMode == .tabbed && !model.hasPendingTabbedPlacement })
+        try #require(await system.waitFor { model.activeLayoutMode == .tabbed && !model.hasPendingTabbedPlacement })
         let returned = try #require(model.activeTabbedState)
         #expect(returned.panes.map(\.id) == original.panes.map(\.id))
         #expect(returned.panes.map(\.tabs) == original.panes.map(\.tabs))
@@ -42,7 +42,7 @@ struct SingleWindowRepairRetentionTests {
     @Test(arguments: ["success", "nil", "failed", "stale"], [false, true])
     func singleRepairCommitsOnlyValidState(outcome: String, native: Bool) async throws {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay.id
         let b = WindowID(rawValue: "peer")
         system.windows.append(WindowSnapshot(id: b, processIdentifier: 43,
@@ -57,7 +57,7 @@ struct SingleWindowRepairRetentionTests {
         model.configuration.defaultLayoutMode = .manual
         model.configuration.bentoInnerGap = 11
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         let before = try session(model, display)
         let frames = system.windows.map(\.frame)
         system.offscreenWindowIDs = [b]
@@ -95,7 +95,7 @@ struct SingleWindowRepairRetentionTests {
             #expect(system.frameWriteCounts == writes)
             system.offscreenWindowIDs = []
             model.handleApplicationTopologyChange()
-            try #require(await waitFor { model.settlementTasks.isEmpty })
+            try #require(await system.waitFor { model.settlementTasks.isEmpty })
             let returned = try session(model, display)
             #expect(Set(returned.bentoState.root?.windowIDs ?? []) == Set(system.windows.map(\.id)))
             #expect(BentoLayoutVerifier.overlappingWindowIDs(Dictionary(uniqueKeysWithValues: system.windows.map { ($0.id, $0.frame) })).isEmpty)
@@ -105,7 +105,7 @@ struct SingleWindowRepairRetentionTests {
     @Test(arguments: [false, true])
     func ordinaryOmissionKeepsUserPartition(native: Bool) async throws {
         _ = NSApplication.shared
-        let system = FakeAppWindowSystem()
+        let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay.id
         let b = WindowID(rawValue: "peer")
         system.windows.append(WindowSnapshot(id: b, processIdentifier: 43,
@@ -118,9 +118,9 @@ struct SingleWindowRepairRetentionTests {
         let model = makeModel(system: system)
         defer { model.shutdown() }
         model.setActiveMode(.bento)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         model.perform(.leftThird)
-        try #require(await waitFor { model.settlementTasks.isEmpty })
+        try #require(await system.waitFor { model.settlementTasks.isEmpty })
         let original = try session(model, display)
         let frames = system.windows.map(\.frame)
         let writes = system.frameWriteCounts

@@ -23,3 +23,4 @@ import BetterTileMacOS
         return copied
     }
 }
+

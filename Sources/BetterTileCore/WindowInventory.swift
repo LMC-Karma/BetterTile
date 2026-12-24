@@ -23,6 +23,9 @@ public struct WindowInventory: Sendable {
         /// app provides an Accessibility element. Only a visit can reveal it.
         public let requiresVisit: Bool
         public var canCloseOrMinimize: Bool { canShowPicture && !requiresVisit }
+        /// An existing layout can verify its own tab without revealing its
+        /// picture or granting it an action in a picker.
+        public var hasLayoutEvidence: Bool { hasActionEvidence && !requiresVisit && !requiresManualSelection }
         public var canShowPicture: Bool { hasActionEvidence && !isHiddenTab && !requiresManualSelection }
         public let isMinimized: Bool
         public let isFullScreen: Bool
@@ -32,6 +35,11 @@ public struct WindowInventory: Sendable {
 
         fileprivate var requiresManualSelection: Bool {
             isMinimized || isFullScreen || isHidden
+        }
+
+        /// A visit reaches a desktop by activating an app with such a window there.
+        public func canShow(_ desktop: SavedLayoutDesktop) -> Bool {
+            displayID == desktop.displayID && spaces == [desktop.spaceID] && !requiresManualSelection && !isHiddenTab
         }
     }
 
@@ -118,6 +126,25 @@ public struct WindowInventory: Sendable {
                 sessionID: sessionID, currentSpace: current
             )
         }
+    }
+
+    /// App activation can reach this desktop only if every known window of
+    /// this process is a verified member of that same inactive desktop.
+    /// Keep windows rejected during inventory construction in the check.
+    public func canActivateApplication(for id: WindowID, among windows: [WindowSnapshot],
+                                       forDesktopOnly: Bool = false) -> Bool {
+        guard let target = rows.first(where: { $0.id == id }), target.location == .remote,
+              target.spaces.count == 1, let bundle = target.bundleIdentifier, !bundle.isEmpty else { return false }
+        let process = target.processIdentifier
+        let verified = Set(rows.lazy.filter { row in
+            row.processIdentifier == process && row.bundleIdentifier == bundle && row.displayID == target.displayID
+                && row.location == .remote && row.spaces == target.spaces && row.hasActionEvidence
+                && (forDesktopOnly || !row.requiresVisit) && !row.requiresManualSelection && !row.isHiddenTab
+        }.map(\.id))
+        guard verified.contains(id) else { return false }
+        let siblings = windows.filter { $0.processIdentifier == process }
+        return siblings.count == verified.count && Set(siblings.map(\.id)) == verified
+            && siblings.allSatisfy { $0.bundleIdentifier == bundle }
     }
 
     private static func locate(
