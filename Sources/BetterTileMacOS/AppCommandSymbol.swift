@@ -19,7 +19,7 @@ public extension AppCommand {
         case .unknown: "questionmark.circle"
         case let .toggle(value):
             switch value {
-            case .dragSnapping: "rectangle.righthalf.inset.filled.arrow.right"
+            case .dragSnapping: "square.grid.3x3.fill"
             case .linkedResize: "arrow.left.and.right.square"
             case .windowPreviews: "photo.on.rectangle"
             case .halo: "sparkles.rectangle.stack"
@@ -33,21 +33,32 @@ public extension AppCommand {
             switch action {
             case .repairLayout: "arrow.triangle.2.circlepath"
             case .chooseLayout: "rectangle.split.2x2"
-            case .undoApply: "arrow.uturn.backward"
-            case .stopFollowing: "xmark.circle"
+            case .undoApply: "arrow.uturn.backward.circle"
+            case .stopFollowing: "pin.slash"
             case .saveCurrentLayout: "viewfinder"
             case .savedLayoutsMenu: "rectangle.stack"
             case .desktopsMenu: "rectangle.3.group"
-            case .nextDesktop: "chevron.right.square"
-            case .previousDesktop: "chevron.left.square"
-            case .addDesktop: "plus.square"
+            case .nextDesktop: "chevron.right.2"
+            case .previousDesktop: "chevron.left.2"
+            case .addDesktop: "plus.rectangle"
             case .nameDesktop: "pencil"
             case .saveSetup: "square.and.arrow.down"
             case .restoreSetup: "clock.arrow.circlepath"
             case .windowSwitcher: "macwindow.and.cursorarrow"
-            case .nextPreset: "circle.grid.3x3"
+            case .nextPreset: "circle.hexagongrid"
             case .openSettings: "gearshape"
             }
+        }
+    }
+
+    /// The drawn icon that replaces the symbol, for a command that is about a layout, a mode or the wheel.
+    var layoutGlyph: LayoutGlyph? {
+        switch self {
+        case let .mode(mode): .mode(mode)
+        case let .preset(preset): .layout(preset)
+        case .action(.chooseLayout): .layouts
+        case .action(.nextPreset): .wheel
+        default: nil
         }
     }
 }

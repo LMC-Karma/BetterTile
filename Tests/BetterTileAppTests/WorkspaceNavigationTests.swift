@@ -24,6 +24,8 @@ import Testing
             system.desktopObservation?.desktopOrder[display] = [home, middle, away]
             model = makeModel(system: system)
             model.configuration.defaultLayoutMode = .manual
+            // Another app is in front of the empty desktop where the trip starts.
+            system.frontmostOverride = 777
         }
 
         func arrive(_ space: NativeSpaceID) {

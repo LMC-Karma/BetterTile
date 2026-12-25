@@ -12346,7 +12346,9 @@ extension BetterTileModel {
         }
         if let problem = commandSettingsProblem { return problem }
         if let key {
-            guard key.isUsable else { return "Use at least one of ⌘, ⌥, ⌃ or ⇧ with a key." }
+            guard key.isUsable else {
+                return key.modifiers.isEmpty ? "Use at least one of ⌘, ⌥, ⌃ or ⇧ with a key." : "This shortcut cannot be used. Choose another shortcut."
+            }
             if let conflict = commandConflict(command, key, recording: true) { return conflict }
         }
         commandSettings.update { $0.shortcuts[command.id] = key }
@@ -12432,6 +12434,11 @@ extension BetterTileModel {
     /// Why presets and command shortcuts cannot change in this session, or nil.
     var commandSettingsProblem: String? {
         commandSettings.canSave ? nil : commandSettings.loadProblem ?? configurationSaveBlockedReason
+    }
+
+    /// The preset's wheel as it is now. An edit is in the active wheel first and joins its preset with the save.
+    func wheelContents(_ preset: LayoutWheelPreset) -> LayoutWheelConfiguration {
+        preset.id == commandSettings.settings.activePreset ? configuration.layoutWheel : preset.contents
     }
 
     /// Makes another preset the wheel. Triggers, size and style stay.

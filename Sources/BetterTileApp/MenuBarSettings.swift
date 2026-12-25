@@ -137,7 +137,7 @@ struct MenuBarSettings: View {
                             ForEach(actions) { action in
                                 Toggle(isOn: actionBinding(action)) {
                                     HStack(spacing: 10) {
-                                        CommandGlyph(command: action)
+                                        CommandGlyph(command: action, panes: model.savedLayoutPanes(action))
                                         Text(model.commands.title(action))
                                             .foregroundStyle(SettingsColor.text1)
                                         Spacer(minLength: 0)
@@ -228,6 +228,7 @@ struct MenuBarSettings: View {
             actions: selectedActions,
             title: model.commands.title,
             shortcut: model.shortcut,
+            panes: model.savedLayoutPanes,
             isOn: { model.commands.isOn($0, .init(surface: .panel, inUse: .init(mode: model.activeDisplayID))) },
             commit: { actions, moved in
                 setActions(actions)
@@ -491,6 +492,7 @@ struct MenuActionCollection: NSViewRepresentable {
         let command: AppCommand
         let title: String
         let shortcut: BetterTileCore.KeyboardShortcut?
+        let panes: [NormalizedRect]?
         let isOn: Bool?
     }
 
@@ -503,9 +505,10 @@ struct MenuActionCollection: NSViewRepresentable {
 
     init(actions: [AppCommand], title: (AppCommand) -> String = \.title,
          shortcut: (AppCommand) -> BetterTileCore.KeyboardShortcut? = { _ in nil },
+         panes: (AppCommand) -> [NormalizedRect]? = { _ in nil },
          isOn: (AppCommand) -> Bool? = { _ in nil },
          commit: @escaping ([AppCommand], AppCommand) -> Void) {
-        tiles = actions.map { Tile(command: $0, title: title($0), shortcut: shortcut($0), isOn: isOn($0)) }
+        tiles = actions.map { Tile(command: $0, title: title($0), shortcut: shortcut($0), panes: panes($0), isOn: isOn($0)) }
         self.commit = commit
     }
 
@@ -585,7 +588,8 @@ struct MenuActionCollection: NSViewRepresentable {
             let item = collectionView.makeItem(withIdentifier: Self.itemID, for: indexPath) as! MenuActionCollectionItem
             let action = displayed[indexPath.item]
             let tile = parent.tiles.first { $0.command == action }
-            let label = MenuPanelActionButton(command: action, title: tile?.title, shortcut: tile?.shortcut, isOn: tile?.isOn) {}
+            let label = MenuPanelActionButton(command: action, title: tile?.title, shortcut: tile?.shortcut,
+                                              panes: tile?.panes, isOn: tile?.isOn) {}
                 .accessibilityHint("Drag to reorder. Option with arrow keys moves the selected action.")
                 .accessibilityValue("Position \(indexPath.item + 1) of \(displayed.count)")
                 .accessibilityAction(named: "Move Earlier") { [weak self, weak collectionView] in

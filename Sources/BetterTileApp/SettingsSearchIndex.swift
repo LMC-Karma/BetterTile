@@ -255,7 +255,7 @@ struct SettingsSearchEntry: Sendable {
         page(.layoutWheel, "radial menu, pie menu, circular menu, circle menu, wheel, ring menu, gesture menu")
         + group(.layoutWheel, "Wheel", "", [
             row("Layout Wheel", "turn on wheel, disable wheel, enable radial menu, radial menu, pie menu, hide wheel", priority: 2),
-            row("Preset", "wheel preset, wheel presets, swap wheel, next preset, second wheel, add wheel, rename preset, duplicate preset, delete preset, balanced"),
+            row("Presets", "wheel preset, wheel presets, preset cards, swap wheel, next preset, second wheel, add wheel, rename preset, duplicate preset, delete preset, balanced"),
             row("Content", "custom wheel, grouped wheel, wheel groups, wheel actions, what is in the wheel"),
             row("Levels", "one level, two levels, inner ring, outer ring, second ring, number of rings"),
             row("Edit wheel", "assign action, wheel slots, change wheel action, slot, sector, customize wheel, wheel assignments, repair layout, add child, wheel icons"),

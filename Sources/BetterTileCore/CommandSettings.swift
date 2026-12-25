@@ -120,13 +120,20 @@ public struct CommandSettings: Codable, Equatable, Sendable {
         return true
     }
 
-    /// The copy follows the original and becomes the active preset.
+    /// The copy follows the original. A copy of the active preset becomes the active one.
     public mutating func duplicatePreset(_ id: UUID) -> Bool {
         guard presets.count < Self.maximumPresets, let index = presets.firstIndex(where: { $0.id == id }),
               let name = presetName(presets[index].name + " Copy") else { return false }
         let copy = LayoutWheelPreset(name: name, contents: presets[index].contents)
         presets.insert(copy, at: index + 1)
-        activePreset = copy.id
+        if activePreset == id { activePreset = copy.id }
+        return true
+    }
+
+    /// Moves a preset one or more places. A swap in the open wheel follows this order.
+    public mutating func movePreset(_ id: UUID, by offset: Int) -> Bool {
+        guard offset != 0, let index = presets.firstIndex(where: { $0.id == id }), presets.indices.contains(index + offset) else { return false }
+        presets.insert(presets.remove(at: index), at: index + offset)
         return true
     }
 

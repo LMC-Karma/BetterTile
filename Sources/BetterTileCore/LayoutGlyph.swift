@@ -85,6 +85,8 @@ public enum LayoutGlyph: Hashable, Sendable {
     case mode(LayoutMode)
     /// The master icon for "Choose Layout" and for layout settings in general.
     case layouts
+    /// The mark of the Layout Wheel: eight dots around a hub. It is not a layout, so `all` leaves it out.
+    case wheel
 
     /// Every distinct icon, in the order the set is presented.
     public static let all: [LayoutGlyph] =
@@ -97,6 +99,13 @@ public enum LayoutGlyph: Hashable, Sendable {
     public static let paneRadius = 1.75
     /// Distance between parallel centre lines of separate panes.
     public static let separation = 3.5
+    /// The mark of the Layout Wheel, as parts of its side. Settings draws it with the same numbers.
+    public static let wheelRingRadius = 0.39
+    public static let wheelDotRadius = 0.085
+    public static let wheelHubRadius = 0.13
+    /// The side in canvas units. A round mark is as high as it is wide, so it
+    /// stays a little narrower than a pane to look as large.
+    static let wheelSide = 21.0
     /// The canvas size beside a symbol of the given point size.
     public static let canvasScale = 1.265
     /// Pane numbers never draw under 9 points. At the 52 point Settings size this raises the
@@ -119,6 +128,7 @@ public enum LayoutGlyph: Hashable, Sendable {
         case let .layout(preset): preset.title
         case let .mode(mode): mode.availableMode.title
         case .layouts: "Layouts"
+        case .wheel: "Layout Wheel"
         }
     }
 
@@ -133,6 +143,7 @@ public enum LayoutGlyph: Hashable, Sendable {
             case .manual, .linked: "bt.mode.manual"
             }
         case .layouts: "bt.layouts"
+        case .wheel: "bt.wheel"
         }
     }
 
@@ -194,8 +205,26 @@ public enum LayoutGlyph: Hashable, Sendable {
                 .pane(.init(1.75, 7.75, 11.25, 12)),
                 .pane(.init(16.5, 7.75, 5.75, 12)),
             ]
+        case .wheel:
+            Self.wheelParts
         }
     }
+
+    private static let wheelParts: [LayoutGlyphPart] = {
+        let middle = canvasUnits / 2
+        func circle(_ x: Double, _ y: Double, _ radius: Double) -> [LayoutGlyphCommand] {
+            [.move(x: x, y: y - radius), .arc(radius: radius, x: x + radius, y: y), .arc(radius: radius, x: x, y: y + radius),
+             .arc(radius: radius, x: x - radius, y: y), .arc(radius: radius, x: x, y: y - radius), .close]
+        }
+        // The stroke reaches the edge of a dot, and a point in the middle fills what the stroke leaves open.
+        let dot = wheelDotRadius * wheelSide - LayoutGlyphWeight.regular.strokeAtReferenceSize / 2
+        let dots = (0..<8).map { slot -> LayoutGlyphPart in
+            let angle = Double(slot) * .pi / 4, ring = wheelRingRadius * wheelSide
+            let x = middle + sin(angle) * ring, y = middle - cos(angle) * ring
+            return .path(circle(x, y, dot) + [.move(x: x, y: y), .line(x: x, y: y)])
+        }
+        return dots + [.path(circle(middle, middle, wheelHubRadius * wheelSide))]
+    }()
 
     /// Pane numbers for the Settings starting-layout pictures. Empty for
     /// every icon but the five layouts.
@@ -284,7 +313,8 @@ public enum LayoutGlyph: Hashable, Sendable {
     ) -> LayoutGlyphDrawing {
         let scale = canvasSize / Self.canvasUnits
         let stroke = Self.strokeWidth(canvasSize: canvasSize, weight: weight, displayScale: displayScale)
-        let snaps = displayScale == 1 && canvasSize < 20
+        // The mark of the wheel has curves only.
+        let snaps = displayScale == 1 && canvasSize < 20 && self != .wheel
         let phase = Double(Int((stroke * displayScale).rounded(.toNearestOrAwayFromZero)) % 2) / 2
         // Round half up, as the reference renderer does.
         func place(_ value: Double) -> Double {

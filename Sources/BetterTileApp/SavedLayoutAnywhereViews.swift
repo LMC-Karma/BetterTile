@@ -81,23 +81,28 @@ struct SavedLayoutPanelSection: View {
                 Divider()
                 if let followed = model.followedSavedLayout {
                     HStack(spacing: 8) {
-                        Circle().fill(.tint).frame(width: 8, height: 8)
-                            .background {
-                                Circle().fill(Color.accentColor.opacity(0.25)).frame(width: 14, height: 14)
-                            }
-                        Text("Following \(followed.layoutName)").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        Label {
+                            Text("Following \(followed.layoutName)").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        } icon: {
+                            Image(systemName: MenuPanelRow.following.symbolName).foregroundStyle(.tint)
+                        }
+                        .labelStyle(.menuPanel)
+                        .help("Following \(followed.layoutName)")
                         Spacer(minLength: 4)
                         Button("Stop") { model.stopFollowingSavedLayout() }
                             .controlSize(.small)
                     }
-                    .padding(8)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, MenuPanelLabelStyle.inset)
                     .background(SettingsColor.accentSoft, in: .settings(SettingsRadius.inner))
                     .padding(.bottom, 6)
                 }
-                Text("Saved Layouts").font(.system(size: 12, weight: .semibold))
+                Label("Saved Layouts", row: .savedLayouts).labelStyle(.menuPanel).font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, MenuPanelLabelStyle.inset)
                 if !model.savedLayoutActions.menuEntries.isEmpty {
                     Text(model.savedLayoutActionTargetName.map { "On: \($0) · Current desktop" } ?? "Focus an app window to apply a layout.")
                         .font(SettingsFont.caption).foregroundStyle(.secondary)
+                        .padding(.leading, MenuPanelLabelStyle.textInset).padding(.trailing, MenuPanelLabelStyle.inset)
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(model.savedLayoutActions.menuEntries) { entry in
@@ -114,6 +119,7 @@ struct SavedLayoutPanelSection: View {
                                         ShortcutLabel(shortcut: model.savedLayoutActions.store.settings(for: entry.file).shortcut, emptyLabel: "", size: 11)
                                             .foregroundStyle(.secondary)
                                     }.padding(.vertical, SavedLayoutMenuThumbnailMetrics.rowVerticalPadding)
+                                    .padding(.horizontal, MenuPanelLabelStyle.inset)
                                     .frame(height: SavedLayoutMenuThumbnailMetrics.rowHeight).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).disabled(model.savedLayoutApplier?.isBusy == true || !model.hasAccessibilityPermission)
@@ -122,12 +128,16 @@ struct SavedLayoutPanelSection: View {
                         }
                     }.frame(height: CGFloat(min(4, model.savedLayoutActions.menuEntries.count)) * SavedLayoutMenuThumbnailMetrics.rowHeight)
                 }
-                SavedLayoutPanelRun(model: model)
+                SavedLayoutPanelRun(model: model).padding(.horizontal, MenuPanelLabelStyle.inset)
                 if let message = model.savedLayoutActions.message {
-                    Text(message).font(SettingsFont.caption).fixedSize(horizontal: false, vertical: true)
+                    MenuPanelResult(message: message, mark: "exclamationmark").font(SettingsFont.caption)
+                        .padding(.horizontal, MenuPanelLabelStyle.inset)
                 }
-                Button("Open Saved Layouts…") { model.requestedSettingsDestination = .savedLayouts; openSettings?() }
-                    .buttonStyle(.plain).foregroundStyle(.tint).font(SettingsFont.caption)
+                Button { model.requestedSettingsDestination = .savedLayouts; openSettings?() } label: {
+                    Label("Open Saved Layouts…", row: .openSavedLayouts).labelStyle(.menuPanel).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(.tint).font(SettingsFont.caption)
+                .padding(.horizontal, MenuPanelLabelStyle.inset)
                 Divider()
             }
         }
@@ -140,6 +150,7 @@ struct SavedLayoutPanelRunText {
     let summary: String?
     let details: [String]
     let message: String?
+    let mark: String
 
     init(run: SavedLayoutRun, message: String?) {
         let presentation = run.presentation
@@ -147,6 +158,15 @@ struct SavedLayoutPanelRunText {
         summary = presentation.title.contains(presentation.summary) ? nil : presentation.summary
         details = run.planPresentation?.lines ?? []
         self.message = message == presentation.title ? nil : message
+        mark = Self.mark(presentation.severity)
+    }
+
+    static func mark(_ severity: SavedLayoutResultPresentation.Severity) -> String {
+        switch severity {
+        case .success: "checkmark"
+        case .warning: "exclamationmark"
+        case .failure: "xmark"
+        }
     }
 }
 
@@ -155,20 +175,22 @@ struct SavedLayoutPanelRun: View {
     var body: some View {
         if let applier = model.savedLayoutApplier {
             if applier.isApplying {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Applying…").fontWeight(.semibold)
-
-                }.font(SettingsFont.caption)
+                Label("Applying…", row: .applying).labelStyle(.menuPanel).font(SettingsFont.caption.weight(.semibold))
             } else if let run = applier.lastRun {
                 let text = SavedLayoutPanelRunText(run: run, message: applier.undoUnavailableReason(run) ?? applier.message)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(text.title).fontWeight(.semibold)
-                    if let summary = text.summary { Text(summary) }
-                    ForEach(Array(text.details.enumerated()), id: \.offset) { _, line in Text(line) }
-                    if applier.canUndo(run) {
-                        Button("Undo Apply") { applier.startUndo(displayID: run.displayID) }
+                    MenuPanelResult(message: text.title, mark: text.mark).fontWeight(.semibold)
+                    Group {
+                        if let summary = text.summary { Text(summary) }
+                        ForEach(Array(text.details.enumerated()), id: \.offset) { _, line in Text(line) }
+                        if applier.canUndo(run) {
+                            Button(AppCommand.action(.undoApply).title, systemImage: AppCommand.action(.undoApply).symbolName) {
+                                applier.startUndo(displayID: run.displayID)
+                            }
+                        }
+                        if let message = text.message { Text(message).foregroundStyle(.secondary) }
                     }
-                    if let message = text.message { Text(message).foregroundStyle(.secondary) }
+                    .padding(.leading, MenuPanelLabelStyle.textInset - MenuPanelLabelStyle.inset)
                 }.font(SettingsFont.caption)
             }
         }

@@ -99,6 +99,140 @@ import Testing
         #expect(dock.runtime.bar?.navigation.current == .init(rawValue: 2) && dock.runtime.barHasActions)
     }
 
+    /// More desktops than the simulated Dock starts with. A visit arrives at
+    /// once and settles like a real desktop change.
+    private func addDesktops(_ count: UInt64, to dock: SimulatedDock) {
+        let system = dock.fixture.system, main = system.mainDisplay.id
+        let order = (1...count).map { NativeSpaceID(rawValue: $0) }
+        system.desktopObservation?.knownSpacesByDisplay[main] = Set(order)
+        system.desktopObservation?.desktopOrder[main] = order
+        openApps(in: dock)
+    }
+
+    /// One app with a window on each desktop that is not in view. Its
+    /// activation brings that desktop at once.
+    private func openApps(in dock: SimulatedDock) {
+        let system = dock.fixture.system, main = system.mainDisplay.id
+        dock.runtime.visitInputIsQuiet = { _ in true }
+        for space in system.desktopObservation?.desktopOrder[main] ?? [] where space.rawValue != 1 {
+            var window = system.windows[0]
+            window.id = .init(rawValue: "remote-\(space.rawValue)")
+            window.processIdentifier = 5_000 + Int32(space.rawValue)
+            window.bundleIdentifier = "com.example.Remote\(space.rawValue)"
+            system.windows.append(window)
+            system.desktopObservation?.windowMembership[window.id] = [space]
+        }
+        system.onApplicationActivation = { [unowned dock] in arrive(at: desktop(of: $0, in: dock), in: dock) }
+    }
+
+    private func desktop(of pid: Int32, in dock: SimulatedDock) -> NativeSpaceID {
+        .init(rawValue: pid > 5_000 ? UInt64(pid - 5_000) : 1)
+    }
+
+    private func arrive(at space: NativeSpaceID, in dock: SimulatedDock) {
+        dock.fixture.system.desktopObservation?.currentSpaceByDisplay[dock.fixture.system.mainDisplay.id] = space
+        dock.fixture.model.beginActiveSpaceStabilization()
+    }
+
+    /// Hold the bar with the pointer on desktop `index` while the Dock hides.
+    private func holdBar(_ dock: SimulatedDock, at index: Int = 1) async throws {
+        dock.pointer = dock.shown.center
+        await dock.run(200)
+        let bar = try #require(dock.runtime.placement)
+        dock.pointer = try #require(dock.runtime.switching.barFolded ? bar.foldedControl(showsNumber: true)?.center
+            : bar.desktopCenter(at: index, in: nil))
+        await dock.run(48)
+        await dock.slide(to: 1)
+        await dock.run(1_000)
+        try #require(dock.runtime.barHasActions && dock.control?.alphaValue == 1)
+    }
+
+    private func settle(_ dock: SimulatedDock) async throws {
+        for _ in 0..<400 where dock.fixture.model.isStabilizingSpace || !dock.runtime.barHasActions {
+            await dock.run(16)
+        }
+        await dock.run(100)
+    }
+
+    /// Everything else that a resting Dock would have read.
+    @Test(arguments: ["added", "removed", "swipe", "full screen", "no answer"])
+    func aHeldBarFollowsTheDesktops(_ change: String) async throws {
+        let dock = try SimulatedDock(edge: .bottom, bar: .besideDock), runtime = dock.runtime
+        let system = dock.fixture.system, main = system.mainDisplay.id
+        defer { dock.close() }
+        addDesktops(5, to: dock)
+        try await holdBar(dock)
+        let control = try #require(dock.control)
+        func order(_ order: [UInt64]) {
+            system.desktopObservation?.knownSpacesByDisplay[main] = Set(order.map { .init(rawValue: $0) })
+            system.desktopObservation?.desktopOrder[main] = order.map { .init(rawValue: $0) }
+        }
+        switch change {
+        case "added": order([1, 2, 3, 4, 5, 6])
+        case "removed": order([1, 2, 3, 4])
+        case "swipe", "no answer":
+            if change == "no answer" { dock.missing = true }
+            system.desktopObservation?.currentSpaceByDisplay[main] = .init(rawValue: 4)
+            dock.fixture.model.beginActiveSpaceStabilization()
+        default: system.desktopObservation?.fullscreenSpaceIDs = [.init(rawValue: 1)]
+        }
+        try await settle(dock)
+        await dock.run(3_200)
+        switch change {
+        case "added", "removed": #expect(runtime.bar?.items.count == (change == "added" ? 6 : 4) && runtime.barHasActions)
+        case "swipe", "no answer": #expect(runtime.bar?.navigation.current == .init(rawValue: 4) && runtime.barHasActions)
+        default: #expect(control.contentView == nil, "The bar never stays over a full-screen app")
+        }
+    }
+
+    /// The bar cannot act during a visit. It keeps the last click of that time,
+    /// visits it from where the first visit ends, and drops it when the pointer
+    /// leaves or macOS goes to another desktop. A real click is input, so it
+    /// also ends the first visit.
+    @Test(arguments: ["settling", "on its way", "pointer leaves", "swipe"])
+    func aClickDuringAVisitWaitsForItsEnd(_ what: String) async throws {
+        let dock = try SimulatedDock(edge: .bottom, bar: .rail), runtime = dock.runtime
+        let system = dock.fixture.system, main = system.mainDisplay.id
+        defer { dock.close() }
+        addDesktops(5, to: dock)
+        runtime.switching.stayVisible = true
+        await dock.run(700)
+        var clicked = 0.0, visits: [String] = [], arrives = what != "on its way"
+        runtime.visitInputIsQuiet = { $0 >= clicked }
+        system.onApplicationActivation = { [unowned dock] in
+            let target = desktop(of: $0, in: dock)
+            visits.append("\(system.desktopObservation?.currentSpace(on: main)?.rawValue ?? 0) to \(target.rawValue)")
+            if arrives { arrive(at: target, in: dock) }
+        }
+        func lit() -> [Int]? { runtime.bar?.items.filter(\.current).map(\.number) }
+        func click(_ number: Int) throws {
+            dock.pointer = try #require(runtime.placement?.desktopCenter(at: number - 1, in: nil))
+            clicked = ProcessInfo.processInfo.systemUptime // real-time: the app compares the time of a click with the system uptime
+            runtime.chooseDesktop(.init(rawValue: UInt64(number)), from: try #require(runtime.bar))
+            #expect(lit() == [number], "The click lights its number at once")
+        }
+        try click(3)
+        for _ in 0..<50 where visits.isEmpty { await dock.run(16) }
+        try #require(visits == ["1 to 3"] && !runtime.barHasActions)
+        try click(2)
+        try click(5)
+        switch what {
+        case "on its way":
+            await dock.run(400)
+            #expect(visits == ["1 to 3"] && lit() == [5], "macOS still finishes the first move")
+            arrives = true
+            arrive(at: .init(rawValue: 3), in: dock)
+        case "pointer leaves": dock.pointer = BTPoint(x: 500, y: 300)
+        case "swipe": arrive(at: .init(rawValue: 4), in: dock)
+        default: break
+        }
+        await dock.run(3_000)
+        let end = what == "pointer leaves" ? 3 : what == "swipe" ? 4 : 5
+        #expect(visits == (end == 5 ? ["1 to 3", "3 to 5"] : ["1 to 3"]))
+        #expect(lit() == [end] && runtime.bar?.navigation.current == .init(rawValue: UInt64(end)) && runtime.barHasActions)
+        #expect(dock.fixture.model.statusMessage?.contains("Couldn’t verify") != true)
+    }
+
     @Test(arguments: ["permission", "display", "full screen", "stopped"])
     func aRealEndRemovesTheBar(_ cause: String) async throws {
         let dock = try SimulatedDock(edge: .bottom, bar: .rail)

@@ -1221,13 +1221,20 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 #endif
 
+    /// The menu of a secondary click on the menu bar icon.
+    func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        populateApplicationCommands(in: menu)
+        // The same commands in the menu bar leave this choice to macOS.
+        for item in menu.items { item.showIcon(item.image) }
+        return menu
+    }
+
     private func showContextMenu() {
         closePopover()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let menu = NSMenu()
-            populateApplicationCommands(in: menu)
-            statusItem.menu = menu
+            statusItem.menu = makeContextMenu()
             statusItem.button?.performClick(nil)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -1500,39 +1507,43 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     @discardableResult
-    private func populateApplicationCommands(in menu: NSMenu) -> NSMenuItem? {
+    func populateApplicationCommands(in menu: NSMenu) -> NSMenuItem? {
         @discardableResult
-        func addItem(_ title: String, action: Selector, keyEquivalent: String = "") -> NSMenuItem {
+        func addItem(_ title: String, symbol: String, action: Selector, keyEquivalent: String = "") -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             item.target = self
             menu.addItem(item)
             return item
         }
 
-        addItem("Setup Assistant…", action: #selector(showSetupAssistant))
-        addItem(model.commands.menuTitle(.action(.openSettings)), action: #selector(showSettings), keyEquivalent: ",")
-        addItem(model.commands.menuTitle(.window(.showTabBar)), action: #selector(showTabBar))
+        addItem("Setup Assistant…", symbol: "checklist", action: #selector(showSetupAssistant))
+        addItem(model.commands.menuTitle(.action(.openSettings)), symbol: AppCommand.action(.openSettings).symbolName, action: #selector(showSettings), keyEquivalent: ",")
+        addItem(model.commands.menuTitle(.window(.showTabBar)), symbol: AppCommand.window(.showTabBar).symbolName, action: #selector(showTabBar))
         let workspaceItem = NSMenuItem(title: "Desktop Workspaces", action: nil, keyEquivalent: "")
+        workspaceItem.image = AppCommand.action(.desktopsMenu).menuImage()
         workspaceItem.submenu = workspaces.makeMenu()
         menu.addItem(workspaceItem)
         var updateItem: NSMenuItem?
 #if !DEBUG
-        updateItem = addItem("Check for Updates…", action: #selector(checkForUpdates(_:)))
+        updateItem = addItem("Check for Updates…", symbol: Self.updateSymbol, action: #selector(checkForUpdates(_:)))
         configureUpdateMenuItem(updateItem)
 #endif
-        addItem("Send Feedback…", action: #selector(sendFeedback))
-        addItem(CopyDiagnosticsCommand.menuTitle, action: #selector(copyDiagnostics))
+        addItem("Send Feedback…", symbol: "exclamationmark.bubble", action: #selector(sendFeedback))
+        addItem(CopyDiagnosticsCommand.menuTitle, symbol: "doc.on.doc", action: #selector(copyDiagnostics))
         menu.addItem(.separator())
-        addItem("Quit \(BetterTileVariant.displayName)", action: #selector(quitApplication), keyEquivalent: "q")
+        addItem("Quit \(BetterTileVariant.displayName)", symbol: MenuPanelRow.quit.symbolName, action: #selector(quitApplication), keyEquivalent: "q")
         return updateItem
     }
 
 #if !DEBUG
+    private static let updateSymbol = "arrow.down.circle"
+
     private func configureUpdateMenuItem(_ item: NSMenuItem?) {
         guard let item else { return }
         guard let update = updatePresentation.state.availableUpdate else {
             item.title = "Check for Updates…"
-            item.image = nil
+            item.image = NSImage(systemSymbolName: Self.updateSymbol, accessibilityDescription: nil)
             item.badge = nil
             item.toolTip = nil
             item.setAccessibilityLabel(nil)
@@ -1619,7 +1630,7 @@ private struct BetterTileMenuPanel: View {
             if let update = updatePresentation.state.availableUpdate {
                 Button(action: checkForUpdates) {
                     HStack {
-                        Label("Update available", systemImage: "arrow.down.circle.fill")
+                        Label("Update available", row: .update).labelStyle(.menuPanel)
                         Spacer()
                         Text(update.displayVersion)
                             .font(.caption2.weight(.semibold))
@@ -1630,6 +1641,7 @@ private struct BetterTileMenuPanel: View {
                             .lineLimit(1)
                             .accessibilityLabel("Update available, version \(update.displayVersion)")
                     }
+                    .padding(.horizontal, MenuPanelLabelStyle.inset)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("View update, version \(update.displayVersion)")
@@ -1709,11 +1721,13 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
             if !isEditing { SavedLayoutPanelSection(model: model, openSettings: openSettings) }
 
             HStack {
-                Text(hasOnlyWindowActions ? "Window actions" : "Actions")
+                Label(hasOnlyWindowActions ? "Window actions" : "Actions", row: hasOnlyWindowActions ? .windowActions : .actions)
+                    .labelStyle(.menuPanel)
                 Spacer()
                 Text("\(commands.count) selected")
             }
             .font(.system(size: 11))
+            .padding(.horizontal, MenuPanelLabelStyle.inset)
             .foregroundStyle(PopupGlass.secondaryText)
 
             Group {
@@ -1740,20 +1754,18 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
 
             Group {
                 if !isEditing, let feedback = model.lastActionFeedback {
-                    Label {
-                        Text(feedback.message)
-                    } icon: {
-                        Image(systemName: "\(feedback.symbolName).circle.fill")
-                            .foregroundStyle(feedback.kind == .success ? Color.green : Color.orange)
-                    }
+                    MenuPanelResult(message: feedback.message, mark: feedback.symbolName)
                 } else {
                     Text(isEditing ? "Drag \(hasOnlyWindowActions ? "window actions" : "actions") into your preferred order."
                         : hasOnlyWindowActions ? "Choose an action for the focused window." : "Window actions use the focused window.")
                         .foregroundStyle(PopupGlass.secondaryText)
+                        // On the line of the names, where a result has its text.
+                        .padding(.leading, MenuPanelLabelStyle.textInset - MenuPanelLabelStyle.inset)
                 }
             }
             .font(.system(size: 11))
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, MenuPanelLabelStyle.inset)
 
             Divider()
             MenuPanelBottomBar(openSettings: openSettings, quit: quit)
@@ -2343,8 +2355,9 @@ struct MenuPanelControls: View {
                     Label {
                         Text("Accessibility required")
                     } icon: {
-                        Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                        Image(systemName: MenuPanelRow.needsAccess.symbolName).foregroundStyle(.orange)
                     }
+                    .labelStyle(.menuPanel)
                     Spacer()
                     Button("Setup…") { openSetup?() }
                         .controlSize(.small)
@@ -2354,22 +2367,23 @@ struct MenuPanelControls: View {
             // The icons need about 61 pt more than the text-only control. The label moves to its own
             // line and the picker takes the full width of the card.
             VStack(alignment: .leading, spacing: 6) {
-                Text("Window mode")
+                Label("Window mode", row: .windowMode)
+                    .labelStyle(.menuPanel)
                     .font(.system(size: 12))
                 MenuPanelModePicker(selection: Binding(get: { activeMode }, set: { setMode?($0) }),
                                     isInteractive: setMode != nil)
             }
 
-            Text(contextDescription)
+            Label(contextDescription, row: .activeDisplay)
+                .labelStyle(.menuPanel)
                 .font(.system(size: 11))
                 .foregroundStyle(PopupGlass.secondaryText)
                 .lineLimit(1)
                 .help(contextDescription)
 
-            Toggle(
-                "Drag snapping",
-                isOn: Binding(get: { snappingEnabled }, set: { setSnappingEnabled?($0) })
-            )
+            Toggle(isOn: Binding(get: { snappingEnabled }, set: { setSnappingEnabled?($0) })) {
+                Label("Drag snapping", row: .dragSnapping).labelStyle(.menuPanel)
+            }
             .toggleStyle(SettingsSwitchStyle())
             .controlSize(.small)
             .font(.system(size: 12))
@@ -2400,6 +2414,8 @@ struct MenuPanelActionButton: View {
     let command: AppCommand
     var title: String?
     let shortcut: BetterTileCore.KeyboardShortcut?
+    /// The panes of a Saved Layout, for its picture.
+    var panes: [NormalizedRect]?
     /// The state of a switch or a mode. Nil for a command without one.
     var isOn: Bool?
     var isEnabled = true
@@ -2417,7 +2433,7 @@ struct MenuPanelActionButton: View {
     var body: some View {
         Button(action: perform) {
             HStack(spacing: 8) {
-                CommandGlyph(command: command)
+                CommandGlyph(command: command, panes: panes)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(name)
                         .font(.system(size: 12, weight: .medium))
@@ -2523,8 +2539,8 @@ struct MenuPanelBottomBar: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            BottomBarButton(title: "Settings", symbol: "gearshape", run: openSettings)
-            BottomBarButton(title: "Quit", symbol: "power", run: quit)
+            BottomBarButton(title: "Settings", symbol: MenuPanelRow.settings.symbolName, run: openSettings)
+            BottomBarButton(title: "Quit", symbol: MenuPanelRow.quit.symbolName, run: quit)
         }
         .frame(height: 30)
         .padding(.top, 2)

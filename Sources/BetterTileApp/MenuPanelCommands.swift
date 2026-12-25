@@ -190,21 +190,21 @@ struct MenuPanelRows: View {
         Group {
             if let row = desktops == nil ? .sample : desktops?.row {
                 HStack(spacing: MenuPanelMetrics.gap) {
-                    step(.action(.previousDesktop), "chevron.left")
-                    MenuPanelMenuButton(symbol: AppCommand.action(.desktopsMenu).symbolName, title: row.name,
+                    step(.action(.previousDesktop))
+                    MenuPanelMenuButton(row: .desktops, title: row.name,
                                         detail: "\(row.number) of \(row.count)", help: "Desktops") { anchor in
                         guard let desktops else { return }
                         let menu = model.commands.desktopsMenu(desktops.target, willPerform: close)
                         model.commands.presentMenuBelow(menu, anchor)
                     }
-                    step(.action(.nextDesktop), "chevron.right")
+                    step(.action(.nextDesktop))
                 }
                 .onHover { if $0 { desktops?.pointerEntered() } }
             } else if desktops?.keepsSpace == true {
                 Color.clear.frame(height: MenuPanelMenuButton.height)
             }
             if presets.count > 1, model.configuration.layoutWheel.isEnabled {
-                MenuPanelMenuButton(symbol: AppCommand.action(.nextPreset).symbolName, title: model.commandSettings.settings.active.name,
+                MenuPanelMenuButton(row: .wheelPreset, title: model.commandSettings.settings.active.name,
                                     detail: "Layout Wheel", help: "Layout Wheel preset") { anchor in
                     guard desktops != nil else { return }
                     model.commands.presentMenuBelow(model.commands.presetsMenu(.panel), anchor)
@@ -216,14 +216,14 @@ struct MenuPanelRows: View {
         .accessibilityHidden(desktops == nil)
     }
 
-    private func step(_ command: AppCommand, _ symbol: String) -> some View {
+    private func step(_ command: AppCommand) -> some View {
         let problem = desktops?.problems[command]
         return Button {
             guard let desktops else { return }
             close()
             model.commands.perform(command, desktops.target)
         } label: {
-            Image(systemName: symbol)
+            Image(systemName: command.symbolName)
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 34, height: MenuPanelMenuButton.height)
                 .contentShape(Rectangle())
@@ -238,7 +238,7 @@ struct MenuPanelRows: View {
 /// A row of the panel that opens a native menu below itself.
 struct MenuPanelMenuButton: View {
     static let height: CGFloat = 32
-    let symbol: String
+    let row: MenuPanelRow
     let title: String
     let detail: String
     let help: String
@@ -247,14 +247,14 @@ struct MenuPanelMenuButton: View {
 
     var body: some View {
         Button { open(anchor) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 12)).frame(width: 18)
+            HStack(spacing: MenuPanelLabelStyle.spacing) {
+                row.icon.font(.system(size: MenuPanelLabelStyle.symbolSize)).frame(width: MenuPanelLabelStyle.iconWidth)
                 Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Text(detail).font(.system(size: 11)).fixedSize()
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, MenuPanelLabelStyle.inset)
             .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
             .background(MenuAnchor(view: anchor))
             .contentShape(Rectangle())
@@ -265,7 +265,7 @@ struct MenuPanelMenuButton: View {
         .help(help)
     }
 
-    private struct MenuAnchor: NSViewRepresentable {
+    struct MenuAnchor: NSViewRepresentable {
         let view: NSView
         func makeNSView(context: Context) -> NSView { view }
         func updateNSView(_ view: NSView, context: Context) {}
@@ -283,6 +283,7 @@ struct MenuPanelCommandGrid: View {
             ForEach(model.panelCommands) { command in
                 let problem = problem(command)
                 MenuPanelActionButton(command: command, title: model.commands.title(command), shortcut: model.shortcut(for: command),
+                                      panes: model.savedLayoutPanes(command),
                                       isOn: model.commands.isOn(command, target(command)), isEnabled: problem == nil, problem: problem) {
                     if !Self.staysOpen(after: command) { close() }
                     // The display in use at the click counts, not the one that the tile was drawn with.

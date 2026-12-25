@@ -88,7 +88,8 @@ import Testing
             }
         }
         let palette = SavedLayoutMenuThumbnailTests.palette
-        let column = (MenuPanelMetrics.padding + Metrics.padding) * scale...(MenuPanelMetrics.padding + Metrics.size.width - Metrics.padding) * scale
+        let start = MenuPanelMetrics.padding + MenuPanelLabelStyle.inset
+        let column = (start + Metrics.padding) * scale...(start + Metrics.size.width - Metrics.padding) * scale
         var counts: [String: CGFloat] = [:]
         var outside = 0
         for y in 0..<bitmap.pixelsHigh {

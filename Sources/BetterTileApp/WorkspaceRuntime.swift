@@ -364,6 +364,25 @@ import os
     private var checksAfterPause = false
     private var approach = DesktopBarApproach()
     private var holdingRetreatingDock = false
+    /// The last desktop clicked while the bar could not act yet. The first
+    /// check that lets the bar act again visits it.
+    private var keptDesktop: KeptDesktop?
+    private struct KeptDesktop {
+        let id: NativeSpaceID
+        let display: DisplayID
+        let order: [NativeSpaceID]
+        let clicked: TimeInterval
+        let expires: ContinuousClock.Instant
+        /// The desktops that can be current when the bar can act again.
+        let places: Set<NativeSpaceID>
+    }
+    /// Where the last visit started and where it was going.
+    private var visitPlaces: Set<NativeSpaceID> = []
+    /// A bar that the pointer held keeps its frame until the pointer leaves it.
+    private var keepsBarFrame = false
+    /// Longer than one visit needs to arrive. A later click is no longer
+    /// what the user saw.
+    private static let longestKeep = Duration.seconds(2)
     private var edgeDisplays: [DisplaySnapshot] = []
     private var edgeTopology: NativeDesktopObservation?
     private var edgeUntil: ContinuousClock.Instant?
@@ -929,6 +948,7 @@ import os
     }
 
     func beginPicker(held: Bool = false, reverse: Bool = false) {
+        forgetKeptDesktop()
         guard !suspended, !secureInputEnabled() else { cancel(); return }
         let revealAt = model.clock.now + .milliseconds(95)
         cancelVisit()
@@ -1283,6 +1303,7 @@ import os
         visitGeneration &+= 1
         model.pendingWorkspaceVisit = nil
         keyActivation = nil
+        forgetKeptDesktop()
         interruptedVisit?.cancel()
         (interruptedVisit, stopsNextPress) = (nil, false)
         visit?.cancel()
@@ -1317,8 +1338,11 @@ import os
             }
             guard !Task.isCancelled, let self else { return }
             interruptedVisit = nil
-            // A dialog or a setup run is newer work.
-            if let target, !suspended, !isVisible(target) { reportUnavailable(on: target.displayID) }
+            // A dialog, a setup run, another desktop click or a swipe to
+            // another desktop is newer work.
+            guard let target, !suspended, keptDesktop == nil else { return }
+            let current = visibleDesktop(on: target.displayID)
+            if current != target.spaceID, current.map(visitPlaces.contains) != false { reportUnavailable(on: target.displayID) }
         }
     }
 
@@ -1327,8 +1351,11 @@ import os
     }
 
     private func isVisible(_ desktop: SavedLayoutDesktop) -> Bool {
-        let live = model.settlingDesktopTopology() ?? model.workspaceDesktop(on: desktop.displayID)?.1
-        return live?.currentSpace(on: desktop.displayID) == desktop.spaceID
+        visibleDesktop(on: desktop.displayID) == desktop.spaceID
+    }
+
+    private func visibleDesktop(on display: DisplayID) -> NativeSpaceID? {
+        (model.settlingDesktopTopology() ?? model.workspaceDesktop(on: display)?.1)?.currentSpace(on: display)
     }
 
     private func choose(_ id: WindowID, from source: WorkspaceObservation,
@@ -1514,6 +1541,7 @@ import os
         cancel()
         suspended = true
         travelling = target.map { SavedLayoutDesktop(displayID: origin.displayID, spaceID: $0) }
+        visitPlaces = [origin.spaceID, target ?? origin.spaceID]
         ignoreRestingPointer()
         if let main = readScreens().first { followDesktopChange(main: main) }
         let fromKeys = startsFromKeys
@@ -2077,9 +2105,15 @@ import os
         switching.problem = nil
         if choice == trigger && choice == switching.shortcut { return }
         let previous = trigger
-        if choice != .off && (!model.workspaceAvailable || shortcutConflictDetail(choice, choosing: true) != nil) {
-            switching.problem = "Check Accessibility and turn on BetterTile shortcuts. Choose a shortcut that’s free."
-            return
+        if choice != .off {
+            guard model.workspaceAvailable else {
+                switching.problem = "Check Accessibility and turn on BetterTile shortcuts. Choose a shortcut that’s free."
+                return
+            }
+            if let conflict = shortcutConflictDetail(choice, choosing: true) {
+                switching.problem = conflict
+                return
+            }
         }
         // A command loses to a stored choice, but a new choice must not take its keys.
         if let holder = model.commandHolding(choice.keys) {
@@ -2132,9 +2166,9 @@ import os
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func action(_ title: String, checked: Bool = false, enabled: Bool = true, note: String? = nil,
+        func action(_ title: String, _ symbol: String?, checked: Bool = false, enabled: Bool = true, note: String? = nil,
                     _ body: @escaping (WorkspaceRuntime) -> Void) {
-            let item = WorkspaceMenuItem(title: title) { [weak self] in
+            let item = WorkspaceMenuItem(title: title, symbol: symbol) { [weak self] in
                 if let self { body(self) }
             }
             item.isEnabled = enabled
@@ -2149,7 +2183,7 @@ import os
             let revision = setup.revision
             menu.addItem(.sectionHeader(title: "Setup"))
             if setup.busy {
-                action("Cancel", enabled: true) { $0.cancelSetup() }
+                action("Cancel", "xmark.circle", enabled: true) { $0.cancelSetup() }
             } else {
                 command(.action(.saveSetup), .init(setupRevision: revision))
                 command(.action(.restoreSetup), .init(setupRevision: revision))
@@ -2160,35 +2194,39 @@ import os
         command(.toggle(.desktopBar), .menu, showsReason: true)
         let settings = NSMenu(title: "Switching & Dock")
         for page in SettingsDestination.switchingDestinations {
-            settings.addItem(WorkspaceMenuItem(title: page.rawValue + "…") { [weak model] in
+            settings.addItem(WorkspaceMenuItem(title: page.rawValue + "…", symbol: page.symbolName) { [weak model] in
                 model?.requestedSettingsDestination = page
                 model?.openSettings()
             })
         }
-        menu.addItem(withTitle: "Switching & Dock", action: nil, keyEquivalent: "").submenu = settings
+        let switching = menu.addItem(withTitle: "Switching & Dock", action: nil, keyEquivalent: "")
+        switching.showIcon(AppCommand.action(.openSettings).menuImage())
+        switching.submenu = settings
         let context = model.workspaceDesktop()
         if let context { bindings.reconcile(context.1) }
         let current = context.flatMap { bindings.entry(for: $0.0) }
         menu.addItem(.sectionHeader(title: current?.customName ?? "Current desktop"))
         command(.action(.nameDesktop), .init(desktop: context?.0))
         if context == nil {
-            action("Focus an app on an available desktop", enabled: false) { _ in }
+            action("Focus an app on an available desktop", nil, enabled: false) { _ in }
         }
         if let current, let (desktop, _) = context {
             if let file = current.defaultLayoutFile {
                 let layout = model.savedLayoutActions.entries.first { $0.file == file }
                 let off = !model.savedLayoutsEnabled
                 action(layout.map { "Apply “\($0.name)”" } ?? (off ? "Apply Linked Layout" : "Linked layout unavailable"),
+                       AppCommand.savedLayout(file: file).symbolName,
                        enabled: layout != nil, note: off ? BetterTileModel.savedLayoutsOff : nil) {
                     $0.apply(file, on: desktop)
                 }
+                menu.items.last?.showIcon(AppCommand.savedLayout(file: file).menuImage(panes: model.savedLayoutPanes(.savedLayout(file: file))))
             }
             if setupModes[current.id] == nil {
-                action("Remove Workspace…", enabled: !setup.busy && navigation == nil) {
+                action("Remove Workspace…", "trash", enabled: !setup.busy && navigation == nil) {
                     $0.confirmRemoval(current, desktop: desktop)
                 }
             } else {
-                action("Remove Workspace…", enabled: false, note: "Part of the saved setup") { _ in }
+                action("Remove Workspace…", "trash", enabled: false, note: "Part of the saved setup") { _ in }
             }
         }
         let others = bindings.catalog.entries.filter { $0.id != current?.id }
@@ -2198,13 +2236,13 @@ import os
                 command(.workspace(entry.id.rawValue), .menu)
             } else {
                 if setupModes[entry.id] == nil && (reservations[entry.id] != nil || entry.remindAtSignIn) {
-                    action("Do Nothing at Sign-In for “\(entry.name)”") {
+                    action("Do Nothing at Sign-In for “\(entry.name)”", "bell.slash") {
                         if !$0.setReservation(nil, for: entry.id) {
                             $0.explain($0.store?.problem ?? "BetterTile couldn’t save the change.")
                         }
                     }
                 }
-                action("Use This Desktop for “\(entry.name)”", enabled: current == nil && context != nil) { runtime in
+                action("Use This Desktop for “\(entry.name)”", "link", enabled: current == nil && context != nil) { runtime in
                     guard let (desktop, observation) = runtime.model.workspaceDesktop(), context?.0 == desktop,
                           runtime.bindings.rebind(entry.id, to: desktop, observation: observation) else {
                         runtime.report("The desktop changed. Open the menu and choose again.", title: "The desktop changed",
@@ -2218,7 +2256,7 @@ import os
                     }
                     runtime.dockSchedule.invalidateTopology()
                 }
-                action("Create Desktop for “\(entry.name)”…", enabled: navigation == nil && model.workspaceAvailable) {
+                action("Create Desktop for “\(entry.name)”…", AppCommand.action(.addDesktop).symbolName, enabled: navigation == nil && model.workspaceAvailable) {
                     $0.addDesktop(for: entry)
                 }
             }
@@ -2226,17 +2264,17 @@ import os
         menu.addItem(.sectionHeader(title: "Manage desktops"))
         command(.action(.addDesktop), .menu)
         if reservations.keys.contains(where: { setupModes[$0] == nil }) {
-            action("Reconnect Desktops Now", enabled: !suspended && navigation == nil) { runtime in
+            action("Reconnect Desktops Now", "arrow.clockwise", enabled: !suspended && navigation == nil) { runtime in
                 runtime.loginTask?.cancel()
                 runtime.loginTask = Task { [weak runtime] in await runtime?.prepareReservedWorkspaces(chosen: true) }
             }
         }
-        action("Import Workspace Setup…", enabled: !suspended && navigation == nil) { runtime in
+        action("Import Workspace Setup…", "arrow.down.doc", enabled: !suspended && navigation == nil) { runtime in
             runtime.suspended = true
             defer { runtime.suspended = false }
             runtime.chooseWorkspaceSetup()
         }
-        if let problem = store?.problem { action(problem, enabled: false) { _ in } }
+        if let problem = store?.problem { action(problem, "exclamationmark.triangle", enabled: false) { _ in } }
     }
 
     private func confirmRemoval(_ entry: WorkspaceCatalog.Entry, desktop: SavedLayoutDesktop) {
@@ -2474,7 +2512,7 @@ import os
         if model.workspaceAvailable, switching.dock || hoverApps { startDockChecks() }
     }
 
-    private func startDockChecks() {
+    func startDockChecks() {
         dockTask?.cancel()
         dockTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -2583,6 +2621,8 @@ import os
         dockMissedAt = nil
         approach = DesktopBarApproach()
         holdingRetreatingDock = false
+        keepsBarFrame = false
+        keptDesktop = nil
         edgeDisplays = []
         edgeTopology = nil
         edgeUntil = nil
@@ -2756,6 +2796,48 @@ import os
         visitDesktop(id, expected: snapshot.navigation)
     }
 
+    /// A click on the bar. A visit that still settles stops the bar from
+    /// acting for a moment. Keep only the last click of that moment.
+    func chooseDesktop(_ id: NativeSpaceID, from snapshot: DesktopBarSnapshot) {
+        guard !switching.barFolded, barTakesClicks, bar?.navigation == snapshot.navigation else { return }
+        if dockReadiness == .ready, !barChangedDesktop, interruptedVisit == nil {
+            visitDesktop(id, from: snapshot)
+        } else if dockReadiness == .ready || travelling?.displayID == snapshot.navigation.display || model.isStabilizingSpace {
+            let live = (model.settlingDesktopTopology() ?? model.workspaceTopology())?.currentSpace(on: snapshot.navigation.display)
+            let visited = travelling != nil || interruptedVisit != nil ? visitPlaces : []
+            keptDesktop = KeptDesktop(id: id, display: snapshot.navigation.display, order: snapshot.navigation.missionControlOrder,
+                                      clicked: ProcessInfo.processInfo.systemUptime, expires: model.clock.now + Self.longestKeep,
+                                      places: visited.union([snapshot.navigation.current, live].compactMap { $0 }))
+            // Light its number now, and read the desktops before the visit.
+            barChangedDesktop = true
+            if let main = readScreens().first { followDesktopChange(main: main) }
+            // The next check could be up to a second away.
+            if dockTask != nil { startDockChecks() }
+        }
+    }
+
+    /// The bar lit the number of the click. Draw it again as it is.
+    private func forgetKeptDesktop() {
+        guard keptDesktop != nil else { return }
+        keptDesktop = nil
+        barChangedDesktop = bar != nil
+    }
+
+    /// Drop the click when the pointer left the bar, new input arrived, the
+    /// desktops are others or something else changed the desktop, such as a
+    /// swipe on the trackpad. Until the bar can act, only wait.
+    private func visitKeptDesktop(at point: BTPoint) {
+        guard let kept = keptDesktop else { return }
+        guard visibleBarRegion?.contains(point) == true, !switching.barFolded, picker == nil,
+              model.clock.now < kept.expires, visitInputIsQuiet(kept.clicked),
+              let bar, bar.navigation.display == kept.display, bar.navigation.missionControlOrder == kept.order,
+              kept.places.contains(bar.navigation.current)
+        else { forgetKeptDesktop(); return }
+        guard barHasActions, !barChangedDesktop, navigation == nil, interruptedVisit == nil else { return }
+        forgetKeptDesktop()
+        visitDesktop(kept.id, from: bar)
+    }
+
     private func visitDesktop(_ id: NativeSpaceID, expected: DesktopNavigation) {
         closeDrawer()
         ignoreRestingPointer()
@@ -2806,10 +2888,17 @@ import os
         let revision: Int
     }
 
-    /// Moving between desktop cells needs no window lookup. Resolve the Dock
-    /// only near its edge, at a dwell deadline or for a periodic health check.
     @discardableResult
     func sampleDock(at now: ContinuousClock.Instant = .now) async -> Duration {
+        let delay = await readAndPlace(at: now)
+        guard keptDesktop != nil, let main = readScreens().first else { return delay }
+        visitKeptDesktop(at: CoordinateConverter.pointToTopLeft(readPointer(), mainScreenFrame: main))
+        return min(delay, .milliseconds(30))
+    }
+
+    /// Moving between desktop cells needs no window lookup. Resolve the Dock
+    /// only near its edge, at a dwell deadline or for a periodic health check.
+    private func readAndPlace(at now: ContinuousClock.Instant) async -> Duration {
         let screens = readScreens()
         let readiness = dockReadiness
         guard readiness != .ended, let main = screens.first else {
@@ -2847,7 +2936,7 @@ import os
             || (preparationDue.map { now >= $0 } ?? false)
         let watching = watchUntil.map { now < $0 } ?? false
         if watching, dockHides, edge == nil { dockSchedule.geometryChanged(at: now) }
-        let resumes = previewIsStale || barChangedDesktop || checksAfterPause
+        let resumes = previewIsStale || barChangedDesktop || checksAfterPause || keptDesktop != nil
         guard changed || expired || holdingRetreatingDock || resumes || dockSchedule.isDue(at: now)
         else { return nextDockCheck(at: now) }
         checksAfterPause = false
@@ -2936,6 +3025,17 @@ import os
         return false
     }
 
+    /// The Dock left and the pointer kept the bar. Read the desktops as for a
+    /// resting Dock, or the bar would refuse every click after the first
+    /// visit. The place where the Dock rests keeps the bar where it is.
+    private func refreshHeldBar(_ check: DockCheck) -> Bool {
+        guard holdingRetreatingDock, let dock = lastDock, check.refresh || barChangedDesktop
+                || barAppearance != model.configuration.overlayAppearance else { return true }
+        if placeDesktopBar(dock: dock, main: check.main, refresh: true, tile: lastTile) { return true }
+        dismissDock(resetSchedule: false, keepingPreview: keepsHeldPreview(at: check.point))
+        return false
+    }
+
     private func sampleBeside(_ check: DockCheck, sample: DockCompanionObserver.Sample?, time: Double) -> Duration {
         let now = check.now, point = check.point, main = check.main
         guard let sample else {
@@ -2946,6 +3046,7 @@ import os
                 if lastDock != nil { dockHides = true }
                 if !holdingRetreatingDock { sendBar(to: 1, main: main) }
             }
+            guard refreshHeldBar(check) else { return .milliseconds(180) }
             if check.refresh { checkPreviewDisplay() }
             refreshPreview(at: point, main: main)
             advancePreview(at: point, now: now)
@@ -2983,7 +3084,10 @@ import os
                     barSlide.follow(slide.progress, sampled: time, now: mediaTime(), fades: reduceMotion())
                     startBarMotion(main: main)
                 } else { sendBar(to: 1, main: main) }
-            } else if check.refresh { checkPreviewDisplay() }
+            } else {
+                guard refreshHeldBar(check) else { return .milliseconds(180) }
+                if check.refresh { checkPreviewDisplay() }
+            }
             refreshPreview(at: point, main: main)
             advancePreview(at: point, now: now)
             return nextDockCheck(at: now)
@@ -3000,7 +3104,7 @@ import os
         } else {
             tile = drawerFrame == nil ? sample.hoveredFrame : lastTile
         }
-        if check.refresh || lastDock != dock || lastTile != tile || barChangedDesktop
+        if check.refresh || lastDock != dock || lastTile != tile || barChangedDesktop || keepsBarFrame && releasesBarFrame(at: point)
             || barAppearance != model.configuration.overlayAppearance {
             guard placeDesktopBar(dock: dock, main: main, refresh: check.refresh || barChangedDesktop, tile: tile,
                                   showingBar: switching.dock) else {
@@ -3079,7 +3183,9 @@ import os
     private func followDesktopChange(main: NSRect) {
         guard barChangedDesktop, let placement, let bar, let display = barDisplay?.id else { return }
         let arriving: NativeSpaceID?
-        if let travelling {
+        if let keptDesktop {
+            arriving = keptDesktop.display == display ? keptDesktop.id : nil
+        } else if let travelling {
             arriving = travelling.displayID == display ? travelling.spaceID : nil
         } else {
             arriving = model.settlingDesktopTopology().flatMap { DesktopNavigation($0, display: display) }
@@ -3600,6 +3706,33 @@ import os
         }
     }
 
+    /// The cell with room for a name. That is the current desktop, if it has a
+    /// name. A bar that the pointer holds keeps its frame instead. Its wide
+    /// cell goes to the current desktop, with or without a name, unless that
+    /// would put another cell under the pointer.
+    private func wideCell(in snapshot: DesktopBarSnapshot?, edge: DockCompanionPlacement.Edge, display: DisplayID,
+                          main: NSRect) -> Int? {
+        let current = snapshot?.items.firstIndex(where: \.current)
+        let point = CoordinateConverter.pointToTopLeft(readPointer(), mainScreenFrame: main)
+        keepsBarFrame = (holdingRetreatingDock || keepsBarFrame && !releasesBarFrame(at: point))
+            && placement?.edge == edge && placement?.displayID == display && bar?.navigation.order == snapshot?.navigation.order
+        guard keepsBarFrame, let placement, let current else {
+            return current.flatMap { snapshot?.items[$0].name == nil ? nil : $0 }
+        }
+        var cells = placement.bar.cellLengths
+        guard placement.bar.showsName, cells.indices.contains(current),
+              let wide = cells.indices.max(by: { cells[$0] < cells[$1] }) else { return nil }
+        guard let pointed = placement.desktopIndex(at: point) else { return current }
+        cells.swapAt(wide, current)
+        let start = placement.barContent.minX + DesktopBarMetrics.inset + cells.prefix(pointed).reduce(0, +)
+        return point.x >= start && point.x < start + cells[pointed] ? current : wide
+    }
+
+    /// Nothing uses the bar any more, and it is not on its way out.
+    private func releasesBarFrame(at point: BTPoint) -> Bool {
+        interaction == .closed && barSlide.destination == 0 && visibleBarRegion?.contains(point) != true
+    }
+
     func placeDesktopBar(dock: BTRect, main: NSRect, refresh: Bool, tile: BTRect? = nil,
                          showingBar: Bool = true, parked: Bool = false) -> Bool {
         let tile = drawerFrame == nil ? tile : (previewLayout == nil ? lastTile : tile ?? lastTile)
@@ -3627,7 +3760,7 @@ import os
                                emptyDesktops: model.emptyDesktops)
             } : nil
         }
-        let named = snapshot?.items.firstIndex { $0.current && $0.name != nil }
+        let named = wideCell(in: snapshot, edge: edge, display: display.id, main: main)
         let position = showingBar ? DockCompanionPlacement(dock: dock, edge: edge, display: display,
             desktopCount: snapshot?.items.count ?? 0, style: barStyle, namedIndex: named,
             customThickness: switching.customThickness, tile: tile, showsChevron: switching.showsChevron,
@@ -3689,6 +3822,8 @@ import os
     @discardableResult
     private func installBar(_ position: DockCompanionPlacement?, snapshot: DesktopBarSnapshot?,
                             main: NSRect) -> Bool {
+        // The number of a click that waits stays lit while the desktops are read.
+        let snapshot = keptDesktop.flatMap { snapshot?.arriving(at: $0.id) } ?? snapshot
         let appearance = model.configuration.overlayAppearance
         defer { barChangedDesktop = false }
         guard position != placement || snapshot != bar || barAppearance != appearance else {
@@ -3698,7 +3833,10 @@ import os
         if position?.bar != placement?.bar || position?.edge != placement?.edge || bar?.navigation != snapshot?.navigation {
             panels.endBarKeyboard()
             panels.forgetHeldClick()
-            barNavigation = nil
+            if let current = snapshot?.items.firstIndex(where: \.current), position?.bar == placement?.bar,
+               position?.edge == placement?.edge, bar?.navigation.order == snapshot?.navigation.order {
+                barNavigation?.follow(current: current)
+            } else { barNavigation = nil }
         }
         placement = position
         bar = snapshot
@@ -3715,9 +3853,7 @@ import os
             collapsed: Binding(get: { [weak self] in self?.switching.barFolded == true },
                                set: { [weak self] in self?.setBarFolded($0) }),
             visit: { [weak self] id in
-                guard let self, !switching.barFolded, barHasActions,
-                      let snapshot, bar?.navigation == snapshot.navigation else { return }
-                visitDesktop(id, from: snapshot)
+                if let snapshot { self?.chooseDesktop(id, from: snapshot) }
             }, open: { [weak self] grid in
                 guard let self, !switching.barFolded || position.chevronFrame == nil, barHasActions,
                       placement?.displayID == position.displayID, placement?.control == position.control else { return }

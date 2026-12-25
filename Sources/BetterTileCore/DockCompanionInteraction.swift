@@ -149,8 +149,11 @@ public struct DockSlide: Equatable, Sendable {
         }
         guard remaining < distance else { return nil }
         let travel = distance - remaining
-        let shown = dock.offsetBy(dx: edge == .left ? travel : edge == .right ? -travel : 0,
-                                  dy: edge == .bottom ? -travel : 0)
+        // The known list is exact. Adding the travel back can miss it by a
+        // rounding error, and the owner compares the two for equality.
+        let shown = distance == measured ? reference ?? dock
+            : dock.offsetBy(dx: edge == .left ? travel : edge == .right ? -travel : 0,
+                            dy: edge == .bottom ? -travel : 0)
         guard screen.contains(shown.origin), screen.contains(.init(x: shown.maxX, y: shown.maxY)) else { return nil }
         return Self(shown: shown, screen: screen, edge: edge, remaining: remaining,
                     distance: distance, thickness: thickness)

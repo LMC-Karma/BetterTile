@@ -23,7 +23,7 @@ to a preset. One preset is active, and it is the wheel that opens. A **swap**
 shows the next preset in the open wheel. It never runs a command.
 
 BetterTile brings three **built-in presets**: Windows, Balanced, and Layouts &
-Desktops. The user can edit, rename, duplicate, delete and reset them. A deleted
+Desktops. The user can edit, rename, duplicate, move, delete and reset them. A deleted
 built-in stays deleted until the user resets the Layout Wheel. An edited wheel
 from an older version becomes the preset **My Wheel** and stays active.
 
@@ -35,7 +35,9 @@ One named action that the Layout Wheel, the menu bar panel, a shortcut and the
 Desktop Bar run and explain in the same way. Window actions, modes, Saved
 Layouts, desktops, workspaces, the saved setup and switches are commands. A
 command that cannot run always gives its reason. A command that a surface
-excludes also has a reason.
+excludes also has a reason. A command has one icon on every surface. A Saved
+Layout shows its own panes instead. The Layout Wheel shows one general icon for
+every Saved Layout.
 
 _Avoid_: shortcut action, menu action
 

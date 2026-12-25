@@ -3289,6 +3289,34 @@ active as My Wheel. Reset Layout Wheel restores the three built-ins and keeps th
 presets that the user made. `CommandSettingsStore` refuses a new preset when the
 file would come within 32 KB of its size limit.
 
+Settings → Layout Wheel shows the presets as cards on one line that scrolls
+sideways. A click chooses a preset. The arrow keys only move a mark: Return or
+Space chooses the marked preset, and Delete asks before it deletes. A double click
+on a name edits it in place. Each card has its own actions, and they work on that
+card without choosing it. A copy becomes active only when the original was
+active. A swap in the open wheel follows the order of the cards. The second click
+of a double click belongs to the card that took the first one, because the line can
+scroll between them. A repeat click whose first click no card got is a first click.
+
+The line opens with the chosen card in view. The page sets the first position of
+the line and does not scroll later, because the first layout of the page undoes a
+scroll from `onAppear`. That first layout is narrower than the page. When all cards fit
+in the end, the line returns to its start, because it would keep the old offset and
+leave out its first cards. Tab stops at the marked card, then at the actions of the
+chosen card. The view that takes the keys is behind the cards, so it does not hide
+the focus ring of a control on a card. SwiftUI's menu opens by click only, so Space,
+Return and the down arrow open the same menu with `NSHostingMenu`. A name field asks
+for the keys when it comes into view: SwiftUI drops the request of a field that is
+still outside the line.
+
+`LayoutWheelPicture` draws a preset's rings and slots with the icons of the open
+wheel. In a menu the icons would be too small, so the picture is the rim of the
+wheel with a dot for each command: strong for a window action, light for any other.
+The card and the menu take the contents from `wheelContents`, so an edit that is not
+saved yet shows at once. The pictures draw themselves as vectors. BetterTile keeps
+no cache of them, and they go away with the Settings window or the menu. macOS 27
+hides menu pictures by default, so the preset menu asks for them.
+
 A save has three steps: this file with the new and the previous mirror, then
 `configuration.json`, then this file without the previous mirror. At launch
 `configuration.json` can match the new mirror, the previous mirror or neither, so
@@ -3350,6 +3378,21 @@ file and is not shown. `setPanelCommands` writes the window actions to
 only for a known reason, which is its help text. A window action explains itself
 when it runs. A switch and Next Preset keep the panel open and show their state.
 
+`AppCommand.symbolName` is the only list of command icons.
+`AppCommand.layoutGlyph` and `WindowActionGlyph` replace the symbol of a mode, a
+starting layout, Next Preset and a window action with a drawing. Next Preset and
+the preset row have the mark of the Layout Wheel, which Settings draws with the
+same proportions. A tile of a Saved Layout draws the panes of that layout. It
+draws windows only when the layout has no panes, because a large floating window
+would cover them. `MenuPanelRow` gives each row of the panel the icon of its
+command or Settings page, and `MenuPanelLabelStyle` puts every icon in one 18 pt
+column. Help text, counts and states at the end of a row have no icon. macOS 27
+hides the images of menu items unless an item asks for them.
+`NSMenuItem.showIcon` asks in the panel's menus, the Desktop Workspaces menu and
+the right-click menu of the menu bar icon. The application menu keeps the choice
+of macOS. `MenuPanelIconTests` checks the rows and the menus. It does not draw
+the update row or the Undo Apply button.
+
 `MenuPanelDesktops` is the Desktops row: the desktop of the display under the
 pointer, its neighbors, and the Desktops menu of the Layout Wheel. Before the panel
 shows, it reads the desktop order, and the focused window once when a mode or Save
@@ -3364,9 +3407,10 @@ reads the order again when that ends, when a workspace gets a new name, and when
 the pointer enters the row, because macOS does not report a desktop that is added
 elsewhere. If its display leaves, the row goes and its place stays empty until the
 panel opens again, so nothing moves under the pointer. All of this ends when the
-panel closes. The preset menu shows while the wheel is on and has two or more presets. Neither takes
-space in a panel that opens without it. The editor in Settings shows a sample of
-the row that does nothing.
+panel closes. The preset menu shows while the wheel is on and has two or more
+presets, and its button shows the Layout Wheel mark. Neither takes space in a
+panel that opens without it. The editor in Settings shows a sample of the row
+that does nothing.
 
 `CommandSection` groups the catalog for Settings → Menu Bar and Settings →
 Shortcuts, and `CommandLists` supplies both lists and their search. Both pages use
@@ -4240,8 +4284,9 @@ for the change to settle. It never tries a second route.
   Accessibility request then still moves the desktop. The fallback request
   does not.
 
-Desktop Bar lights the destination from the click on. When a name needs another
-size of bar, it waits until the desktops are read again.
+Desktop Bar lights the destination from the click on. The cells keep their
+widths until the desktops are read again, and a name shows only in the wide
+cell.
 
 Hover exposes Close and Minimize on the pointed window in Window Switcher
 and Dock app previews. These controls are siblings of the selection button.
@@ -4385,15 +4430,25 @@ desktops forgets the click. While the bar leaves, clicks pass through.
 A desktop change, a window drag, an open switcher or Secure Input can stop
 workspace actions for a moment. The bar keeps its panel and its last
 snapshot meanwhile and refuses actions. The drawer closes. The panel joins
-every desktop of its display, so it arrives with the next desktop instead
-of after it. It never joins a full-screen Space. The number of
-the chosen desktop lights up at once. Lost
+every desktop of its display and shows the number of the chosen desktop at
+once. While macOS slides the desktops, the bar moves away with the old desktop.
+It is back in its place about 0.35 to 0.5 s after the click and then takes the
+next one. A click at that place during the slide reaches the window below, and
+a click just as the slide starts can be lost. The `.stationary` collection
+behavior does not hold the bar in place on macOS 27.0, so the bar keeps
+`.transient`. The bar never joins a full-screen Space. Lost
 Accessibility access, a removed display, a full-screen Space on that
 display and turning the bar off remove the bar.
 
 A desktop click checks the displayed identity and order again before a
 visit. It cannot add a desktop. If the desktops changed, BetterTile draws
-the bar again and asks for a new choice. Miniatures keep their number and use session
+the bar again and asks for a new choice. The bar cannot act while a visit
+settles. It keeps only the last desktop click that reaches it in that time,
+for up to two seconds, lights its number at once and visits that desktop when
+it can act again. It drops the click if the pointer leaves the bar, other input arrives,
+the order changes or another BetterTile action starts. It also drops the click
+if the current desktop is neither where the visit started nor where it was
+going, for example after a swipe. Miniatures keep their number and use session
 geometry. Hover diagrams clip verified frames to the display, use cached
 app icons and request optional snapshots for eligible windows. An unnamed
 desktop keeps its number in the bar, the list and the grid. Opening any of
@@ -4443,7 +4498,14 @@ position is known. Each frame translates a fixed-size view and clips the
 panel against its display. Partial controls ignore input. A previously
 visible bar stays reachable while crossing to it, using it or an open
 drawer, even when the Dock retreats. A 220 ms grace interval covers the
-crossing. Motion toward the destination renews that interval. The system
+crossing. Motion toward the destination renews that interval. A bar that the
+pointer holds after the Dock left still reads the desktops after each change
+and at each regular check. It uses the last resting place of the Dock, so the
+bar comes back at the same place after the desktops slide and accepts the next
+click there. Its frame stays the same too. A bar with a wide cell for a name
+moves that cell to the current desktop, even one without a name, unless another cell would then be under the pointer. A
+bar without a wide cell gets none. The normal widths return when the pointer
+leaves the bar. The system
 composites the two processes separately.
 
 Geometry-only samples can track a magnified tile without reading its URL.

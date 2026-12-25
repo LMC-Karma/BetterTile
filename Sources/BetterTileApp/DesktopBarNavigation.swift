@@ -39,6 +39,13 @@ import SwiftUI
         viewport = DesktopBarViewport(viewport.metrics, current: current)
     }
 
+    /// Another desktop is current. Move the strip only when it is out of
+    /// view, so the numbers under the pointer stay.
+    func follow(current: Int) {
+        cancelInput()
+        viewport.reveal(current)
+    }
+
     func cancelInput() {
         settle?.cancel()
         settle = nil
