@@ -82,7 +82,7 @@ struct LayoutWheelSettingsPreview: View {
                     suspended = false
                     let command = configuration.style == .grouped ? fan.command
                         : selection.flatMap { configuration.command(at: $0) }
-                    if let command { feedback = "\(LayoutWheelSlot(command: command).label) · rehearsal only" }
+                    if let command { feedback = "\(configuration.slot(command).label) · rehearsal only" }
                     else { cancel() }
                 }
                 .onDisappear { escape.disarm() }

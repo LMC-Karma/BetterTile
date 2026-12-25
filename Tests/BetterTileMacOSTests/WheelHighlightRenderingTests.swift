@@ -26,6 +26,31 @@ import Testing
         }
     }
 
+    /// The selected icon reads at 3:1 or more on the glass of its look, with every highlight.
+    @Test(arguments: Liquid.HighlightColour.allCases, [false, true])
+    func theSelectedIconReadsWithEveryHighlight(_ highlight: Liquid.HighlightColour, dark: Bool) {
+        func luminance(_ colour: SIMD3<Float>) -> Float {
+            let linear = [colour.x, colour.y, colour.z].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        // macOS offers these accent colours; the highlight can follow them.
+        let system: [NSColor] = [.systemBlue, .systemPurple, .systemPink, .systemRed, .systemOrange, .systemYellow, .systemGreen, .systemGray]
+        for accent in LayoutWheelLiquidDefaults.accent(highlight).map({ [$0] }) ?? system {
+            let style = LayoutWheelLiquidStyle.make(dark: dark, opaque: false, accent: accent,
+                brightenHighlight: highlight == .noHighlight, neutralUnderglow: highlight == .smokeGrey)
+            let pair = [luminance(style.iconAccent), luminance(.init(repeating: dark ? 0.03 : 0.97))].sorted()
+            #expect((pair[1] + 0.05) / (pair[0] + 0.05) >= 3)
+        }
+        func icon(_ highlight: Liquid.HighlightColour) -> SIMD3<Float> {
+            var wheel = LayoutWheelConfiguration()
+            wheel.appearance.liquid.look.highlightColour = highlight
+            return LayoutWheelLiquidDefaults.snapshotStyle(configuration: wheel, dark: dark).iconAccent
+        }
+        #expect(icon(.iceBlue) == .init(0.12, 0.52, 1), "Blue keeps its colour in both looks.")
+        #expect(icon(.champagne) == (dark ? .init(0.93, 0.77, 0.53) : .zero))
+        #expect(icon(.noHighlight) == .init(repeating: dark ? 1 : 0) && icon(.smokeGrey) == icon(.noHighlight))
+    }
+
     /// Without its blur, sharp text from a white page would run through the clear Light wheel.
     @Test func theLightWheelKeepsItsBlurAtTheClearEnd() {
         guard LayoutWheelLiquidPresenter.prepare() else { return }

@@ -8,6 +8,30 @@ import Testing
 @testable import BetterTileApp
 @testable import BetterTileMacOS
 
+extension BetterTileModel {
+    /// Adds a preset at the end and leaves the active one as it is.
+    func addInactivePreset(named name: String, _ contents: LayoutWheelConfiguration) -> UUID? {
+        var id: UUID?
+        commandSettings.update {
+            let active = $0.activePreset
+            var edited = configuration
+            edited.layoutWheel = contents
+            guard $0.addPreset(named: name) else { return }
+            id = $0.activePreset
+            $0.adopt(edited)
+            _ = $0.activate(active, current: configuration.layoutWheel)
+        }
+        return id
+    }
+
+    /// The first preset must be the active one.
+    func keepOnlyTheFirstPreset() {
+        commandSettings.update { settings in
+            while settings.presets.count > 1, let last = settings.presets.last { _ = settings.deletePreset(last.id) }
+        }
+    }
+}
+
 /// A model with fake windows, two displays and three desktops on the second
 /// one, where the pointer and the window are.
 @MainActor final class CommandWorld {
@@ -128,14 +152,10 @@ import Testing
 
     /// Two presets, so the next one differs.
     func addPreset() {
-        model.commandSettings.update {
-            $0.adopt(model.configuration)
-            var next = $0.presets[0]
-            next.id = UUID()
-            next.name = "Second"
-            next.contents.innerSlots[0] = nil
-            _ = $0.setPresets($0.presets + [next])
-        }
+        var next = model.configuration.layoutWheel
+        next.innerSlots[0] = nil
+        model.commandSettings.update { $0.adopt(model.configuration) }
+        _ = model.addInactivePreset(named: "Second", next)
     }
 
     func target(_ surface: AppCommandSurface) throws -> CommandTarget {
@@ -307,7 +327,7 @@ import Testing
             }, state: { text($0.setups) }, block: { $0.runtime.setup.summary = nil })
             case .windowSwitcher: return Row(state: { text($0.shown.count) }, block: noRuntime)
             case .nextPreset: return Row(arrange: { $0.addPreset() }, state: { text($0.model.configuration.layoutWheel.innerSlots) },
-                                         block: { world in world.model.commandSettings.update { _ = $0.setPresets([$0.presets[0]]) } })
+                                         block: { world in world.model.keepOnlyTheFirstPreset() })
             case .openSettings: return Row(state: { text($0.settings) })
             }
         case .savedLayout: return Row(state: { text($0.system.windows.map(\.frame)) }, block: denied)

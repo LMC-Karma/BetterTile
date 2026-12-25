@@ -143,6 +143,15 @@ public struct LayoutWheelMetrics: Sendable {
     }
 }
 
+public extension LayoutWheelConfiguration {
+    /// What one slot shows, with the user's own name for its command.
+    func slot(_ command: LayoutWheelCommand?, isAvailable: Bool = true) -> LayoutWheelSlot {
+        var slot = LayoutWheelSlot(command: command, isAvailable: isAvailable)
+        if case let .app(command) = command, let name = names[command] { slot.label = name }
+        return slot
+    }
+}
+
 /// What one sector shows: a concise label, an SF Symbol or layout and mode icon, and its state.
 public struct LayoutWheelSlot: Equatable, Sendable {
     public var label: String
@@ -152,6 +161,8 @@ public struct LayoutWheelSlot: Equatable, Sendable {
     var windowAction: WindowAction?
     public var isEmpty: Bool
     public var isAvailable: Bool
+    /// The mode that the desktop is in now. The wheel marks it with a dot.
+    var isCurrent = false
 
     public init(label: String, symbolName: String, glyph: LayoutGlyph? = nil, isEmpty: Bool, isAvailable: Bool) {
         self.label = label
@@ -159,6 +170,15 @@ public struct LayoutWheelSlot: Equatable, Sendable {
         self.glyph = glyph
         self.isEmpty = isEmpty
         self.isAvailable = isAvailable
+    }
+
+    /// Where the dot of the current mode sits from its icon's centre, at Medium. It goes to the
+    /// side of the slot with room: away from the hub in the inner ring of Two Levels, and towards
+    /// it elsewhere. `angle` is the slot's, `beside` moves it level when a name is under the icon.
+    static func markOffset(angle: Double, ring: Int, ringCount: Int, beside: Bool = false) -> BTPoint {
+        let outwards = ring == 0 && ringCount > 1 ? 1.0 : -1.0
+        guard beside else { return BTPoint(x: cos(angle) * 15 * outwards, y: sin(angle) * 15 * outwards) }
+        return BTPoint(x: (cos(angle) < -0.01 ? -14 : 14) * outwards, y: 0)
     }
 
     public static let empty = Self(
@@ -200,7 +220,7 @@ public struct LayoutWheelSlot: Equatable, Sendable {
         case .moreSavedLayouts, .moreLayoutChoices:
             self.init(label: "More…", symbolName: "ellipsis", isEmpty: false, isAvailable: isAvailable)
         case let .app(command):
-            self.init(label: command.title, symbolName: command.symbolName, isEmpty: false, isAvailable: isAvailable)
+            self.init(label: command.title + (command.opensPrompt ? "…" : ""), symbolName: command.symbolName, isEmpty: false, isAvailable: isAvailable)
         case .repairBento:
             self.init(
                 label: "Repair Layout",
@@ -350,6 +370,8 @@ public struct LayoutWheelView: View {
     private let onSelect: ((LayoutWheelSelection) -> Void)?
 
     var retainedRenderer: LayoutWheelGlassRenderer?
+    /// Named in the hub after a preset swap, until something is selected.
+    var presetName: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -395,9 +417,12 @@ public struct LayoutWheelView: View {
     }
 
     private var sceneInput: LayoutWheelSceneInput {
-        .init(configuration: configuration, appearance: overlayAppearance, selection: selection,
-              unavailableCommands: unavailableCommands, fan: fan, layoutAvailable: layoutAvailable,
-              currentMode: currentMode, reservesFanSpace: reservesFanSpace, customMetrics: metrics)
+        var input = LayoutWheelSceneInput(
+            configuration: configuration, appearance: overlayAppearance, selection: selection,
+            unavailableCommands: unavailableCommands, fan: fan, layoutAvailable: layoutAvailable,
+            currentMode: currentMode, reservesFanSpace: reservesFanSpace, customMetrics: metrics)
+        input.presetName = presetName
+        return input
     }
 
     public var body: some View {

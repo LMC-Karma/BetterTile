@@ -246,8 +246,17 @@ struct LayoutWheelGlassView: View {
                     let slot = input.slot(id)
                     let hover = motion.highlights[id]?.value ?? 0
                     let point = drawn.iconPoint(selection, symbol: slot.symbolName, hover: hover)
+                    let mark = LayoutWheelSlot.markOffset(
+                        angle: Double(sector.rawValue) * .pi / 4 - .pi / 2,
+                        ring: ring == .inner ? 0 : 1, ringCount: input.configuration.activeRings.count)
                     LayoutWheelIcon(slot: slot, tint: ink, fontSize: drawn.symbolSize(ring))
                         .frame(width: drawn.iconFrameSize(ring), height: drawn.iconFrameSize(ring))
+                        .overlay {
+                            if slot.isCurrent {
+                                Circle().fill(ink).frame(width: 4 * drawn.scale, height: 4 * drawn.scale)
+                                    .offset(x: mark.x * drawn.scale, y: mark.y * drawn.scale)
+                            }
+                        }
                         .scaleEffect(1 + 0.08 * hover)
                         .opacity(iconOpacity(slot: slot, selection: selection))
                         .position(x: center.x + point.x, y: center.y + point.y)

@@ -76,6 +76,8 @@ public struct ResultPillFeedback: Equatable, Sendable {
             message = "Focus a tab to use tab commands."
         } else if value.contains("repair layout is available only on an adaptive desktop") {
             message = "Adaptive not active"
+        } else if value.contains("no window on this desktop") {
+            message = "No window on this desktop"
         } else if value.contains("eligible") || value.contains("focused window") {
             message = "No eligible window"
         } else if value.contains("up to six") {

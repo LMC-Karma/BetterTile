@@ -229,6 +229,7 @@ struct SettingsSearchEntry: Sendable {
         page(.layoutWheel, "radial menu, pie menu, circular menu, circle menu, wheel, ring menu, gesture menu")
         + group(.layoutWheel, "Wheel", "", [
             row("Layout Wheel", "turn on wheel, disable wheel, enable radial menu, radial menu, pie menu, hide wheel", priority: 2),
+            row("Preset", "wheel preset, wheel presets, swap wheel, next preset, second wheel, add wheel, rename preset, duplicate preset, delete preset, balanced"),
             row("Content", "custom wheel, grouped wheel, wheel groups, wheel actions, what is in the wheel"),
             row("Levels", "one level, two levels, inner ring, outer ring, second ring, number of rings"),
             row("Edit wheel", "assign action, wheel slots, change wheel action, slot, sector, customize wheel, wheel assignments, repair layout, add child, wheel icons"),
@@ -237,7 +238,7 @@ struct SettingsSearchEntry: Sendable {
             row("Reset Layout Wheel", "wheel defaults, restore wheel, start over", priority: -4),
         ])
         + group(.layoutWheel, "Wheel appearance", "wheel look, wheel theme", [
-            row("Style", "wheel style, ice, ember, mist, clear, wheel preset, wheel color"),
+            row("Style", "wheel style, ice, ember, mist, clear, wheel color"),
             row("Appearance", "dark wheel, light wheel, wheel dark mode, wheel theme", priority: -4),
             row("Size", "wheel size, bigger wheel, smaller wheel, small, medium, large"),
             row(fineTuning, "advanced wheel settings, look motion and feel, tweak wheel, more options"),

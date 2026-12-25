@@ -52,14 +52,14 @@ struct LayoutWheelSlotListContent: Equatable {
             ring = .group(sector)
             let contents = wheel.group(at: sector)
             if case let .child(_, index) = editing, contents.options.indices.contains(index) {
-                title = LayoutWheelSlot(command: contents.options[index]).label
+                title = wheel.slot(contents.options[index]).label
             } else {
                 title = "Quick flick"
             }
             rows = [Row(item: .group(sector), label: "Quick flick", command: contents.quickAction, isSelected: editing == .group(sector))]
                 + contents.options.indices.map { index in
                     let item = LayoutWheelEditorSelection.child(sector, index)
-                    return Row(item: item, label: LayoutWheelSlot(command: contents.options[index]).label,
+                    return Row(item: item, label: wheel.slot(contents.options[index]).label,
                                command: contents.options[index], isSelected: item == editing)
                 }
             switcher = two ? .groupsInner(selectedGroups: true) : .none
@@ -97,6 +97,8 @@ struct LayoutWheelSlotListContent: Equatable {
 struct LayoutWheelSlotList: View {
     let wheel: LayoutWheelConfiguration
     let currentMode: LayoutMode
+    var builtIn: LayoutWheelPreset?
+    var commandList: () -> LayoutWheelCommandList = { .init() }
     @Binding var editing: LayoutWheelEditorSelection
     @Binding var showingPicker: Bool
     let select: (LayoutWheelEditorSelection) -> Void
@@ -196,7 +198,7 @@ struct LayoutWheelSlotList: View {
                         .frame(width: 80, alignment: .leading)
                     LayoutWheelCommandIcon(command: row.command, size: 12)
                         .foregroundStyle(row.isSelected ? Color.accentColor : SettingsColor.text1)
-                    Text(LayoutWheelSlot(command: row.command).label).lineLimit(1).truncationMode(.tail)
+                    Text(wheel.slot(row.command).label).lineLimit(1).truncationMode(.tail)
                         .foregroundStyle(row.isSelected ? Color.accentColor : SettingsColor.text1)
                         .fontWeight(row.isSelected ? .semibold : .regular)
                     Spacer(minLength: 0)
@@ -207,7 +209,7 @@ struct LayoutWheelSlotList: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("\(row.label) · \(LayoutWheelSlot(command: row.command).label)")
+            .help("\(row.label) · \(wheel.slot(row.command).label)")
             if row.isSelected { slotDetail(row) }
         }
         .modifier(SlotSelection(isSelected: row.isSelected, treatment: .choice))
@@ -215,7 +217,7 @@ struct LayoutWheelSlotList: View {
     }
 
     private func slotDetail(_ row: LayoutWheelSlotListContent.Row) -> some View {
-        let defaultCommand = row.item.defaultCommand(in: wheel)
+        let defaultCommand = row.item.defaultCommand(in: wheel, builtIn: builtIn)
         let atDefault = row.command == defaultCommand
         return VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             Text(row.command == nil ? "Empty cancels the gesture." : "Release on this slot to use its command.")
@@ -223,7 +225,7 @@ struct LayoutWheelSlotList: View {
                 .fixedSize(horizontal: false, vertical: true)
             commandButton(row.command)
             HStack(spacing: SettingsSpacing.s2) {
-                Text(atDefault ? "Default command" : "Default: \(LayoutWheelSlot(command: defaultCommand).label)")
+                Text(atDefault ? "Default command" : "Default: \(wheel.slot(defaultCommand).label)")
                     .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).lineLimit(1)
                 Spacer(minLength: 0)
                 Button("Reset Slot") { update { row.item.assign(defaultCommand, in: &$0) } }
@@ -283,7 +285,7 @@ struct LayoutWheelSlotList: View {
                                 .frame(width: 80, alignment: .leading)
                         }
                         LayoutWheelCommandIcon(command: row.command, size: 12)
-                        Text(LayoutWheelSlot(command: row.command).label).lineLimit(1)
+                        Text(wheel.slot(row.command).label).lineLimit(1)
                             .fontWeight(row.isSelected ? .semibold : .regular)
                         Spacer(minLength: 0)
                     }
@@ -333,7 +335,7 @@ struct LayoutWheelSlotList: View {
         Button { showingPicker = true } label: {
             HStack(spacing: SettingsSpacing.s2) {
                 LayoutWheelCommandIcon(command: command, size: 13)
-                Text(LayoutWheelSlot(command: command).label).lineLimit(1).fontWeight(.medium)
+                Text(wheel.slot(command).label).lineLimit(1).fontWeight(.medium)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(SettingsColor.text2)
@@ -348,8 +350,8 @@ struct LayoutWheelSlotList: View {
         }
         .buttonStyle(.plain)
         .help("Choose command")
-        .popover(isPresented: $showingPicker) {
-            LayoutWheelCommandPicker { command in
+        .popover(isPresented: $showingPicker, arrowEdge: .bottom) {
+            LayoutWheelCommandPicker(list: commandList(), current: command) { command in
                 update { editing.assign(command, in: &$0) }
                 showingPicker = false
             }

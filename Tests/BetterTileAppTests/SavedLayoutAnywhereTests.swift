@@ -40,7 +40,7 @@ import BetterTileCore
         let wheel = controller(f, presenter); defer { wheel.stop() }
         wheel.savedLayouts = f.model.savedLayoutActions.wheelEntries.map { .init(file: $0.file, name: $0.name) }
         var chooser: [SavedLayoutActionEntry] = []
-        f.model.showSavedLayoutChooser = { chooser = $0 }
+        f.model.showSavedLayoutChooser = { entries, _ in chooser = entries }
         let applier = try #require(f.model.savedLayoutApplier)
         let snapshot = applier.snapshot; var inventories = 0
         applier.snapshot = { inventories += 1; return try snapshot() }

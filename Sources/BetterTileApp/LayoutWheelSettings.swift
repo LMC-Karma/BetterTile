@@ -31,7 +31,13 @@ struct LayoutWheelSettings: View {
         if let bodies { _bodies = State(initialValue: bodies) }
     }
 
-    private var wheel: LayoutWheelConfiguration { model.configuration.layoutWheel }
+    /// With the user's own names for what the slots hold.
+    private var wheel: LayoutWheelConfiguration {
+        var wheel = model.configuration.layoutWheel
+        wheel.names = wheel.names(model.commands.title)
+        return wheel
+    }
+    private var activePreset: LayoutWheelPreset { model.commandSettings.settings.active }
 
     var body: some View {
         ScrollView {
@@ -48,11 +54,14 @@ struct LayoutWheelSettings: View {
                     SettingsRow("Layout Wheel", caption: "Hold your trigger, point to an action, then release to apply. Release in the center or press Escape to cancel.") {
                         Toggle("Layout Wheel", isOn: binding(\.isEnabled)).labelsHidden().toggleStyle(.switch)
                     }
+                    LayoutWheelPresetRow(model: model)
                 }
                 contentControls
                 HStack(alignment: .top, spacing: SettingsSpacing.s4) {
                     editWheel
-                    LayoutWheelSlotList(wheel: wheel, currentMode: model.activeLayoutMode, editing: $editing,
+                    LayoutWheelSlotList(wheel: wheel, currentMode: model.activeLayoutMode,
+                                        builtIn: LayoutWheelPreset.builtIn(activePreset.id),
+                                        commandList: { model.wheelCommandList }, editing: $editing,
                                         showingPicker: $showingPicker, select: select, update: update,
                                         addChild: addChild, resetGroup: resetGroup)
                         .frame(width: Self.inspectorWidth)
@@ -84,19 +93,27 @@ struct LayoutWheelSettings: View {
             showingFineTuning = true
             search?.sheetOpened()
         }
+        .onChange(of: activePreset.id) { resetSelection() }
         .onChange(of: wheel.style) { resetSelection() }
         .onChange(of: wheel.levelCount) { resetSelection() }
         .onChange(of: allFans) { expanded = visibleFans }
         .alert("Reset Layout Wheel?", isPresented: $confirmingReset) {
             Button("Cancel", role: .cancel) {}
             Button("Reset Layout Wheel", role: .destructive) {
-                update { $0 = .init() }
+                model.resetLayoutWheel()
                 allFans = false
                 resetSelection()
             }
         } message: {
-            Text("Restore all assignments, appearance, size, levels and triggers to their defaults.")
+            Text(Self.resetMessage(canSavePresets: model.commandSettings.canSave))
         }
+    }
+
+    static func resetMessage(canSavePresets: Bool) -> String {
+        let shared = "The triggers, size, style and Fine Tuning return to their defaults."
+        guard canSavePresets else { return shared + " The slots, levels and content return to the standard ones." }
+        return shared + " Windows, Balanced and Layouts & Desktops come back with their own names, slots, levels and content, "
+            + "also when you deleted them, and Windows becomes the chosen preset. Presets that you made stay."
     }
 
     private var contentControls: some View {
@@ -275,7 +292,9 @@ struct LayoutWheelSettings: View {
                 }.labelsHidden().frame(width: 210)
             }
         } footer: {
-            HelpText("Keyboard: arrows and Tab select; Return applies. Any other key or modifier cancels. Pressing another key before the wheel opens cancels the hold. Mouse: release the middle button to apply.")
+            // Without a file for the presets, the open wheel cannot swap them.
+            HelpText(LayoutWheelPresetRow.triggerHelp(wheel.triggers,
+                presets: model.commandSettingsProblem == nil ? model.commandSettings.settings.presets.count : 1))
             if wheel.triggers.mouse != .off {
                 HelpText(wheel.triggers.mouse == .middleClick
                     ? "BetterTile reserves plain middle clicks in every app. Modified middle clicks keep their normal action."

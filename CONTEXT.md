@@ -8,19 +8,26 @@ and `ghost`.
 ## Layout Wheel
 
 BetterTile's pointer-centered chooser for window actions, Repair Layout, desktop
-Mode and Choose Layout. Window actions use a captured window; desktop commands
-can target a display without a focused window. Custom style presents one or two
-concentric levels around a cancel hub. Grouped style presents command groups
-with child fans and supports a quick flick directly to a child.
+Mode, Choose Layout and Commands. Window actions use a captured window; desktop
+commands can target a display without a focused window. Custom style presents
+one or two concentric levels around a cancel hub. Grouped style presents command
+groups with child fans and supports a quick flick directly to a child.
 
 _Avoid_: Snap Wheel, radial menu, Layout Dial
 
 ## Wheel preset
 
-A named set of Layout Wheel contents: the style, the levels and every slot. One
-preset is active. Changing it keeps the triggers, the size and the material.
+A named set of Layout Wheel contents: its slots, its layout (Custom or Grouped)
+and its number of levels. Triggers, size and appearance belong to the wheel, not
+to a preset. One preset is active, and it is the wheel that opens. A **swap**
+shows the next preset in the open wheel. It never runs a command.
 
-_Avoid_: wheel profile, wheel theme
+BetterTile brings three **built-in presets**: Windows, Balanced, and Layouts &
+Desktops. The user can edit, rename, duplicate, delete and reset them. A deleted
+built-in stays deleted until the user resets the Layout Wheel. An edited wheel
+from an older version becomes the preset **My Wheel** and stays active.
+
+_Avoid_: profile, page, wheel theme
 
 ## Command
 

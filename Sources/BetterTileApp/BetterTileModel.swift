@@ -184,7 +184,8 @@ final class BetterTileModel {
     /// Why the last Layout Wheel change was refused. Its Settings page shows it.
     private(set) var layoutWheelRefusal: String?
     private(set) var savedLayoutActionFile: String?
-    var showSavedLayoutChooser: ([SavedLayoutActionEntry]) -> Void = { _ in }
+    /// The entries, and the display of the wheel that opened the chooser.
+    var showSavedLayoutChooser: ([SavedLayoutActionEntry], DisplayID) -> Void = { _, _ in }
 
     /// Settings throttles read-only Apply plans after window-system events.
     private(set) var savedLayoutInventoryRevision = 0
@@ -281,7 +282,7 @@ final class BetterTileModel {
     private let dragSnap: DragSnapController
     private let titleBarDoubleClick: TitleBarDoubleClickController
     private let linkedResize: LinkedResizeController
-    private let layoutWheel: LayoutWheelController
+    let layoutWheel: LayoutWheelController
     private let sharedGestureEvents: SharedGestureEventMonitor
     var appKitWindowGestureFilter = AppKitWindowGestureFilter()
     let dividerResize: DividerOverlayController
@@ -1124,6 +1125,13 @@ final class BetterTileModel {
             guard let self else { return .unavailable(reason: "BetterTile is not available.") }
             return previewLayoutWheel(command, for: target)
         }
+        // A swap that could not be stored would be gone at the next launch.
+        layoutWheel.presets = { [weak self] in
+            guard let self, commandSettingsProblem == nil else { return ([], UUID()) }
+            return (commandSettings.settings.presets, commandSettings.settings.activePreset)
+        }
+        layoutWheel.onPresetChange = { [weak self] in self?.activateWheelPreset($0) }
+        layoutWheel.commandName = { [weak self] in self?.commands.title($0) }
         layoutWheel.commitHandler = { [weak self] command, target in
             self?.performLayoutWheel(command, for: target)
         }
@@ -1170,9 +1178,9 @@ final class BetterTileModel {
         savedLayoutActions.didChange = { [weak self] in self?.refreshSavedLayoutActions() }
         shortcuts.namedHandler = { [weak self] in self?.handleNamedShortcut($0) }
         shortcuts.namedRegistrationChanged = { [weak self] in self?.savedLayoutShortcutFailures = $0 }
-        showSavedLayoutChooser = { [weak self] entries in
+        showSavedLayoutChooser = { [weak self] entries, display in
             SavedLayoutActionMenu.show(entries.map { entry in
-                (entry.name, { [weak self] in self?.applySavedLayoutReportingRefusal(entry.file) })
+                (entry.name, { [weak self] in self?.applySavedLayoutReportingRefusal(entry.file, display: display) })
             })
         }
         layoutWheel.savedLayoutNavigationHandler = { [weak self] command, target in
@@ -1538,13 +1546,10 @@ final class BetterTileModel {
         switch command {
         case .savedLayouts, .moreSavedLayouts, .moreLayoutChoices: return .ready(placements: [])
         case let .savedLayout(file, _):
-            guard target.windowID != nil || userActionDisplayID != nil else {
-                return .unavailable(reason: "Focus an app window to apply a layout.")
-            }
             guard savedLayoutActions.entries.contains(where: { $0.file == file }) else {
                 return .unavailable(reason: "This Saved Layout could not be opened. Reload the library and try again.")
             }
-            // Hover uses the captured focus and cached library. Release resolves focus and readiness again.
+            // Hover uses the cached library. Release checks the wheel's display and readiness again.
             return .ready(placements: [])
         case let .app(command):
             return commands.availability(command, .wheel(target)).reason.map { .unavailable(reason: $0) } ?? .ready(placements: [])
@@ -1578,7 +1583,7 @@ final class BetterTileModel {
         for target: LayoutWheelTarget
     ) {
         switch command {
-        case let .savedLayout(file, _): applySavedLayoutReportingRefusal(file); return
+        case let .savedLayout(file, _): applySavedLayoutReportingRefusal(file, display: target.displayID); return
         case let .app(command):
             rememberUserActionDisplay(target.displayID)
             commands.perform(command, .wheel(target))
@@ -1686,33 +1691,78 @@ final class BetterTileModel {
                             displayID: displayID ?? actionDisplayID())
     }
 
-    /// Capture once. Grouped also offers desktop commands without a window:
-    /// it targets the display under `pointer`, a top-left point from the
-    /// wheel controller, else the active display.
     func layoutWheelDidOpen() {
         invalidateMenuPanelFocusReplay()
         shortcuts.suspend()
     }
 
+    /// Capture once. The focused window is the target. An empty desktop under
+    /// `pointer` comes first, so the user can always swap presets there. In any
+    /// other place without a window to act on, the active preset decides.
+    /// `pointer` is a top-left point from the wheel controller.
     func captureLayoutWheelTarget(pointer: BTPoint? = nil) -> LayoutWheelTarget? {
         guard !isShutDown, hasAccessibilityPermission else { return nil }
         do {
             let focused = try system.focusedWindow()
+            var usable: LayoutWheelTarget?
             if let window = focused, window.isEligible, !tabbedExiting.contains(window.displayID),
                !waitsForSpaceStabilization(window), rule(for: window).allowsDirectPlacement,
                let display = system.display(id: window.displayID) {
-                return layoutWheelTarget(windowID: window.id, display: display)
+                usable = layoutWheelTarget(windowID: window.id, display: display)
+                guard let pointer, !display.frame.contains(pointer), !window.frame.contains(pointer) else { return usable }
             }
-            guard configuration.layoutWheel.style == .grouped, !isStabilizingSpace else { return nil }
+            guard !isStabilizingSpace else { return usable }
             let displays = system.displays()
-            guard let display = displays.first(where: { display in pointer.map { display.frame.contains($0) } ?? false })
-                ?? displays.first(where: { $0.id == activeDisplayID }) ?? displays.first,
-                  !tabbedExiting.contains(display.id) else { return nil }
+            let pointed = pointer.flatMap { point in displays.first { $0.frame.contains(point) } }
+            let desktop = pointer.flatMap { point in pointed.map { wheelDesktop($0.id, pointer: point, focused: focused) } } ?? .unknown
+            let opens = switch desktop {
+            case .empty: true
+            case .withoutUsableWindow: wheelWorksWithoutWindow
+            case .withUsableWindow, .unknown: usable == nil && wheelWorksWithoutWindow
+            }
+            guard opens, let display = pointed ?? displays.first(where: { $0.id == activeDisplayID }) ?? displays.first,
+                  !tabbedExiting.contains(display.id) else { return usable }
             sessionStore.ensure(displayID: display.id, defaultMode: configuration.defaultLayoutMode)
-            return layoutWheelTarget(windowID: nil, display: display)
+            var target = layoutWheelTarget(windowID: nil, display: display)
+            target.desktopIsEmpty = desktop == .empty
+            return target
         } catch {
             return nil
         }
+    }
+
+    /// Whether the active preset has a command for a desktop without a
+    /// window. Grouped always has the modes.
+    private var wheelWorksWithoutWindow: Bool {
+        let wheel = configuration.layoutWheel
+        return wheel.style == .grouped || wheel.activeRings.flatMap { $0 == .inner ? wheel.innerSlots : wheel.outerSlots }.contains {
+            switch $0 {
+            case .setMode, .chooseLayout, .app: true
+            default: false
+            }
+        }
+    }
+
+    private enum WheelDesktop { case empty, withoutUsableWindow, withUsableWindow, unknown }
+
+    /// What the last look at the windows says about the desktop under the
+    /// pointer. It reads no application, because the wheel waits for it.
+    /// Without the desktops of macOS, or while an app does not answer, the
+    /// windows that are known decide.
+    private func wheelDesktop(_ display: DisplayID, pointer: BTPoint, focused: WindowSnapshot?) -> WheelDesktop {
+        let observation = system.nativeDesktopObservation()
+        let isComplete = observation != nil && system.unreadVisibleApplicationBundles.isEmpty
+            && system.unresponsiveApplicationRecoveryDeadlines.isEmpty
+        guard isComplete || !observedRuleWindows.isEmpty else { return .unknown }
+        // One desktop can cover two displays, and a window can be on both.
+        func isHere(_ window: WindowSnapshot) -> Bool {
+            !window.isMinimized && !window.isHidden && (window.displayID == display || window.frame.contains(pointer))
+        }
+        let windows = (observation?.windowsOnCurrentSpaces(observedRuleWindows) ?? observedRuleWindows).filter(isHere)
+        if windows.contains(where: { $0.isEligible && rule(for: $0).allowsDirectPlacement }) { return .withUsableWindow }
+        // A full-screen desktop is never empty, and its window can be missing here.
+        return windows.isEmpty && focused.map(isHere) != true && observation?.isFullscreenSpace(on: display) != true
+            ? .empty : .withoutUsableWindow
     }
 
     private func layoutWheelTarget(windowID: WindowID?, display: DisplaySnapshot) -> LayoutWheelTarget {
@@ -1781,7 +1831,7 @@ final class BetterTileModel {
         default: break
         }
         guard let window = capturedWindow, let windowID = target.windowID else {
-            return .unavailable(reason: "No eligible focused window.", displayID: target.displayID)
+            return .unavailable(reason: target.noWindowReason, displayID: target.displayID)
         }
         let sourceRule = rule(for: window)
         switch command {
@@ -12166,14 +12216,16 @@ extension BetterTileModel {
         return savedLayoutApplier?.isBusy == false ? nil : "Another layout is applying. Try again when it finishes."
     }
 
-    var undoApplyProblem: String? {
+    /// The wheel names its display. The other surfaces undo the last Apply on any display.
+    func undoApplyProblem(on displayID: DisplayID?) -> String? {
         guard let applier = savedLayoutApplier, !applier.isBusy else {
             return "Another layout is applying. Try again when it finishes."
         }
+        if let displayID { return applier.canUndo(on: displayID) ? nil : "There is no Apply to undo on this display." }
         return applier.canUndo ? nil : "There is no Apply to undo."
     }
 
-    func undoApply() { savedLayoutApplier?.startUndo() }
+    func undoApply(on displayID: DisplayID?) { savedLayoutApplier?.startUndo(displayID: displayID) }
 
     private func captureDisplayID(_ requested: DisplayID?) -> DisplayID? {
         requested ?? actionDisplayID(requiringUserAction: true)
@@ -12264,14 +12316,45 @@ extension BetterTileModel {
         commandSettings.canSave ? nil : commandSettings.loadProblem ?? configurationSaveBlockedReason
     }
 
-    /// Makes another preset the wheel. Triggers, size and style stay. The
-    /// active preset changes only when the wheel did: the next save puts the
-    /// wheel into the active preset.
+    /// Makes another preset the wheel. Triggers, size and style stay.
     @discardableResult func activateWheelPreset(_ id: UUID) -> Bool {
+        changeWheelPresets { $0.activate(id, current: configuration.layoutWheel) != nil }
+    }
+
+    /// Changes the list of presets and makes the active one the wheel. The
+    /// list changes only when the wheel did: the next save puts the wheel into
+    /// the active preset.
+    @discardableResult func changeWheelPresets(_ change: (inout CommandSettings) -> Bool) -> Bool {
         guard commandSettings.canSave else { return false }
+        // An open wheel stores the preset that it shows when it closes. A new
+        // configuration would close it in the middle of this change.
+        layoutWheel.cancel(reason: .configurationChanged)
         var next = commandSettings.settings
         next.adopt(configuration)
-        guard let wheel = next.activate(id, current: configuration.layoutWheel),
+        guard change(&next), let wheel = next.activate(next.activePreset, current: configuration.layoutWheel) else { return false }
+        // Refuse what the file cannot hold, before it is in the list.
+        if next.presets.count > commandSettings.settings.presets.count, !commandSettings.hasRoom(for: next) {
+            // The Layout Wheel page shows it.
+            layoutWheelRefusal = CommandSettingsStore.tooManyPresets
+            statusMessage = layoutWheelRefusal
+            return false
+        }
+        guard updateConfiguration({ $0.layoutWheel = wheel }) else { return false }
+        commandSettings.update { $0 = next }
+        scheduleConfigurationSave()
+        return true
+    }
+
+    /// Resets the triggers, the size, the style and the built-in presets. The
+    /// user's own presets stay.
+    @discardableResult func resetLayoutWheel() -> Bool {
+        guard commandSettings.canSave else { return updateConfiguration { $0.layoutWheel = .init() } }
+        // As in `changeWheelPresets(_:)`.
+        layoutWheel.cancel(reason: .configurationChanged)
+        var next = commandSettings.settings
+        next.adopt(configuration)
+        next.resetBuiltIns()
+        guard let wheel = next.activate(next.activePreset, current: .init()),
               updateConfiguration({ $0.layoutWheel = wheel }) else { return false }
         commandSettings.update { $0 = next }
         scheduleConfigurationSave()
@@ -12340,20 +12423,23 @@ extension BetterTileModel {
         }
     }
 
-    var followedSavedLayout: FollowedLayout? {
-        guard let display = savedLayoutFollowingDisplayID,
+    var followedSavedLayout: FollowedLayout? { followedSavedLayout(on: nil) }
+
+    /// Nil means the display in use.
+    func followedSavedLayout(on displayID: DisplayID?) -> FollowedLayout? {
+        guard let display = displayID ?? savedLayoutFollowingDisplayID,
               let session = sessionStore.session(for: display),
               session.nativeSpaceID == system.nativeDesktopObservation()?.currentSpace(on: display) else { return nil }
         return session.followed
     }
 
-    func stopFollowingSavedLayout() {
-        guard let display = savedLayoutFollowingDisplayID, followedSavedLayout != nil else { return }
+    func stopFollowingSavedLayout(on displayID: DisplayID? = nil) {
+        guard let display = displayID ?? savedLayoutFollowingDisplayID, followedSavedLayout(on: display) != nil else { return }
         sessionStore.update(display) { $0.endFollowing() }
     }
 
-    @discardableResult func applySavedLayoutAction(_ file: String, on expected: SavedLayoutDesktop? = nil,
-                                                reviewed: SavedLayoutReview? = nil, selectedInSettings: Bool = false) -> Bool {
+    @discardableResult func applySavedLayoutAction(_ file: String, display requested: DisplayID? = nil,
+                                                on expected: SavedLayoutDesktop? = nil, reviewed: SavedLayoutReview? = nil, selectedInSettings: Bool = false) -> Bool {
         invalidateMenuPanelFocusReplay()
         guard let applier = savedLayoutApplier, !applier.isBusy else {
             statusMessage = "Another layout is applying. Try again when it finishes."
@@ -12363,11 +12449,11 @@ extension BetterTileModel {
             guard workspaceAvailable, reviewed.desktop == expected,
                   reviewed.generation == spaceStabilizationGeneration else { return false }
         }
-        // A confirmed Dock preview or an explicit workspace selection names
-        // its own display. Menu actions still need a focused display.
+        // A confirmed Dock preview, an explicit workspace selection and the
+        // Layout Wheel name their own display. Other actions need a focused one.
         let selected = selectedInSettings && workspaceAvailable ? expected?.displayID : nil
         guard !selectedInSettings || selected != nil,
-              let display = reviewed?.desktop.displayID ?? selected ?? actionDisplayID(requiringUserAction: true),
+              let display = reviewed?.desktop.displayID ?? selected ?? requested ?? actionDisplayID(requiringUserAction: true),
               system.connectedDisplayIDs().contains(display) else {
             statusMessage = "Focus an app window to apply a layout."
             savedLayoutActions.message = statusMessage; return false
@@ -12404,9 +12490,9 @@ extension BetterTileModel {
     }
 
     /// A shortcut and the Layout Wheel have no page that shows a refusal.
-    func applySavedLayoutReportingRefusal(_ file: String) {
-        guard !applySavedLayoutAction(file) else { return }
-        presentActionResult(succeeded: false, error: statusMessage, displayID: actionDisplayID())
+    func applySavedLayoutReportingRefusal(_ file: String, display: DisplayID? = nil) {
+        guard !applySavedLayoutAction(file, display: display) else { return }
+        presentActionResult(succeeded: false, error: statusMessage, displayID: display ?? actionDisplayID())
     }
 
     /// Why macOS does not run this action's shortcut, if it refused it.
@@ -12470,7 +12556,7 @@ extension BetterTileModel {
         switch command {
         case .moreSavedLayouts:
             savedLayoutActions.refresh()
-            showSavedLayoutChooser(Array(savedLayoutActions.wheelEntries.dropFirst(5)))
+            showSavedLayoutChooser(Array(savedLayoutActions.wheelEntries.dropFirst(5)), target.displayID)
         case .moreLayoutChoices:
             let options = configuration.layoutWheel.group(at: .bottomLeft).options.compactMap { $0 }
             SavedLayoutActionMenu.show(options.map { command in

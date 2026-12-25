@@ -68,10 +68,69 @@ struct CommandSettingsTests {
         let text = try #require(String(data: good, encoding: .utf8))
         #expect(throws: CommandSettings.FileError.newer) { try CommandSettings.decode(Data(#"{"version":2,"other":true}"#.utf8)) }
         for broken in ["", "[]", #"{"version":0}"#, #"{"version":1}"#, String(text.dropLast(9)),
-                       text.replacingOccurrences(of: "\"name\" : \"My Wheel\"", with: "\"name\" : \"\"")] {
+                       text.replacingOccurrences(of: "\"name\" : \"Balanced\"", with: "\"name\" : \"\"")] {
             #expect(broken != text)
             #expect(throws: CommandSettings.FileError.invalid) { try CommandSettings.decode(Data(broken.utf8)) }
         }
+    }
+
+    // MARK: Presets
+
+    @Test func aFileFromBeforeTheBuiltInPresetsGetsThem() throws {
+        let settings = CommandSettings(configuration(.init()))
+        var file = try #require(JSONSerialization.jsonObject(with: settings.encoded()) as? [String: Any])
+        #expect(file.removeValue(forKey: "hasBuiltIns") != nil)
+        var presets = try #require(file["presets"] as? [[String: Any]])
+        presets = [presets[0]]
+        presets[0]["name"] = "My Wheel"
+        presets[0]["id"] = "00000000-0000-0000-0000-000000000001"
+        (file["presets"], file["activePreset"]) = (presets, "00000000-0000-0000-0000-000000000001")
+        var old = try CommandSettings.decode(JSONSerialization.data(withJSONObject: file))
+        #expect(old.presets.map(\.name) == ["My Wheel"])
+        old.addBuiltIns()
+        #expect(old.presets == LayoutWheelPreset.builtIns && old.activePreset == LayoutWheelPreset.builtIns[0].id)
+    }
+
+    @Test func thePresetListKeepsNamesApartAndOnePresetLeft() throws {
+        var settings = CommandSettings(configuration(.init()))
+        func change(_ body: (inout CommandSettings) -> Bool) -> Bool { body(&settings) }
+        #expect(change { $0.addPreset(named: "  Balanced\n") })
+        #expect(settings.active.name == "Balanced 2" && settings.active.contents == .init())
+        #expect(!change { $0.addPreset(named: " \n ") })
+        #expect(change { $0.duplicatePreset(LayoutWheelPreset.builtIns[1].id) })
+        #expect(settings.presets.map(\.name) == ["Windows", "Balanced", "Balanced Copy", "Layouts & Desktops", "Balanced 2"])
+        #expect(settings.active.name == "Balanced Copy" && settings.active.contents == LayoutWheelPreset.builtIns[1].contents)
+        #expect(change { $0.renamePreset($0.activePreset, to: "Windows") })
+        #expect(settings.active.name == "Windows 2")
+        #expect(change { $0.renamePreset($0.activePreset, to: "Windows 2") } && settings.active.name == "Windows 2")
+        #expect(change { $0.renamePreset($0.activePreset, to: String(repeating: "é", count: 400)) })
+        #expect(settings.active.name.utf8.count <= 256)
+        #expect(try CommandSettings.decode(settings.encoded()) == settings)
+        // Deleting the active preset makes its neighbor active.
+        #expect(change { $0.deletePreset($0.activePreset) } && settings.active.name == "Layouts & Desktops")
+        while change({ $0.deletePreset($0.activePreset) }) {}
+        #expect(settings.presets.count == 1 && settings.activePreset == settings.presets[0].id)
+    }
+
+    @Test func aResetTouchesOnlyWhatItSays() throws {
+        var settings = CommandSettings(configuration(Self.richWheel()))
+        let mine = settings.presets[0]
+        func change(_ body: (inout CommandSettings) -> Bool) -> Bool { body(&settings) }
+        let balanced = LayoutWheelPreset.builtIns[1]
+        var edited = configuration(balanced.contents)
+        edited.layoutWheel.innerSlots[0] = nil
+        #expect(change { $0.activate(balanced.id, current: .init()) != nil })
+        settings.adopt(edited)
+        #expect(change { $0.renamePreset(balanced.id, to: "Mine now") })
+        #expect(settings.presets[2].contents.innerSlots[0] == nil && settings.presets[2].name == "Mine now")
+        #expect(change { $0.activate(mine.id, current: .init()) != nil } && change { $0.resetPreset(balanced.id) })
+        #expect(settings.presets[2].contents == LayoutWheelPreset.builtIns[1].contents && settings.presets[2].name == "Mine now")
+        #expect(change { $0.deletePreset(LayoutWheelPreset.builtIns[0].id) })
+        settings.resetBuiltIns()
+        #expect(settings.presets[0] == mine && settings.presets.count == 4)
+        #expect(settings.active == LayoutWheelPreset.builtIns[0] && settings.presets.contains(LayoutWheelPreset.builtIns[1]))
+        #expect(change { $0.resetPreset(mine.id) })
+        #expect(settings.presets[0].contents == .init() && settings.presets[0].name == "My Wheel")
     }
 
     // MARK: Merge
@@ -158,14 +217,13 @@ struct CommandSettingsTests {
 
     @Test func aPresetSwapKeepsTheSharedSettings() throws {
         var (settings, _) = try saved()
-        let other = LayoutWheelPreset(name: "Other", icon: "circle", contents: .init(style: .grouped, levelCount: .one))
         let first = settings.active
-        let result7 = settings.setPresets([first, other])
+        let result7 = settings.addPreset(named: "Other")
         #expect(result7)
-        let result8 = settings.setPresets([other])
-        #expect(!result8, "The active preset cannot be removed")
-        let result9 = settings.setPresets([first, first])
-        #expect(!result9)
+        settings.adopt(configuration(.init(style: .grouped, levelCount: .one)))
+        let other = settings.active
+        let back = settings.activate(first.id, current: first.contents)
+        #expect(back == first.contents)
         var current = first.contents
         current.triggers.mouse = .middleClick
         let activated = settings.activate(other.id, current: current)

@@ -154,9 +154,8 @@ import SwiftUI
     /// and no tag plate.
     init(liquid content: LayoutWheelLiquidContent) {
         let layout = content.layout
-        let symbol = content.iconSymbolSize(ringIndex: 0)
         let boxes = content.rings[0].slots.enumerated().map { index, slot in
-            let size = Self.iconSize(slot, frame: 35 / 18 * symbol, symbol: symbol)
+            let size = Self.iconSize(slot, liquid: content)
             let angle = layout.slotAngle(index)
             let x = cos(angle) * layout.iconRadii[0], y = sin(angle) * layout.iconRadii[0]
             return CGRect(x: x - size.width * 1.08 / 2, y: y - size.height * 1.08 / 2,
@@ -174,6 +173,13 @@ import SwiftUI
         self.scale = scale; self.wellRadius = wellRadius; self.style = style
         self.levelCount = levelCount; self.iconBoxes = iconBoxes
         self.lenses = lenses
+    }
+
+    /// The size of an innermost icon of the liquid wheel. A symbol is measured only the first time.
+    @discardableResult
+    static func iconSize(_ slot: LayoutWheelSlot, liquid content: LayoutWheelLiquidContent) -> CGSize {
+        let symbol = content.iconSymbolSize(ringIndex: 0)
+        return iconSize(slot, frame: 35 / 18 * symbol, symbol: symbol)
     }
 
     static func iconSize(_ slot: LayoutWheelSlot, frame: Double, symbol: Double) -> CGSize {
@@ -201,6 +207,10 @@ import SwiftUI
         let size: Double
     }
     private static var symbolInkSizes: [SymbolKey: CGSize] = [:]
+    #if BETTERTILE_TEST_HOOKS
+    static var measuredSymbolCountForTesting: Int { symbolInkSizes.count }
+    static func forgetMeasuredSymbolsForTesting() { symbolInkSizes = [:] }
+    #endif
 
     /// SF Symbol image frames include transparent margins. Measure their actual
     /// ink offscreen once per symbol and font size, using the same SwiftUI font.
@@ -212,22 +222,32 @@ import SwiftUI
             .foregroundStyle(.white).fixedSize().padding(4))
         renderer.scale = 4
         var result = CGSize(width: 35 / 18 * size, height: 35 / 18 * size)
-        if let image = renderer.cgImage {
-            let bitmap = NSBitmapImageRep(cgImage: image)
-            var minX = bitmap.pixelsWide, minY = bitmap.pixelsHigh, maxX = -1, maxY = -1
-            for y in 0..<bitmap.pixelsHigh {
-                for x in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 {
-                    minX = min(minX, x); maxX = max(maxX, x)
-                    minY = min(minY, y); maxY = max(maxY, y)
-                }
-            }
-            if maxX >= minX && maxY >= minY {
-                result = CGSize(width: Double(maxX - minX + 1) / 4,
-                                height: Double(maxY - minY + 1) / 4)
-            }
+        if let ink = renderer.cgImage.flatMap(inkPixels) {
+            result = CGSize(width: ink.width / 4, height: ink.height / 4)
         }
         symbolInkSizes[key] = result
         return result
+    }
+
+    /// The size in pixels of the part of `image` that is not fully transparent. It reads the alpha
+    /// bytes once: asking a bitmap for the colour of each pixel takes about 5 ms for one icon.
+    static func inkPixels(_ image: CGImage) -> CGSize? {
+        let width = image.width, height = image.height
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+        else { return nil }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else { return nil }
+        let alpha = UnsafeRawBufferPointer(start: data, count: width * height)
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for y in 0..<height {
+            let row = UnsafeRawBufferPointer(rebasing: alpha[y * width..<(y + 1) * width])
+            guard let first = row.firstIndex(where: { $0 > 0 }), let last = row.lastIndex(where: { $0 > 0 }) else { continue }
+            minX = min(minX, first); maxX = max(maxX, last)
+            minY = min(minY, y); maxY = y
+        }
+        return maxX < 0 ? nil : CGSize(width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
     func tagWidthLimit(height: Double) -> Double {
@@ -294,11 +314,11 @@ extension LayoutWheelSceneInput {
             let slot = slot(.option(sector, index))
             return (slot.label, nil, slot.isAvailable)
         }
-        guard let selection else { return nil }
+        guard let selection else { return presetName.map { ($0, nil, true) } }
         let slot = slot(.sector(selection))
         if configuration.style == .grouped && selection.ring == configuration.groupRing {
             let group = LayoutWheelGroup.at(selection.sector)
-            let main = configuration.group(at: selection.sector).quickAction.map { LayoutWheelSlot(command: $0).label }
+            let main = configuration.group(at: selection.sector).quickAction.map { configuration.slot($0).label }
             return (group.title, main, slot.isAvailable)
         }
         return (slot.label, nil, slot.isAvailable)

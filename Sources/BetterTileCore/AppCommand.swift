@@ -112,6 +112,9 @@ public enum AppCommand: Hashable, Sendable, Identifiable {
         }
     }
 
+    /// The command asks for something first, so a list shows three dots.
+    public var opensPrompt: Bool { self == .action(.addDesktop) || self == .action(.nameDesktop) }
+
     /// Other words that find the command. The title is always searched.
     public var searchWords: String {
         switch self {

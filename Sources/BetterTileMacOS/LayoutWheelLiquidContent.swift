@@ -171,10 +171,12 @@ public struct LayoutWheelLiquidContent: Equatable, Sendable {
             let slot = options[option]
             return (slot.label, nil, slot.isAvailable)
         }
-        guard let selection = state.selection, let slot = slot(selection) else { return nil }
+        guard let selection = state.selection, let slot = slot(selection) else {
+            return state.presetName.map { ($0, nil, true) }
+        }
         if configuration.style == .grouped, selection.ring == configuration.groupRing {
             let group = LayoutWheelGroup.at(selection.sector)
-            return (group.title, configuration.group(at: selection.sector).quickAction.map { LayoutWheelSlot(command: $0).label }, slot.isAvailable)
+            return (group.title, configuration.group(at: selection.sector).quickAction.map { configuration.slot($0).label }, slot.isAvailable)
         }
         return (slot.label, nil, slot.isAvailable)
     }

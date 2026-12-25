@@ -41,7 +41,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .applicationRules: .symbol("app.badge.checkmark")
         case .savedLayouts: .symbol("rectangle.stack")
         case .workspaces: .symbol("rectangle.3.group")
-        case .windowSwitcher: .symbol("macwindow.on.rectangle")
+        case .windowSwitcher: .symbol("macwindow.and.cursorarrow")
         case .windowPreviews: .symbol("photo.on.rectangle")
         case .desktopBar: .symbol("dock.rectangle")
         }
@@ -70,7 +70,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .shortcuts: "Set keyboard shortcuts for window actions."
         case .snapZones: "Drag a window to a screen edge or corner to place it."
         case .menuBar: "Choose the menu bar icons and the window actions in your menu."
-        case .layoutWheel: "A radial menu for placing the focused window."
+        case .layoutWheel: "Window, layout and desktop commands around the pointer."
         case .applicationRules: "Choose apps BetterTile leaves alone, in whole or in part."
         case .savedLayouts: "Bring your apps back into place."
         case .workspaces: "Save and restore your desktops, apps and window positions."

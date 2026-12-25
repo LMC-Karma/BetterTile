@@ -51,7 +51,11 @@ import Testing
         let model = folder.launch()
         #expect(try folder.files() == ["configuration.json"])
         #expect(folder.bytes(folder.configuration) == before)
-        #expect(model.commandSettings.settings.presets.map(\.contents) == [original.layoutWheel.normalized()])
+        // The user's wheel is the first and active preset, slot by slot. The built-in ones follow.
+        let presets = model.commandSettings.settings.presets
+        #expect(presets[0].name == "My Wheel" && presets[0].contents == original.layoutWheel.normalized())
+        #expect(model.configuration.layoutWheel == original.layoutWheel && model.commandSettings.settings.activePreset == presets[0].id)
+        #expect(Array(presets.dropFirst()) == LayoutWheelPreset.builtIns)
         model.updateConfiguration { $0.showMenuBarIcon.toggle() }
         model.flushConfiguration()
         let settings = try CommandSettings.decode(#require(folder.bytes(folder.commands)))
@@ -74,8 +78,9 @@ import Testing
         #expect(after.configuration.shortcuts.first { $0.action == .leftHalf }?.shortcut?.keyLabel == "J")
         // Everything that 0.7.4 cannot read.
         let old = before.commandSettings.settings, settings = after.commandSettings.settings
-        #expect(settings.presets.count == 3 && settings.activePreset == old.activePreset)
+        #expect(settings.presets.count == 6 && settings.activePreset == old.activePreset)
         #expect(Array(settings.presets.dropFirst()) == Array(old.presets.dropFirst()))
+        #expect(Array(settings.presets.suffix(3)) == LayoutWheelPreset.builtIns)
         #expect(settings.presets[1].contents.groupedInnerSlots[1] == .app(.action(.addDesktop)))
         #expect(settings.shortcuts == old.shortcuts && settings.shortcuts.count == 2)
         #expect(settings.panelItems == old.panelItems && settings.panelItems.count == 5)
@@ -103,7 +108,7 @@ import Testing
         let again = folder.launch()
         #expect(again.configuration.layoutWheel == wanted.layoutWheel)
         #expect(again.configuration.menuBarActions == [.center])
-        #expect(again.commandSettings.settings.presets.count == 3)
+        #expect(again.commandSettings.settings.presets.count == 6)
         #expect(again.commandSettings.settings.panelItems == [.window(.center), .action(.windowSwitcher), .action(.undoApply)])
         again.flushConfiguration()
         let last = try CommandSettings.decode(#require(folder.bytes(folder.commands)))
@@ -177,7 +182,11 @@ import Testing
     @Test func aMissingConfigurationGetsTheWheelAndPanelBack() throws {
         let folder = try Folder(fixture: "new")
         defer { folder.close() }
-        let wheel = folder.launch().configuration.layoutWheel
+        let first = folder.launch()
+        let wheel = first.configuration.layoutWheel
+        // The built-in presets join the file with the first save.
+        first.updateConfiguration { $0.showMenuBarIcon.toggle() }
+        first.flushConfiguration()
         let commands = folder.bytes(folder.commands)
         try FileManager.default.removeItem(at: folder.configuration)
         let model = folder.launch()
@@ -186,6 +195,43 @@ import Testing
         model.flushConfiguration()
         #expect(folder.bytes(folder.commands) == commands)
         #expect(try ConfigurationStore(fileURL: folder.configuration).load().menuBarActions == [.leftHalf, .rightHalf, .center])
+    }
+
+    /// The fixture is from a build that had presets but no built-in ones.
+    @Test func aDeletedBuiltInPresetDoesNotComeBack() throws {
+        let folder = try Folder(fixture: "new")
+        defer { folder.close() }
+        let model = folder.launch()
+        let old = try CommandSettings.decode(#require(folder.bytes(folder.commands)))
+        #expect(Array(model.commandSettings.settings.presets.prefix(3)) == old.presets)
+        #expect(model.commandSettings.settings.activePreset == old.activePreset)
+        let deleted = LayoutWheelPreset.builtIns[1].id
+        #expect(model.changeWheelPresets { $0.deletePreset(deleted) })
+        model.flushConfiguration()
+        for _ in 0..<2 {
+            let again = folder.launch()
+            #expect(again.commandSettings.settings.presets.map(\.name) == ["My Wheel", "Desktops", "Plain", "Windows", "Layouts & Desktops"])
+            #expect(!again.commandSettings.settings.presets.contains { $0.id == deleted })
+            again.updateConfiguration { $0.showMenuBarIcon.toggle() }
+            again.flushConfiguration()
+        }
+        // Only the reset brings it back.
+        let last = folder.launch()
+        #expect(last.resetLayoutWheel())
+        #expect(last.commandSettings.settings.presets.contains(LayoutWheelPreset.builtIns[1]))
+    }
+
+    @Test func aPresetThatTheFileCannotHoldIsRefusedAtOnce() throws {
+        let folder = try Folder()
+        defer { folder.close() }
+        let model = folder.launch()
+        while model.changeWheelPresets({ $0.duplicatePreset($0.activePreset) }) {}
+        let count = model.commandSettings.settings.presets.count
+        #expect(count > 20)
+        #expect(count == CommandSettings.maximumPresets || model.layoutWheelRefusal == CommandSettingsStore.tooManyPresets)
+        model.flushConfiguration()
+        #expect(model.commandSettings.problem == nil)
+        #expect(folder.launch().commandSettings.settings.presets.count == count)
     }
 
     // MARK: A save that could not write the presets
@@ -205,7 +251,7 @@ import Testing
         model.flushConfiguration()
         #expect(model.commandSettings.problem == nil && folder.bytes(folder.commands) != nil)
         let again = folder.launch()
-        #expect(again.commandSettings.settings.presets.count == 2)
+        #expect(again.commandSettings.settings.presets.count == 4)
         #expect(Self.contents(again) == Self.contents(model))
     }
 
@@ -214,11 +260,7 @@ import Testing
         var contents = LayoutWheelConfiguration()
         contents.innerSlots[slot] = .windowAction(.centerThird)
         contents.innerSlots[6] = .app(.action(.nextDesktop))
-        let preset = LayoutWheelPreset(name: "Two", icon: "star", contents: contents.normalized())
-        var accepted = false
-        model.commandSettings.update { accepted = $0.setPresets($0.presets + [preset]) }
-        try #require(accepted)
-        return preset.id
+        return try #require(model.addInactivePreset(named: "Two", contents))
     }
 
     /// Triggers, size and style are shared, so a preset is only its slots and layout.
@@ -231,6 +273,31 @@ import Testing
     private static func hasDifferentWheels(_ model: BetterTileModel) -> Bool {
         let presets = model.commandSettings.settings.presets
         return Set(presets.map { $0.contents.innerSlots.description }).count == presets.count
+    }
+
+    private static func makeTooLarge(_ model: BetterTileModel) {
+        let key = KeyboardShortcut(keyCode: 1, modifiers: [.control, .option, .command], keyLabel: "S")
+        model.commandSettings.update { settings in
+            for index in 0..<1_000 { settings.shortcuts["future." + String(repeating: "x", count: 250) + "\(index)"] = key }
+        }
+    }
+
+    /// Before the first save, `configuration.json` has the only copy of the user's wheel.
+    @Test func aFailedFirstSaveKeepsTheWheelOfTheUser() throws {
+        let folder = try Folder()
+        defer { folder.close() }
+        var original = BetterTileConfiguration()
+        original.layoutWheel.innerSlots[2] = .windowAction(.centerThird)
+        try ConfigurationStore(fileURL: folder.configuration).save(original)
+        let model = folder.launch()
+        Self.makeTooLarge(model)
+        try #require(model.activateWheelPreset(LayoutWheelPreset.builtIns[1].id))
+        model.updateConfiguration { $0.showMenuBarIcon.toggle() }
+        model.flushConfiguration()
+        try #require(model.commandSettings.problem != nil && folder.bytes(folder.commands) == nil)
+        let again = folder.launch()
+        #expect(again.configuration.layoutWheel.innerSlots == original.layoutWheel.innerSlots)
+        #expect(again.configuration.showMenuBarIcon != original.showMenuBarIcon)
     }
 
     @Test(arguments: ["changed outside", "too large"])
@@ -247,10 +314,7 @@ import Testing
 
         let good = try #require(folder.bytes(folder.commands))
         if reason == "too large" {
-            let key = KeyboardShortcut(keyCode: 1, modifiers: [.control, .option, .command], keyLabel: "S")
-            model.commandSettings.update { settings in
-                for index in 0..<1_000 { settings.shortcuts["future." + String(repeating: "x", count: 250) + "\(index)"] = key }
-            }
+            Self.makeTooLarge(model)
         } else {
             try (good + Data("\n".utf8)).write(to: folder.commands)
         }
@@ -292,7 +356,7 @@ import Testing
     }
 
     /// The strip in Settings shows this text on every page.
-    private static let notSaved = "Some Layout Wheel and menu bar panel settings are not saved. "
+    private static let notSaved = "Some Layout Wheel presets and menu bar panel settings are not saved. "
 
     /// The merge at launch exists only in memory until both files are written.
     @Test(arguments: ["changed outside", "locked"])

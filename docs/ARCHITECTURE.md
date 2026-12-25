@@ -828,7 +828,27 @@ monitors follow feature enablement. Key and pointer monitors exist only during
 a pending or open gesture. Global monitors remain observation-only. While the
 wheel is open, its local monitor consumes recognized wheel-navigation keys so
 they do not also activate BetterTile's focused Settings controls; other local
-keys pass through. The optional Middle Click trigger has a separate suppressing
+keys pass through.
+
+With two or more Wheel presets, one modifier swaps presets in the open wheel. It
+is the first of Command, Shift, Option and Control that the trigger does not use.
+A plain middle click holds no key and uses Shift, because two presses of Command
+alone can open Type to Siri. The swap happens when that key comes up, because until then it can still become a
+shortcut. Any other key, a second extra modifier, Fn, or a trigger key or mouse
+button that comes up while it is down cancels the gesture. A hot key never
+reaches the monitors, so the controller also compares the system's count of key
+presses from when the modifier went down. The open wheel reads its preset from
+its own session (`LayoutWheelPresetCycle`), so a swap changes no configuration.
+It keeps the captured window and the centre, and clears the selection. The
+pointer selects again when it is more than 5 pt from where it was at the swap and
+100 ms have passed, so a flick cannot run a slot that is not visible yet. The read
+at release obeys the same rule. Arrow keys and Tab select at once. The hub names
+the new preset until something is selected. `onPresetChange` reports the new
+preset once, after the wheel has closed, also after a cancel. When only a mouse
+button opens the wheel, the modifier monitors exist only while a wheel that can
+swap is open.
+
+The optional Middle Click trigger has a separate suppressing
 session event tap. It exists only while that preference is enabled, receives
 only other-button down, drag, and up events, and consumes physical button 2
 only with the chosen down-time predicate: unmodified or Option alone. Its
@@ -862,15 +882,40 @@ selection stays selected until pointer movement resumes.
 Fan space is reserved when opening, so expansion does not move the wheel.
 Reduce Motion removes presentation animation without changing hit geometry.
 
-A Grouped wheel can capture a display without a focused eligible window. Such
-a target permits desktop Mode and Choose Layout commands only. Both window and
-display targets retain display geometry, desktop session, native Space, and mode
-for revalidation before commit. Mode uses the menu bar's model function with the
-captured display and optional window. Adaptive entry and Tabbed exit repair that
-display without looking up focus again; an empty display needs no window writes.
-Choose Layout uses the Layout Gallery's preset intent with tab groups retained.
-Neither adds a window-mutation path. Window actions keep their existing
-coordinator plans and require the captured eligible window.
+A wheel can also capture a display without a window. On an empty desktop under
+the pointer, it always opens, so that the user can swap presets there; this also
+applies when the focused window is on another display. A desktop is empty when
+it shows no window at all. In every other place without a window that the wheel
+can act on (a full-screen app, an ignored app, or a dialog that cannot move),
+the active preset decides: it must have a mode, Choose Layout or an
+`AppCommand`, and a wheel of window actions stays closed. Such a target permits
+no window action; those slots are dimmed with a reason. The check uses the
+cached inventory and reads no application. A window counts for a display when it
+is on that display or its frame contains the pointer. Without the native desktop
+reading, or while an application does not answer, the windows that are known
+decide, so a window of that application can be missed and the wheel then opens
+without it. When no window is known at all, the wheel keeps the focused window.
+When the wheel captured a window, desktop commands act on the display under the
+pointer. Every other command of the wheel and of its two menus, and every command
+when it captured a display only, acts on the captured display. Both
+window and display targets retain display geometry, desktop session, native
+Space, and mode for revalidation before commit. Mode uses the menu bar's model
+function with the captured display and optional window. Adaptive entry and
+Tabbed exit repair that display without looking up focus again; an empty display
+needs no window writes. Choose Layout uses the Layout Gallery's preset intent
+with tab groups retained. Neither adds a window-mutation path. Window actions
+keep their existing coordinator plans and require the captured eligible window.
+
+In Custom, `AppCommand` slots get their `availability` in a later main-actor
+turn after the wheel is visible, and again after a swap. The names of Saved
+Layouts and Saved Workspaces are read when the trigger goes down. A dot beside
+the icon marks the mode that is on; it is not shown on the fan options of
+Grouped. In Custom, releasing on Saved Layouts or Desktops closes the wheel and
+then opens a native menu at the pointer. The key monitors see nothing while that
+menu is open, so the controller reads the held keys again when a menu closes,
+and for one more second while a trigger key is still down: a desktop shortcut
+closes the menu before its keys come up. Without this, the next trigger press
+would not count. Grouped browses Saved Layouts inside the wheel.
 
 Divider and Tabbed tab-drag gestures install local and global AppKit key monitors
 until release, cancellation, or overlay hiding. Both forward only the key code.
@@ -2652,6 +2697,18 @@ Fan necks, attachment impulses and the shader's smooth union use
 zero by 500 ms. Settled bubbles add no rim
 pull or bridge. The aimed slice keeps its independent bulge. These presentation
 channels never change hit geometry.
+A preset swap calls `change(to:)`. The new icons turn into place while the old ones
+fade. Reduce Motion only fades them. A preset of the same size keeps the outline. Near
+a screen edge it can need another centre, and then glides there; Reduce Motion fades it.
+
+No edge moves to another size. macOS can show a change of the behind-window blur
+several frames before or after the drawing on it, also when both belong to one
+transaction, so blur and drawing would part. A preset of another size starts at its
+own size, and `change(to:)` returns the old wheel. The presenter draws both for
+0.12 s with opacities that add up to 1 (`bodyOpacity`,
+`LayoutWheelLiquidEncoder.Body`), so the area that both cover stays the same. There
+the blur mask does not change either; only what lies outside the shared area fades.
+A late blur then makes that part fade a little later and leaves no hole.
 `LayoutWheelLiquidContent` reads the panel's semantic slot resolver for command,
 icon and availability parity, including edited groups and current desktop mode.
 The controller and adapter cache content independently of pointer samples.
@@ -2711,7 +2768,15 @@ rebuilt only when a point moves by more than 0.4 pt, and shrinks instead of
 turning translucent while the wheel fades. Where the shape passes the mask,
 the shader adds the blur material's tone. One Metal pass draws the body and,
 from a packed icon texture, every icon, so icons and liquid move on the same
-frame; only the centre name is a layer. A sprite mask tints aimed main icons,
+frame; only the centre name is a layer. When presets can be swapped, the panel
+covers the area that all of them need, and so do the Metal layer and its drawables.
+A swap then moves the wheel only inside the picture. macOS can show a layer's new size
+or place on another frame than the picture drawn for it, so no layer may change either
+while the wheel is open. A Grouped preset's
+icons can take longer than one frame to draw, so the open wheel draws the next
+preset's atlas ahead, for about a quarter of a refresh at a time. It also measures the inner icons, which
+the hub name needs. A swap that comes sooner does the rest. Closing stops this work
+and drops an unused atlas. A sprite mask tints aimed main icons,
 chevrons and bubble icons in the shader, with a 120 ms model-time cross-fade.
 Aim changes never rebuild or upload the atlas. Other main icons dim to 50%
 while a sub-menu is open. Mist and Clear keep black ink in Light; Ice and Ember
@@ -2731,7 +2796,8 @@ renders are copied into owned bitmap pixels before caching, so cached images
 do not retain the render backend. One icon renderer is reused within each
 atlas preparation and released when preparation finishes. The icon and text
 caches each retain at most 512 KiB of bitmap pixels and 128 images. They evict
-the least recently used image. One packed atlas is retained. The shader is precompiled into the
+the least recently used image. One packed atlas is retained, and a second one only
+while a wheel that can swap is open. The shader is precompiled into the
 package's `default.metallib`, the pipeline is built once, and
 `prepareToOpen` does the remaining setup during the trigger's hold. Its first
 GPU submission warms both pipelines into a one-pixel target without acquiring
@@ -3149,6 +3215,13 @@ other presets, the commands and the shortcuts stay. If that file holds the wheel
 of another preset, as an older version reads it, the older version was running
 during a preset change. BetterTile then makes that preset active and merges no slot.
 
+`addBuiltIns()` appends the built-in presets once for each file, after the merge.
+The file records this in `hasBuiltIns`, so a deleted built-in does not come back.
+An unedited wheel becomes the Windows built-in. Any other wheel stays first and
+active as My Wheel. Reset Layout Wheel restores the three built-ins and keeps the
+presets that the user made. `CommandSettingsStore` refuses a new preset when the
+file would come within 32 KB of its size limit.
+
 A save has three steps: this file with the new and the previous mirror, then
 `configuration.json`, then this file without the previous mirror. At launch
 `configuration.json` can match the new mirror, the previous mirror or neither, so
@@ -3238,7 +3311,7 @@ style, mark and update version. Debug builds show the selected mark only with th
 
 Schema 12 configurations gain a nested `layoutWheel.appearance` value with
 `surfacePreset`, `surfaceStrengths`, and `size`. This additive change needs no
-schema bump: missing fields migrate by presence. Reset Layout Wheel restores the complete wheel configuration. Appearance-only
+schema bump: missing fields migrate by presence. Reset Layout Wheel restores the triggers, size, style and built-in presets. Appearance-only
 reset is described below; it preserves the legacy compatibility snapshot.
 `groupOverrides` and `groupedInnerSlots` sit beside appearance. Missing group
 overrides use the fixed Core definitions. Explicit Empty children stay in order;

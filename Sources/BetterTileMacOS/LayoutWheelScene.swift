@@ -13,6 +13,8 @@ struct LayoutWheelSceneInput: Equatable {
     var currentMode: LayoutMode?
     var reservesFanSpace = true
     var customMetrics: LayoutWheelMetrics = .standard
+    /// Shown in the hub after a preset swap, until something is selected.
+    var presetName: String?
 
     var metrics: LayoutWheelMetrics {
         (configuration.style == .grouped ? .grouped : customMetrics).scaled(by: configuration.scale)
@@ -26,7 +28,7 @@ struct LayoutWheelSceneInput: Equatable {
         lhs.configuration == rhs.configuration && lhs.appearance == rhs.appearance
             && lhs.selection == rhs.selection && lhs.unavailableCommands == rhs.unavailableCommands
             && lhs.fan == rhs.fan && lhs.layoutAvailable == rhs.layoutAvailable
-            && lhs.currentMode == rhs.currentMode
+            && lhs.currentMode == rhs.currentMode && lhs.presetName == rhs.presetName
             && lhs.reservesFanSpace == rhs.reservesFanSpace
             && lhs.customMetrics.signature == rhs.customMetrics.signature
     }
@@ -47,6 +49,7 @@ struct LayoutWheelSceneInput: Equatable {
                   selection: presentation.selection, unavailableCommands: presentation.unavailableCommands,
                   fan: presentation.fan, layoutAvailable: presentation.layoutAvailable,
                   currentMode: presentation.currentMode)
+        presetName = presentation.presetName
     }
 
     func slot(_ id: LayoutWheelItemID) -> LayoutWheelSlot {
@@ -54,7 +57,7 @@ struct LayoutWheelSceneInput: Equatable {
         case let .option(sector, index):
             let options = configuration.group(at: sector).options
             let command = options.indices.contains(index) ? options[index] : nil
-            return .init(command: command, isAvailable: command.map { !unavailableCommands.contains($0) } ?? false)
+            return configuration.slot(command, isAvailable: command.map { !unavailableCommands.contains($0) } ?? false)
         case let .sector(selection):
             if configuration.style == .grouped, selection.ring == configuration.groupRing {
                 let group = LayoutWheelGroup.at(selection.sector)
@@ -65,13 +68,15 @@ struct LayoutWheelSceneInput: Equatable {
                     return !unavailableCommands.contains($0)
                 }
 
-                if let command = contents.quickAction { return .init(command: command, isAvailable: available) }
+                if let command = contents.quickAction { return configuration.slot(command, isAvailable: available) }
                 return .init(label: group.title, symbolName: group.symbolName,
                              glyph: group.glyph(currentMode: currentMode), isEmpty: false,
                              isAvailable: available)
             }
             let command = configuration.command(at: selection)
-            return .init(command: command, isAvailable: command.map { !unavailableCommands.contains($0) } ?? false)
+            var slot = configuration.slot(command, isAvailable: command.map { !unavailableCommands.contains($0) } ?? false)
+            slot.isCurrent = command != nil && command == currentMode.map { .setMode($0.availableMode) }
+            return slot
         }
     }
 }

@@ -12,6 +12,8 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     public var aimedOption: Int?
     /// The pointer relative to the drawn wheel centre, in top-left points.
     public var pointer: BTPoint?
+    /// Named in the hub after a preset swap, until something is selected.
+    public var presetName: String?
 
     public init(selection: LayoutWheelSelection? = nil, openSector: LayoutWheelSector? = nil,
                 aimedOption: Int? = nil, pointer: BTPoint? = nil) {
@@ -79,6 +81,8 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     /// Called once the closing motion has finished and the panel is hidden.
     public var onClosed: (() -> Void)?
     public var isOpen: Bool { model != nil }
+    /// False while the wheel plays its closing motion.
+    var acceptsInput: Bool { model?.phase == .open }
     public var isVisible: Bool { panel.isVisible }
 
     // Measurement hooks for the prototype harness; not product interface.
@@ -112,6 +116,18 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         panel.contentView = nil
         return root
     }
+    /// The size of the panel and of everything in it. It has room for every preset of the open wheel
+    /// and stays the same until the wheel closes: macOS can show a layer's new size or place on
+    /// another frame than the picture drawn for it.
+    private var area = CGSize.zero
+    /// The wheel's centre in `area`.
+    private var place = CGPoint.zero
+    /// The icons that a preset swap replaces, as they were at that moment.
+    private var outgoing: LayoutWheelLiquidEncoder.Sprites?
+    /// How far those icons' centre is from the present one.
+    private var outgoingOffset = BTPoint(x: 0, y: 0)
+    /// Wheels of another size that fade out after a swap, oldest first. Empty at rest.
+    private var leaving: [LayoutWheelLiquid] = []
     private let blurHost = FlippedView()
     private let bodyBlur = NSVisualEffectView()
     private let metalHost = FlippedView()
@@ -242,7 +258,8 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         return prepare(content)
     }
 
-    private func prepare(_ content: LayoutWheelLiquidContent) -> Bool {
+    /// `keepsPlace` leaves an open wheel at its place and size.
+    private func prepare(_ content: LayoutWheelLiquidContent, keepsPlace: Bool = false) -> Bool {
         #if BETTERTILE_TEST_HOOKS
         preparationCountForTesting += 1
         #endif
@@ -266,13 +283,18 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         let scale = (embedded ? root.window?.backingScaleFactor : nil) ?? screen?.backingScaleFactor ?? 2
         self.content = content
         state = .init()
-        let size = CGSize(width: content.diameter, height: content.diameter)
+        if !keepsPlace {
+            area = CGSize(width: content.diameter, height: content.diameter)
+            place = CGPoint(x: area.width / 2, y: area.height / 2)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         panel.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        if panel.frame.size != size { panel.setContentSize(size) }
-        root.frame = CGRect(origin: .zero, size: size)
-        installMetalLayer(size: size, scale: scale)
+        if !keepsPlace {
+            if panel.frame.size != area { panel.setContentSize(area) }
+            root.frame = CGRect(origin: .zero, size: area)
+        }
+        installMetalLayer(size: area, scale: scale)
         let blurTranslucency = blurTranslucency ?? translucency
         bodyBlur.isHidden = isOpaque || material == .clear || blurTranslucency >= 1
         bodyBlur.material = switch material {
@@ -306,10 +328,10 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         var warmSprites: LayoutWheelLiquidEncoder.Sprites?
         if let atlas {
             Self.fillSprites(&sprites, model: warmModel, content: content, state: state, atlas: atlas, names: names)
-            warmSprites = .init(atlas: atlas, instances: sprites, viewSize: size)
+            warmSprites = .init(atlas: atlas, instances: sprites, viewSize: area)
         }
         encoder?.warmUp(warmModel, style: style,
-                        frame: .init(center: CGPoint(x: size.width / 2, y: size.height / 2), pointsPerPixel: 1 / scale),
+                        frame: .init(center: place, pointsPerPixel: 1 / scale),
                         sprites: warmSprites)
         prepared = content
         return true
@@ -320,7 +342,7 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         let savedModel = model
         let savedState = state
         let wasOpen = model != nil
-        guard prepare(content) else { return }
+        guard prepare(content, keepsPlace: model != nil && !embedded) else { return }
         if let savedModel, savedModel.reduceMotion != (reduceMotion ?? systemReduceMotion) {
             if case .closing = savedModel.phase { finishClose(); return }
             var calm = LayoutWheelLiquid(layout: content.layout, tuning: tuning,
@@ -328,6 +350,7 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
             calm.open()
             calm.update(content.liquidInput(savedState))
             model = calm
+            leaving = []
         } else {
             model = savedModel
         }
@@ -358,16 +381,20 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         open(content, center: center, state: state, inPanel: true)
     }
 
+    /// `reserved` is the area, in global top-left points, that every preset of this wheel needs.
+    /// The panel covers it from the start, so a swap moves neither the window nor a layer.
     func open(_ content: LayoutWheelLiquidContent, center: BTPoint,
-              state: LayoutWheelLiquidState, inPanel: Bool) -> Bool {
+              state: LayoutWheelLiquidState, reserving reserved: BTRect? = nil, inPanel: Bool = true) -> Bool {
         embedded = !inPanel
         if embedded, panel.contentView === root { panel.contentView = nil }
         let began = CACurrentMediaTime()
-        if let prepared, prepared != content, prepared.drawsSameWheel(as: content), !drawablesReleased,
+        let size = CGSize(width: content.diameter, height: content.diameter)
+        if let prepared, prepared != content, prepared.drawsSameWheel(as: content), area == size, !drawablesReleased,
            metalLayer != nil {
             // The hold prepared this wheel before the target was captured.
             guard adoptTarget(content) else { return false }
-        } else if prepared != content || drawablesReleased || metalLayer == nil || !atlasHasRequiredCaptions {
+        } else if prepared != content || drawablesReleased || metalLayer == nil || !atlasHasRequiredCaptions
+                    || area != size {
             guard prepare(content) else { return false }
         }
         frameSource.stop()
@@ -378,22 +405,31 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         model.open()
         model.update(content.liquidInput(state))
         self.model = model
+        outgoing = nil
+        leaving = []
 
-        let size = CGSize(width: content.diameter, height: content.diameter)
         let mainFrame = NSScreen.screens.first?.frame ?? .zero
-        let frame = CoordinateConverter.toAppKit(
-            BTRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
-                   width: size.width, height: size.height), mainScreenFrame: mainFrame)
+        var frame = CoordinateConverter.toAppKit(
+            reserved ?? BTRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                               width: size.width, height: size.height), mainScreenFrame: mainFrame)
+        if reserved != nil { frame = frame.integral }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if inPanel, panel.frame != frame { panel.setFrame(frame, display: false) }
+        if reserved != nil {
+            area = frame.size
+            place = place(of: center, diameter: content.diameter)
+        }
         var destinationScale = embedded ? root.window?.backingScaleFactor : panel.screen?.backingScaleFactor
         #if BETTERTILE_TEST_HOOKS
         if let destinationScaleForTesting { destinationScale = destinationScaleForTesting }
         #endif
+        if let layer = metalLayer, layer.frame.size != area {
+            installMetalLayer(size: area, scale: layer.contentsScale)
+        }
         if let scale = destinationScale, let layer = metalLayer, layer.contentsScale != scale {
             // The wheel opened on a display with another scale than expected.
-            installMetalLayer(size: size, scale: scale)
+            installMetalLayer(size: area, scale: scale)
             // The new density changes the key, so the atlas is rebuilt. A failed
             // rebuild keeps the same icons, and their key, at the previous density.
             if let pipeline = LayoutWheelLiquidPipeline.current {
@@ -460,6 +496,62 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         }
     }
 
+    /// Shows another preset in place. The open wheel keeps its window and its drawing area. `center`
+    /// differs from the present centre only when a larger wheel would leave the screen.
+    func swap(to content: LayoutWheelLiquidContent, center: BTPoint, state: LayoutWheelLiquidState) {
+        guard var model, model.phase == .open else { return }
+        // The controller already selects from the new preset, so never leave the old one drawn.
+        guard let old = self.content, let device = encoder?.pipeline.device, let layer = metalLayer else {
+            loseOpenWheel()
+            return
+        }
+        let interval = Self.signposter.beginInterval("Swap", id: Self.signposter.makeSignpostID())
+        defer { Self.signposter.endInterval("Swap", interval) }
+        var oldIcons: LayoutWheelLiquidEncoder.Sprites?
+        if let atlas {
+            var instances: [SIMD4<Float>] = []
+            Self.fillSprites(&instances, model: model, content: old, state: self.state, atlas: atlas, names: names)
+            oldIcons = .init(atlas: atlas, instances: instances, viewSize: .zero)
+        }
+        guard prepareAtlas(content, style: style, scale: layer.contentsScale, device: device) else {
+            loseOpenWheel()
+            return
+        }
+        outgoing = oldIcons
+        self.content = content
+        prepared = content
+        self.state = state
+        labelKey = nil
+        // The name is a layer of its own. Changed now, it is less often later than the icons.
+        syncLabel(scale: layer.contentsScale)
+        let oldPlace = place
+        place = place(of: center, diameter: content.diameter)
+        outgoingOffset = BTPoint(x: oldPlace.x - place.x, y: oldPlace.y - place.y)
+        for index in leaving.indices { leaving[index].move(by: outgoingOffset) }
+        if let old = model.change(to: content.layout, offset: outgoingOffset) {
+            leaving.append(old)
+            if leaving.count >= LayoutWheelLiquidEncoder.maximumBodies { leaving.removeFirst() }
+        } else {
+            // The old icons glide with the wheel that they are on.
+            outgoingOffset = BTPoint(x: 0, y: 0)
+        }
+        model.update(content.liquidInput(state))
+        self.model = model
+        // A resting wheel keeps no frame time, and a busy one must not count the swap itself.
+        lastTimestamp = nil
+        requestFrame()
+    }
+
+    /// Where a wheel around the global point `center` has its centre in `area`. The square around
+    /// it starts on a whole pixel.
+    private func place(of center: BTPoint, diameter: Double) -> CGPoint {
+        let main = NSScreen.screens.first?.frame ?? .zero
+        let scale = metalLayer?.contentsScale ?? 2
+        func snapped(_ value: Double) -> Double { ((value - diameter / 2) * scale).rounded() / scale + diameter / 2 }
+        return CGPoint(x: snapped(center.x - (panel.frame.minX - main.minX)),
+                       y: snapped(center.y - (main.maxY - panel.frame.maxY)))
+    }
+
     private func requestFrame() {
         guard model != nil, let metalLayer, !frameSource.isRunning else { return }
         frameSource.start(layer: metalLayer, framesPerSecond: drawingScreen?.maximumFramesPerSecond ?? 60) { [weak self] time, drawable in
@@ -470,10 +562,12 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     /// Plays the release or cancel motion, then hides the panel.
     public func end(_ ending: LayoutWheelLiquid.Ending) {
         guard var model, model.phase == .open else { return }
+        dropDraft()
         switch ending {
         case .commit: model.release()
         case .cancel: model.cancel()
         }
+        for index in leaving.indices { ending == .commit ? leaving[index].release() : leaving[index].cancel() }
         self.model = model
         startClockIfNeeded()
     }
@@ -501,6 +595,9 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         lastTimestamp = nil
         model = nil
         prepared = nil
+        outgoing = nil
+        leaving = []
+        dropDraft()
         panel.orderOut(nil)
         // Drop the drawables, the largest memory this wheel holds. A 1 x 1
         // drawable size empties the pool; the layer itself stays attached,
@@ -539,7 +636,10 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         let sinceLast = lastTimestamp.map { time - $0 }
         let elapsed = sinceLast ?? refreshInterval
         lastTimestamp = time
-        model.advance(min(max(elapsed, 0), 0.05) * max(0.01, timeScale))
+        let step = min(max(elapsed, 0), 0.05) * max(0.01, timeScale)
+        model.advance(step)
+        if model.bodyOpacity == 1 { leaving = [] }
+        for index in leaving.indices { leaving[index].advance(step) }
         self.model = model
         if model.phase == .closed {
             finishClose()
@@ -575,7 +675,7 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     private func render(drawable: any CAMetalDrawable) -> Bool {
         guard let model, let content, let encoder, let metalLayer else { return false }
         // Pointer drift leans the whole drawing; hit testing never moves.
-        let center = CGPoint(x: content.diameter / 2 + model.drift.x, y: content.diameter / 2 + model.drift.y)
+        let center = CGPoint(x: place.x + model.drift.x, y: place.y + model.drift.y)
         // While the wheel fades, the blur mask shrinks toward the centre
         // instead of the blur view turning translucent, which would need an
         // offscreen surface. 0 means no blur (the opaque fallback).
@@ -583,8 +683,16 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         var drawnSprites: LayoutWheelLiquidEncoder.Sprites?
         if let atlas {
             Self.fillSprites(&sprites, model: model, content: content, state: state, atlas: atlas, names: names)
-            drawnSprites = .init(atlas: atlas, instances: sprites,
-                                 viewSize: CGSize(width: content.diameter, height: content.diameter))
+            drawnSprites = .init(atlas: atlas, instances: sprites, viewSize: area)
+        }
+        let bodies = LayoutWheelLiquidEncoder.Body.stack(leaving + [model])
+        var oldIcons: LayoutWheelLiquidEncoder.Sprites?
+        if let outgoing {
+            if model.outgoingOpacity > 0 {
+                oldIcons = Self.leaving(outgoing, model: model, offset: outgoingOffset, viewSize: area)
+            } else {
+                self.outgoing = nil
+            }
         }
         var style = self.style
         if actionTint, let tint = Self.highlightTint(content: content, state: state)?.usingColorSpace(.sRGB) {
@@ -596,15 +704,15 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         CATransaction.setDisableActions(true)
         guard encoder.draw(model, style: style, frame: .init(center: center, pointsPerPixel: 1 / metalLayer.contentsScale,
                                                        blurRecede: recede),
-                           sprites: drawnSprites, drawable: drawable) else {
+                           sprites: drawnSprites, outgoing: oldIcons, leaving: Array(bodies.dropFirst()), drawable: drawable) else {
             CATransaction.commit()
             return false
         }
         renderedFrameCount += 1
         blurHost.layer?.opacity = recede > 0 ? 1 : 0
         syncLabel(scale: metalLayer.contentsScale)
-        if recede > 0 { layoutBlur(model, center: center, recede: recede) }
-        layoutLabel(model, center: center)
+        if recede > 0 { layoutBlur(bodies, center: center, recede: recede) }
+        layoutLabel(model)
         let commit = Self.signposter.beginInterval("Commit", id: Self.signposter.makeSignpostID())
         CATransaction.commit()
         Self.signposter.endInterval("Commit", commit)
@@ -618,6 +726,8 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     /// inset and the necks between droplets and the rim), the shader adds
     /// the blur material's tone.
     private let outlineMask = CAShapeLayer()
+    /// The larger outlines while wheels of other sizes change places. Hidden at rest.
+    private let ringMasks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
     private var lastMask: [CGPoint] = []
     private var maskScratch: [CGPoint] = []
     private static let maskPoints = 128
@@ -629,34 +739,50 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     /// mask is rebuilt only when some point moves by more than 0.4 pt, so a
     /// resting wheel commits nothing. While the wheel fades, the mask shrinks
     /// toward the centre instead of the view turning translucent.
-    private func layoutBlur(_ model: LayoutWheelLiquid, center: CGPoint, recede: Double) {
-        guard let content else { return }
-        let side = content.diameter
-        if bodyBlur.frame != CGRect(x: 0, y: 0, width: side, height: side) || bodyBlur.layer?.mask !== outlineMask {
-            bodyBlur.frame = CGRect(x: 0, y: 0, width: side, height: side)
+    private func layoutBlur(_ bodies: [LayoutWheelLiquidEncoder.Body], center: CGPoint, recede: Double) {
+        if bodyBlur.frame != CGRect(origin: .zero, size: area) || bodyBlur.layer?.mask !== outlineMask {
+            bodyBlur.frame = CGRect(origin: .zero, size: area)
             bodyBlur.layer?.transform = CATransform3DIdentity
             bodyBlur.layer?.cornerRadius = 0
             bodyBlur.layer?.masksToBounds = false
-            outlineMask.frame = CGRect(x: 0, y: 0, width: side, height: side)
+            outlineMask.frame = CGRect(origin: .zero, size: area)
+            for layer in ringMasks {
+                layer.frame = outlineMask.bounds
+                if layer.superlayer == nil { layer.isHidden = true; outlineMask.addSublayer(layer) }
+            }
             bodyBlur.layer?.mask = outlineMask
             lastMask = []
         }
-        // The view is not flipped: its mask runs bottom-up.
-        let scale = model.scale * recede
+        // The blur of the area that all wheels share stays as it is. Only the rest of each wheel
+        // fades, so a blur that macOS shows late never leaves a hole. Around one centre the smallest
+        // wheel is that area. A wheel that moved shares less with the old one.
+        let open = bodies[0].model
+        let sorted = bodies.sorted { $0.model.layout.outerRadius < $1.model.layout.outerRadius }
+        let apart = bodies.contains { $0.model.drift != open.drift }
+        var share = 0.0, shared: CGPath?
+        for (index, layer) in ringMasks.enumerated() {
+            let ring = index + (apart ? 0 : 1) < sorted.count ? sorted[sorted.count - 1 - index] : nil
+            if layer.isHidden != (ring == nil) { layer.isHidden = ring == nil }
+            guard let ring else { continue }
+            // Overlapping mask layers cover each other, so a lower ring needs less than its sum.
+            layer.opacity = Float(apart ? ring.opacity : share < 1 ? ring.opacity / (1 - share) : 1)
+            share += ring.opacity
+            var outline: [CGPoint] = []
+            appendOutline(ring.model, beside: open, center: center, recede: recede, to: &outline)
+            let path = Self.maskPath(outline)
+            layer.path = path
+            if apart { shared = shared?.intersection(path) ?? path }
+        }
+        if let shared {
+            outlineMask.path = shared
+            lastMask = []
+            return
+        }
         // Reused every frame: no allocation while the wheel moves.
         var points = maskScratch
         maskScratch = []
         points.removeAll(keepingCapacity: true)
-        for index in 0..<Self.maskPoints {
-            let angle = 2 * Double.pi * Double(index) / Double(Self.maskPoints)
-            let r = max(0, model.outer.radius(at: angle) - Self.maskInset) * scale
-            points.append(CGPoint(x: center.x + cos(angle) * r, y: side - (center.y + sin(angle) * r)))
-        }
-        for drop in model.droplets where drop.radius > 2 {
-            let r = (drop.radius - Self.maskInset) * scale * min(1, max(0, drop.fade.value))
-            points.append(CGPoint(x: center.x + drop.center.x * scale, y: side - (center.y + drop.center.y * scale)))
-            points.append(CGPoint(x: r, y: 0))
-        }
+        appendOutline(sorted[0].model, beside: open, center: center, recede: recede, to: &points)
         if points.count == lastMask.count,
            !zip(points, lastMask).contains(where: { abs($0.x - $1.x) > 0.4 || abs($0.y - $1.y) > 0.4 }) {
             maskScratch = points
@@ -666,25 +792,48 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         defer { Self.signposter.endInterval("Mask", signpost) }
         maskScratch = lastMask
         lastMask = points
+        outlineMask.path = Self.maskPath(points)
+    }
+
+    /// `maskPoints` points of the outline, then a centre and a radius for each droplet.
+    private func appendOutline(_ model: LayoutWheelLiquid, beside open: LayoutWheelLiquid, center: CGPoint, recede: Double,
+                               to points: inout [CGPoint]) {
+        // The view is not flipped: its mask runs bottom-up.
+        let scale = model.scale * recede
+        let center = CGPoint(x: center.x + model.drift.x - open.drift.x, y: center.y + model.drift.y - open.drift.y)
+        for index in 0..<Self.maskPoints {
+            let angle = 2 * Double.pi * Double(index) / Double(Self.maskPoints)
+            let r = max(0, model.outer.radius(at: angle) - Self.maskInset) * scale
+            points.append(CGPoint(x: center.x + cos(angle) * r, y: area.height - (center.y + sin(angle) * r)))
+        }
+        for drop in model.droplets where drop.radius > 2 {
+            let r = (drop.radius - Self.maskInset) * scale * min(1, max(0, drop.fade.value))
+            points.append(CGPoint(x: center.x + drop.center.x * scale, y: area.height - (center.y + drop.center.y * scale)))
+            points.append(CGPoint(x: r, y: 0))
+        }
+    }
+
+    private static func maskPath(_ points: [CGPoint]) -> CGPath {
         let path = CGMutablePath()
-        path.addLines(between: Array(points.prefix(Self.maskPoints)))
+        path.addLines(between: Array(points.prefix(maskPoints)))
         path.closeSubpath()
-        var index = Self.maskPoints
+        var index = maskPoints
         while index + 1 < points.count {
             let c = points[index], r = points[index + 1].x
             if r > 0.5 { path.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)) }
             index += 2
         }
-        outlineMask.path = path
+        return path
     }
 
     // MARK: Icons
 
     private func makeAtlasKey(_ content: LayoutWheelLiquidContent, style: LayoutWheelLiquidStyle, scale: CGFloat) -> AtlasKey {
-        // Availability changes sprite alpha, never the bitmap pixels.
+        // Availability changes sprite alpha and the current mode adds a dot, never the bitmap pixels.
         func rasterSlot(_ slot: LayoutWheelSlot) -> LayoutWheelSlot {
             var slot = slot
             slot.isAvailable = true
+            slot.isCurrent = false
             return slot
         }
         return AtlasKey(configuration: content.configuration, levels: content.levelCount,
@@ -725,15 +874,39 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
                               device: any MTLDevice) -> Bool {
         let key = makeAtlasKey(content, style: style, scale: scale)
         guard key != atlasKey || atlas == nil else { return true }
-        var entries: [(LayoutWheelLiquidAtlas.Key, CGImage)] = []
-        let layout = content.layout
-        var complete = true
-        func add(_ key: LayoutWheelLiquidAtlas.Key, _ draw: (inout LayoutWheelLiquidImages) -> CGImage?) {
-            if !imageFailure(key), let image = draw(&images) {
-                entries.append((key, image))
-            } else {
-                complete = false
+        if draft?.key == key {
+            // Finish what the open wheel has not drawn yet of the next preset.
+            while advanceDraft() {}
+            if let ready = draft?.atlas {
+                draft = nil
+                atlas = ready
+                atlasKey = key
+                return true
             }
+        }
+        defer { images.finishIconRendering() }
+        var entries: [(LayoutWheelLiquidAtlas.Key, CGImage)] = []
+        for (key, draw) in atlasJobs(content, key: key, style: style, scale: scale) {
+            // Every icon, and every caption that Names draws, must exist. A missing
+            // one would leave a blank slot whose command still works.
+            guard !imageFailure(key), let image = draw(&images) else { return false }
+            entries.append((key, image))
+        }
+        guard let packed = makeAtlas(device, entries, scale) else { return false }
+        atlas = packed
+        atlasKey = key
+        return true
+    }
+
+    private typealias AtlasJob = (key: LayoutWheelLiquidAtlas.Key, draw: (inout LayoutWheelLiquidImages) -> CGImage?)
+
+    /// One entry for each image in the atlas.
+    private func atlasJobs(_ content: LayoutWheelLiquidContent, key: AtlasKey, style: LayoutWheelLiquidStyle,
+                           scale: CGFloat) -> [AtlasJob] {
+        var jobs: [AtlasJob] = []
+        let layout = content.layout
+        func add(_ key: LayoutWheelLiquidAtlas.Key, _ draw: @escaping (inout LayoutWheelLiquidImages) -> CGImage?) {
+            jobs.append((key, draw))
         }
         for (index, ring) in content.rings.enumerated() {
             let symbol = content.iconSymbolSize(ringIndex: index)
@@ -744,6 +917,7 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
                 }
             }
         }
+        add(.mark) { $0.mark(diameter: 4 * layout.scale, color: style.ink, scale: scale) }
         if content.submenuLayout != nil {
             for sector in LayoutWheelSector.allCases {
                 for (option, slot) in content.fanOptions(sector).enumerated() {
@@ -757,15 +931,76 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
                     }
                 }
             }
-            entries.append((.chevron, images.chevron(size: 8 * layout.scale, color: style.ink, scale: scale)))
+            add(.chevron) { $0.chevron(size: 8 * layout.scale, color: style.ink, scale: scale) }
         }
-        defer { images.finishIconRendering() }
-        // Every icon, and every caption that Names draws, must exist. A missing
-        // one would leave a blank slot whose command still works.
-        guard complete, let packed = makeAtlas(device, entries, scale) else { return false }
-        atlas = packed
-        atlasKey = key
-        return true
+        return jobs
+    }
+
+    // MARK: The next preset
+
+    /// The icons that the next swap shows. A Grouped preset needs more than one frame to draw, so
+    /// the open wheel draws them ahead, a few at a time.
+    private struct AtlasDraft {
+        var key: AtlasKey
+        var content: LayoutWheelLiquidContent
+        /// The inner icons whose sizes the preset's name needs. Its first frame must not measure them.
+        var measures: ArraySlice<LayoutWheelSlot>
+        var jobs: ArraySlice<AtlasJob>
+        var scale: CGFloat
+        var entries: [(LayoutWheelLiquidAtlas.Key, CGImage)] = []
+        var atlas: LayoutWheelLiquidAtlas?
+    }
+    private var draft: AtlasDraft?
+    private var draftTask: Task<Void, Never>?
+
+    /// Draws the icons for a later `swap(to:)` with the same content, between frames.
+    func prepareSwap(to content: LayoutWheelLiquidContent) {
+        dropDraft()
+        guard model?.phase == .open, let scale = metalLayer?.contentsScale else { return }
+        let key = makeAtlasKey(content, style: style, scale: scale)
+        let isDrawn = key == atlasKey && atlas != nil
+        draft = AtlasDraft(key: key, content: content, measures: content.rings[0].slots[...],
+                           jobs: isDrawn ? [] : atlasJobs(content, key: key, style: style, scale: scale)[...],
+                           scale: scale, atlas: isDrawn ? atlas : nil)
+        draftTask = Task { [weak self] in
+            var hasMore = true
+            while hasMore {
+                do { try await Task.sleep(for: .milliseconds(4)) } catch { return }
+                // A quarter of a refresh leaves the frames enough time, and two quick swaps rarely wait.
+                hasMore = self.map { $0.advanceDraft(for: $0.refreshInterval / 4) } ?? false
+            }
+        }
+    }
+
+    /// Measures and draws icons for about `budget` seconds, then packs them. Returns
+    /// whether there is more to do. A failure leaves the work to the swap itself.
+    private func advanceDraft(for budget: Double = .infinity) -> Bool {
+        guard let content = draft?.content else { return false }
+        let began = CACurrentMediaTime()
+        while let slot = draft?.measures.popFirst() {
+            LayoutWheelLabelSpace.iconSize(slot, liquid: content)
+            if CACurrentMediaTime() - began >= budget { return true }
+        }
+        guard draft?.atlas == nil else { return false }
+        while let job = draft?.jobs.popFirst() {
+            guard !imageFailure(job.key), let image = job.draw(&images) else { dropDraft(); return false }
+            draft?.entries.append((job.key, image))
+            if CACurrentMediaTime() - began >= budget { return true }
+        }
+        images.finishIconRendering()
+        guard let device = encoder?.pipeline.device, let entries = draft?.entries, let scale = draft?.scale,
+              let packed = makeAtlas(device, entries, scale) else { dropDraft(); return false }
+        draft?.entries = []
+        draft?.atlas = packed
+        return false
+    }
+
+    private func dropDraft() {
+        draftTask?.cancel()
+        draftTask = nil
+        guard draft != nil else { return }
+        draft = nil
+        images.finishIconRendering()
     }
 
     /// Three float4 values per icon: centre and half size, atlas corners,
@@ -784,6 +1019,8 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         }
         let layout = content.layout
         let openSector = state.openSector
+        // After a preset swap the icons turn into place, grow and fade in together.
+        let turn = model.contentTurn, arriving = model.contentSize, shown = model.contentOpacity
         for (ringIndex, ring) in content.rings.enumerated() {
             let radius = layout.iconRadii[ringIndex]
             for slot in 0..<layout.slotCount {
@@ -793,26 +1030,33 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
                 let dim = !isParent ? 1 - 0.5 * model.submenuDimming : 1
                 let tint = model.iconTint(ring: ringIndex, slot: slot)
                 let grow = 1 + 0.08 * max(-0.5, model.magnet(ring: ringIndex, slot: slot))
-                let alpha = (ring.slots[slot].isAvailable ? 1 : 0.35) * dim
-                var icon = BTPoint(x: cos(angle) * radius + offset.x, y: sin(angle) * radius + offset.y)
+                let alpha = (ring.slots[slot].isAvailable ? 1 : 0.35) * dim * shown
+                var icon = BTPoint(x: cos(angle + turn) * radius + offset.x, y: sin(angle + turn) * radius + offset.y)
                 if underIcons {
                     // Lift the icon a little so it and its name share the slot.
                     icon.y -= 5 * layout.scale
                     // Hang the name's top edge just below the icon.
                     let half = (atlas.entries[.ringName(ringIndex, slot)]?.size.height ?? 0) / 2
                     add(.ringName(ringIndex, slot), at: BTPoint(x: icon.x, y: icon.y + 9 * layout.scale + half),
-                        scale: 1, opacity: alpha)
+                        scale: arriving, opacity: alpha)
                 }
-                add(.ring(ringIndex, slot), at: icon, scale: grow * (underIcons ? 0.85 : 1), opacity: alpha, tint: tint)
+                add(.ring(ringIndex, slot), at: icon, scale: grow * arriving * (underIcons ? 0.85 : 1), opacity: alpha, tint: tint)
+                if ring.slots[slot].isCurrent {
+                    let away = LayoutWheelSlot.markOffset(angle: angle + turn, ring: ringIndex,
+                                                          ringCount: content.rings.count, beside: underIcons)
+                    let size = layout.scale * grow * arriving
+                    add(.mark, at: BTPoint(x: icon.x + away.x * size, y: icon.y + away.y * size), scale: grow * arriving,
+                        opacity: alpha, tint: tint)
+                }
                 if ringIndex == layout.outermostRing, ring.hasFan[slot] {
                     // The chevron sits in the room Grouped adds outside the icons.
                     let edge = model.outer.radius(at: angle) - LayoutWheelLiquidContent.chevronRoom / 2 * layout.scale
-                    add(.chevron, at: BTPoint(x: cos(angle) * edge, y: sin(angle) * edge), scale: 1, rotation: angle,
-                        opacity: 0.8 * dim, tint: tint)
+                    add(.chevron, at: BTPoint(x: cos(angle + turn) * edge, y: sin(angle + turn) * edge), scale: arriving,
+                        rotation: angle + turn, opacity: 0.8 * dim * shown, tint: tint)
                 }
             }
         }
-        for drop in model.droplets {
+        for drop in model.droplets where !drop.isOutgoing {
             guard let sector = LayoutWheelSector(rawValue: drop.parentSlot) else { continue }
             let options = content.fanOptions(sector)
             guard options.indices.contains(drop.option) else { continue }
@@ -829,6 +1073,23 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
                 add(.option(drop.parentSlot, drop.option), at: drop.center, scale: size, opacity: alpha, tint: drop.iconTint)
             }
         }
+    }
+
+    /// The replaced icons at this moment: they turn on, shrink and fade out together.
+    private static func leaving(_ sprites: LayoutWheelLiquidEncoder.Sprites, model: LayoutWheelLiquid, offset: BTPoint,
+                                viewSize: CGSize) -> LayoutWheelLiquidEncoder.Sprites {
+        var result = sprites
+        result.viewSize = viewSize
+        let c = Float(cos(model.outgoingTurn)), s = Float(sin(model.outgoingTurn))
+        let size = Float(model.outgoingSize), opacity = Float(model.outgoingOpacity)
+        for index in stride(from: 0, to: result.instances.count - 2, by: 3) {
+            let rect = result.instances[index]
+            result.instances[index] = SIMD4(rect.x * c - rect.y * s + Float(offset.x), rect.x * s + rect.y * c + Float(offset.y),
+                                            rect.z * size, rect.w * size)
+            // Icons stay upright while they turn, as the arriving ones do.
+            result.instances[index + 2].y *= opacity
+        }
+        return result
     }
 
     /// The colour the highlight takes for this moment of the gesture.
@@ -863,22 +1124,22 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
 
     // MARK: Centre name
 
-    private func layoutLabel(_ model: LayoutWheelLiquid, center: CGPoint) {
-        guard let content else { return }
-        let bounds = CGRect(x: 0, y: 0, width: content.diameter, height: content.diameter)
-        if ink.bounds != bounds {
-            ink.bounds = bounds
-            ink.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        }
+    /// `ink` is a point at the wheel's centre, so it also scales about that centre.
+    private func layoutLabel(_ model: LayoutWheelLiquid) {
+        if ink.position != place { ink.position = place }
         let transform = CATransform3DMakeScale(model.scale, model.scale, 1)
         if !CATransform3DEqualToTransform(ink.transform, transform) { ink.transform = transform }
         let opacity = Float(model.opacity)
         if abs(ink.opacity - opacity) > 0.002 { ink.opacity = opacity }
-        if label.position != center { label.position = center }
+        let drift = CGPoint(x: model.drift.x, y: model.drift.y)
+        if label.position != drift { label.position = drift }
     }
 
     private func syncLabel(scale: CGFloat) {
         guard let content else { return }
+        // A swapped preset is named for a moment even when Names hides the centre name.
+        let hidden = names != .centre && (state.presetName == nil || state.selection != nil)
+        if label.isHidden != hidden { label.isHidden = hidden }
         let name = content.centreName(state)
         let key = "\(name?.name ?? "")|\(name?.detail ?? "")|\(name?.available ?? true)|\(style.dark)|\(scale)"
         guard key != labelKey else { return }
@@ -897,6 +1158,9 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     private(set) var preparationCountForTesting = 0
     /// Stands in for the display the wheel opens on, which an offscreen test panel lacks.
     var destinationScaleForTesting: CGFloat?
+    var draftTaskForTesting: Task<Void, Never>? { draftTask }
+    var nextAtlasIsReadyForTesting: Bool { draft?.atlas != nil && draft?.measures.isEmpty == true }
+    var labelIsHiddenForTesting: Bool { label.isHidden }
     var labelImageForTesting: CGImage? { label.contents as! CGImage? }
     var metalLayerForTesting: CAMetalLayer? { metalLayer }
     var panelForTesting: NSPanel { panel }
@@ -905,6 +1169,7 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     /// Test access to the model.
     var currentModel: LayoutWheelLiquid? { model }
     var styleForTesting: LayoutWheelLiquidStyle { style }
+    var blurMaskForTesting: CALayer? { bodyBlur.layer?.mask }
     var blurIsHiddenForTesting: Bool { bodyBlur.isHidden }
     var blurAlphaForTesting: CGFloat { bodyBlur.alphaValue }
     var blurMaterialForTesting: NSVisualEffectView.Material { bodyBlur.material }
@@ -1029,6 +1294,7 @@ struct LayoutWheelLiquidImageCache {
     private var icons = LayoutWheelLiquidImageCache(limit: 524_288)
     private var labels = LayoutWheelLiquidImageCache(limit: 524_288)
     private var chevronImage: (key: String, image: CGImage)?
+    private var markImage: (key: String, image: CGImage)?
 
     var retainedImageBytes: Int { icons.bytes + labels.bytes }
     #if BETTERTILE_TEST_HOOKS
@@ -1089,6 +1355,21 @@ struct LayoutWheelLiquidImageCache {
                         options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
         labels[key] = image
+        return image
+    }
+
+    mutating func mark(diameter: Double, color: NSColor, scale: CGFloat) -> CGImage? {
+        let key = "\(diameter)|\(color)|\(scale)"
+        if let markImage, markImage.key == key { return markImage.image }
+        let side = Int((diameter * scale).rounded(.up)) + 2
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                          | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.setFillColor(color.cgColor)
+        context.fillEllipse(in: CGRect(x: 1, y: 1, width: side - 2, height: side - 2))
+        guard let image = context.makeImage() else { return nil }
+        markImage = (key, image)
         return image
     }
 

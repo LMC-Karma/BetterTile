@@ -39,7 +39,7 @@ failed load.
 ## Command settings on this Mac
 
 `Command Settings.json` sits beside `configuration.json`. BetterTile creates it
-at the first save. It holds the Layout Wheel presets (names, symbols and slots),
+at the first save. It holds the Layout Wheel presets (names and slots),
 the active preset, command shortcuts (virtual key code, modifiers and key label),
 the commands of the menu bar panel, and a copy of the wheel and panel parts of
 `configuration.json`. A slot can hold the file name of a Saved Layout, a desktop
@@ -1114,7 +1114,12 @@ When Layout Wheel's keyboard trigger is enabled, BetterTile uses matching local
 and global AppKit monitors for modifier changes. The pair keeps the trigger
 available whether BetterTile or another app receives the event. Matching key
 monitors exist only from the start of the activation hold through the end of
-that gesture. Matching pointer monitors exist only while the keyboard-triggered
+that gesture. When only a mouse button opens the wheel, the modifier monitors
+exist only while a wheel with more than one Wheel preset is open. They let one
+modifier swap presets, and the wheel works without them. While that modifier is
+down, BetterTile compares two readings of the public key-press count described
+above, so a shortcut it cannot see does not swap presets. It reads no key code
+for this. Matching pointer monitors exist only while the keyboard-triggered
 wheel is open. A Right Control hold also installs local and global left/right
 mouse-down monitors while pending or open. They use only the event kind and
 cancel the hold so Control-click cannot apply a wheel command. They pass clicks

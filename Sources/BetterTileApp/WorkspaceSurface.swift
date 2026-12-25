@@ -226,7 +226,7 @@ extension SettingsWindowChrome {
                          details: [String] = []) -> WorkspacePrompt {
         let prompt = WorkspacePrompt(workspaceName.map { "New desktop for “\($0)”" } ?? "New desktop",
             detail: "Mission Control will add one desktop and switch to it. Your windows stay where they are.",
-            icon: "plus.rectangle.on.rectangle", action: "Create Desktop")
+            icon: "plus.square", action: "Create Desktop")
         prompt.choices = displayNames.enumerated().map { index, name in
             let extra = details.indices.contains(index) && !details[index].isEmpty ? "  ·  " + details[index] : ""
             return Choice(title: name, detail: "Display \(index + 1)" + extra)

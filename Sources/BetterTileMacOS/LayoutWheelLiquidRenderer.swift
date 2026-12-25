@@ -12,6 +12,7 @@ struct LayoutWheelLiquidStyle: Equatable {
     /// blur mask (its 1 pt inset and the necks) so those edges keep the tone.
     var materialStandIn: SIMD4<Float>
     var accent: SIMD3<Float>
+    /// The colour of the selected icon; see `iconAccent(_:dark:)`.
     var iconAccent: SIMD3<Float>
     var dark: Bool
     var rimStrength: Float
@@ -40,6 +41,19 @@ struct LayoutWheelLiquidStyle: Equatable {
         return value <= 0.85 ? 1 - 0.7 * value : 0.405 * (1 - value) / 0.15
     }
 
+    /// The selected icon takes the highlight colour when that reads at 3:1 or
+    /// more on the wheel's own glass. Otherwise it keeps the ink, and the glow
+    /// alone marks the selection. A pale colour almost disappears in Light.
+    static func iconAccent(_ colour: SIMD3<Float>, dark: Bool) -> SIMD3<Float> {
+        func luminance(_ colour: SIMD3<Float>) -> Float {
+            func linear(_ value: Float) -> Float { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(colour.x) + 0.7152 * linear(colour.y) + 0.0722 * linear(colour.z)
+        }
+        let pair = [luminance(colour), luminance(.init(repeating: dark ? darkGlass : lightGlass))].sorted()
+        return (pair[1] + 0.05) / (pair[0] + 0.05) >= 3 ? colour : .init(repeating: dark ? 1 : 0)
+    }
+    private static let darkGlass: Float = 0.03, lightGlass: Float = 0.97
+
     /// `translucency` (0...1) thins the tints so more of the backdrop shows. Below zero, down to -1,
     /// the tints thicken past the wheel's own range toward a nearly solid body.
     /// `blurTranslucency` is the blur's own value; nil follows `translucency`.
@@ -57,13 +71,12 @@ struct LayoutWheelLiquidStyle: Equatable {
             opaque ? 1 : thick > 0 ? base + (solid - base) * thick : base * (1 - loss * thin)
         }
         func tint(_ white: Float, _ alpha: Float) -> SIMD4<Float> { SIMD4(white * alpha, white * alpha, white * alpha, alpha) }
-        let body = dark ? tint(0.03, alpha(0.34, 0.75, 0.80)) : tint(0.97, alpha(0.24, 0.75, 0.80))
+        let body = dark ? tint(darkGlass, alpha(0.34, 0.75, 0.80)) : tint(lightGlass, alpha(0.24, 0.75, 0.80))
         let well = dark ? tint(0.02, alpha(0.52, 0.45, 0.86)) : tint(0.99, alpha(0.50, 0.45, 0.86))
         let tone = materialTone ?? (dark ? smokedTone : frostedTone)
         let material = opaque ? SIMD4<Float>.zero : tone * Float(blurOpacity(translucency: blurTranslucency ?? translucency))
         return Self(bodyTint: body, wellTint: well, materialStandIn: material,
-                    accent: cloudAccent, iconAccent: !dark && (brightenHighlight || neutralUnderglow) ? .zero
-                        : (brightenHighlight ? .init(repeating: 1) : cloudAccent),
+                    accent: cloudAccent, iconAccent: iconAccent(cloudAccent, dark: dark),
                     dark: dark, rimStrength: dark ? 0.75 : 0.9, sheen: dark ? 0.06 : 0.10,
                     separatorAlpha: (dark ? 0.12 : 0.10) * (opaque ? 1.6 : 1), seamAlpha: dark ? 0.28 : 0.16,
                     shadowAlpha: dark ? 0.26 : 0.18, glowAlpha: (dark ? 0.40 : 0.32) * (neutralUnderglow ? 2 : 1), brightenHighlight: brightenHighlight, neutralUnderglow: neutralUnderglow)
@@ -79,6 +92,8 @@ struct LayoutWheelLiquidStyle: Equatable {
     let device: any MTLDevice
     let queue: any MTLCommandQueue
     let state: any MTLRenderPipelineState
+    /// Adds a body to the ones already drawn; see `LayoutWheelLiquidEncoder.Body`.
+    let addingState: any MTLRenderPipelineState
     let spriteState: any MTLRenderPipelineState
     static let pixelFormat = MTLPixelFormat.bgra8Unorm
 
@@ -152,15 +167,21 @@ struct LayoutWheelLiquidStyle: Equatable {
         attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
         attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         let state: any MTLRenderPipelineState
+        let addingState: any MTLRenderPipelineState
         let spriteState: any MTLRenderPipelineState
         do {
             state = try device.makeRenderPipelineState(descriptor: descriptor)
+            // Blending rounds, so a wheel that is alone never blends.
+            descriptor.colorAttachments[0].isBlendingEnabled = true
+            descriptor.colorAttachments[0].destinationRGBBlendFactor = .one
+            descriptor.colorAttachments[0].destinationAlphaBlendFactor = .one
+            addingState = try device.makeRenderPipelineState(descriptor: descriptor)
             spriteState = try device.makeRenderPipelineState(descriptor: sprites)
         } catch {
             throw .pipeline(error.localizedDescription)
         }
         queue.label = "Layout Wheel"
-        return LayoutWheelLiquidPipeline(device: device, queue: queue, state: state, spriteState: spriteState)
+        return LayoutWheelLiquidPipeline(device: device, queue: queue, state: state, addingState: addingState, spriteState: spriteState)
     }
 
     /// The longest a synchronous offscreen render waits for the GPU or for a free buffer slot. A real or virtual
@@ -194,22 +215,27 @@ struct LayoutWheelLiquidStyle: Equatable {
     }
 
     private init(device: any MTLDevice, queue: any MTLCommandQueue, state: any MTLRenderPipelineState,
-                 spriteState: any MTLRenderPipelineState) {
-        self.device = device; self.queue = queue; self.state = state; self.spriteState = spriteState
+                 addingState: any MTLRenderPipelineState, spriteState: any MTLRenderPipelineState) {
+        self.device = device; self.queue = queue; self.state = state
+        self.addingState = addingState; self.spriteState = spriteState
     }
 }
 
 /// Encodes one frame of the liquid body from the model.
 ///
 /// Uniforms and both outlines live in a small ring of three shared buffers,
-/// about 30 KB in all. Nothing here allocates per frame.
+/// about 110 KB in all. Nothing here allocates per frame.
 @MainActor final class LayoutWheelLiquidEncoder {
     static let uniformCount = 11 + 2 * LayoutWheelLiquid.maximumDroplets
     private static let uniformBytes = uniformCount * MemoryLayout<SIMD4<Float>>.stride
     private static let rimBytes = LayoutWheelLiquidRim.sampleCount * MemoryLayout<SIMD4<Float>>.stride
     static let maximumSprites = 96
     private static let spriteBytes = maximumSprites * 3 * MemoryLayout<SIMD4<Float>>.stride
-    private static let slotBytes = (uniformBytes + 2 * rimBytes + spriteBytes + 255) / 256 * 256
+    /// The open wheel, and the ones that fade out below it after preset swaps.
+    static let maximumBodies = 3
+    private static let bodyBytes = (uniformBytes + 2 * rimBytes + 255) / 256 * 256
+    /// Each frame has room for its icons and for the ones a preset swap replaces.
+    private static let slotBytes = (maximumBodies * bodyBytes + 2 * spriteBytes + 255) / 256 * 256
     static let framesInFlight = 3
 
     let pipeline: LayoutWheelLiquidPipeline
@@ -239,15 +265,35 @@ struct LayoutWheelLiquidStyle: Equatable {
         var blurRecede: Double = 0
     }
 
+    /// One wheel body in a frame. The opacities of all bodies add up to 1, and so do their pictures:
+    /// where two bodies overlap, nothing dims or shines through while they change places.
+    struct Body {
+        var model: LayoutWheelLiquid
+        var opacity: Double
+
+        /// `models` are the wheels that leave, oldest first, and then the open one.
+        static func stack(_ models: [LayoutWheelLiquid]) -> [Body] {
+            var rest = 1.0
+            var bodies: [Body] = []
+            for (index, model) in models.enumerated().reversed() {
+                let share = index == 0 ? 1 : model.bodyOpacity
+                bodies.append(.init(model: model, opacity: rest * share))
+                rest *= 1 - share
+            }
+            return bodies
+        }
+    }
+
     /// Uses the frame source's ready drawable. Returns false if every data
     /// buffer is in flight; the next callback retries without blocking input.
     /// The caller owns the transaction that also updates the mask and label.
     @discardableResult
     func draw(_ model: LayoutWheelLiquid, style: LayoutWheelLiquidStyle, frame: Frame,
-              sprites: Sprites? = nil, drawable: any CAMetalDrawable) -> Bool {
+              sprites: Sprites? = nil, outgoing: Sprites? = nil, leaving: [Body] = [], drawable: any CAMetalDrawable) -> Bool {
         guard inFlight.wait(timeout: .now()) == .success else { return false }
         guard let commands = pipeline.queue.makeCommandBuffer(),
-              encode(model, style: style, frame: frame, sprites: sprites, into: drawable.texture, commands: commands) else {
+              encode(model, style: style, frame: frame, sprites: sprites, outgoing: outgoing, leaving: leaving,
+                     into: drawable.texture, commands: commands) else {
             inFlight.signal()
             return false
         }
@@ -333,24 +379,16 @@ struct LayoutWheelLiquidStyle: Equatable {
         var viewSize: CGSize
     }
 
-    private func encode(_ model: LayoutWheelLiquid, style: LayoutWheelLiquidStyle, frame: Frame,
-                        sprites: Sprites?, into texture: any MTLTexture, commands: any MTLCommandBuffer) -> Bool {
-        fillUniforms(model, style: style, frame: frame)
+    private func encode(_ model: LayoutWheelLiquid, style: LayoutWheelLiquidStyle, frame: Frame, sprites: Sprites?,
+                        outgoing: Sprites? = nil, leaving: [Body] = [], into texture: any MTLTexture, commands: any MTLCommandBuffer) -> Bool {
         // The slot advances only once the frame is encoded. A failed frame
         // returns its semaphore permit, so it must not consume a region.
         let base = slot * Self.slotBytes
         let contents = buffer.contents()
-        uniforms.withUnsafeBytes { contents.advanced(by: base).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-        model.outer.sample(into: &outerSamples)
-        outerSamples.withUnsafeBytes {
-            contents.advanced(by: base + Self.uniformBytes).copyMemory(from: $0.baseAddress!, byteCount: $0.count)
-        }
-        if let step = model.step {
-            step.sample(into: &stepSamples)
-            stepSamples.withUnsafeBytes {
-                contents.advanced(by: base + Self.uniformBytes + Self.rimBytes)
-                    .copyMemory(from: $0.baseAddress!, byteCount: $0.count)
-            }
+        let leaving = leaving.prefix(Self.maximumBodies - 1)
+        let bodies = [Body(model: model, opacity: 1 - leaving.reduce(0) { $0 + $1.opacity })] + leaving
+        for (index, body) in bodies.enumerated() {
+            fill(contents.advanced(by: base + index * Self.bodyBytes), with: body, below: model, style: style, frame: frame)
         }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
@@ -361,19 +399,24 @@ struct LayoutWheelLiquidStyle: Equatable {
         if failsNextEncodingForTesting { failsNextEncodingForTesting = false; return false }
         #endif
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
-        encoder.setRenderPipelineState(pipeline.state)
-        encoder.setFragmentBuffer(buffer, offset: base, index: 0)
-        encoder.setFragmentBuffer(buffer, offset: base + Self.uniformBytes, index: 1)
-        encoder.setFragmentBuffer(buffer, offset: base + Self.uniformBytes + Self.rimBytes, index: 2)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        if let sprites, !sprites.instances.isEmpty {
-            let count = min(sprites.instances.count / 3, Self.maximumSprites)
-            let offset = base + Self.uniformBytes + 2 * Self.rimBytes
-            sprites.instances.withUnsafeBytes {
+        for index in bodies.indices {
+            encoder.setRenderPipelineState(index == 0 ? pipeline.state : pipeline.addingState)
+            let offset = base + index * Self.bodyBytes
+            encoder.setFragmentBuffer(buffer, offset: offset, index: 0)
+            encoder.setFragmentBuffer(buffer, offset: offset + Self.uniformBytes, index: 1)
+            encoder.setFragmentBuffer(buffer, offset: offset + Self.uniformBytes + Self.rimBytes, index: 2)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
+        // Icons that leave after a preset swap lie under the ones that arrive.
+        for (index, layer) in [outgoing, sprites].enumerated() {
+            guard let layer, !layer.instances.isEmpty else { continue }
+            let count = min(layer.instances.count / 3, Self.maximumSprites)
+            let offset = base + Self.maximumBodies * Self.bodyBytes + index * Self.spriteBytes
+            layer.instances.withUnsafeBytes {
                 contents.advanced(by: offset).copyMemory(from: $0.baseAddress!,
                                                          byteCount: min($0.count, Self.spriteBytes))
             }
-            var spriteFrame = [SIMD4<Float>(Float(sprites.viewSize.width), Float(sprites.viewSize.height),
+            var spriteFrame = [SIMD4<Float>(Float(layer.viewSize.width), Float(layer.viewSize.height),
                                             Float(model.scale), Float(model.opacity)),
                                SIMD4<Float>(Float(frame.center.x), Float(frame.center.y), 0, 0)]
             encoder.setRenderPipelineState(pipeline.spriteState)
@@ -381,12 +424,33 @@ struct LayoutWheelLiquidStyle: Equatable {
             encoder.setVertexBytes(&spriteFrame, length: MemoryLayout<SIMD4<Float>>.stride * 2, index: 1)
             var iconTint = SIMD4<Float>(style.iconAccent, 1)
             encoder.setFragmentBytes(&iconTint, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-            encoder.setFragmentTexture(sprites.atlas.texture, index: 0)
+            encoder.setFragmentTexture(layer.atlas.texture, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
         }
         encoder.endEncoding()
         slot = (slot + 1) % Self.framesInFlight
         return true
+    }
+
+    /// Writes one body's uniforms and outlines. A body that leaves can have another centre than the open wheel.
+    private func fill(_ target: UnsafeMutableRawPointer, with body: Body, below open: LayoutWheelLiquid,
+                      style: LayoutWheelLiquidStyle, frame: Frame) {
+        let model = body.model
+        var frame = frame
+        frame.center.x += model.drift.x - open.drift.x
+        frame.center.y += model.drift.y - open.drift.y
+        fillUniforms(model, style: style, frame: frame)
+        uniforms[0].z *= Float(body.opacity)
+        uniforms.withUnsafeBytes { target.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        model.outer.sample(into: &outerSamples)
+        outerSamples.withUnsafeBytes {
+            target.advanced(by: Self.uniformBytes).copyMemory(from: $0.baseAddress!, byteCount: $0.count)
+        }
+        guard let step = model.step else { return }
+        step.sample(into: &stepSamples)
+        stepSamples.withUnsafeBytes {
+            target.advanced(by: Self.uniformBytes + Self.rimBytes).copyMemory(from: $0.baseAddress!, byteCount: $0.count)
+        }
     }
 
     private func fillUniforms(_ model: LayoutWheelLiquid, style: LayoutWheelLiquidStyle, frame: Frame) {
@@ -432,6 +496,8 @@ struct LayoutWheelLiquidStyle: Equatable {
         case ring(Int, Int)
         case option(Int, Int)
         case chevron
+        /// The dot of the mode that is on.
+        case mark
         /// Small names drawn under the icons, for the Names option.
         case ringName(Int, Int)
         case optionName(Int, Int)
