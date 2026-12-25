@@ -40,11 +40,15 @@ struct SetupFeaturePicture: View {
             .accessibilityLabel("Example of \(feature.title)")
             .onAppear { if icons.isEmpty { icons = switchingSampleIcons() } }
             // SwiftUI keeps the timeline running behind other windows.
+            // What’s New can replace an open Setup window, so the closed one must not count.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) {
-                guard let window = $0.object as? NSWindow,
-                      window.contentViewController is NSHostingController<SetupAssistantView> else { return }
-                isCovered = !window.occlusionState.contains(.visible)
+                guard Self.isInside($0.object as? NSWindow) else { return }
+                isCovered = !NSApp.windows.contains { Self.isInside($0) && $0.occlusionState.contains(.visible) }
             }
+    }
+
+    private static func isInside(_ window: NSWindow?) -> Bool {
+        window?.contentViewController is NSHostingController<SetupAssistantView>
     }
 
     @ViewBuilder private func example(step: Int) -> some View {

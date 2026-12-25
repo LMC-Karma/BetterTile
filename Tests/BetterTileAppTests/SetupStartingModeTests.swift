@@ -31,6 +31,14 @@ func whatsNewOpensOnceAndLeavesAnUnfinishedSetupAlone() {
     #expect(SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion, granted: true) == nil)
 }
 
+/// The app delegate tells the holder about each close, also while the holder replaces a window.
+@MainActor private final class SetupWindowCloser: NSObject, NSWindowDelegate {
+    let holder = SetupWindowHolder()
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === holder.window { holder.windowWillClose() }
+    }
+}
+
 /// Setup and What’s New share one window. A menu command shows the page that it names.
 @Test(.appTestApplication) @MainActor
 func setupAndWhatsNewReplaceEachOther() {
@@ -38,20 +46,22 @@ func setupAndWhatsNewReplaceEachOther() {
     let model = makeModel(system: FakeAppWindowSystem())
     defer { model.shutdown() }
     model.updateConfiguration { $0.setupCompletionVersion = 1 }
-    let holder = SetupWindowHolder()
-    let setup = holder.open(.accessibility, model: model)
+    let delegate = SetupWindowCloser(), holder = delegate.holder
+    let setup = holder.open(.accessibility, model: model, delegate: delegate)
     #expect(setup.created && setup.window.title.hasSuffix("Setup"))
-    #expect(holder.open(.welcome, model: model).window === setup.window)
+    #expect(holder.open(.welcome, model: model, delegate: delegate).window === setup.window)
     #expect(model.configuration.setupCompletionVersion == 1)
 
-    let news = holder.open(.whatsNew, model: model)
+    let news = holder.open(.whatsNew, model: model, delegate: delegate)
     #expect(news.created && news.window !== setup.window && news.window.title.hasPrefix("What’s New"))
     #expect(model.configuration.setupCompletionVersion == SetupAssistantView.currentVersion)
-    #expect(!holder.open(.whatsNew, model: model).created)
+    #expect(!holder.open(.whatsNew, model: model, delegate: delegate).created)
 
-    let again = holder.open(.welcome, model: model)
+    let again = holder.open(.welcome, model: model, delegate: delegate)
     #expect(again.created && again.window.title.hasSuffix("Setup"))
+    #expect(holder.window === again.window)
     again.window.close()
+    #expect(holder.window == nil)
 }
 
 /// The Setup Assistant's starting mode becomes the default and switches
