@@ -15,6 +15,7 @@ func setupTakesPriorityOverReconnectingDesktopsAtLaunch() {
     #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: false) == .accessibility)
     #expect(SetupPage.atLaunch(completionVersion: version, granted: false) == .accessibility)
     #expect(SetupPage.atLaunch(completionVersion: version, granted: true) == nil)
+    #expect(SetupPage(diagnosticName: "whatsNew") == .whatsNew)
 }
 
 /// What’s New opens once for a user who updates. It never completes Setup for a new user.
@@ -28,6 +29,29 @@ func whatsNewOpensOnceAndLeavesAnUnfinishedSetupAlone() {
     model.updateConfiguration { $0.setupCompletionVersion = 1 }
     SetupAssistantView.markWhatsNewSeen(model: model)
     #expect(SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion, granted: true) == nil)
+}
+
+/// Setup and What’s New share one window. A menu command shows the page that it names.
+@Test(.appTestApplication) @MainActor
+func setupAndWhatsNewReplaceEachOther() {
+    _ = NSApplication.shared
+    let model = makeModel(system: FakeAppWindowSystem())
+    defer { model.shutdown() }
+    model.updateConfiguration { $0.setupCompletionVersion = 1 }
+    let holder = SetupWindowHolder()
+    let setup = holder.open(.accessibility, model: model)
+    #expect(setup.created && setup.window.title.hasSuffix("Setup"))
+    #expect(holder.open(.welcome, model: model).window === setup.window)
+    #expect(model.configuration.setupCompletionVersion == 1)
+
+    let news = holder.open(.whatsNew, model: model)
+    #expect(news.created && news.window !== setup.window && news.window.title.hasPrefix("What’s New"))
+    #expect(model.configuration.setupCompletionVersion == SetupAssistantView.currentVersion)
+    #expect(!holder.open(.whatsNew, model: model).created)
+
+    let again = holder.open(.welcome, model: model)
+    #expect(again.created && again.window.title.hasSuffix("Setup"))
+    again.window.close()
 }
 
 /// The Setup Assistant's starting mode becomes the default and switches

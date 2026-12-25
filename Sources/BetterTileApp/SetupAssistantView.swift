@@ -7,7 +7,8 @@ import BetterTileMacOS
 import SwiftUI
 
 enum SetupPage: String {
-    case welcome, accessibility, mode, features, previews, whatsNew
+    case welcome, accessibility, mode, features, previews
+    case whatsNew = "whatsnew"
 
     init?(diagnosticName: String) {
         let name = diagnosticName.lowercased()
@@ -310,6 +311,9 @@ struct SetupAssistantView: View {
                 if page == .whatsNew {
                     featureControls
                 } else {
+                    if feature.isChosenInSwitching {
+                        Text("This is off at first. Turn it on in the Switching step.").fontWeight(.medium)
+                    }
                     Menu("Help and Feedback") {
                         Link("Website", destination: URL(string: "https://lmc-karma.github.io/BetterTile/")!)
                         Link("Report a Bug", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml")!)
@@ -392,10 +396,10 @@ struct SetupAssistantView: View {
                 } else if page == .features {
                     Button(granted ? "Back to Modes" : "Back") { page = granted ? .mode : .welcome }
                 }
-                if next != nil {
-                    if page == .whatsNew {
-                        Button("Close", action: close).keyboardShortcut(.cancelAction)
-                    } else if granted {
+                if page == .whatsNew {
+                    Button("Close", action: close).keyboardShortcut(.cancelAction)
+                } else if next != nil {
+                    if granted {
                         Button("Skip Tour") { page = .previews }
                     } else {
                         accessButton
@@ -611,6 +615,37 @@ struct AccessibilityGuide: View {
     }
 }
 
+/// Owns the one guided window. Setup and What’s New share it, so a request for
+/// one of them replaces the other.
+@MainActor final class SetupWindowHolder {
+    private(set) var window: NSWindow?
+    private var showsWhatsNew = false
+
+    /// Returns the window to bring to the front, and whether it is a new one.
+    func open(_ page: SetupPage, model: BetterTileModel,
+              delegate: (any NSWindowDelegate)? = nil) -> (window: NSWindow, created: Bool) {
+        if page == .whatsNew { SetupAssistantView.markWhatsNewSeen(model: model) }
+        if let window {
+            if showsWhatsNew == (page == .whatsNew) { return (window, false) }
+            // AppKit gives a frame name to one window at a time, and the next one needs it.
+            window.setFrameAutosaveName("")
+            window.close()
+        }
+        let view = SetupAssistantView(model: model, initialPage: page,
+                                      close: { [weak self] in self?.window?.performClose(nil) })
+        let window = view.makeWindow(title: view.windowTitle)
+        window.setFrameAutosaveName("BetterTileSetupWindow")
+        window.delegate = delegate
+        self.window = window
+        showsWhatsNew = page == .whatsNew
+        return (window, true)
+    }
+
+    /// A new request starts at its requested page. Retaining the closed
+    /// hosting controller would retain the previous SwiftUI page state.
+    func windowWillClose() { window = nil }
+}
+
 /// A feature in the setup tour or in What’s New, with a clip or a drawn example.
 enum SetupFeature: CaseIterable, Identifiable {
     case snap, resize, wheel, keys, saved, repair
@@ -671,8 +706,8 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .switcher: "Choose Option-Tab or Command-Tab. Tap it to switch back, or hold the first key to see every window."
         case .previews: "Point to an app in the Dock and choose one of its windows. Window pictures are optional and need Screen Recording."
         case .desktopBar: "Your desktops sit beside the Dock or at a screen edge. Point to one to see its windows. Click one with an open window to go there."
-        case .workspaces: "Save Setup remembers your apps, window positions and modes. Restore Setup reopens missing apps and puts windows back. Find both in Settings ▸ Workspaces."
-        case .focus: "A short halo marks the window that BetterTile moved. You can add a border or dim the other windows."
+        case .workspaces: "Save Current Setup remembers your apps, window positions and modes. Restore Setup reopens missing apps and puts windows back. Find both in Settings ▸ Workspaces."
+        case .focus: "A short halo marks the window after a shortcut, a menu command or a switch. You can add a border or dim the other windows."
         case .glide: "Choose Glide in Settings ▸ Window Layout. It needs Screen Recording. Without it, windows move instantly."
         case .presets: "Each preset is its own Layout Wheel with its own commands. Choose, change or add one in Settings ▸ Layout Wheel."
         }
@@ -722,6 +757,9 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .switcher, .previews, .desktopBar, .workspaces, .focus, .glide, .presets: nil
         }
     }
+
+    /// These start off. The last Setup step has their switches.
+    var isChosenInSwitching: Bool { self == .switcher || self == .previews || self == .desktopBar }
 
     /// The switch on the Features page that turns this feature on.
     var appFeature: AppFeature? {

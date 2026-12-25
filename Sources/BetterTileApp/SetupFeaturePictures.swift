@@ -11,6 +11,7 @@ import SwiftUI
 struct SetupFeaturePicture: View {
     let feature: SetupFeature
     @State private var icons: [NSImage?] = []
+    @State private var isCovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let stepSeconds = 1.8
@@ -20,7 +21,7 @@ struct SetupFeaturePicture: View {
             .aspectRatio(SetupClip.aspectRatio, contentMode: .fit)
             .background { SwitchingBackdrop(teal: feature == .desktopBar || feature == .workspaces) }
             .overlay {
-                if reduceMotion {
+                if reduceMotion || isCovered {
                     example(step: 1)
                 } else {
                     TimelineView(.periodic(from: .now, by: Self.stepSeconds)) { context in
@@ -28,6 +29,8 @@ struct SetupFeaturePicture: View {
                     }
                 }
             }
+            // The Desktop Bar example is the real bar. Its buttons do nothing here.
+            .allowsHitTesting(false)
             .environment(\.colorScheme, .dark)
             .clipShape(.settings(SettingsRadius.inner))
             .overlay {
@@ -36,6 +39,12 @@ struct SetupFeaturePicture: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Example of \(feature.title)")
             .onAppear { if icons.isEmpty { icons = switchingSampleIcons() } }
+            // SwiftUI keeps the timeline running behind other windows.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) {
+                guard let window = $0.object as? NSWindow,
+                      window.contentViewController is NSHostingController<SetupAssistantView> else { return }
+                isCovered = !window.occlusionState.contains(.visible)
+            }
     }
 
     @ViewBuilder private func example(step: Int) -> some View {

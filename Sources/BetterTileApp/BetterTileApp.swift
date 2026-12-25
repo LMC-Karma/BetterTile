@@ -785,7 +785,8 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var menuBarIconStyleObserver: (any NSObjectProtocol)?
     private let settings = SettingsWindowHolder()
     private var settingsWindow: NSWindow? { settings.window }
-    private var setupWindow: NSWindow?
+    private let setupHolder = SetupWindowHolder()
+    private var setupWindow: NSWindow? { setupHolder.window }
     private var globalDismissMonitor: Any?
     private var localDismissMonitor: Any?
 
@@ -857,14 +858,28 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         workspaces.resumePreferences()
         // Decide synchronously. The window is built on the next run-loop turn,
         // so a nil setupWindow here does not mean it is safe to open Mission Control.
-        if let page = SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion,
-                                         granted: model.hasAccessibilityPermission) {
+        let page = setupPageAtLaunch
+        if let page, page != .whatsNew {
             DispatchQueue.main.async { [weak self] in self?.presentSetupAssistant(page: page) }
         } else {
             let launch = NSAppleEventManager.shared().currentAppleEvent
-            workspaces.reviewLaunch(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
+            let review = workspaces.reviewLaunch(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
                 launch?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)
+            if page == .whatsNew { Task { [weak self] in await self?.showWhatsNewOnce(after: review) } }
         }
+    }
+
+    private var setupPageAtLaunch: SetupPage? {
+        SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion,
+                           granted: model.hasAccessibilityPermission)
+    }
+
+    /// What’s New waits for a workspace restore or its offer to end.
+    private func showWhatsNewOnce(after review: Task<Void, Never>?) async {
+        await review?.value
+        while workspaces.setup.busy { try? await Task.sleep(for: .milliseconds(500)) }
+        guard setupWindow == nil, setupPageAtLaunch == .whatsNew else { return }
+        presentSetupAssistant(page: .whatsNew)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -1297,27 +1312,14 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     private func presentSetupAssistant(page: SetupPage) {
-        if page == .whatsNew { SetupAssistantView.markWhatsNewSeen(model: model) }
         model.settingsForeground.clear()
         closePopover(reason: .command)
-        let created = setupWindow == nil
-        if setupWindow == nil {
-            _ = workspaces // Diagnostic launches can go straight to Setup.
-            let view = SetupAssistantView(
-                model: model, initialPage: page,
-                close: { [weak self] in self?.setupWindow?.performClose(nil) }
-            )
-            let window = view.makeWindow(title: view.windowTitle)
-            window.setFrameAutosaveName("BetterTileSetupWindow")
-            window.delegate = self
-            setupWindow = window
-        }
+        _ = workspaces // Diagnostic launches can go straight to Setup.
+        let (window, created) = setupHolder.open(page, model: model, delegate: self)
         NSApp.activate(ignoringOtherApps: true)
-        if created {
-            setupWindow?.center()
-        }
-        setupWindow?.makeKeyAndOrderFront(nil)
-        setupWindow?.orderFrontRegardless()
+        if created { window.center() }
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
 
     func windowDidMove(_ notification: Notification) { model.ownWindowGeometryChanged() }
@@ -1358,11 +1360,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         model.flushConfiguration()
         // Read visibility after AppKit has finished closing the window.
         Task { @MainActor [weak self] in self?.model.ownWindowGeometryChanged() }
-        if window === setupWindow {
-            // A new request starts at its requested page. Retaining the closed
-            // hosting controller would retain the previous SwiftUI page state.
-            setupWindow = nil
-        }
+        if window === setupWindow { setupHolder.windowWillClose() }
     }
 
     @objc private func showTabBar() {
