@@ -602,7 +602,7 @@ struct PaneApplicationPicker: View {
          appearance: OverlayAppearance = OverlayAppearance(),
          presenterFactory: ((NSView, NSSize) -> TabbedChooserPresenter)? = nil) {
         content = PanePickerHostingView(rootView: PaneApplicationPicker(request: request,
-                                                                      recentApplications: recentApplications))
+                                                                      recentApplications: recentApplications).popupInk(appearance))
         let size = content.fittingSize
         presenter = presenterFactory?(content, size) ?? TabbedChooserPresenter(content: content, size: size, appearance: appearance)
         presenter.onDismiss = { [weak self] in
@@ -620,7 +620,7 @@ struct PaneApplicationPicker: View {
 }
 
 
-@MainActor private final class PanePickerHostingView: NSHostingView<PaneApplicationPicker> {
+@MainActor private final class PanePickerHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 

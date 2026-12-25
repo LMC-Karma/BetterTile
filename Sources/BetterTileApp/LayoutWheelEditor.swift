@@ -244,7 +244,7 @@ struct LayoutWheelEditorDiagram: View {
     var picture: LayoutWheelEditorBodyPicture? = nil
     var wheelDark = false
     var opaque = false
-    var translucency = 0.3
+    var blurTranslucency = 0.3
     let select: (LayoutWheelEditorSelection) -> Void
     let toggleFan: (LayoutWheelSector) -> Void
     @State private var hovered: LayoutWheelEditorSelection?
@@ -273,10 +273,10 @@ struct LayoutWheelEditorDiagram: View {
             let scale = min(1, proxy.size.width / bounds.width)
             let origin = CGPoint(x: -bounds.minX, y: -bounds.minY)
             ZStack(alignment: .topLeading) {
-                if !opaque, translucency < 1 {
+                if !opaque, blurTranslucency < 1 {
                     LayoutWheelEditorBlur(circles: blurCircles(geometry, origin: origin, scale: scale),
                                           canvasSize: CGSize(width: bounds.width * scale, height: bounds.height * scale),
-                                          dark: wheelDark, alpha: LayoutWheelEditorBody.blurOpacity(translucency: translucency))
+                                          dark: wheelDark, alpha: LayoutWheelEditorBody.blurOpacity(translucency: blurTranslucency))
                         .frame(width: bounds.width * scale, height: bounds.height * scale)
                         .allowsHitTesting(false)
                 }

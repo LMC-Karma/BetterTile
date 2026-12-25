@@ -372,7 +372,7 @@ private struct DockRestoreCard: View {
                             .symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor)
                     }
                 Text(window.name).font(.callout.weight(.semibold))
-                Text(window.app).font(.caption).foregroundStyle(.secondary)
+                Text(window.app).font(.caption).foregroundStyle(.primary.opacity(0.86))
             }
             .lineLimit(1).truncationMode(.middle)
             .padding(.horizontal, 8)

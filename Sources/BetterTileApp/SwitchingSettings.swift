@@ -1910,7 +1910,7 @@ private struct SwitchingExample: View {
         .padding(10)
         .frame(width: 244)
         if search {
-            list.workspaceGlass(radius: 20)
+            list.workspaceGlass(appearance, radius: 20)
         } else {
             list.dockGlass(appearance, radius: 20, finish: options?.barFinish ?? .clear)
         }

@@ -1544,10 +1544,11 @@ extension BetterTileAppDelegate: SPUUpdaterDelegate, @preconcurrency SPUStandard
 /// The two colours shared by the menu panel's raised surfaces: the controls card, the action
 /// tiles, the Settings and Quit buttons, and the Snap Zones selector buttons.
 enum MenuChromePalette {
-    /// Light uses a fixed translucent white; Dark uses the system's fourth fill level.
-    static func raisedSurface(for scheme: ColorScheme) -> AnyShapeStyle {
+    /// Light uses a fixed translucent white; Dark uses the system's fourth fill level. That fill would
+    /// lighten Dark glass behind white text, so there the surface is a darker well.
+    static func raisedSurface(for scheme: ColorScheme, onDarkGlass: Bool = false) -> AnyShapeStyle {
         switch scheme {
-        case .dark: AnyShapeStyle(.fill.quaternary)
+        case .dark: onDarkGlass ? AnyShapeStyle(Color.black.opacity(0.12)) : AnyShapeStyle(.fill.quaternary)
         default: AnyShapeStyle(Color.white.opacity(0.52))
         }
     }
@@ -1745,6 +1746,7 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
         }
         .foregroundStyle(PopupGlass.secondaryText)
         .padding(MenuPanelMetrics.padding)
+        .popupInk(model.configuration.overlayAppearance)
         .frame(width: MenuPanelMetrics.width)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { if !isEditing { model.savedLayoutActions.checkForChanges(); model.refreshSavedLayoutActionTarget() } }
@@ -2400,6 +2402,7 @@ struct ActionTileButtonStyle: ButtonStyle {
         @State private var isHovered = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.isOnDarkPopupGlass) private var onDarkGlass
         @Environment(\.colorSchemeContrast) private var contrast
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2415,7 +2418,7 @@ struct ActionTileButtonStyle: ButtonStyle {
                 .foregroundStyle(PopupGlass.secondaryText)
                 .background {
                     ZStack {
-                        outline.fill(MenuChromePalette.raisedSurface(for: colorScheme))
+                        outline.fill(MenuChromePalette.raisedSurface(for: colorScheme, onDarkGlass: onDarkGlass))
                         if isEnabled {
                             outline.fill(ChromeButtonFeedback.tint(pressed: isPressed, hovered: isHovered))
                         }
@@ -2498,6 +2501,7 @@ struct MenuPanelBottomBar: View {
     private struct RaisedKeyFace: ViewModifier {
         let scheme: ColorScheme
         let increasedContrast: Bool
+        @Environment(\.isOnDarkPopupGlass) private var onDarkGlass
 
         private var plate: RoundedRectangle { RoundedRectangle(cornerRadius: 7, style: .continuous) }
 
@@ -2509,7 +2513,7 @@ struct MenuPanelBottomBar: View {
                         lineWidth: 0.8)
                 }
                 .background {
-                    plate.fill(MenuChromePalette.raisedSurface(for: scheme))
+                    plate.fill(MenuChromePalette.raisedSurface(for: scheme, onDarkGlass: onDarkGlass))
                 }
                 .contentShape(plate)
         }
@@ -2620,12 +2624,13 @@ final class MenuPanelScrollHost<Content: View>: ChromelessScrollView {
 private struct ChromePlate: ViewModifier {
     let colorScheme: ColorScheme
     let highContrast: Bool
+    @Environment(\.isOnDarkPopupGlass) private var onDarkGlass
 
     func body(content: Content) -> some View {
         let plate = RoundedRectangle(cornerRadius: 10, style: .continuous)
         content
             .padding(10)
-            .background(plate.fill(MenuChromePalette.raisedSurface(for: colorScheme)))
+            .background(plate.fill(MenuChromePalette.raisedSurface(for: colorScheme, onDarkGlass: onDarkGlass)))
             .overlay(plate.strokeBorder(
                 MenuChromePalette.cardBorder(for: colorScheme, increasedContrast: highContrast),
                 lineWidth: 0.8))

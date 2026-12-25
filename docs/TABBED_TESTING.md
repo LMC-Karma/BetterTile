@@ -49,13 +49,14 @@ cleanly rejected entry stays in the previous mode. Choose Tabbed again to retry.
 ## Overlay appearance
 
 Settings → Window Layout → Appearance has **Use Liquid Glass** and
-**Glass transparency**. Glass defaults on. The slider runs from Frosted to
-Clear. It updates tab strips, dividers, empty panes, the Tabbed curtain and drop
-targets, resize ghosts, the Layout Wheel, the menu bar popover, and result
-feedback. Clear removes added frosting from ordinary native glass surfaces
-and reduces the divider lens body's frosting. The curtain uses regular native
-glass and retains a frost floor at Clear to obscure inactive window detail.
-Its backing follows the slider from 36 percent to 14 percent. Rounded cutouts
+**Glass transparency**. Glass defaults on. The slider runs from solid to clear.
+It updates tab strips, dividers, empty panes, the Tabbed curtain and drop
+targets, resize ghosts, the Layout Wheel, the menu bar panel, and result
+feedback. It changes the shade over each native glass surface, and the divider
+lens body's frosting. The Desktop Bar does not follow it.
+The curtain keeps a shade at the clear end to obscure inactive window detail.
+Its shade runs from 72 percent to 14 percent. [The architecture guide](ARCHITECTURE.md)
+lists the shade of every surface. Rounded cutouts
 exclude occupied tab strips. Snap and Bento swap/placement previews use light
 outlines and tint.
 
@@ -570,8 +571,8 @@ above. This test build is not evidence that those platform checks have passed.
   The window below receives the click. Hide the handle and check that its
   track and shadow also disappear.
 - Repeat the lens checks in light and dark mode. Move **Glass transparency**
-  from Frosted to Clear while the handle is visible. Its body frost changes
-  without interrupting the drag. Above the default frost level, the track
+  from solid to clear while the handle is visible. Its body frost changes
+  without interrupting the drag. On the solid side of the default, the track
   also softens. Check widths from 2 to 12 points and the Settings preview too.
 - Toggle Reduce Transparency and Increase Contrast while the handle is
   visible. Each uses a solid capsule without a track or shadow. Turn Liquid
@@ -589,13 +590,13 @@ above. This test build is not evidence that those platform checks have passed.
   dragged window also cancels the interaction.
 - Change transparency while a tab is held. The appearance updates without
   committing the drag. Check Reduce Motion without changing drag destinations.
-- Move Glass transparency while the curtain is visible. Confirm the frost
+- Move Glass transparency while the curtain is visible. Confirm the shade
   changes without changing window order. Check curtain cutouts while resizing
   rows and columns. Inactive windows stay
   concealed outside the strips. Click strip corners and divider gaps to ensure
   inactive windows never receive those clicks.
-- Open the menu bar panel and change transparency. Clear keeps the shared
-  20-percent popup frost; Frosted raises it to 22 percent. The borderless panel
+- Open the menu bar panel and change transparency. The panel changes over the
+  whole travel of the slider, and its text stays legible. The borderless panel
   hosts one native glass material. Check glass off, Reduce Transparency and
   Increase Contrast. With Full Keyboard Access, Tab enters the mode picker
   once, arrows move focus without changing the desktop, and Space or Return

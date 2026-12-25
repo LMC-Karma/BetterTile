@@ -313,7 +313,7 @@ struct DockCompanionDrawer: View {
             } else if let section = shown.section, section != .windows {
                 Label(section == .layouts ? "No Saved Layouts" : "No desktops available",
                       systemImage: section == .layouts ? "rectangle.split.2x1" : "rectangle.3.group")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.primary.opacity(0.86))
                     .frame(maxWidth: .infinity, minHeight: Self.headerHeight + Self.spacing + Self.actionHeight)
             }
         }

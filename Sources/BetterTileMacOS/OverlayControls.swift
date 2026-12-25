@@ -57,10 +57,14 @@ public enum OverlayButtonMetrics {
     public static let hoverBlackOpacity = 0.08
     public static let pressedBlackOpacity = 0.16
     public static let disabledOpacity = 0.4
+    /// A light fill costs white text its contrast on Dark glass. There a secondary button is a dark
+    /// well, like the menu bar panel's cards, with the outline of a tab.
+    static var darkGlassFill: NSColor { .black.withAlphaComponent(0.12) }
+    static var darkGlassOutline: NSColor { .white.withAlphaComponent(0.28) }
 }
 
 /// SwiftUI style with the same look as `OverlayButton`. Apply `fixedSize()` to a label that
-/// must never truncate. The style never reads key or active state.
+/// must never truncate. The style never reads key or active state. On Dark glass it needs `popupInk`.
 public struct OverlayButtonStyle: ButtonStyle {
     public let kind: OverlayButtonKind
     public init(_ kind: OverlayButtonKind) { self.kind = kind }
@@ -73,6 +77,7 @@ public struct OverlayButtonStyle: ButtonStyle {
         let configuration: Configuration
         let kind: OverlayButtonKind
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isOnDarkPopupGlass) private var onDarkGlass
         @State private var hovering = false
 
         var body: some View {
@@ -80,12 +85,16 @@ public struct OverlayButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: OverlayButtonMetrics.fontSize, weight: .medium))
                 .lineLimit(1)
-                .foregroundStyle(kind == .primary ? Color.white : Color(nsColor: .labelColor))
+                // The inherited ink: `popupInk` makes it white on Dark glass, and glass dims `labelColor` in Light.
+                .foregroundStyle(kind == .primary ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .padding(.horizontal, OverlayButtonMetrics.horizontalPadding)
                 .frame(height: OverlayButtonMetrics.height)
                 .background {
                     switch kind {
                     case .primary: shape.fill(Color(nsColor: PopupGlass.accentShadeColor))
+                    case .secondary where onDarkGlass:
+                        shape.fill(Color(nsColor: OverlayButtonMetrics.darkGlassFill))
+                            .strokeBorder(Color(nsColor: OverlayButtonMetrics.darkGlassOutline))
                     case .secondary: shape.fill(.fill.secondary)
                     }
                 }
@@ -114,16 +123,16 @@ public struct OverlayButtonRow<Content: View>: View {
     }
 }
 
-/// Inline link: underlined, opaque label colour, never accent. The cursor is a pointing hand;
+/// Inline link: underlined, the surface's own ink, never accent. The cursor is a pointing hand;
 /// hover does not change the colour. Keep the call site's font.
 public struct PopupLinkStyle: ButtonStyle {
-    public let color: Color
-    public init(color: Color = Color(nsColor: .labelColor)) { self.color = color }
+    public let color: Color?
+    public init(color: Color? = nil) { self.color = color }
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .underline()
-            .foregroundStyle(color)
+            .foregroundStyle(color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
             .opacity(configuration.isPressed ? 0.7 : 1)
             .contentShape(Rectangle())
             .pointerStyle(.link)
@@ -135,6 +144,8 @@ public struct PopupLinkStyle: ButtonStyle {
 @MainActor public final class OverlayButton: NSButton {
     public let kind: OverlayButtonKind
     private(set) var isHovered = false
+    /// The surface below shows glass. In Dark the title is then white and the secondary fill dark.
+    public var onGlass = false { didSet { if onGlass != oldValue { needsDisplay = true } } }
 
     public init(title: String, kind: OverlayButtonKind, target: AnyObject? = nil, action: Selector? = nil) {
         self.kind = kind
@@ -189,15 +200,18 @@ public struct PopupLinkStyle: ButtonStyle {
         var fill: NSColor
         var title: NSColor
         var overlay: NSColor?
+        var outline: NSColor?
     }
 
     func palette(pressed: Bool? = nil, hovered: Bool? = nil) -> Palette {
         let pressed = pressed ?? isHighlighted
         let hovered = hovered ?? isHovered
-        let fill: NSColor = kind == .primary ? PopupGlass.accentShadeColor : .secondarySystemFill
+        let well = kind == .secondary && onGlass && effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let fill: NSColor = kind == .primary ? PopupGlass.accentShadeColor : well ? OverlayButtonMetrics.darkGlassFill : .secondarySystemFill
         let overlay: NSColor? = pressed ? NSColor.black.withAlphaComponent(OverlayButtonMetrics.pressedBlackOpacity)
             : (hovered && isEnabled ? NSColor.black.withAlphaComponent(OverlayButtonMetrics.hoverBlackOpacity) : nil)
-        return Palette(fill: fill, title: kind == .primary ? .white : .labelColor, overlay: overlay)
+        return Palette(fill: fill, title: kind == .primary ? .white : PopupGlass.labelColor(onGlass: onGlass), overlay: overlay,
+                       outline: well ? OverlayButtonMetrics.darkGlassOutline : nil)
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -211,6 +225,11 @@ public struct PopupLinkStyle: ButtonStyle {
             colors.fill.setFill()
             path.fill()
             if let overlay = colors.overlay { overlay.setFill(); path.fill() }
+            if let outline = colors.outline {
+                outline.setStroke()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: OverlayButtonMetrics.radius - 0.5,
+                             yRadius: OverlayButtonMetrics.radius - 0.5).stroke()
+            }
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
             paragraph.lineBreakMode = .byClipping

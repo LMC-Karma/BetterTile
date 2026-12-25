@@ -133,7 +133,7 @@ final class ResizePreviewView: NSView {
     private func applyColors() {
         guard let layer else { return }
         let options = displayOptions()
-        let strength = overlayAppearance.strength.isFinite ? min(1, max(0, overlayAppearance.strength)) : 0.5
+        let strength = overlayAppearance.level
         // Without a blur the fill must hide the window below well enough
         // that its title bar does not compete with the label.
         let fillAlpha = options.reduceTransparency ? 0.97 : 0.8 + 0.15 * strength
