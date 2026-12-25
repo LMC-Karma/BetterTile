@@ -339,11 +339,13 @@ import Testing
                 displayID: DisplayID(rawValue: "escape-test"), sessionID: DesktopSessionID(rawValue: UUID()),
                 spaceID: nil, generation: 0, workArea: BTRect(x: 12000, y: 0, width: 1200, height: 800))
             let choice = ApplicationChoice(bundleIdentifier: "test.alpha", name: "Alpha", url: URL(filePath: "/nonexistent/Alpha.app"))
-            let host = NSHostingView(rootView: PaneApplicationPicker(request: request, installedApplications: { [choice] },
-                runningApplications: { [] }, recentApplications: RecentApplications(defaults: MemoryDefaults())))
-            let panel = OffscreenPaneChooserPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                                  backing: .buffered, defer: false)
-            let presenter = TabbedChooserPresenter(content: host, size: NSSize(width: 320, height: 420), panel: panel)
+            let panel = OffscreenWorkspaceTestPanel(keyboard: true)
+            panel.update(frame: NSRect(origin: .zero, size: PaneApplicationPicker.size), content: AnyView(PaneApplicationPicker(
+                request: request, installedApplications: { [choice] }, runningApplications: { [] },
+                recentApplications: RecentApplications(defaults: MemoryDefaults()))), searchable: true)
+            let host = try #require(panel.contentView)
+            let presenter = TabbedChooserPresenter(panel: panel, size: PaneApplicationPicker.size, takesKeyboard: true)
+            panel.onCancel = { [weak presenter] in presenter?.dismiss() }
             var dismissals = 0
             presenter.onDismiss = { dismissals += 1 }
             defer { presenter.dismiss(); panel.close() }
@@ -352,12 +354,12 @@ import Testing
             try #require(!NSScreen.screens.contains { $0.frame.intersects(panel.frame) })
             panel.makeKey()
             try #require(panel.isKeyWindow, Comment(rawValue: keyWindowDiagnostics(panel)))
-            try await panelReady(host) { panelViews(host, NSSearchField.self).first?.currentEditor() != nil }
+            try await panelReady(host) { panel.firstResponder is DetachedSearchHost }
             let field = try #require(panelViews(host, NSSearchField.self).first)
-            let editor = try #require(field.currentEditor() as? NSTextView)
             // Exactly the same NSApplication dispatch and native event constructor as the Add Rule test.
             func key(_ text: String, code: UInt16) throws { try withNativeEventLoop { NSApp.sendEvent(try panelKey(panel, text, code: code)) } }
             try key("a", code: 0)
+            let editor = try #require(field.currentEditor() as? NSTextView)
             try await panelReady(host) { field.stringValue == "a" }
             if marked {
                 editor.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0),
@@ -586,8 +588,4 @@ private struct PanelBindingPage: View {
         if selector == #selector(NSResponder.cancelOperation(_:)) { cancelResults.append(handled) }
         return handled
     }
-}
-
-@MainActor private final class OffscreenPaneChooserPanel: TabbedChooserPanel {
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }

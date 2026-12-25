@@ -5,62 +5,73 @@ import SwiftUI
 import Testing
 @testable import BetterTileApp
 
-/// Behaviour of the Settings shell: search, sidebar filtering, auto-selection, page requests and ⌘F.
+/// Behaviour of the Settings shell: search, its results in the sidebar, page requests and ⌘F.
 /// Each test drives the real window content through AppKit, as a person would.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct SettingsShellTests {
     // Sidebar rows with an empty query: section headers count as rows.
     // General starts at 1. Window Management starts at 3. Switching & Dock starts at 11.
     private static let unfilteredRowCount = 4 + SettingsDestination.allCases.count
 
-    @Test func aChangedQuerySelectsTheFirstMatchInCatalogueOrder() async throws {
-        let shell = try ShellWindow(selection: .general)
+    /// Also when the page shown before has results of its own.
+    @Test(arguments: [(SettingsDestination.windowLayout, "dark mode", SettingsDestination.general), (.general, "hide icon", .menuBar)])
+    func thePageIsThatOfTheSelectedResult(start: SettingsDestination, text: String, end: SettingsDestination) async throws {
+        let shell = try ShellWindow(selection: start)
         defer { shell.close() }
-        try await shell.waitFor("the unfiltered sidebar") { shell.sidebarRows == Self.unfilteredRowCount }
-        try shell.type("saved")
-        // The sidebar lists Saved Layouts above Snap Zones, but the catalogue lists Snap Zones first.
-        try await shell.waitFor("Snap Zones selected for “saved”") {
-            shell.sidebarRows == 3 && shell.selectedSidebarRow == 2
+        try await shell.waitFor("the \(start.rawValue) page") { shell.pageSubtitleIsShown(start) }
+        try shell.type(text)
+        try await shell.waitFor("\(end.rawValue) for “\(text)”") {
+            shell.resultPages.isSuperset(of: [start, end]) && shell.search?.selection?.page == end
+                && shell.pageSubtitleIsShown(end) && !shell.pageSubtitleIsShown(start)
         }
-        #expect(shell.pageSubtitleIsShown(.snapZones))
-        #expect(!shell.pageSubtitleIsShown(.savedLayouts))
-    }
-
-    @Test func aQueryThatStillMatchesKeepsTheSelection() async throws {
-        let shell = try ShellWindow(selection: .menuBar)
-        defer { shell.close() }
-        try await shell.waitFor("the Menu Bar page") { shell.selectedSidebarRow == 8 }
-        try shell.type("drag")
-        // “drag” matches General, Snap Zones and Menu Bar; Menu Bar stays selected.
-        try await shell.waitFor("Menu Bar kept for “drag”") {
-            shell.sidebarRows == 5 && shell.selectedSidebarRow == 4 && shell.pageSubtitleIsShown(.menuBar)
-        }
-        try shell.type("reorder")
-        try await shell.waitFor("Menu Bar kept for “reorder”") {
-            shell.sidebarRows == 2 && shell.selectedSidebarRow == 1 && shell.pageSubtitleIsShown(.menuBar)
+        // The control of the result shows and is marked, not another one with a match.
+        try await shell.waitFor("the marked result") {
+            guard let search = shell.search, let key = search.selection else { return false }
+            return search.landing?.key == key && search.isShown(key) && search.mark(for: key) == .match
         }
     }
 
-    @Test func aQueryWithNoMatchKeepsTheSelectionForWhenItClears() async throws {
+    @Test func aQueryWithNoMatchKeepsThePageForWhenItClears() async throws {
         let shell = try ShellWindow(selection: .shortcuts)
         defer { shell.close() }
         try await shell.waitFor("the Shortcuts page") { shell.switchCount == 1 }
-        try shell.type("zzqx")
-        try await shell.waitFor("an empty sidebar") { shell.sidebarRows == 0 }
-        try await shell.waitFor("no page switches") { shell.switchCount == 0 }
-        try await shell.waitFor("the no-result detail") { shell.element(labelled: "Clear Search") != nil }
+        // “z” still finds something, so the page list leaves and comes back while the person types.
+        for text in ["z", "zz", "zzqx"] {
+            try shell.type(text)
+            try await shell.waitFor("the sidebar for “\(text)”") {
+                (shell.sidebarRows == nil) == (text == "z") && shell.findBox?.stringValue == text
+            }
+        }
+        try await shell.waitFor("the empty state beside every page") {
+            shell.element(labelled: "Clear Search") != nil && shell.switchCount == 0
+                && shell.sidebarRows == Self.unfilteredRowCount && shell.findBox?.stringValue == "zzqx"
+        }
         try shell.type("")
         try await shell.waitFor("the Shortcuts page again") {
             shell.switchCount == 1 && shell.sidebarRows == Self.unfilteredRowCount && shell.selectedSidebarRow == 6
         }
     }
 
-    @Test(arguments: [("reorder", 2), ("keyboard", 7), ("", 4 + 12)])
-    func sectionsWithoutAMatchDisappear(query: String, rows: Int) async throws {
+    /// Up and Down move through the results while the field keeps the keyboard, and Return opens one.
+    @Test func arrowsAndReturnOpenAResult() async throws {
         let shell = try ShellWindow(selection: .general)
         defer { shell.close() }
-        try await shell.waitFor("the unfiltered sidebar") { shell.sidebarRows == Self.unfilteredRowCount }
-        try shell.type(query)
-        try await shell.waitFor("\(rows) sidebar rows for “\(query)”") { shell.sidebarRows == rows }
+        try await shell.waitFor("the search field") { shell.findBox != nil && shell.search != nil }
+        try shell.type("gap")
+        let search = try #require(shell.search)
+        try await shell.waitFor("results for “gap”") { search.visibleOrder.count > 1 && shell.pageSubtitleIsShown(.windowLayout) }
+        let order = search.visibleOrder
+        #expect(search.selection?.title == "Pane gap")
+        let first = try #require(search.selection.flatMap(order.firstIndex))
+        try shell.press(.down)
+        try await shell.waitFor("the next result") { search.selection == order[min(first + 1, order.count - 1)] }
+        #expect(shell.findBoxIsFocused)
+        try shell.press(.up)
+        try await shell.waitFor("the first result again") { search.selection == order[first] }
+        try shell.press(.enter)
+        try await shell.waitFor("the opened result") {
+            search.landing?.key == order[first] && search.landing?.isChosen == true
+        }
+        #expect(shell.findBox?.stringValue == "gap" && search.keepsReveals)
     }
 
     @Test(arguments: ClearPath.allCases)
@@ -71,7 +82,7 @@ import Testing
             shell.sidebarRows == Self.unfilteredRowCount && shell.findBox != nil
         }
         try shell.type(path == .detailButton ? "zzqx" : "keyboard")
-        try await shell.waitFor("the searched sidebar") { shell.sidebarRows != Self.unfilteredRowCount }
+        try await shell.waitFor("the searched sidebar") { shell.search?.isBlank == false }
         switch path {
         case .detailButton:
             try await shell.waitFor("the Clear Search button") { shell.element(labelled: "Clear Search") != nil }
@@ -124,10 +135,9 @@ import Testing
         let shell = try ShellWindow(model: model, selection: .general)
         defer { shell.close() }
         try await shell.waitFor("the unfiltered sidebar") { shell.sidebarRows == Self.unfilteredRowCount }
-        // “drag” keeps General shown and lists both linked pages.
-        try shell.type("drag")
+        try shell.type("dock icon")
         try await shell.waitFor("the searched sidebar") {
-            shell.findBox?.stringValue == "drag" && shell.sidebarRows == 5 && shell.pageSubtitleIsShown(.general)
+            shell.findBox?.stringValue == "dock icon" && shell.sidebarRows == nil && shell.pageSubtitleIsShown(.general)
         }
         model.requestedSettingsDestination = destination
         let row = destination == .shortcuts ? 6 : 7
@@ -167,7 +177,7 @@ import Testing
         #expect(!runtime.switching.dock && !f.model.windowPreviews.requested && runtime.trigger == .off)
 
         try shell.type("unmatched-setting-query")
-        try await shell.waitFor("no matches") { shell.sidebarRows == 0 }
+        try await shell.waitFor("no matches") { shell.element(labelled: "Clear Search") != nil }
         let desk = try #require(f.system.desktopObservation?.currentSpace(on: f.other.id))
         f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [desk]
         f.system.desktopObservation?.desktopOrder[f.other.id] = [desk]
@@ -192,17 +202,6 @@ import Testing
         #expect(runtime.takeContinuityRequest() == nil)
         #expect(runtime.bindings.catalog.entries.isEmpty)
         #expect(f.system.frameWriteCounts.isEmpty && f.system.raiseRequests.isEmpty)
-    }
-
-    @Test func matchingTrimsAndLowerCasesButComparesInnerTextAsTyped() {
-        #expect(SettingsDestination.allCases.allSatisfy { $0.matchesSearch(" \t\n ") })
-        #expect(SettingsDestination.shortcuts.matchesSearch("left half"))
-        #expect(!SettingsDestination.shortcuts.matchesSearch("left  half"))
-        #expect(SettingsDestination.savedLayouts.matchesSearch("JSON"))
-        #expect(SettingsDestination.savedLayouts.matchesSearch("json"))
-        #expect(SettingsDestination.menuBar.matchesSearch("reorder"))
-        #expect(!SettingsDestination.menuBar.matchesSearch("réorder"))
-        #expect(SettingsDestination.allCases.filter { $0.matchesSearch("saved") } == [.snapZones, .savedLayouts])
     }
 
     /// While the configuration cannot be saved, a strip under the page header says why, on every page, Saved
@@ -344,6 +343,29 @@ import Testing
             editor.insertText(text, replacementRange: editor.selectedRange())
         }
     }
+
+    enum Key: UInt16 { case down = 125, up = 126, enter = 36 }
+
+    /// Sends one key to the search field, as the keyboard does.
+    func press(_ key: Key) throws {
+        let text = switch key {
+        case .down: "\u{F701}"
+        case .up: "\u{F700}"
+        case .enter: "\r"
+        }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            window.sendEvent(try #require(NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: key == .enter ? [] : [.numericPad, .function], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: key.rawValue)))
+        }
+    }
+
+    // MARK: Search
+
+    var search: SettingsSearchModel? { rows.search }
+    /// The pages with results in the sidebar.
+    var resultPages: Set<SettingsDestination> { Set(search?.sections.map(\.page) ?? []) }
 
     // MARK: Accessibility
 

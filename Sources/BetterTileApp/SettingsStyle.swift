@@ -373,9 +373,12 @@ extension Shape where Self == RoundedRectangle {
 /// (debug package builds, which the tests use) record into it.
 @MainActor final class SettingsRowProbe {
     private(set) var titles: Set<String> = []
+    /// The search of the Settings view that holds the rows.
+    private(set) var search: SettingsSearchModel?
 
-    func record(_ title: String) {
+    func record(_ title: String, search: SettingsSearchModel? = nil) {
         titles.insert(title)
+        if let search { self.search = search }
     }
 }
 
@@ -428,9 +431,10 @@ extension View {
 private struct SettingsRowProbeRecorder: ViewModifier {
     let title: String
     @Environment(\.settingsRowProbe) private var probe
+    @Environment(\.settingsSearch) private var search
 
     func body(content: Content) -> some View {
-        content.onAppear { probe?.record(title) }
+        content.onAppear { probe?.record(title, search: search) }
     }
 }
 
@@ -497,7 +501,7 @@ struct SettingsPageHeader: View {
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
+                SettingsSearchTitle(title, kind: .page)
                     .font(SettingsFont.pageTitle)
                 Text(subtitle)
                     .font(SettingsFont.pageSubtitle)
@@ -508,6 +512,7 @@ struct SettingsPageHeader: View {
             // The title sits in the title-bar band, so it moves the window as a title bar does.
             // The back and forward capsule stays outside this area.
             .modifier(SettingsWindowDragArea())
+            .modifier(SettingsSearchPageMark(title: title))
         }
     }
 }
@@ -567,18 +572,22 @@ struct SettingsScrollEdgeFade: ViewModifier {
 /// The card is a quiet fill on the content layer with the group radius (18 pt), never glass on glass.
 struct SettingsGroup<Content: View, Footer: View>: View {
     private let title: String?
+    private let searchTitle: String?
     private let aside: String?
     private let header: AnyView?
     private let content: Content
     private let footer: Footer
 
+    /// - Parameter searchTitle: The group's name in `SettingsSearchIndex`, for a group without a title.
     init(
         _ title: String? = nil,
         aside: String? = nil,
+        searchTitle: String? = nil,
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
+        self.searchTitle = searchTitle ?? title
         self.aside = aside
         header = nil
         self.content = content()
@@ -588,12 +597,14 @@ struct SettingsGroup<Content: View, Footer: View>: View {
     /// A group whose header holds controls, such as Window Layout's "Show settings for" switch. The header
     /// sits on the same inset as a title; it lays out its own title and controls.
     init<Header: View>(
+        searchTitle: String? = nil,
         @ViewBuilder header: () -> Header,
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
     ) {
         title = nil
         aside = nil
+        self.searchTitle = searchTitle
         self.header = AnyView(header())
         self.content = content()
         self.footer = footer()
@@ -606,7 +617,7 @@ struct SettingsGroup<Content: View, Footer: View>: View {
                     .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             } else if let title {
                 HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
-                    Text(title)
+                    SettingsSearchTitle(title, kind: .group)
                         .font(SettingsFont.headline)
                         .foregroundStyle(SettingsColor.text1)
                         .accessibilityAddTraits(.isHeader)
@@ -633,14 +644,24 @@ struct SettingsGroup<Content: View, Footer: View>: View {
             .environment(\.settingsInsideGroup, true)
             .clipShape(.settings(SettingsRadius.group))
             .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
+            .settingsSearchCard(searchTitle)
             footer
         }
+        .modifier(SettingsSearchGroupIfNamed(title: searchTitle))
+    }
+}
+
+private struct SettingsSearchGroupIfNamed: ViewModifier {
+    let title: String?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let title { content.settingsSearchGroup(title) } else { content }
     }
 }
 
 extension SettingsGroup where Footer == EmptyView {
-    init(_ title: String? = nil, aside: String? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title, aside: aside, content: content) { EmptyView() }
+    init(_ title: String? = nil, aside: String? = nil, searchTitle: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title, aside: aside, searchTitle: searchTitle, content: content) { EmptyView() }
     }
 }
 
@@ -666,6 +687,7 @@ struct SettingsSeparator: View {
 /// level with the title while the text under it changes.
 struct SettingsRow<Control: View>: View {
     private let title: String
+    private let searchTitle: String
     private let caption: String?
     private let valueCaption: String?
     private let hint: String?
@@ -676,14 +698,18 @@ struct SettingsRow<Control: View>: View {
     /// - Parameters:
     ///   - valueCaption: A second caption line about the current value. Nil shows nothing.
     ///   - controlAlignment: `.center` (default) or `.top` for a row whose text grows.
+    ///   - searchTitle: The row's title in `SettingsSearchIndex` when the shown title changes with its value.
+    ///     Empty for a row that is not a setting, such as a window in a list.
     init(
         _ title: String,
+        searchTitle: String? = nil,
         caption: String? = nil,
         valueCaption: String? = nil,
         controlAlignment: VerticalAlignment = .center,
         @ViewBuilder control: () -> Control
     ) {
         self.title = title
+        self.searchTitle = searchTitle ?? title
         self.caption = caption
         self.valueCaption = valueCaption
         let hint = [caption, valueCaption].compactMap { $0 }.joined(separator: " ")
@@ -695,7 +721,7 @@ struct SettingsRow<Control: View>: View {
     var body: some View {
         HStack(alignment: controlAlignment, spacing: SettingsSpacing.s4) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
+                SettingsSearchTitle(title, title: searchTitle)
                     .font(SettingsFont.body)
                     .foregroundStyle(SettingsColor.text1)
                     .accessibilityLabeledPair(role: .label, id: "title", in: accessibilityNamespace)
@@ -724,6 +750,7 @@ struct SettingsRow<Control: View>: View {
         .padding(.horizontal, SettingsMetrics.rowInset)
         .frame(minHeight: SettingsMetrics.rowMinHeight)
         .accessibilityElement(children: .contain)
+        .settingsSearchRow(searchTitle)
         .settingsRowTestHook(title)
     }
 }

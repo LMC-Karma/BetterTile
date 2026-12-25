@@ -23,7 +23,9 @@ import Testing
         case savedLayoutsPalette = "saved-layouts-palette"
         var testDescription: String { rawValue }
         /// Settings pages are opaque; popup content above glass must stay clear.
-        var isOverMaterial: Bool { self != .savedLayoutsPalette }
+        var isOverMaterial: Bool { self != .savedLayoutsPalette && !isPanePicker }
+        /// The pane picker stands on the window switcher's own surface.
+        var isPanePicker: Bool { [.panePicker, .panePickerSearch, .panePickerWindows, .panePickerScrolled].contains(self) }
     }
 
     enum Mode: String, CaseIterable, CustomTestStringConvertible {
@@ -59,14 +61,14 @@ import Testing
             return NSRect(x: rect.minX, y: scene.root.isFlipped ? rect.minY : scene.root.bounds.height - rect.maxY,
                           width: rect.width, height: rect.height)
         }
-        if [.panePicker, .panePickerSearch, .panePickerWindows, .panePickerScrolled, .ruleSheet, .floatSheet].contains(variant.surface) {
+        if variant.surface.isPanePicker || [.ruleSheet, .floatSheet].contains(variant.surface) {
             #expect(GlassPixels(content).inkedRowShare >= 0.2, "\(variant.name): capture lost picker content")
         }
         if variant.surface.isOverMaterial {
             // Only the reduced-transparency fallback can paint an opaque search field.
             let rows = GlassPixels.solidNeutralRows(content, excluding: variant.mode == .glass ? [] : fields)
             #expect(rows.isEmpty, "\(variant.name): \(rows.count) rows paint an opaque neutral fill, first at \(rows.first ?? -1) px")
-        } else {
+        } else if variant.surface == .savedLayoutsPalette {
             // On the opaque Settings page, the palette uses the Settings group surface, not a text background:
             // the group fill, or its opaque value with Reduce Transparency on.
             let appearance = scene.root.effectiveAppearance
@@ -236,14 +238,14 @@ import Testing
             return swiftUI(PaneApplicationPicker(request: request, installedApplications: { choices },
                                                  runningApplications: { [mail, notes] }, recentApplications: recent))
         }
-        func chooser(_ content: NSView, size: NSSize, expecting text: String?) async throws -> GlassPopupScene {
-            let presenter = TabbedChooserPresenter(content: content, size: size)
-            presenter.panel.appearance = appearance
-            let root = try #require(presenter.panel.contentView)
-            applyDisplayOptions(root, reduceTransparency: reduceTransparency)
-            try await ready(root, showing: text, rowsDrawn: 0.2, in: content)
-            return GlassPopupScene(root: root, window: nil, keepAlive: [presenter], surfaceInset: 12,
-                                   reduceTransparency: reduceTransparency)
+        func panePicker(_ choices: [ApplicationChoice], windows: Bool = false) async throws -> (GlassPopupScene, NSView) {
+            let panel = OffscreenWorkspaceTestPanel(keyboard: true)
+            panel.appearance = appearance
+            let host = picker(choices, windows: windows)
+            panel.update(frame: NSRect(origin: NSPoint(x: 12000, y: 0), size: PaneApplicationPicker.size), content: host.rootView, searchable: true)
+            let root = try #require(panel.contentView)
+            try await ready(root, showing: "Search apps", rowsDrawn: 0.2, in: root)
+            return (GlassPopupScene(root: root, window: panel, surfaceInset: 22, reduceTransparency: reduceTransparency), root)
         }
         func hosted(_ view: NSView, size: NSSize) -> NSWindow {
             let window = OffscreenTestWindow(contentRect: NSRect(origin: NSPoint(x: 12000, y: 0), size: size),
@@ -289,11 +291,9 @@ import Testing
         }
         switch surface {
         case .panePicker:
-            let host = picker(installed)
-            return try await chooser(host, size: host.fittingSize, expecting: "Search apps")
+            return try await panePicker(installed).0
         case .panePickerSearch:
-            let host = picker(installed)
-            let scene = try await chooser(host, size: host.fittingSize, expecting: "Search apps")
+            let (scene, host) = try await panePicker(installed)
             let field = try #require(scene.descendants(host).compactMap { $0 as? NSSearchField }.first)
             #expect(field.window?.makeFirstResponder(field) == true)
             let editor = try #require(field.currentEditor() as? NSTextView)
@@ -302,8 +302,7 @@ import Testing
             try await ready(scene.root, showing: "Return: New window", rowsDrawn: 0.2, in: host) { field.stringValue == "te" }
             return scene
         case .panePickerWindows:
-            let host = picker(installed, windows: true)
-            let scene = try await chooser(host, size: host.fittingSize, expecting: "Search apps")
+            let (scene, host) = try await panePicker(installed, windows: true)
             let field = try #require(scene.descendants(host).compactMap { $0 as? NSSearchField }.first)
             let delegate = try #require(field.delegate)
             // Recent: Notes, Terminal. Notes has windows on this desktop; → expands them inline, ↓ picks the first.
@@ -316,8 +315,7 @@ import Testing
             }
             return scene
         case .panePickerScrolled:
-            let host = picker(many)
-            let scene = try await chooser(host, size: host.fittingSize, expecting: "Search apps")
+            let (scene, host) = try await panePicker(many)
             let scroll = try #require(scene.descendants(host).compactMap { $0 as? NSScrollView }.first)
             // Running ends near 230 pt; this pins the All Apps header over its rows.
             scroll.contentView.scroll(to: NSPoint(x: 0, y: 286))

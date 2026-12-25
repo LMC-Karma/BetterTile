@@ -12,7 +12,7 @@ public enum OverlayCornerRadius {
 /// The middle shade below is the default, which Settings shows as 75%. The clear end is chosen from window-server captures over a photo, a white
 /// page, dark code and saturated color: white text measures about 4.5:1 or more in Dark, and icons 3:1.
 public enum GlassShade: CaseIterable, Sendable {
-    /// Popups, the menu bar panel, choosers and empty Tabbed panes.
+    /// Popups, the menu bar panel, the pickers in Settings and empty Tabbed panes.
     case popup
     /// Tab strips, result pills and drag previews. In Dark, macOS draws glass this small much lighter
     /// than a popup, so it needs more shade to look the same.
@@ -42,7 +42,7 @@ public enum GlassShade: CaseIterable, Sendable {
     }
 }
 
-/// One surface for popups, choosers and pane request panels: the system's regular glass,
+/// One surface for popups, the pickers in Settings and pane request panels: the system's regular glass,
 /// the Glass transparency shade, a lit rim, and the Settings radius family. The chooser
 /// panel adds the soft window shadow. Glass off, Reduce Transparency and Increase Contrast
 /// select the opaque system surface instead.
@@ -301,7 +301,7 @@ class OverlayGlassView: NSView {
         rimShape.frame = rim.bounds
         let inset = rim.bounds.insetBy(dx: 1.5, dy: 1.5)
         let radius = max(0, min(cornerRadius - 1.5, inset.width / 2, inset.height / 2))
-        rimShape.path = inset.isEmpty ? nil : CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        rimShape.path = inset.isEmpty ? nil : .continuous(inset, radius: radius)
     }
 
     private func updateGeometry() {

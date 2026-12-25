@@ -44,6 +44,10 @@
 		100000000000000000000023 /* SavedLayoutFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000023 /* SavedLayoutFiles.swift */; };
 		100000000000000000000001 /* BetterTileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* BetterTileApp.swift */; };
 		100000000000000000000002 /* BetterTileModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* BetterTileModel.swift */; };
+		1000000000000000000005E1 /* SettingsSearchHighlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000005E1 /* SettingsSearchHighlight.swift */; };
+		1000000000000000000005E2 /* SettingsSearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000005E2 /* SettingsSearchIndex.swift */; };
+		1000000000000000000005E3 /* SettingsSearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000005E3 /* SettingsSearchModel.swift */; };
+		1000000000000000000005E4 /* SettingsSearchResultsList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000005E4 /* SettingsSearchResultsList.swift */; };
 		100000000000000000000003 /* SettingsShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* SettingsShell.swift */; };
 		5A0A0000000000000000B001 /* SettingsStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F001 /* SettingsStyle.swift */; };
 		5A0A0000000000000000B002 /* GeneralSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0A0000000000000000F002 /* GeneralSettings.swift */; };
@@ -168,6 +172,10 @@
 		200000000000000000000023 /* SavedLayoutFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutFiles.swift; sourceTree = "<group>"; };
 		200000000000000000000001 /* BetterTileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterTileApp.swift; sourceTree = "<group>"; };
 		200000000000000000000002 /* BetterTileModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterTileModel.swift; sourceTree = "<group>"; };
+		2000000000000000000005E1 /* SettingsSearchHighlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSearchHighlight.swift; sourceTree = "<group>"; };
+		2000000000000000000005E2 /* SettingsSearchIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSearchIndex.swift; sourceTree = "<group>"; };
+		2000000000000000000005E3 /* SettingsSearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSearchModel.swift; sourceTree = "<group>"; };
+		2000000000000000000005E4 /* SettingsSearchResultsList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSearchResultsList.swift; sourceTree = "<group>"; };
 		200000000000000000000003 /* SettingsShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsShell.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F001 /* SettingsStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStyle.swift; sourceTree = "<group>"; };
 		5A0A0000000000000000F002 /* GeneralSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettings.swift; sourceTree = "<group>"; };
@@ -282,6 +290,10 @@
 				D7C200000000000000000001 /* AppIconStyle.swift */,
 				D7C200000000000000000004 /* DockTileRefresh.swift */,
 				200000000000000000000002 /* BetterTileModel.swift */,
+				2000000000000000000005E1 /* SettingsSearchHighlight.swift */,
+				2000000000000000000005E2 /* SettingsSearchIndex.swift */,
+				2000000000000000000005E3 /* SettingsSearchModel.swift */,
+				2000000000000000000005E4 /* SettingsSearchResultsList.swift */,
 				200000000000000000000003 /* SettingsShell.swift */,
 				5A0A0000000000000000F001 /* SettingsStyle.swift */,
 				5A0A0000000000000000F002 /* GeneralSettings.swift */,
@@ -497,6 +509,10 @@
 				100000000000000000000001 /* BetterTileApp.swift in Sources */,
 				D7C100000000000000000001 /* AppIconStyle.swift in Sources */,
 				100000000000000000000002 /* BetterTileModel.swift in Sources */,
+				1000000000000000000005E1 /* SettingsSearchHighlight.swift in Sources */,
+				1000000000000000000005E2 /* SettingsSearchIndex.swift in Sources */,
+				1000000000000000000005E3 /* SettingsSearchModel.swift in Sources */,
+				1000000000000000000005E4 /* SettingsSearchResultsList.swift in Sources */,
 				100000000000000000000003 /* SettingsShell.swift in Sources */,
 				5A0A0000000000000000B001 /* SettingsStyle.swift in Sources */,
 				5A0A0000000000000000B002 /* GeneralSettings.swift in Sources */,

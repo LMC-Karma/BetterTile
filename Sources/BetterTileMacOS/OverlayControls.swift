@@ -180,8 +180,8 @@ public struct PopupLinkStyle: ButtonStyle {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
                                        owner: self, userInfo: nil))
     }
-    public override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-    public override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
+    public override func mouseEntered(with event: NSEvent) { fadeNextDrawing(); isHovered = true; needsDisplay = true }
+    public override func mouseExited(with event: NSEvent) { fadeNextDrawing(); isHovered = false; needsDisplay = true }
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// Whether the system Full Keyboard Access setting is on. Tests replace it.
     var fullKeyboardAccess: () -> Bool = { NSApp.isFullKeyboardAccessEnabled }

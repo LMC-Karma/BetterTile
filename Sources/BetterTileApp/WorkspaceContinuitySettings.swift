@@ -271,7 +271,7 @@ struct WorkspaceSettingsPage: View {
     private var setupControls: some View {
         let setup = runtime.setup
         let revision = setup.revision
-        return SettingsGroup {
+        return SettingsGroup(searchTitle: "Setup") {
             if setup.busy {
                 SettingsRow("Your setup", caption: setup.progress) {
                     HStack(spacing: SettingsSpacing.s3) {
@@ -412,7 +412,7 @@ struct WorkspaceSettingsPage: View {
 
     private var forgetSetup: some View {
         let revision = runtime.setup.revision
-        return SettingsGroup {
+        return SettingsGroup(searchTitle: "Storage") {
             SettingsRow("Stored on this Mac", caption: "Forget the setup and all workspace names and defaults.") {
                 Button("Forget Setup…", role: .destructive) { forgetRevision = revision }
                     .disabled(runtime.setup.busy || !editor.canRestoreSetup)
@@ -453,7 +453,7 @@ struct WorkspaceSettingsPage: View {
                     WorkspaceDesktopMap(runtime: runtime, draft: draft) { select($0, from: draft) }
                 }
                 if draft.isHere {
-                    SettingsRow("You’re on \(draft.desktopTitle)", caption: draft.desktops.count > 1
+                    SettingsRow("You’re on \(draft.desktopTitle)", searchTitle: "Choose a desktop", caption: draft.desktops.count > 1
                         ? "Choose a desktop to edit its workspace. You’ll stay here until you choose Go."
                         : "Give this desktop a name and choose how its windows should open.") {
                         if let mode = runtime.model.activeMode(for: draft.desktop.displayID) {
@@ -462,7 +462,7 @@ struct WorkspaceSettingsPage: View {
                         }
                     }
                 } else {
-                    SettingsRow("Editing \(draft.desktopTitle)", caption: locationDetail(draft)) {
+                    SettingsRow("Editing \(draft.desktopTitle)", searchTitle: "Choose a desktop", caption: locationDetail(draft)) {
                         Button("Go to \(draft.desktopTitle)") { runtime.goToDesktop(draft) }
                             .disabled(draft.hasChanges || editor.pending != nil)
                     }
@@ -523,7 +523,7 @@ struct WorkspaceSettingsPage: View {
                     }
                     if let file = entry.defaultLayoutFile,
                        let layout = runtime.model.savedLayoutActions.entries.first(where: { $0.file == file }) {
-                        SettingsRow(layout.name, caption: "Arrange open windows in \(layout.document.mode.title) mode.") {
+                        SettingsRow(layout.name, searchTitle: "Apply Layout", caption: "Arrange open windows in \(layout.document.mode.title) mode.") {
                             Button("Apply Layout") { editor.error = runtime.perform(.applyLayout, for: draft) }
                         }
                     }

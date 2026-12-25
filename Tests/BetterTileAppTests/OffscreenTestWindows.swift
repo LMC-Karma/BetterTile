@@ -77,6 +77,28 @@ import Testing
     }
 }
 
+/// The production picker panel, moved off every display.
+@MainActor class OffscreenWorkspaceTestPanel: WorkspacePanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        OffscreenTestWindows.windowFrame(frameRect)
+    }
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(OffscreenTestWindows.windowFrame(frameRect), display: flag)
+    }
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        if place != .out { setFrame(frame, display: false) }
+        withoutTestWindowAnimations(self) { super.order(place, relativeTo: otherWin) }
+        if place != .out { OffscreenTestWindows.check(self) }
+    }
+    override func orderFrontRegardless() {
+        setFrame(frame, display: false)
+        withoutTestWindowAnimations(self) { super.orderFrontRegardless() }
+        OffscreenTestWindows.check(self)
+    }
+    // A default test must not take the keyboard from the person at this Mac.
+    override func makeKeyAndOrderFront(_ sender: Any?) { orderFrontRegardless() }
+}
+
 /// A real AppKit window with normal ordering, focus and view rendering.
 /// Only placement and AppKit's titled-window screen constraint are replaced.
 @MainActor class OffscreenTestWindow: NSWindow {
@@ -177,11 +199,9 @@ import Testing
         }
         return overlay
     }
+    model.prepareApplicationPicker = {}
     model.paneApplicationPopoverFactory = { request, appearance in
-        PaneApplicationPopover(request: request, appearance: appearance,
-                               presenterFactory: { content, size in
-            OffscreenTestWindows.chooserPresenter(content, size, appearance: appearance)
-        })
+        PaneApplicationPopover(request: request, appearance: appearance, panel: OffscreenWorkspaceTestPanel(keyboard: true))
     }
     model.dividerResize.panelFrameTransform = OffscreenTestWindows.frame
     return model

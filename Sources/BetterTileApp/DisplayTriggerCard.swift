@@ -85,7 +85,7 @@ struct DisplayTriggerCard: View {
     // MARK: Card
 
     private var card: some View {
-        SettingsGroup {
+        SettingsGroup(searchTitle: "Display binding & automatic apply") {
             VStack(alignment: .leading, spacing: 12) {
                 if let error = store.loadError {
                     padded {
@@ -140,9 +140,10 @@ struct DisplayTriggerCard: View {
     private func header(subtitle: String, status: (String, Color)? = nil) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Use current displays").font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
+                SettingsSearchTitle("Use current displays").font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
                 Text(subtitle).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).fixedSize(horizontal: false, vertical: true)
             }
+            .settingsSearchControl("Use current displays")
             Spacer()
             if let status {
                 SettingsPill(status.0, tint: status.1)

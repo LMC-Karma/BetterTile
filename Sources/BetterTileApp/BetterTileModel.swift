@@ -500,7 +500,7 @@ final class BetterTileModel {
     private(set) var paneApplicationTask: Task<Void, Never>?
     private(set) var paneApplicationClickTask: Task<Void, Never>?
     var isPollingPaneApplicationRequest: Bool { paneApplicationTask != nil }
-    private var paneApplicationPickerTask: Task<Void, Never>?
+    private(set) var paneApplicationPickerTask: Task<Void, Never>?
     private(set) var paneApplicationLaunchTask: Task<Void, Never>?
     var paneApplicationPopover: PaneApplicationPopover? {
         didSet { syncSharedGestureMonitoring() }
@@ -511,6 +511,8 @@ final class BetterTileModel {
     var paneApplicationPopoverFactory: (PaneApplicationRequest, OverlayAppearance) -> PaneApplicationPopover = {
         PaneApplicationPopover(request: $0, appearance: $1)
     }
+    /// The first Tabbed display loads the apps for its picker. Other users never need the scan.
+    var prepareApplicationPicker: () -> Void = { RecentApplications.shared.prepare() }
     private var spacePanelOverlays: [DesktopSessionID: TabbedOverlayController] = [:]
     private var spacePanelCorrections: Set<DesktopSessionID> = []
 
@@ -9103,6 +9105,11 @@ extension BetterTileModel {
         return session.bentoState.root?.contains(windowID: id) == true || session.bentoState.floatingWindowIDs.contains(id)
     }
 
+    private func activeTabApplication(on displayID: DisplayID) -> String? {
+        guard let id = sessionStore.session(for: displayID)?.tabbedState?.activeWindowID else { return nil }
+        return (try? system.windowSnapshots(ids: [id]))?.first?.bundleIdentifier
+    }
+
     private func hideTabbedOverlay(on displayID: DisplayID) {
         tabbedOverlays[displayID]?.hide()
         if let session = sessionStore.session(for: displayID) { spacePanelCorrections.remove(session.id) }
@@ -9130,6 +9137,7 @@ extension BetterTileModel {
         overlay.acceptsTabDrags = !isTabbedBusy(on: display.id)
         overlay.dividerIsDragging = { [weak self] in self?.dividerResize.isDragging == true }
         overlay.overlayAppearance = configuration.overlayAppearance
+        overlay.popupSurface = PaneApplicationPicker.popupSurface
         overlay.showsOverlaysInScreenRecordings = configuration.showsOverlaysInScreenRecordings
         let sessionID = session.id
         overlay.onChooserVisibilityChange = { [weak self] in self?.syncSharedGestureMonitoring() }
@@ -9144,6 +9152,7 @@ extension BetterTileModel {
                 // until the current placement releases the display.
                 self.paneApplicationPickerTask?.cancel()
                 let clock = self.paneApplicationClock
+                let front = self.applicationRequestFrontmost(), keys = self.applicationRequestKeyboard.keyDownCount()
                 self.paneApplicationPickerTask = Task { @MainActor [weak self, weak overlay] in
                     guard let self, let overlay else { return }
                     let deadline = self.paneApplicationUptime() + self.paneApplicationTimeout
@@ -9155,6 +9164,11 @@ extension BetterTileModel {
                     guard !Task.isCancelled, self.spacePanelOwnerIsCurrent(session, overlay: overlay),
                           self.sessionStore.session(for: display.id)?.id == sessionID else { return }
                     self.paneApplicationPickerTask = nil
+                    // The picker takes the keyboard, so it must not open over typing or in another app. The
+                    // placement itself can bring the app of the active tab to the front.
+                    guard self.applicationRequestKeyboard.keyDownCount() == keys else { return }
+                    let shown = self.applicationRequestFrontmost()
+                    guard shown == front || shown == self.activeTabApplication(on: display.id) else { return }
                     overlay.showPaneApplicationPicker(paneID)
                 }
                 return
@@ -9223,6 +9237,7 @@ extension BetterTileModel {
                         // A window without a validated number falls back to the backmost selected tab.
                         curtainAnchorWindowNumber: anchors?.lazy.compactMap { windowNumbers[$0] }.first)
         tabbedOverlays[display.id] = overlay
+        prepareApplicationPicker()
         spacePanelCorrections.remove(session.id)
         // A kept curtain over an unverified order is checked again shortly.
         if overlay.needsCurtainVerification, tabbedCurtainRecheckTask == nil {
@@ -11564,7 +11579,8 @@ extension BetterTileModel {
         paneApplicationPopover = nil
         picker?.close()
         request.onChoose = nil; request.onExisting = nil; request.onRetry = nil; request.onCancel = nil
-        request.windows = nil; request.onChooseWindow = nil
+        // The closing picker still shows its window counts. The closure reads only the request.
+        request.onChooseWindow = nil
         tabbedOverlays[request.displayID]?.revealRequestWindow(number: nil)
         tabbedOverlays[request.displayID]?.setPaneRequestStatus(nil)
         tabbedOverlays[request.displayID]?.holdApplicationPicker(request.paneID, enabled: false)

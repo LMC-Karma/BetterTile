@@ -2,7 +2,9 @@
 // Copyright (C) 2026 LMC-Karma
 
 import AppKit
+import BetterTileCore
 import BetterTileMacOS
+import Carbon.HIToolbox
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -69,6 +71,15 @@ struct ApplicationPicker: View {
     let returnHint: String
     let windows: ((ApplicationChoice) -> [ApplicationPickerWindow]?)?
     let onChooseWindow: ((ApplicationChoice, ApplicationPickerWindow) -> Void)?
+    /// The floating form: the switcher's surface, header and pop-out search
+    /// in place of a field that is always visible.
+    struct Floating {
+        let title: String
+        let detail: String
+        let size: CGSize
+        let appearance: OverlayAppearance
+    }
+    var floating: Floating? = nil
     /// Internal observation seam for offscreen readiness checks; no input or selection policy.
     var onPresentationChange: ((ApplicationPickerReadiness) -> Void)? = nil
 
@@ -94,6 +105,13 @@ struct ApplicationPicker: View {
         self.windows = windows
         self.onChooseWindow = onChooseWindow
         self.onChoose = onChoose
+        // Without these the rows arrive after the first frames and push the list down.
+        let last = recentApplications.startingLists
+        _installed = State(initialValue: last.installed)
+        _running = State(initialValue: last.running)
+        _recent = State(initialValue: last.recent)
+        _captions = State(initialValue: last.captions)
+        _isLoading = State(initialValue: last.installed.isEmpty)
     }
 
     /// Regular (Dock) apps only, named like the installed list so both sections agree.
@@ -117,13 +135,14 @@ struct ApplicationPicker: View {
     @State private var expansion = ApplicationPickerModel.Expansion()
     @State private var search = ""
     @State private var highlight: String?
-    @State private var installed: [ApplicationChoice] = []
-    @State private var running: [ApplicationChoice] = []
-    @State private var recent: [ApplicationChoice] = []
-    @State private var captions: [String: String] = [:]
-    @State private var isLoading = true
+    @State private var installed: [ApplicationChoice]
+    @State private var running: [ApplicationChoice]
+    @State private var recent: [ApplicationChoice]
+    @State private var captions: [String: String]
+    @State private var isLoading: Bool
     @State private var error: String?
     @State private var presentation = ApplicationPickerPresentation()
+    @State private var popOutSearch = DetachedSearchControl()
 
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -137,30 +156,29 @@ struct ApplicationPicker: View {
     var body: some View {
         let sections = sections
         let rows = sections.flatMap(\.rows)
-        VStack(alignment: .leading, spacing: 8) {
-            ApplicationPickerSearchField(text: $search, presentation: presentation) { command in
-                switch command {
-                case .down, .up:
-                    guard !rows.isEmpty else { return false }
-                    highlight = ApplicationPickerModel.move(highlight, by: command == .down ? 1 : -1, in: rows)
-                    if rows.contains(where: { $0.id == highlight && ($0.window != nil || $0.showsAllAction) }) { return true }
-                    // Focus stays in the search field, so VoiceOver hears the highlighted row.
-                    if let row = rows.first(where: { $0.id == highlight }) { announce(ApplicationPickerModel.announcement(for: row)) }
-                    return true
-                case .right:
-                    guard let row = rows.first(where: { $0.id == highlight }) else { return false }
-                    return expansion.expand(row)
-                case .left:
-                    guard let parent = expansion.collapse() else { return false }
-                    highlight = parent
-                    return true
-                case .choose:
-                    guard let row = rows.first(where: { $0.id == highlight }) else { return false }
-                    choose(row)
-                    return true
-                }
+        let perform: (ApplicationPickerSearch.Command) -> Bool = { command in
+            switch command {
+            case .down, .up:
+                guard !rows.isEmpty else { return false }
+                highlight = ApplicationPickerModel.move(highlight, by: command == .down ? 1 : -1, in: rows)
+                if rows.contains(where: { $0.id == highlight && ($0.window != nil || $0.showsAllAction) }) { return true }
+                // Focus stays in the search field, so VoiceOver hears the highlighted row.
+                if let row = rows.first(where: { $0.id == highlight }) { announce(ApplicationPickerModel.announcement(for: row)) }
+                return true
+            case .right:
+                guard let row = rows.first(where: { $0.id == highlight }) else { return false }
+                return expansion.expand(row)
+            case .left:
+                guard let parent = expansion.collapse() else { return false }
+                highlight = parent
+                return true
+            case .choose:
+                guard let row = rows.first(where: { $0.id == highlight }) else { return false }
+                choose(row)
+                return true
             }
-            .padding(.horizontal, windows == nil ? 0 : 6)
+        }
+        layout(perform) {
             if rows.isEmpty && !query.isEmpty && !isLoading {
                 ApplicationPickerNoResults(query: query, browse: browse)
             } else {
@@ -192,6 +210,7 @@ struct ApplicationPicker: View {
                 .padding(.horizontal, windows == nil ? 0 : 6)
             }
         }
+        .environment(\.floatingPanelRows, floating != nil)
         .onChange(of: ApplicationPickerReadiness(rowIDs: rows.map(\.id), highlight: highlight, isLoading: isLoading), initial: true) {
             onPresentationChange?(ApplicationPickerReadiness(rowIDs: rows.map(\.id), highlight: highlight, isLoading: isLoading))
         }
@@ -208,8 +227,8 @@ struct ApplicationPicker: View {
             running = runningApplications()
             let identifiers = recentApplications.bundleIdentifiers
             // Running apps resolve from memory; the rest wait for the scan and one lookup off the main actor.
-            recent = ApplicationPickerModel.recentChoices(identifiers, known: running, lookup: { _ in nil })
-            captions = ApplicationPickerModel.folderCaptions(for: recent + running)
+            recent = ApplicationPickerModel.recentChoices(identifiers, known: running + installed + recent, lookup: { _ in nil })
+            captions = ApplicationPickerModel.folderCaptions(for: recent + running + installed)
             installed = await installedApplications()
             let known = running + installed
             let missing = identifiers.filter { id in !known.contains { $0.id == id } }
@@ -218,6 +237,42 @@ struct ApplicationPicker: View {
             recent = ApplicationPickerModel.recentChoices(identifiers, known: known + found, lookup: { _ in nil })
             captions = ApplicationPickerModel.folderCaptions(for: recent + running + installed)
             isLoading = false
+            recentApplications.lastLoaded = (installed, running, recent, captions)
+        }
+    }
+
+    @ViewBuilder private func layout(_ perform: @escaping (ApplicationPickerSearch.Command) -> Bool,
+                                     @ViewBuilder results: () -> some View) -> some View {
+        if let floating {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(floating.title).font(.headline)
+                    Text(floating.detail).font(.callout).opacity(0.85)
+                    Spacer(minLength: 0)
+                    DetachedSearchButton(showsField: popOutSearch.presentation.isOpen, prompt: "Search apps") {
+                        popOutSearch.toggle()
+                    }
+                }
+                .padding(.horizontal, 6)
+                results()
+            }
+            .padding(12)
+            .frame(width: floating.size.width, height: floating.size.height)
+            .workspaceGlass(floating.appearance)
+            .clippedToPanel()
+            .modifier(DetachedSearch(presentation: popOutSearch.presentation, width: floating.size.width,
+                                     appearance: floating.appearance, finish: .clear,
+                                     didCollapse: { popOutSearch.host?.finishCollapse() }) {
+                ApplicationPickerPopOutSearch(
+                    search: ApplicationPickerSearch(text: $search, focused: .constant(false), presentation: presentation, perform: perform),
+                    query: search, control: popOutSearch)
+            })
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ApplicationPickerSearchField(text: $search, presentation: presentation, perform: perform)
+                    .padding(.horizontal, windows == nil ? 0 : 6)
+                results()
+            }
         }
     }
 
@@ -396,6 +451,7 @@ private struct ApplicationPickerRow: View {
     var expanded = false
     let toggleWindows: () -> Void
     let action: () -> Void
+    @Environment(\.floatingPanelRows) private var floating
 
     var body: some View {
         let application = row.application
@@ -427,7 +483,8 @@ private struct ApplicationPickerRow: View {
                 Button("Use a window from this desktop ›", action: toggleWindows)
                     .font(.system(size: 10))
                     .buttonStyle(PopupLinkStyle(color: Color(nsColor: highlighted ? PickerText.selectedLabelColor : PickerText.browseLabelColor)))
-                    .padding(.horizontal, PickerMaterial.inset).frame(height: PickerMaterial.rowHeight)
+                    .padding(.horizontal, PickerMaterial.inset)
+                    .frame(height: floating ? PickerMaterial.floatingRowHeight : PickerMaterial.rowHeight)
             }
         }
         .help("\(application.name)\n\(application.bundleIdentifier)")
@@ -604,6 +661,64 @@ private struct ApplicationPickerSearch: NSViewRepresentable {
             default: return false
             }
         }
+    }
+}
+
+/// The same query, keys and Escape rule as the visible field, in the pop-out bar.
+private struct ApplicationPickerPopOutSearch: NSViewRepresentable {
+    let search: ApplicationPickerSearch
+    let query: String
+    let control: DetachedSearchControl
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeCoordinator() -> ApplicationPickerSearch.Coordinator { search.makeCoordinator() }
+
+    func makeNSView(context: Context) -> ApplicationPickerSearchHost {
+        let host = ApplicationPickerSearchHost(field: PickerSearchField(text: query, prompt: "Search apps"))
+        host.field.delegate = context.coordinator
+        host.presentation = control.presentation
+        control.host = host
+        search.presentation.searchField = host.field
+        update(host, context: context)
+        return host
+    }
+
+    func updateNSView(_ host: ApplicationPickerSearchHost, context: Context) {
+        update(host, context: context)
+        let field = host.field
+        guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+        if field.stringValue != query { field.stringValue = query }
+    }
+
+    private func update(_ host: ApplicationPickerSearchHost, context: Context) {
+        context.coordinator.parent = search
+        host.perform = search.perform
+        host.clear = { search.text = "" }
+        // The pill is the surface, as in the switcher.
+        host.field.fillOpacity = reduceTransparency || contrast == .increased ? 1 : 0
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView host: ApplicationPickerSearchHost, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? host.field.fittingSize.width, height: proposal.height ?? PickerMaterial.searchHeight)
+    }
+}
+
+@MainActor private final class ApplicationPickerSearchHost: DetachedSearchHost {
+    var perform: (ApplicationPickerSearch.Command) -> Bool = { _ in false }
+    var clear: () -> Void = {}
+
+    override func clearQuery() { clear() }
+    override func choose() { _ = perform(.choose) }
+    override func navigate(with event: NSEvent) -> Bool {
+        switch Int(event.keyCode) {
+        case kVK_DownArrow: _ = perform(.down)
+        case kVK_UpArrow: _ = perform(.up)
+        case kVK_RightArrow: _ = perform(.right)
+        case kVK_LeftArrow: _ = perform(.left)
+        default: return false
+        }
+        return true
     }
 }
 

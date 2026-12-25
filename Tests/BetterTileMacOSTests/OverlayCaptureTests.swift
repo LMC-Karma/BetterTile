@@ -51,17 +51,20 @@ import Testing
         overlay.refresh(state: TabbedLayoutState(preset: .single),
                         bounds: BTRect(x: 100, y: 100, width: 1000, height: 800), windows: [])
         overlay.previewLayoutGallery(.columns, grouping: .keepTabGroups)
-        let wireframes = panels.filter { $0.contentView is PlacementWireframeView }
-        #expect(wireframes.count == 2)
-        #expect(wireframes.allSatisfy { $0.sharingType == (enabled ? .readOnly : .none) })
+        func previews() -> [NSPanel] {
+            panels.filter { $0.contentView?.subviews.contains { $0 is PlacementWireframeView } == true }
+        }
+        let preview = try #require(previews().first)
+        #expect(preview.sharingType == (enabled ? .readOnly : .none))
         overlay.showsOverlaysInScreenRecordings = !enabled
-        #expect(wireframes.allSatisfy { $0.sharingType == (enabled ? .none : .readOnly) })
+        #expect(preview.sharingType == (enabled ? .none : .readOnly))
         overlay.previewLayoutGallery(nil, grouping: .keepTabGroups)
+        overlay.prepareForSpaceChange() // The preview leaves without its fade.
         overlay.previewLayoutGallery(.rows, grouping: .keepTabGroups)
-        let recreated = panels.filter { $0.contentView is PlacementWireframeView && !wireframes.contains($0) }
-        #expect(recreated.count == 2)
-        #expect(recreated.allSatisfy { $0.sharingType == (enabled ? .none : .readOnly) })
-        #expect(panels.filter { !($0.contentView is PlacementWireframeView) }.allSatisfy { $0.sharingType == .readOnly })
+        #expect(previews().count == 1)
+        let recreated = try #require(previews().first)
+        #expect(recreated !== preview && recreated.sharingType == (enabled ? .none : .readOnly))
+        #expect(panels.filter { $0 !== preview && $0 !== recreated }.allSatisfy { $0.sharingType == .readOnly })
     }
 
     @Test(arguments: [false, true])

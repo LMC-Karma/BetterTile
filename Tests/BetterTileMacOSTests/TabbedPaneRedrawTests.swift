@@ -91,11 +91,11 @@ func tabbedPaneRedrawOnlyChangedHoverTargets(presentation: TabbedStripPresentati
     let menu = NSPoint(x: strip.menuFrame.midX, y: strip.height / 2)
     let badge = NSPoint(x: 15, y: strip.height / 2)
 
-    func change(_ point: NSPoint, pane: Int = 0, tabs: Set<WindowID> = [], exit: Bool = false) throws {
+    func change(_ point: NSPoint, tabs: Set<WindowID> = [], exit: Bool = false) throws {
         let before = content.drawCount
         let tabBefore = content.tabDrawCounts
         try fixture.move(point, type: exit ? .mouseExited : .mouseMoved)
-        #expect(content.drawCount - before == pane)
+        #expect(content.drawCount == before)
         for id in fixture.ids {
             #expect(content.tabDrawCounts[id, default: 0] - tabBefore[id, default: 0] == (tabs.contains(id) ? 1 : 0))
         }
@@ -108,9 +108,10 @@ func tabbedPaneRedrawOnlyChangedHoverTargets(presentation: TabbedStripPresentati
     try change(close)
     try change(other, tabs: [a, b])
     try change(badge, tabs: [b])
-    try change(menu, pane: 1)
+    // The menu mark and the count draw on layers of their own.
+    try change(menu)
     try change(NSPoint(x: menu.x + 1, y: menu.y))
-    try change(badge, pane: 1)
+    try change(badge)
     try change(badge, exit: true)
     try change(tab, tabs: [a])
     try change(tab, tabs: [a], exit: true)

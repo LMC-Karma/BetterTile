@@ -99,8 +99,8 @@ struct ZoneSettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
-            notices
-            SettingsGroup {
+            notices.settingsSearchRecedes()
+            SettingsGroup(searchTitle: "Snapping") {
                 SettingsRow("Drag snapping", caption: "Hold Option (⌥) while dragging to skip snapping.") {
                     Toggle("Drag snapping", isOn: configurationBinding(\.snappingEnabled))
                         .labelsHidden()
@@ -122,6 +122,7 @@ struct ZoneSettingsPage: View {
             }
             StatusMessage(model: model)
         }
+        .settingsSearchOpens($showsCustomActivation) { reveals, _ in reveals.contains(.customActivation) ? true : nil }
     }
 
     /// The page's notices, at the top above Drag snapping: the macOS tiling advice until it is dismissed,

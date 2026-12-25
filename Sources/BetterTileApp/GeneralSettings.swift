@@ -14,7 +14,6 @@ struct GeneralSettings: View {
     let checkForUpdates: () -> Void
 #endif
     let openSetup: () -> Void
-    let search: String
     let openShortcuts: () -> Void
     let openSnapZones: () -> Void
     /// Opens Window Layout from the Default mode card.
@@ -34,7 +33,7 @@ struct GeneralSettings: View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
                 if !model.hasAccessibilityPermission {
-                    accessibilityNotice
+                    accessibilityNotice.settingsSearchRecedes()
                 }
                 statusCards
                 startup
@@ -54,9 +53,8 @@ struct GeneralSettings: View {
         .sheet(item: $shownLegalDocument) { LegalDocumentView(document: $0) }
         .onAppear {
             refreshLaunchAtLogin()
-            revealSearchResults()
         }
-        .onChange(of: search) { revealSearchResults() }
+        .settingsSearchOpens($privacyExpanded) { reveals, _ in reveals.contains(.privacyDetails) ? true : nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The user can change Login Items in System Settings while Settings is open.
             refreshLaunchAtLogin()
@@ -107,7 +105,7 @@ struct GeneralSettings: View {
     }
 
     @ViewBuilder private var permissionCards: some View {
-        statusCard(0) { accessibilityCard }
+        statusCard(0) { accessibilityCard.settingsSearchStatusCard("Accessibility") }
         statusCard(4) {
             StatusCardLink(opens: "Window Previews", action: {
                 model.requestedSettingsDestination = .windowPreviews
@@ -117,13 +115,15 @@ struct GeneralSettings: View {
                            value: access.status, caption: access.detail(motion: model.effectiveWindowMotion),
                            tint: access.systemGrant == true ? SettingsColor.green : SettingsColor.pink)
             }
+            .settingsSearchStatusCard("Screen Recording")
         }
     }
 
     @ViewBuilder private var featureCards: some View {
-        statusCard(1) { defaultModeCard }
-        statusCard(2) { updatesCard }
-        statusCard(3) { shortcutsCard }
+        // These three repeat settings that the search finds in their own place.
+        statusCard(1) { defaultModeCard.settingsSearchRecedes() }
+        statusCard(2) { updatesCard.settingsSearchRecedes() }
+        statusCard(3) { shortcutsCard.settingsSearchRecedes() }
     }
 
     /// Leave room for the full Screen Recording heading in a single row.
@@ -360,12 +360,13 @@ struct GeneralSettings: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, SettingsSpacing.s1)
             } label: {
-                Text("What BetterTile can see")
+                SettingsSearchTitle("What BetterTile can see")
                     .foregroundStyle(SettingsColor.text1)
             }
             .padding(.vertical, SettingsMetrics.rowVerticalPadding)
             .padding(.horizontal, SettingsMetrics.rowInset)
             .frame(minHeight: SettingsMetrics.rowMinHeight)
+            .settingsSearchRow("What BetterTile can see")
         }
     }
 
@@ -460,11 +461,6 @@ struct GeneralSettings: View {
         case .bento: "Adaptive"
         case .tabbed: "Tabbed"
         }
-    }
-
-    private func revealSearchResults() {
-        guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        privacyExpanded = true
     }
 
     private var appearanceBinding: Binding<ColorModePreference> {

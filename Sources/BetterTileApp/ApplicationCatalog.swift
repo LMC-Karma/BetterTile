@@ -30,6 +30,10 @@ enum ApplicationCatalog {
         return ApplicationChoice(bundleIdentifier: identifier, name: displayName(for: url, metadata: metadata), url: url)
     }
 
+    static func exists(_ application: ApplicationChoice) -> Bool {
+        FileManager.default.fileExists(atPath: application.url.path)
+    }
+
     static func displayName(for url: URL, metadata: [String: Any]?) -> String {
         var name = FileManager.default.displayName(atPath: url.path)
         if name.lowercased().hasSuffix(".app") { name.removeLast(4) }
@@ -97,9 +101,10 @@ enum ApplicationCatalog {
 /// Shares one off-main-thread scan between picker openings. A later opening
 /// refreshes the cache after five minutes, so installs do not require a relaunch.
 actor InstalledApplicationCatalog {
-    static let shared = InstalledApplicationCatalog()
+    static let shared = InstalledApplicationCatalog(isPresent: ApplicationCatalog.exists)
     private let now: @Sendable () -> Date
     private let load: @Sendable () async -> [ApplicationChoice]
+    private let isPresent: @Sendable (ApplicationChoice) -> Bool
     private var scan: Task<[ApplicationChoice], Never>?
     private var cached: [ApplicationChoice]?
     private var scannedAt: Date?
@@ -108,15 +113,17 @@ actor InstalledApplicationCatalog {
         now: @escaping @Sendable () -> Date = { Date() },
         load: @escaping @Sendable () async -> [ApplicationChoice] = {
             ApplicationCatalog.enumerate(directories: ApplicationCatalog.standardDirectories)
-        }
+        },
+        isPresent: @escaping @Sendable (ApplicationChoice) -> Bool = { _ in true }
     ) {
+        self.isPresent = isPresent
         self.now = now
         self.load = load
     }
 
     func applications() async -> [ApplicationChoice] {
         if let scan { return await scan.value }
-        if let cached, let scannedAt, now().timeIntervalSince(scannedAt) < 300 { return cached }
+        if let cached, let scannedAt, now().timeIntervalSince(scannedAt) < 300 { return cached.filter(isPresent) }
         let scan = Task.detached(priority: .utility, operation: load)
         self.scan = scan
         let applications = await scan.value

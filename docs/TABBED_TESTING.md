@@ -159,6 +159,21 @@ handoff, material rendering, or cross-application stacking.
   after Escape and reopening. Repeat on displays with negative origins.
   With **Show Tab Bar** active, `+` opens that pane's picker. Check Tab and
   Shift-Tab through the native controls, Return to choose, and Escape to cancel.
+- Open the picker and type at once, with another app in front. The first key must
+  open the search with that letter. The list must not move. The other app stays
+  active and gets no key. Escape clears the text, a second Escape closes the
+  picker. Type again: the key goes to the window that had the keyboard before.
+- Move the pointer over the rows without a click. Each row must show hover while
+  another app is active. Click the clear gap between search and list. The picker
+  closes.
+- Open and close the picker and the Layout Gallery next to a window preview. Each
+  popup grows from its button and returns to it with the preview's timing. Press
+  Escape while a popup opens. It must turn back from about the size it shows; in
+  the first opening frames a small step is possible. Change the Space while one
+  closes. Nothing may stay behind. Repeat with Reduce Motion.
+- In the Layout Gallery, move the pointer slowly over all layouts. The dashed
+  panes fade from one layout to the next, and the blue tint never drops out
+  between two of them. Shared panes stay still. Cancel and Apply fade them out.
 - Select a stopped disposable test app. Its first eligible new window fills the
   captured empty pane or joins the captured populated pane automatically. A
   process launch without an eligible window keeps waiting. The app stays open
@@ -193,7 +208,14 @@ handoff, material rendering, or cross-application stacking.
   reverses one successful placement, including a formerly floating window's
   frame. Failed rollback must report Repair Layout and suspend automatic writes.
 
-`PaneApplicationPopoverTests` checks the fitted content size before presentation.
+`PaneApplicationPickerSearchTests` checks the first key, the reserved search space,
+the two Escape steps and the clear gap. Its native focus case sends a real key
+while BetterTile is in the background, then checks that the earlier key window has
+the keyboard again. `TabbedPopupMotionTests` checks that a reversed popup starts
+from what it shows, that a Space change removes a closing popup, that the gallery
+does not ask for the keyboard, and that the reorder spring never passes its target.
+
+`PaneApplicationPopoverTests` checks the content size before presentation.
 Its opt-in native regression orders test-owned nonactivating panels on each
 attached screen. It observes the owned chooser panel, catalog/choice viewports
 and buttons at all four edges, then sends Escape and reopens. It uses no live

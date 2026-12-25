@@ -27,6 +27,10 @@ struct SavedLayoutSettings: View {
     var target: SavedLayoutTarget { model?.savedLayoutTarget ?? fallbackTarget }
     var readTargetDisplays: @MainActor () -> [LiveDisplay] = { DisplayFingerprintReader.current() }
     @AppStorage("savedLayoutsBindingsExpanded") private var bindingsExpanded = true
+    /// True while the search needs the display bindings open. It never changes the stored choice.
+    @State private var searchShowsBindings = false
+    @State private var showsFileDetails = false
+    @Environment(\.settingsSearch) private var settingsSearch
     @State private var nameAction: NameAction?
     @State private var proposedName = ""
     var suppliedCreation: SavedLayoutCreation? = nil
@@ -153,6 +157,13 @@ struct SavedLayoutSettings: View {
             pagePlan.inventoryChanged { refreshPagePlan() }
         }
         .onDisappear { pagePlan.cancel() }
+        .settingsSearchOpens($searchShowsBindings) { reveals, _ in reveals.contains(.displayBinding) ? true : nil }
+        .settingsSearchOpens($showsFileDetails) { reveals, _ in reveals.contains(.layoutFileDetails) ? true : nil }
+        .onChange(of: settingsSearch?.sheet, initial: true) { _, sheet in
+            guard sheet == .newLayout else { return }
+            settingsSearch?.sheetOpened()
+            if canCreate, !creation.isDraft { creation.openSetup() }
+        }
         .background { SavedLayoutTargetWindowObserver(onBecameKey: refreshTarget).allowsHitTesting(false) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             refreshTarget()
@@ -223,7 +234,7 @@ struct SavedLayoutSettings: View {
             SaveBlockedStrip().padding(.bottom, SettingsSpacing.s2)
             ScrollView {
                 VStack(alignment: .leading, spacing: SavedLayoutPageMetrics.sectionSpacing) {
-                    notices
+                    notices.settingsSearchRecedes()
                     if let model, model.savedLayoutActionFile != nil,
                        model.savedLayoutApplier?.lastDocument != editor.document {
                         SettingsGroup("Last Apply") { SavedLayoutPanelRun(model: model).padding(SettingsSpacing.s3) }
@@ -231,30 +242,41 @@ struct SavedLayoutSettings: View {
                     if isEmptyLibrary {
                         firstUse
                     } else {
-                        if !isEditing { layoutStrip } else { headerActionsCaption }
-                        if let document = editor.document {
-                            if isEditing {
-                                editorArea(document).disabled(editor.hasInvalidSource || isApplying)
-                            } else {
-                                selectedLayout(document)
+                        VStack(alignment: .leading, spacing: SavedLayoutPageMetrics.sectionSpacing) {
+                            if !isEditing { layoutStrip } else { headerActionsCaption }
+                            if let document = editor.document {
+                                if isEditing {
+                                    editorArea(document).disabled(editor.hasInvalidSource || isApplying)
+                                } else {
+                                    selectedLayout(document)
+                                }
                             }
+                        }
+                        .settingsSearchGroup("Layouts")
+                        if editor.document != nil {
                             if !creation.isDraft, let file = editor.url?.lastPathComponent, let model {
                                 SavedLayoutAnywhereSettings(model: model, file: file)
                             }
                             if !creation.isDraft, let displayTriggers {
-                                DisclosureGroup("Display binding & automatic apply", isExpanded: $bindingsExpanded) {
+                                DisclosureGroup(isExpanded: Binding(get: { bindingsExpanded || searchShowsBindings }, set: {
+                                    bindingsExpanded = $0
+                                    searchShowsBindings = false
+                                })) {
                                     DisplayTriggerCard(editor: editor, store: displayTriggers, model: model, onApply: { display in
                                         if let document = editor.document { apply(document, on: display) }
                                     })
+                                } label: {
+                                    SettingsSearchTitle("Display binding & automatic apply", kind: .group)
                                 }
                                 .disclosureGroupStyle(SavedLayoutSectionDisclosureStyle())
+                                .settingsSearchGroup("Display binding & automatic apply")
                             }
                         }
                     }
                     if !isEditing, let runtime = model?.workspaceRuntime {
                         let file = editor.isDirty || editor.hasInvalidSource ? nil : editor.url?.lastPathComponent
                         SettingsGroup("Workspaces") {
-                            SettingsRow("Current desktop on " + targetName,
+                            SettingsRow("Current desktop on " + targetName, searchTitle: "Current desktop",
                                         caption: file == nil
                                             ? "Save a layout to link it to this desktop’s workspace."
                                             : "Link this layout for later. You can apply it without changing the workspace’s default mode.") {
@@ -357,7 +379,7 @@ struct SavedLayoutSettings: View {
     private var layoutStrip: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             HStack(spacing: SettingsSpacing.s3) {
-                Text("Layouts").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                SettingsSearchTitle("Layouts", kind: .group).font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("\(editor.entries.count) \(editor.entries.count == 1 ? "layout" : "layouts") · A–Z")
@@ -379,6 +401,9 @@ struct SavedLayoutSettings: View {
                                    url: url, selected: open)
                     }
             }
+            .padding(SettingsRadius.group - SettingsRadius.tile)
+            .settingsSearchCard("Layouts")
+            .padding(SettingsRadius.tile - SettingsRadius.group)
             if filteredEntries.isEmpty, !search.isEmpty {
                 Text("No layouts match “\(search)”.").font(SettingsFont.body).foregroundStyle(SettingsColor.text2)
                     .padding(.horizontal, SettingsMetrics.groupEdgeInset)
@@ -1247,7 +1272,7 @@ struct SavedLayoutSettings: View {
     }
 
     private var privacyDetails: some View {
-        DisclosureGroup("File and privacy details") {
+        DisclosureGroup(isExpanded: $showsFileDetails) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Apply and Save Current Layout work on the current desktop and need Accessibility access. Editing and export work without Accessibility access.")
                 Text("Window matching remembers each saved layout’s last placed positions in a separate local cache. It contains no window identities and is not exported. Delete a layout to remove its matching hints.")
@@ -1261,10 +1286,14 @@ struct SavedLayoutSettings: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, SettingsMetrics.rowInset).padding(.bottom, SettingsSpacing.s3)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            SettingsSearchTitle("File and privacy details", kind: .group)
         }
         .disclosureGroupStyle(SavedLayoutRowDisclosureStyle())
         .font(SettingsFont.body)
         .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
+        .settingsSearchCard("File and privacy details")
+        .settingsSearchGroup("File and privacy details")
     }
 
     /// One tab of a Tabbed pane: which tab is selected, its order, and removal.
@@ -1298,7 +1327,7 @@ struct SavedLayoutSettings: View {
         }
     }
     private func rectangleField(_ label: String, _ rectangle: SavedLayoutRectangle, _ key: WritableKeyPath<NormalizedRect, Double>) -> some View {
-        SettingsRow(label) {
+        SettingsRow(label, searchTitle: "Position and size") {
             SettingsNumberField("\(label) percent of work area",
                                 value: Self.rectangleBinding(editor: editor, slot: rectangle.slot, key: key, fallback: rectangle.rect),
                                 in: 0...100, unit: "%", fractionDigits: 2)

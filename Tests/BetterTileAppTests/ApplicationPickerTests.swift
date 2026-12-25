@@ -109,6 +109,9 @@ private struct CatalogFixture {
     })
     let first = await catalog.applications()
     #expect(first.map(\.id) == ["test.scan.1"])
+    let gone = InstalledApplicationCatalog(load: { [appChoice("test.gone", "Gone")] }, isPresent: { _ in false })
+    _ = await gone.applications()
+    #expect(await gone.applications().isEmpty, "A removed app must not stay for five minutes")
     clock.withLock { $0 = Date(timeIntervalSince1970: 299.999) }
     #expect(await catalog.applications() == first)
     #expect(scans.withLock { $0 } == 1)
@@ -199,18 +202,19 @@ private struct CatalogFixture {
     let recent: RecentApplications
     var chosen: ApplicationChoice?
     var choiceCount = 0
-    var readiness: ApplicationPickerReadiness?
+    var readiness: ApplicationPickerReadiness? { didSet { if first == nil { first = readiness } } }
+    private(set) var first: ApplicationPickerReadiness?
 
     init(installed: [ApplicationChoice], running: [ApplicationChoice] = [],
          recent recentIdentifiers: [String] = [],
-         resolve: @escaping @Sendable (String) -> ApplicationChoice? = { _ in nil },
+         resolve: @escaping @Sendable (String) -> ApplicationChoice? = { _ in nil }, shared: RecentApplications? = nil,
          exclusions: Set<String> = [],
          loadInstalled: (@MainActor () async -> [ApplicationChoice])? = nil,
          ruleModel: BetterTileModel? = nil,
          windows: ((ApplicationChoice) -> [ApplicationPickerWindow]?)? = nil,
          onChooseWindow: ((ApplicationChoice, ApplicationPickerWindow) -> Void)? = nil) {
         _ = NSApplication.shared
-        recent = RecentApplications(defaults: MemoryDefaults())
+        recent = shared ?? RecentApplications(defaults: MemoryDefaults())
         for identifier in recentIdentifiers.reversed() { recent.record(identifier) }
         let recent = recent
         panel = PickerPanelProbe()

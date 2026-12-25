@@ -973,10 +973,7 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
     model.tabbedOverlayFactory = { overlay }
     model.paneApplicationPopoverFactory = { request, appearance in
         PaneApplicationPopover(request: request, recentApplications: RecentApplications(defaults: MemoryDefaults()),
-            appearance: appearance, presenterFactory: { content, size in
-                TabbedChooserPresenter(content: content, size: size, panel: PaneLauncherTestPanel(contentRect: .zero,
-                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
-            })
+            appearance: appearance, panel: OffscreenWorkspaceTestPanel(keyboard: true))
     }
     model.configuration.defaultTabbedPreset = .columns
     model.setActiveMode(.tabbed)
@@ -1022,13 +1019,34 @@ func paneLauncherDelayedCreationReevaluatesReadiness(ineligible: Bool) async thr
         model.cancelPaneApplicationRequest(id: next.id)
         #expect(model.paneApplicationPopover == nil)
     }
-    model.performTabbed(.preset(.rows))
-    try #require(model.hasPendingTabbedPlacement)
-    #expect(!overlay.acceptsTabDrags)
-    try #require(NSApp.sendAction(try #require(view.content.addButton.action),
-        to: view.content.addButton.target, from: view.content.addButton))
-    try #require(await system.waitFor { model.paneApplicationPopover?.presenter.isPresented == true })
-    #expect(model.paneApplicationRequest?.phase == .choosing)
+    // A click during a placement opens the picker afterwards, unless the user typed or went to another app.
+    let keys = FakeKeyDownCounter()
+    var front = "com.example.Before"
+    model.applicationRequestKeyboard = keys
+    model.applicationRequestFrontmost = { front }
+    model.paneApplicationClock = system.clock
+    let tabApplication = try #require(system.windows[0].bundleIdentifier)
+    let tab = system.windows[0].id
+    let cases: [(change: String, intent: TabbedUIIntent, opens: Bool)] = [
+        ("typing", .preset(.rows), false), ("another app", .preset(.columns), false), ("the tab's app", .select(tab), true),
+    ]
+    for (change, intent, opens) in cases {
+        model.performTabbed(intent)
+        try #require(model.hasPendingTabbedPlacement)
+        #expect(!overlay.acceptsTabDrags)
+        try #require(NSApp.sendAction(try #require(view.content.addButton.action),
+            to: view.content.addButton.target, from: view.content.addButton))
+        let waiting = try #require(model.paneApplicationPickerTask)
+        switch change {
+        case "typing": keys.count += 1
+        case "another app": front = "com.example.Other"
+        default: front = tabApplication
+        }
+        await system.join(waiting)
+        #expect(!model.hasPendingTabbedPlacement)
+        #expect((model.paneApplicationPopover?.presenter.isPresented == true) == opens, "\(change)")
+        #expect((model.paneApplicationRequest?.phase == .choosing) == opens, "\(change)")
+    }
     model.cancelPaneApplicationRequest()
 }
 

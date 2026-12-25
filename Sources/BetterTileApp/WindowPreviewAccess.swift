@@ -171,7 +171,7 @@ struct WindowPreviewControls: View {
         Group {
             if inSettings {
                 VStack(spacing: 0) {
-                    SettingsRow("Screen Recording · \(access.status)", caption: reason) { action }
+                    SettingsRow("Screen Recording · \(access.status)", searchTitle: "Screen Recording", caption: reason) { action }
                     if access.requested && !access.enabled {
                         SettingsSeparator()
                         SettingsRow("Waiting for access", caption: waiting) { retry }

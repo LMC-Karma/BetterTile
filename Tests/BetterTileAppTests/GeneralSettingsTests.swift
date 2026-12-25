@@ -91,7 +91,7 @@ import Testing
     private func makePage(_ service: FakeLaunchAtLogin) throws -> Page {
         let model = makeModel(system: FakeAppWindowSystem())
         let page = SettingsTestFactory.makeGeneralSettingsPage(
-            model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {}, launchAtLogin: service
+            model: model, openSetup: {}, openShortcuts: {}, openSnapZones: {}, launchAtLogin: service
         )
         let host = try SettingsSnapshotHost(page, dark: false, width: 770, height: 900, fitHeight: false)
         return Page(model: model, host: host)
@@ -149,7 +149,7 @@ import Testing
         let model = makeOffscreenModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
         let page = SettingsTestFactory.makeGeneralSettingsPage(
-            model: model, openSetup: {}, search: "", openShortcuts: {}, openSnapZones: {},
+            model: model, openSetup: {}, openShortcuts: {}, openSnapZones: {},
             launchAtLogin: FakeLaunchAtLogin(.off)
         )
         let host = try SettingsSnapshotHost(page, dark: false, width: 770, height: 2400)

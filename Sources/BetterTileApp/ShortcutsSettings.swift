@@ -56,6 +56,10 @@ struct ShortcutsSettings: View {
             }
         }
         .font(SettingsFont.body)
+        .settingsSearchOpens($expandedGroups) { reveals, current in
+            let groups = reveals.compactMap { if case let .shortcutGroup(group) = $0 { group } else { nil } }
+            return groups.isEmpty ? nil : current.union(groups)
+        }
         .background {
             InlineKeyCaptureView(
                 isRecording: Binding(
@@ -92,7 +96,7 @@ struct ShortcutsSettings: View {
     /// between the title and the card.
     private var shortcutsHeader: some View {
         HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
-            Text("Shortcuts")
+            SettingsSearchTitle("Shortcuts", kind: .group)
                 .font(SettingsFont.headline)
                 .foregroundStyle(SettingsColor.text1)
                 .accessibilityAddTraits(.isHeader)
@@ -121,7 +125,7 @@ struct ShortcutsSettings: View {
                     .padding(.horizontal, SettingsMetrics.groupEdgeInset)
                     .settingsRowTestHook(note)
             }
-            SettingsGroup {
+            SettingsGroup(searchTitle: "Shortcuts") {
                 SettingsSearchField("Search actions", text: $shortcutSearch)
                     .padding(.horizontal, SettingsSpacing.s3)
                     .padding(.vertical, 10)
@@ -167,6 +171,7 @@ struct ShortcutsSettings: View {
                 }
             }
         }
+        .settingsSearchGroup("Shortcuts")
     }
 
     /// A rejected recording, or a saved shortcut that macOS refused.
@@ -259,7 +264,7 @@ private struct ShortcutActionRow: View {
             } label: {
                 HStack(spacing: 10) {
                     WindowActionGlyph(action: action)
-                    Text(action.title)
+                    SettingsSearchTitle(action.title)
                         .foregroundStyle(SettingsColor.text1)
                         .lineLimit(1)
                 }
@@ -318,6 +323,7 @@ private struct ShortcutActionRow: View {
         .padding(.trailing, SettingsMetrics.rowInset)
         .padding(.vertical, SettingsSpacing.s1)
         .frame(minHeight: SettingsMetrics.rowMinHeight)
+        .settingsSearchRow(action.title)
     }
 }
 

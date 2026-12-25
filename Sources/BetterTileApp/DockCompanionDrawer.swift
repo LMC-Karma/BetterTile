@@ -808,6 +808,7 @@ struct DockDrawerSurface: View {
         drawer
             .frame(width: size.width, height: size.height)
             .dockGlass(appearance, finish: finish)
+            .clippedToPanel()
             .modifier(DetachedSearch(presentation: search.presentation, width: size.width, appearance: appearance,
                                      finish: finish, didCollapse: didCollapse) {
                 if search.showsField {

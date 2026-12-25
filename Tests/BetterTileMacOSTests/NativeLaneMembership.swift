@@ -34,6 +34,7 @@ enum NativeLaneMembership {
             "offscreenTestWindowsKeepRealOrderingAndKeyStatus",
             "paneAddAppEscapeUsesChooserResponderChain",
             "paneChooserEscapeClearsBeforeClosingWithRealKeys",
+            "pickerTakesTheFirstKeyInTheBackgroundAndGivesTheKeyboardBack",
             "theShownWindowShowsNoTitleAndCoversTheBand",
         ],
     ]

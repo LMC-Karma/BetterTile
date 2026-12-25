@@ -20,6 +20,28 @@ import Testing
     }
 }
 
+/// The same record for the picker, which asks for the keyboard as it opens.
+@MainActor private final class LifecyclePickerPanel: OffscreenWorkspaceTestPanel {
+    var shown = false
+    var keyRequests = 0
+    var mouseDowns = 0
+    override var isVisible: Bool { shown }
+    override func orderFrontRegardless() { shown = true }
+    override func orderOut(_ sender: Any?) { super.orderOut(sender); shown = false }
+    // A click event needs a window number, which this deferred panel gets when it is ordered.
+    override func makeKeyAndOrderFront(_ sender: Any?) { super.orderFrontRegardless(); shown = true; keyRequests += 1 }
+    override func makeKey() { keyRequests += 1 }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { mouseDowns += 1 }
+        else { super.sendEvent(event) }
+    }
+}
+
+@MainActor private func lifecyclePicker(_ request: PaneApplicationRequest) -> PaneApplicationPopover {
+    PaneApplicationPopover(request: request, recentApplications: RecentApplications(defaults: MemoryDefaults()),
+                           panel: LifecyclePickerPanel(keyboard: true), now: { 1_000 })
+}
+
 @MainActor private func lifecyclePresenter(_ content: NSView, _ size: NSSize) -> TabbedChooserPresenter {
     TabbedChooserPresenter(content: content, size: size, panel: LifecycleChooserPanel(contentRect: .zero,
         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false), now: { 1_000 })
@@ -57,8 +79,7 @@ func tabbedChooserOwnWindowClicksDismissOutsideAndKeepInsideAndOpener(chooser: S
     let request = PaneApplicationRequest(paneID: UUID(), paneNumber: 1,
         displayID: DisplayID(rawValue: "own-click"), sessionID: DesktopSessionID(rawValue: UUID()),
         spaceID: nil, generation: 0, workArea: BTRect(x: 12000, y: 0, width: 1200, height: 800))
-    let picker = PaneApplicationPopover(request: request, recentApplications: RecentApplications(defaults: MemoryDefaults()),
-        presenterFactory: lifecyclePresenter)
+    let picker = lifecyclePicker(request)
     let gallery = TabbedLayoutGallery(state: TabbedLayoutState(preset: .columns), onPreview: { _, _ in },
         onApply: { _, _ in }, presenterFactory: lifecyclePresenter)
     let presenter = chooser == "picker" ? picker.presenter : gallery.presenter
@@ -86,7 +107,7 @@ func tabbedChooserOwnWindowClicksDismissOutsideAndKeepInsideAndOpener(chooser: S
     ownWindow.onClick = nil
     try click(at: NSPoint(x: presenter.panel.frame.midX, y: presenter.panel.frame.midY), in: presenter.panel)
     #expect(presenter.isPresented)
-    #expect((presenter.panel as? LifecycleChooserPanel)?.mouseDowns == 1)
+    #expect(((presenter.panel as? LifecycleChooserPanel)?.mouseDowns ?? (presenter.panel as? LifecyclePickerPanel)?.mouseDowns) == 1)
     try click(at: NSPoint(x: ownWindow.frame.midX, y: ownWindow.frame.midY), in: ownWindow)
     #expect(!presenter.isPresented)
     #expect(ownWindow.clicks == 2) // Observation never consumes the target's click.
@@ -103,8 +124,7 @@ func paneApplicationOwnedPanelDismissesThroughModel(ending: String) async throws
     try #require(await waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
     let pane = try #require(model.activeTabbedState?.panes.last?.id)
     let request = try #require(model.beginPaneApplicationPicker(paneID: pane, on: system.mainDisplay.id))
-    let picker = PaneApplicationPopover(request: request, recentApplications: RecentApplications(defaults: MemoryDefaults()),
-                                        presenterFactory: lifecyclePresenter)
+    let picker = lifecyclePicker(request)
     picker.onDismiss = { [weak model] in model?.dismissPaneApplicationPicker(requestID: request.id) }
     model.paneApplicationPopover = picker
     presentForLifecycle(picker.presenter)
@@ -128,7 +148,7 @@ func paneApplicationOwnedPanelDismissesThroughModel(ending: String) async throws
     #expect(!picker.presenter.panel.isVisible)
     #expect(model.paneApplicationRequest == nil)
     #expect(model.paneApplicationPopover == nil)
-    #expect((picker.presenter.panel as? LifecycleChooserPanel)?.keyRequests == 0)
+    #expect((picker.presenter.panel as? LifecyclePickerPanel)?.keyRequests == 1)
 }
 
 @Test(.appTestApplication, .settingsUI) @MainActor func tabbedGalleryOwnedPanelSurvivesAnotherAppFrontmostThenOutsideClickClosesIt() async throws {

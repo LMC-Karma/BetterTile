@@ -72,6 +72,9 @@ struct WindowLayoutSettings: View {
             .padding(SettingsSpacing.s6)
         }
         .font(SettingsFont.body)
+        .settingsSearchOpens($settingsMode) { reveals, _ in
+            reveals.lazy.compactMap { if case let .mode(mode) = $0 { mode } else { nil } }.first
+        }
     }
 
     // MARK: - Window mode
@@ -165,7 +168,7 @@ struct WindowLayoutSettings: View {
     /// One group for the mode chosen in its header. "Show settings for" only chooses which mode's rows show;
     /// it changes no setting.
     private var modeSettingsGroup: some View {
-        SettingsGroup {
+        SettingsGroup(searchTitle: "Mode settings") {
             modeSettingsHeader
         } content: {
             switch settingsMode {
@@ -185,7 +188,7 @@ struct WindowLayoutSettings: View {
     private var modeSettingsHeader: some View {
         HStack(alignment: .center, spacing: SettingsSpacing.s3) {
             HStack(spacing: SettingsSpacing.s2) {
-                Text("Mode settings")
+                SettingsSearchTitle("Mode settings", kind: .group)
                     .font(SettingsFont.headline)
                     .foregroundStyle(SettingsColor.text1)
                     .accessibilityAddTraits(.isHeader)
@@ -309,7 +312,7 @@ struct WindowLayoutSettings: View {
 
     @ViewBuilder private var tabbedRows: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text("Starting layout")
+            SettingsSearchTitle("Starting layout")
                 .foregroundStyle(SettingsColor.text1)
             Text("Used when a desktop enters Tabbed from Manual or Adaptive.")
                 .font(SettingsFont.caption)
@@ -331,6 +334,7 @@ struct WindowLayoutSettings: View {
         .padding(.top, SettingsMetrics.blockTopPadding)
         .padding(.bottom, SettingsMetrics.blockBottomPadding)
         .padding(.horizontal, SettingsMetrics.rowInset)
+        .settingsSearchRow("Starting layout")
         SettingsRow("Place windows", caption: "Keep Adaptive panes applies only when switching from Adaptive.") {
             Picker("Place windows", selection: tabbedEntryPlacementBinding) {
                 ForEach(TabbedEntryPlacement.allCases, id: \.self) { placement in
@@ -438,7 +442,7 @@ struct WindowLayoutSettings: View {
         let stageInset = SettingsRadius.group - SettingsRadius.tile
         return VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Try a divider")
+                SettingsSearchTitle("Try a divider")
                     .foregroundStyle(SettingsColor.text1)
                 Text("Drawn at real size. It never moves your windows.")
                     .font(SettingsFont.caption)
@@ -457,6 +461,7 @@ struct WindowLayoutSettings: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, SettingsMetrics.blockTopPadding)
         .padding(.bottom, SettingsMetrics.blockBottomPadding)
+        .settingsSearchRow("Try a divider")
     }
 
     private var appearanceGroup: some View {

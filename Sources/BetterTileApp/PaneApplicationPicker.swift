@@ -579,33 +579,46 @@ struct PaneApplicationPicker: View {
     }
     var runningApplications: () -> [ApplicationChoice] = ApplicationPicker.runningApplicationChoices
     var recentApplications: RecentApplications = .shared
+    var appearance = OverlayAppearance()
+    static let size = CGSize(width: 320, height: 420)
+    /// The material of the window previews, for the Tabbed popups that AppKit draws.
+    static func popupSurface(_ appearance: OverlayAppearance) -> NSView {
+        NSHostingView(rootView: Color.clear.workspaceGlass(appearance).clippedToPanel())
+    }
 
     var body: some View {
-        ApplicationPicker(exclusions: [], installedApplications: installedApplications,
+        var picker = ApplicationPicker(exclusions: [], installedApplications: installedApplications,
                           runningApplications: runningApplications, recentApplications: recentApplications,
                           returnHint: "New window", windows: { request.windows?($0) },
                           onChooseWindow: request.onChooseWindow) { request.onChoose?($0) }
-            // Inset the list 6 pt, half of the search field's 12 pt margin.
-            .padding(.horizontal, SettingsSpacing.s3 / 2)
-            .padding(.top, SettingsSpacing.s3)
-            .padding(.bottom, 8)
-            .frame(width: 320, height: 420)
+        picker.floating = .init(title: "Add App", detail: "Pane \(request.paneNumber)", size: Self.size, appearance: appearance)
+        return picker
     }
 }
 
+/// Takes the keyboard as it opens, so the first key searches. BetterTile stays in the background.
 @MainActor final class PaneApplicationPopover {
     let presenter: TabbedChooserPresenter
+    let panel: WorkspacePanel
     let content: NSView
     var onDismiss: (() -> Void)?
 
     init(request: PaneApplicationRequest, recentApplications: RecentApplications = .shared,
-         appearance: OverlayAppearance = OverlayAppearance(),
-         presenterFactory: ((NSView, NSSize) -> TabbedChooserPresenter)? = nil) {
-        content = PanePickerHostingView(rootView: PaneApplicationPicker(request: request,
-                                                                      recentApplications: recentApplications).popupInk(appearance))
-        let size = content.fittingSize
-        presenter = presenterFactory?(content, size) ?? TabbedChooserPresenter(content: content, size: size, appearance: appearance)
+         appearance: OverlayAppearance = OverlayAppearance(), panel: WorkspacePanel = WorkspacePanel(keyboard: true),
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.panel = panel
+        // Browse… and an app that opens can take the keyboard. The picker stays until a click or Escape.
+        panel.delegate = nil
+        let size = PaneApplicationPicker.size
+        panel.update(frame: NSRect(origin: .zero, size: size), content: AnyView(PaneApplicationPicker(
+            request: request, recentApplications: recentApplications, appearance: appearance)), searchable: true)
+        content = panel.contentView!
+        presenter = TabbedChooserPresenter(panel: panel, size: size, topReserve: DetachedSearchGeometry.space, takesKeyboard: true,
+                                           covers: { [weak panel] in panel?.containsSurface(at: $0) == true }, now: now,
+                                           finish: { [weak panel] in panel?.dismiss() })
+        panel.onCancel = { [weak presenter] in presenter?.dismiss() }
         presenter.onDismiss = { [weak self] in
+            self?.panel.isRetired = true
             let callback = self?.onDismiss
             self?.onDismiss = nil
             callback?()
@@ -614,14 +627,10 @@ struct PaneApplicationPicker: View {
 
     func show(relativeTo rect: NSRect, of view: NSView, paneFrame: NSRect? = nil) {
         presenter.show(relativeTo: rect, of: view, paneFrame: paneFrame)
+        if presenter.isPresented { panel.trackTransparentRegions() }
     }
 
     func close() { presenter.dismiss() }
-}
-
-
-@MainActor private final class PanePickerHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// Saved Layouts only. Selecting rows appends preferences and keeps the picker open.

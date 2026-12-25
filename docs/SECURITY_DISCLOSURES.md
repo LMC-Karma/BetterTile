@@ -967,8 +967,12 @@ BetterTile. No permission, dependency, private API or network request is added.
 
 The pane picker and Layout Gallery use BetterTile-owned nonactivating panels.
 Showing or dismissing either panel does not activate BetterTile or restore a
-previous app. Clicking a search field can give its panel keyboard focus without
-activating BetterTile. The panels stay on their opening Space and close when
+previous app. The pane picker takes keyboard focus when the user opens it, so that
+typing searches apps at once. Only keys pressed while it is open reach it, and
+closing returns the focus to the window that had it. While the picker is open,
+BetterTile reads the pointer position when the pointer moves, so that rows react
+to it. It keeps no record of keys or positions. The Layout Gallery takes keyboard
+focus only after a click inside it. The panels stay on their opening Space and close when
 their pane, display, Space or Tabbed mode ends. For outside-click dismissal,
 `SharedGestureEventMonitor` forwards the existing listen-only left mouse-down
 point. If that tap is unavailable, `DragSnapController` forwards its existing

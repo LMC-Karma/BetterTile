@@ -113,7 +113,7 @@ struct LayoutWheelLabelledSlider: View {
     var body: some View {
         HStack(alignment: .center, spacing: SettingsSpacing.s3) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
+                SettingsSearchTitle(title).font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
                 Text(help).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -122,5 +122,6 @@ struct LayoutWheelLabelledSlider: View {
         }
         .padding(.vertical, SettingsMetrics.rowVerticalPadding)
         .padding(.horizontal, SettingsMetrics.rowInset)
+        .settingsSearchRow(title)
     }
 }
