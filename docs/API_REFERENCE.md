@@ -93,8 +93,9 @@ macOS permission or public extension setting.
 ### Private symbols in release builds
 
 These read-only observations have maintainer approval in
-[issue #32](https://github.com/LMC-Karma/BetterTile/issues/32). See
-[Private window observations](SECURITY_DISCLOSURES.md#private-window-observations).
+[issue #32](https://github.com/LMC-Karma/BetterTile/issues/32) and in
+[Where the Space observation is used](SECURITY_DISCLOSURES.md#where-the-space-observation-is-used),
+which lists each feature, when it reads and why.
 
 | Name | Purpose | Gate and validation | Failure and fallback |
 | --- | --- | --- | --- |
@@ -455,7 +456,7 @@ observations have their own section too.
 | Target | Built as | Imports | Runtime dependency |
 | --- | --- | --- | --- |
 | `BetterTileCore` | Swift package library | Foundation | No third-party dependency |
-| `BetterTileApp` | Xcode app target, also a package executable target for tests | AppKit, SwiftUI, Observation, Foundation, Sparkle, ServiceManagement, AVFoundation, CryptoKit, OSLog, QuartzCore, IOSurface, CoreServices, Darwin, UniformTypeIdentifiers, Carbon.HIToolbox, `BetterTileMacOS`, `BetterTileCore` | Sparkle 2.11.1, pinned to the exact version in [Package.swift](../Package.swift) and [Package.resolved](../Package.resolved) |
+| `BetterTileApp` | Xcode app target, also a package executable target for tests | AppKit, SwiftUI, Observation, Foundation, Sparkle, ServiceManagement, AVFoundation, CryptoKit, OSLog, os, QuartzCore, IOSurface, CoreServices, Darwin, UniformTypeIdentifiers, Carbon.HIToolbox, `BetterTileMacOS`, `BetterTileCore` | Sparkle 2.11.1, pinned to the exact version in [Package.swift](../Package.swift) and [Package.resolved](../Package.resolved) |
 | `BetterTileDockTile` | `.docktileplugin` bundle in `Contents/PlugIns` | AppKit, Foundation | None. It compiles [AppIconStyle.swift](../Sources/BetterTileApp/AppIconStyle.swift), [DockTileRefresh.swift](../Sources/BetterTileApp/DockTileRefresh.swift) and [BetterTileDockTilePlugIn.swift](../Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift) and links no package library |
 
 Sparkle is the only third-party runtime dependency. [Third-party notices](../THIRD_PARTY_NOTICES.md)
@@ -503,6 +504,7 @@ Files live in `~/Library/Application Support/BetterTile/`, or
 | Data | File | Calls | Failure behavior |
 | --- | --- | --- | --- |
 | Configuration | `configuration.json` | `ConfigurationStore` in [Configuration.swift](../Sources/BetterTileCore/Configuration.swift). `FileManager.attributesOfItem`, `Data(contentsOf:)`, `JSONEncoder` with sorted keys, `Data.write` with `.atomic` and `.completeFileProtectionUnlessOpen` | A missing file gives defaults. Any other load error reaches the model, which blocks saves for the session. See [Configuration load failure](SECURITY_DISCLOSURES.md#configuration-load-failure) |
+| Layout Wheel presets, command shortcuts and menu bar panel commands | `Command Settings.json` | [CommandSettingsStore.swift](../Sources/BetterTileApp/CommandSettingsStore.swift). Coordinated atomic write after a comparison with the last-read bytes | Rejects a link, a file over 256 KiB, an unsupported version and invalid contents. BetterTile keeps the file and uses `configuration.json` alone for that session |
 | Saved Layouts | `Saved Layouts/*.json` | [SavedLayoutFiles.swift](../Sources/BetterTileApp/SavedLayoutFiles.swift). New files are written to a hidden staging file, then published with `FileManager.linkItem`. Saves and deletes run inside `NSFileCoordinator.coordinate(writingItemAt:)` | Rejects a folder, a symbolic link, a file over 1 MiB, and a file that changed outside BetterTile. Nothing is overwritten |
 | Saved Layout position hints | `Saved Layouts/Saved Layout Positions.cache` | [SavedLayoutPositions.swift](../Sources/BetterTileApp/SavedLayoutPositions.swift). Coordinated atomic write | A damaged or newer cache is kept and ignored |
 | App Groups, Display Triggers, Saved Layout actions | `App Groups.json`, `Display Triggers.json`, `Layout Actions.json` | [AppGroupsStore.swift](../Sources/BetterTileApp/AppGroupsStore.swift), [DisplayTriggerStore.swift](../Sources/BetterTileApp/DisplayTriggerStore.swift), [SavedLayoutActions.swift](../Sources/BetterTileApp/SavedLayoutActions.swift). Coordinated atomic writes after a check that the file still matches the last read | A file changed outside BetterTile is not overwritten. Settings shows the error message |
@@ -528,6 +530,10 @@ older values for migration.
 | `BetterTileDesktopBarDisplay`, `BetterTileDesktopBarFinish`, `BetterTileDesktopBarOverflow`, `BetterTileDesktopBarPlacement`, `BetterTileDesktopBarSize`, `BetterTileDesktopBarStayVisible`, `BetterTileDesktopBarStyle`, `BetterTileFoldDesktopBar`, `BetterTileMatchDockSize`, `BetterTileShowBarChevron` | Desktop Bar position, material, browsing, visibility and controls | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
 | `BetterTileShowDockWindowPreviews`, `BetterTileDockPreviewAxis`, `BetterTileDockPreviewSize`, `BetterTileDockPreviewStyle` | Dock preview behavior and presentation | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
 | `BetterTileSwitcherOtherDesktops`, `BetterTileSwitcherShortcut`, `BetterTileWindowSwitcherDisplay`, `BetterTileWindowSwitcherSize`, `BetterTileWindowSwitcherStyle` | Window Switcher shortcut, scope and presentation | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
+| `BetterTileLastSwitcherShortcut` | The shortcut that comes back when Window Switcher is turned on again | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
+| `BetterTileSavedLayoutsEnabled` | Saved Layouts switch on the Features page. No value means on | [BetterTileModel.swift](../Sources/BetterTileApp/BetterTileModel.swift) |
+| `disableSharedGestureEvents`, `disableLayoutWheelMiddleClick` | Turn off the shared gesture event tap or the middle-click event tap. No value means that the settings decide | [SharedGestureEventMonitor.swift](../Sources/BetterTileMacOS/SharedGestureEventMonitor.swift), [LayoutWheelMiddleClickMonitor.swift](../Sources/BetterTileMacOS/LayoutWheelMiddleClickMonitor.swift) |
+| `dockThickness.<edge>` | Last measured Dock thickness for each edge | [DockSpace.swift](../Sources/BetterTileMacOS/DockSpace.swift) |
 | `BetterTileMenuBarItem`, `BetterTileRepairMenuBarItem` | AppKit autosave names for the two status items | [BetterTileApp.swift](../Sources/BetterTileApp/BetterTileApp.swift) |
 | `BetterTileArrivalTrace` | Optional Debug trace to `~/Library/Logs/BetterTile/arrival-trace.jsonl`. Off by default. A full write queue or an unavailable file can lose diagnostic records. | [ArrivalTrace.swift](../Sources/BetterTileMacOS/ArrivalTrace.swift) |
 | `recentApplicationBundleIdentifiers` | Up to eight recently chosen bundle identifiers | [RecentApplications.swift](../Sources/BetterTileApp/RecentApplications.swift) |

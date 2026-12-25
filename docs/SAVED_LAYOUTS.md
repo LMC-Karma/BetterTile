@@ -371,7 +371,9 @@ library as unreadable entries with a reason. Reading, Import and Apply never
 rewrite, rename or delete those files.
 
 Three complete version 2 files. The tests decode every `json` example in this
-guide, so these stay valid.
+guide, so these stay valid. CI skips these tests when a pull request changes only
+documentation. After you change an example, run
+`swift test --filter 'documentedExamplesPassSharedValidator|theDocumentedTriggerExampleDecodes'`.
 
 An Adaptive layout: the left pane prefers Xcode, then any app of the Coding
 group; the right pane prefers Safari; Notes floats at a set place.
@@ -462,10 +464,11 @@ export contains the group. The library layout itself keeps references rather tha
 
 ## Apply
 
-Apply is available in Settings, the menu bar panel, the Layout Wheel, and a
-per-layout shortcut. It works on one display's current desktop. Ignore rules,
+Apply is available in Settings, the menu bar panel, the Layout Wheel, the
+Desktop Bar drawer, and a per-layout shortcut. It works on one display's current desktop. Ignore rules,
 minimized or fullscreen windows and other ineligible windows remain excluded.
-It never touches windows on another desktop. Escape cancels through the final
+It never touches a window on a desktop that is not on screen. An Apply that you
+start can use a matching window from another visible display. Escape cancels through the final
 input checkpoint before session commit, including input queued while frames
 are being written. Once final validation and session commit begin, a later
 Escape does not cancel that Apply. BetterTile restores the pre-Apply frames

@@ -356,17 +356,12 @@ Latest-release asset URL:
 `https://github.com/LMC-Karma/BetterTile/releases/latest/download/appcast.xml`.
 
 The release also carries `BetterTile.dmg` and `BetterTile.dmg.sha256`, a
-byte-identical copy of the versioned DMG under a fixed name. The website and
-README Download links use
-`https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg`,
-which GitHub resolves to the newest release, so they need no update after a
-release. The appcast still points Sparkle at the versioned DMG. The script
+byte-identical copy of the versioned DMG under a fixed name. The website
+Download links use
+`https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg`.
+The README links to the latest-release page. GitHub resolves both to the newest
+release, so they need no update after a release. The appcast still points Sparkle at the versioned DMG. The script
 confirms that both DMG URLs answer after publication.
-
-One time only: releases up to 0.6.2 have no `BetterTile.dmg`, so the website
-links to the latest-release page for now. After the first release that
-carries `BetterTile.dmg`, change the website's single download-link constant
-on `gh-pages` to the direct file URL above.
 
 After publication, confirm the release assets and appcast are public, then
 inspect the appcast version, asset URL, and EdDSA signature. The maintainer can

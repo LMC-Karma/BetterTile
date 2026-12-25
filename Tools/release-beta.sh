@@ -85,7 +85,7 @@ repo="LMC-Karma/BetterTile"
 tag="v${version}-beta"
 dmg_name="BetterTile-${version}-beta.dmg"
 checksum_name="${dmg_name}.sha256"
-# The website and README link to releases/latest/download/BetterTile.dmg.
+# The website links to releases/latest/download/BetterTile.dmg.
 # GitHub resolves that URL to the newest release, so the Download button
 # never names an old version. Sparkle keeps the versioned asset.
 stable_dmg_name="BetterTile.dmg"

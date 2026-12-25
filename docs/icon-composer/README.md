@@ -9,8 +9,7 @@ the pane outlines, corner radii, canvas, layer order, positions, and scale.
 It uses a pale ice background, blue left panes, and a mint-to-teal right pane.
 Inset SVG gradient contours create the thicker glossy rims inside the original
 outlines. Pane translucency and shadow strength are adjusted for these colors.
-The traffic-light SVG remains an exact copy. Each Debug copy adds the existing D
-badge. Ice Blue places that badge above its opaque panes so it stays visible.
+The traffic-light SVG remains an exact copy.
 [Dark](../../Resources/AppIconDark.icon) uses the same foreground as Ice Blue
 with a dark background. It is a separate choice, independent of the app's
 appearance setting, and has a matching Debug copy.

@@ -28,13 +28,15 @@ Record results and unresolved observations in
 2. Grant Accessibility to BetterTile Debug if needed. The public app and Debug
    app must not manage windows at the same time; the normal sibling-app prompt
    handles that transition.
-3. In Settings, choose the default Tabbed layout under Window Mode.
+3. In Settings → Window Layout, show the settings for **Tabbed**. Then choose a
+   **Starting layout**.
 4. On the desktop you want to test, choose **Tabbed** in the mode picker.
 
 On a desktop entering Tabbed from Native for the first time, existing eligible
 windows become tabs in the first pane of the chosen default layout. Other panes
-start empty. Entering from Bento instead adopts its existing panes, with each
-window as that pane's selected tab. Returning from Native restores surviving
+start empty. Entering from Bento also uses the starting layout, with all windows
+in one pane. Choose **Keep Adaptive panes** under **Place windows** to keep the
+Bento panes instead. Returning from Native restores surviving
 runtime tab groups. Click an empty pane to send newly opened windows there.
 
 Entry commits only after the selected windows accept their pane frames. If a
@@ -42,7 +44,7 @@ selected window is unavailable or placement fails, BetterTile restores the
 previous mode and layout and shows **Couldn’t enter Tabbed** with the reason.
 No tab strips or curtain remain over the unchanged windows. A desktop that
 starts in Tabbed falls back to Native if entry fails. A degraded outcome
-suspends automatic placement. Choose a layout to continue, or use Repair Bento
+suspends automatic placement. Choose a layout to continue, or use Repair Layout
 if the desktop returned to Bento. After the application responds again, a
 cleanly rejected entry stays in the previous mode. Choose Tabbed again to retry.
 
@@ -285,7 +287,7 @@ checks above remain separate.
   stops at each pane's minimum size. Any other change snaps back, including
   every resize in Single Pane. Hidden tabs and strips then follow, and Undo
   restores the previous divider.
-- Use the pane's **…** menu for Layout Gallery, Undo, Repair Tabbed, and empty-pane
+- Use the pane's **…** menu for Layout Gallery, Undo, Repair Layout, and empty-pane
   removal. Right-click a tab for close, move, split, and float commands.
 - Use **Add Floating Window Here** in a pane menu to reattach a detached window.
 - When tabs do not fit, the menu shows a hidden-tab count. It lists every tab
@@ -301,7 +303,8 @@ checks above remain separate.
 - Switching to Native restores pre-entry frames for surviving windows. Windows
   opened during Tabbed keep their current frame. Switching to Bento gives every
   tab its own pane. Returning from Native to Tabbed restores runtime assignments;
-  entering from Bento adopts the current Bento panes.
+  entering from Bento uses the starting layout, unless **Keep Adaptive panes**
+  is on.
 
 Pane assignments and Undo history are runtime-only. Relaunch starts from the
 chosen default. The history holds the last 20 layout changes. Edge splits are
@@ -462,7 +465,7 @@ system; the checks below validate real application and macOS behavior.
 
 On a rejected operation, the previous state is retained and restoration is
 attempted. An incomplete restore suspends automatic writes for that session.
-Use **Repair Tabbed**, a new explicit layout action, or switch to Native.
+Use **Repair Layout**, a new explicit layout action, or switch to Native.
 
 ## Per-Space panel acceptance
 
