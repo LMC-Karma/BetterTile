@@ -53,14 +53,33 @@ import Testing
     }
 
     @Test func pickerIncludesEveryCommandAndSearchesNames() {
-        #expect(LayoutWheelCommandPicker.commands.contains(nil))
-        for action in WindowAction.allCases {
-            #expect(LayoutWheelCommandPicker.commands.contains(.windowAction(action)))
-        }
-        for mode in LayoutMode.allCases { #expect(LayoutWheelCommandPicker.commands.contains(.setMode(mode))) }
-        for preset in TabbedPreset.allCases { #expect(LayoutWheelCommandPicker.commands.contains(.chooseLayout(preset))) }
-        #expect(LayoutWheelCommandPicker.matches("repair") == [.repairBento])
-        #expect(LayoutWheelCommandPicker.matches("no matching command").isEmpty)
+        let id = UUID()
+        let list = LayoutWheelCommandList(layouts: [("writing.json", "Writing")], desktops: 3, workspaces: [(id, "Mail")])
+        let listed = list.sections.flatMap(\.items)
+        #expect(Set(listed.map(\.command)).count == listed.count && Set(list.sections.map(\.title)).count == list.sections.count)
+        // The whole catalog and the user's own things, and nothing that the wheel cannot run.
+        let offered = AppCommand.catalog.filter { $0.exclusion(on: .wheel) == nil }
+        #expect(Set(listed.compactMap(\.command.appCommand)) == Set(offered)
+            .union([.savedLayout(file: "writing.json"), .desktop(1), .desktop(2), .desktop(3), .workspace(id)]))
+        #expect(!listed.contains { $0.command == .setMode(.linked) || $0.label == "Linked" })
+        func names(_ query: String) -> [String] { list.matches(query).map(\.item.label) }
+        #expect(names("repair") == ["Repair Layout"])
+        #expect(names("writing") == ["Writing"] && names("mail") == ["Mail"])
+        #expect(names("thirds").contains("Left Third"), "A group name finds its commands.")
+        #expect(names("alt tab") == ["Window Switcher"], "Other words find a command.")
+        #expect(names("desktop").first == "Desktops" && names("no matching command").isEmpty && names("  ").isEmpty)
+        #expect(list.page(of: .app(.workspace(id))) == .desktops && list.page(of: nil) == .windows)
+    }
+
+    @Test func resetSlotRestoresTheSlotOfABuiltInPreset() {
+        let balanced = LayoutWheelPreset.builtIns[1]
+        var wheel = balanced.contents
+        let slot = LayoutWheelEditorSelection.slot(.init(ring: .outer, sector: .top))
+        slot.assign(nil, in: &wheel)
+        #expect(slot.defaultCommand(in: wheel, builtIn: balanced) == .setMode(.tabbed))
+        #expect(slot.defaultCommand(in: wheel) == .windowAction(.maximize))
+        wheel.style = .grouped
+        #expect(LayoutWheelEditorSelection.slot(.init(ring: .inner, sector: .top)).defaultCommand(in: wheel, builtIn: balanced) == .windowAction(.topHalf))
     }
 
 }

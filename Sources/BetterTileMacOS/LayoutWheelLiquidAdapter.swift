@@ -146,8 +146,11 @@ enum LayoutWheelLiquidScene {
                                           layoutAvailable: layoutAvailable, currentMode: currentMode)
     }
 
-    static func state(selection: LayoutWheelSelection?, fan: LayoutWheelFanState, pointer: BTPoint?) -> LayoutWheelLiquidState {
-        .init(selection: selection, fan: fan, pointer: pointer)
+    static func state(selection: LayoutWheelSelection?, fan: LayoutWheelFanState, pointer: BTPoint?,
+                      presetName: String? = nil) -> LayoutWheelLiquidState {
+        var state = LayoutWheelLiquidState(selection: selection, fan: fan, pointer: pointer)
+        state.presetName = presetName
+        return state
     }
 
     static func content(_ presentation: LayoutWheelPresentation) -> LayoutWheelLiquidContent {
@@ -156,7 +159,8 @@ enum LayoutWheelLiquidScene {
     }
 
     static func state(_ presentation: LayoutWheelPresentation) -> LayoutWheelLiquidState {
-        state(selection: presentation.selection, fan: presentation.fan, pointer: presentation.pointer)
+        state(selection: presentation.selection, fan: presentation.fan, pointer: presentation.pointer,
+              presetName: presentation.presetName)
     }
 }
 
@@ -237,8 +241,8 @@ enum LayoutWheelLiquidScene {
             return
         }
         LayoutWheelLiquidDefaults.apply(to: renderer, configuration: configuration, appearance: appearance, systemDark: systemDarkProvider())
-        guard isOpenHandler?() ?? renderer.isOpen else {
-            // Closed wheels prepare content and the atlas only when the trigger hold starts.
+        guard isOpenHandler?() ?? renderer.acceptsInput else {
+            // A closing wheel keeps what it draws. Closed wheels prepare content and the atlas only when the trigger hold starts.
             currentContent = nil
             prewarmedDark = nil; prewarmedNames = nil
             _ = pipelinePrepareHandler()
@@ -298,7 +302,8 @@ enum LayoutWheelLiquidScene {
         lastTarget = (presentation.unavailableCommands, presentation.layoutAvailable, presentation.currentMode)
         let content = content(presentation)
         if !(openHandler?(content, presentation.placement.center, state(presentation))
-             ?? renderer.open(content, center: presentation.placement.center, state: state(presentation))) {
+             ?? renderer.open(content, center: presentation.placement.center, state: state(presentation),
+                              reserving: presentation.reservedFrame)) {
             // Metal can fail after startup as well. Leave a usable wheel.
             Self.log.error("Liquid Layout Wheel open failed; using the panel fallback.")
             fallback = LayoutWheelPanelPresenter(capturePolicy: renderer.capturePolicy)
@@ -310,6 +315,16 @@ enum LayoutWheelLiquidScene {
     func update(_ presentation: LayoutWheelPresentation) {
         if let fallback { fallback.update(presentation); return }
         renderer.update(content(presentation), state: state(presentation))
+    }
+
+    func swap(_ presentation: LayoutWheelPresentation) {
+        if let fallback { fallback.swap(presentation); return }
+        renderer.swap(to: content(presentation), center: presentation.placement.center, state: state(presentation))
+    }
+
+    func prepareSwap(to presentation: LayoutWheelPresentation) {
+        guard fallback == nil else { return }
+        renderer.prepareSwap(to: LayoutWheelLiquidScene.content(presentation))
     }
 
     private func content(_ presentation: LayoutWheelPresentation) -> LayoutWheelLiquidContent {

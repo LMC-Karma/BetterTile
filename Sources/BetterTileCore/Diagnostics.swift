@@ -78,7 +78,7 @@ public struct DiagnosticsResultLog: Equatable, Sendable {
         "Layout partly restored", "Layout partly applied",
         // `ResultPillFeedback.failure(_:)` reduces every error to one of these.
         "Accessibility required", "App is ignored", "Tabbed not active", "Focus a tab to use tab commands.",
-        "Adaptive not active", "No eligible window", "Adaptive is full", "Can’t fit this layout",
+        "Adaptive not active", "No eligible window", "No window on this desktop", "Adaptive is full", "Can’t fit this layout",
         "Window refused this size", "Choose Single Pane", "Use Tabbed Undo", "Float this window first",
         "Use Repair Layout", "Desktop changed", "Window changed", "Couldn’t apply layout",
     ]

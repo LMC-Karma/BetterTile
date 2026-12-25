@@ -157,6 +157,12 @@ public struct LayoutWheelLiquidRim: Equatable, Sendable {
         cosine[0] += distance
     }
 
+    /// Pushes the whole outline in or out, in points per second.
+    mutating func pushUniformly(speed: Double) {
+        guard speed.isFinite else { return }
+        cosineVelocity[0] += speed
+    }
+
     /// Returns the outline to a still circle immediately.
     public mutating func reset() { self = Self(restRadius: restRadius) }
 

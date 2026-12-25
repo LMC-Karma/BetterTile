@@ -162,6 +162,8 @@ public struct LayoutWheelLiquidDroplet: Equatable, Sendable {
     }
     public internal(set) var isAttached: Bool
     public internal(set) var isRetracting = false
+    /// Belongs to contents that a preset swap replaced. The renderer fades its icon with those contents.
+    public internal(set) var isOutgoing = false
 
     public var center: BTPoint { BTPoint(x: x.value, y: y.value) }
     /// The current radius, including growth and the aimed swell.
@@ -177,7 +179,7 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
     public enum Ending: Equatable, Sendable { case commit, cancel }
     public enum Phase: Equatable, Sendable { case closed, open, closing(Ending) }
 
-    public let layout: LayoutWheelLiquidLayout
+    public private(set) var layout: LayoutWheelLiquidLayout
     public let tuning: LayoutWheelLiquidTuning
     public let reduceMotion: Bool
     public private(set) var phase: Phase = .closed
@@ -201,6 +203,10 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
     private var hasAimed = false
     private var impactPending = false
     private var closingHold = 0.0
+    /// 0 when other contents replace the wheel's own, 1 when they are in place.
+    private var arrival = LayoutWheelLiquidSpring(value: 1)
+    /// 0 when this wheel replaces one of another size, 1 when it is complete.
+    private var bodyArrival = 1.0
     private let spectrum: LayoutWheelLiquidRim.Spectrum
     private var profile = Array(repeating: 0.0, count: LayoutWheelLiquidRim.sampleCount)
 
@@ -242,6 +248,58 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
         updateDrift()
         updateReach()
         updateFan()
+    }
+
+    /// Shows other contents in the open wheel. `contentTurn` and `contentOpacity` bring the new icons
+    /// in like a turned dial. The edge never moves to another size: macOS can show a change of the
+    /// blur several frames before or after the drawing on it, so the two would part. For another
+    /// size this wheel starts at its own size with `bodyOpacity` 0, and the result is the old wheel,
+    /// to be drawn until this one is complete. `offset` is how far the old centre is from the new one.
+    /// A wheel of the same size starts there and glides to its place.
+    public mutating func change(to next: LayoutWheelLiquidLayout, offset: BTPoint = BTPoint(x: 0, y: 0)) -> Self? {
+        guard phase == .open else { return nil }
+        var old: Self?
+        // With Reduce Motion a wheel of the same size must not glide to another centre, so it fades too.
+        if next.outerRadius != layout.outerRadius || next.stepRadius != layout.stepRadius
+            || reduceMotion && offset != BTPoint(x: 0, y: 0) {
+            var leaving = self
+            leaving.dropSelection()
+            leaving.move(by: offset)
+            old = leaving
+            outer = LayoutWheelLiquidRim(restRadius: next.outerRadius)
+            step = next.stepRadius.map(LayoutWheelLiquidRim.init(restRadius:))
+            droplets = []
+            bodyArrival = 0
+        } else {
+            // One wheel: it starts where it was and glides to the new centre.
+            move(by: offset)
+            if !reduceMotion { outer.pushUniformly(speed: -120 * tuning.splash * next.scale) }
+        }
+        layout = next
+        dropSelection()
+        for index in droplets.indices { droplets[index].isOutgoing = true }
+        magnets = Array(repeating: .init(), count: next.ringCount * next.slotCount)
+        iconTints = Array(repeating: 0, count: next.ringCount * next.slotCount)
+        hasAimed = false
+        arrival = .init(value: 0, target: 1)
+        return old
+    }
+
+    /// Keeps the drawing where it is when the centre that it is drawn around moves by `-offset`.
+    public mutating func move(by offset: BTPoint) {
+        guard offset.x.isFinite, offset.y.isFinite else { return }
+        driftX.value += offset.x; driftX.target += offset.x
+        driftY.value += offset.y; driftY.target += offset.y
+    }
+
+    private mutating func dropSelection() {
+        input = .init()
+        for index in magnets.indices { magnets[index].target = 0 }
+        glow.target = 0
+        reach.target = 0
+        driftX.target = 0; driftY.target = 0
+        impactPending = false
+        retractDroplets()
     }
 
     /// The user released on a command. The selection pops, then everything fades.
@@ -307,6 +365,12 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
         driftX.advance(dt, lean)
         driftY.advance(dt, lean)
         reachAngle.advance(dt, .init(response: 0.12, dampingRatio: 1))
+        if reduceMotion {
+            arrival.value = min(1, arrival.value + dt / 0.12)
+        } else {
+            arrival.advance(dt, .init(response: 0.26, dampingRatio: 0.8))
+        }
+        bodyArrival = min(1, bodyArrival + dt / 0.12)
         fireImpactIfArrived()
         advanceDroplets(dt)
         rebuildTargets()
@@ -396,6 +460,21 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
         let distance = 0.5 * (edge?.displacement(at: angle) ?? 0)
         return BTPoint(x: cos(angle) * distance, y: sin(angle) * distance)
     }
+
+    // MARK: Changed contents
+
+    /// Opacity of the icons after a swap: 0 to 1.
+    public var contentOpacity: Double { min(1, max(0, arrival.value * (reduceMotion ? 1 : 1.5))) }
+    /// Opacity of the icons that a swap replaces: 1 to 0. They leave before the new ones are complete.
+    public var outgoingOpacity: Double { min(1, max(0, 1 - arrival.value * (reduceMotion ? 1 : 2))) }
+    /// How far the icons still have to turn clockwise into place, in radians. The replaced ones
+    /// turn on by the same movement.
+    public var contentTurn: Double { reduceMotion ? 0 : -0.35 * (1 - arrival.value) }
+    public var outgoingTurn: Double { reduceMotion ? 0 : 0.35 * arrival.value }
+    public var contentSize: Double { reduceMotion ? 1 : 0.8 + 0.2 * arrival.value }
+    public var outgoingSize: Double { reduceMotion ? 1 : 1 - 0.2 * arrival.value }
+    /// How much of this wheel's body shows over the one of another size that it replaces: 0 to 1.
+    public var bodyOpacity: Double { bodyArrival * bodyArrival * (3 - 2 * bodyArrival) }
 
     // MARK: Focus
 
@@ -773,7 +852,7 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
 
     private var isSettled: Bool {
         guard presence.isSettled(tolerance: 0.001, velocityTolerance: 0.01),
-              closingHold == 0, !impactPending,
+              closingHold == 0, !impactPending, bodyArrival == 1,
               aim.isSettled(tolerance: 0.0005, velocityTolerance: 0.005),
               glow.isSettled(tolerance: 0.001, velocityTolerance: 0.01),
               glowRadius.isSettled(tolerance: 0.01, velocityTolerance: 0.1),
@@ -781,6 +860,7 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
               reachAngle.isSettled(tolerance: 0.0005, velocityTolerance: 0.005),
               driftX.isSettled(tolerance: 0.01, velocityTolerance: 0.1),
               driftY.isSettled(tolerance: 0.01, velocityTolerance: 0.1),
+              arrival.isSettled(tolerance: 0.001, velocityTolerance: 0.01),
               magnets.allSatisfy({ $0.isSettled(tolerance: 0.001, velocityTolerance: 0.01) }),
               iconTints.enumerated().allSatisfy({ pair in
                   let target = phase == .open && input.focus.map({ self.index($0) == pair.offset }) == true ? 1.0 : 0.0
@@ -807,7 +887,7 @@ public struct LayoutWheelLiquid: Equatable, Sendable {
     /// fixed point and the clock can stop.
     private mutating func settle() {
         presence.settle(); aim.settle(); glow.settle(); glowRadius.settle()
-        reach.settle(); reachAngle.settle(); driftX.settle(); driftY.settle()
+        reach.settle(); reachAngle.settle(); driftX.settle(); driftY.settle(); arrival.settle()
         for index in magnets.indices { magnets[index].settle() }
         for index in droplets.indices {
             droplets[index].x.settle(); droplets[index].y.settle()

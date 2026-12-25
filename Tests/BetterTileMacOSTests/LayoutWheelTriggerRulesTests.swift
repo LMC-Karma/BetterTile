@@ -343,4 +343,43 @@ import Testing
         try await h.send(.flagsChanged, modifiers: [], function: true, keyCode: TriggerRulesHarness.commandKeyCode)
         #expect(h.commits.isEmpty)
     }
+
+    /// A menu that the wheel opened takes the last key-ups. The next press must still open the wheel.
+    @Test(arguments: [LayoutWheelStyle.custom, .grouped], [false, true]) @MainActor
+    func theTriggerWorksAfterAMenuTookTheKeyUps(style: LayoutWheelStyle, local: Bool) async throws {
+        let h = TriggerRulesHarness(style: style, local: local)
+        defer { h.controller.stop() }
+        try await h.open()
+        try await h.send(.flagsChanged, modifiers: [.control, .option])
+        #expect(h.commits.count == 1)
+        // The menu closes while a key is still down: that hold cannot open the wheel again.
+        h.currentFlags = TriggerRulesHarness.flags([.control]).rawValue
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: NSMenu())
+        try await h.send(.flagsChanged, modifiers: h.trigger)
+        #expect(!h.controller.isPendingActivation)
+        // It closes with every key up, and no monitor saw them come up.
+        h.currentFlags = 0
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: NSMenu())
+        try await h.send(.flagsChanged, modifiers: h.trigger)
+        #expect(h.controller.isPendingActivation)
+    }
+
+    /// Control-Right Arrow closes the menu with Control still down, and no monitor sees it come up.
+    @Test @MainActor func theTriggerWorksAfterADesktopShortcutClosedTheMenu() async throws {
+        let h = TriggerRulesHarness(style: .custom, local: false)
+        defer { h.controller.stop() }
+        try await h.open()
+        try await h.send(.flagsChanged, modifiers: [.control, .option])
+        #expect(h.commits.count == 1)
+        h.currentFlags = TriggerRulesHarness.flags([.control]).rawValue
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: NSMenu())
+        // The controller reads the keys again by itself, first with Control still down.
+        let first = h.flagReads
+        try #require(await waitUntil { h.flagReads > first })
+        h.currentFlags = 0
+        let down = h.flagReads
+        try #require(await waitUntil { h.flagReads > down })
+        try await h.send(.flagsChanged, modifiers: h.trigger)
+        #expect(h.controller.isPendingActivation)
+    }
 }

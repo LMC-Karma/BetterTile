@@ -18,6 +18,9 @@ struct CommandTarget {
     var desktop: SavedLayoutDesktop?
     var setupRevision: Int?
 
+    /// The display of the window, mode and Saved Layout commands. Nil means the display in use.
+    var workDisplay: DisplayID? { wheel?.displayID ?? display }
+
     static let panel = CommandTarget(surface: .panel)
     static let shortcut = CommandTarget(surface: .shortcut)
     static let menu = CommandTarget()
@@ -137,11 +140,11 @@ enum CommandAvailability: Equatable {
             if action == .showTabBar { return model.showTabBarProblem(on: target.display) }
             return action.isTabCommand ? model.tabCommandProblem : nil
         case .mode, .action(.repairLayout): return model.hasAccessibilityPermission ? model.arrangeProblem : Self.needsAccess
-        case .preset, .action(.chooseLayout): return model.chooseLayoutProblem(on: target.wheel?.displayID ?? target.display)
+        case .preset, .action(.chooseLayout): return model.chooseLayoutProblem(on: target.workDisplay)
         case let .savedLayout(file): return model.savedLayoutProblem(file)
-        case .action(.undoApply): return model.undoApplyProblem
-        case .action(.stopFollowing): return model.followedSavedLayout == nil ? "This desktop does not follow a Saved Layout." : nil
-        case .action(.saveCurrentLayout): return model.saveCurrentLayoutProblem(on: target.wheel?.displayID ?? target.display)
+        case .action(.undoApply): return model.undoApplyProblem(on: target.wheel?.displayID)
+        case .action(.stopFollowing): return model.followedSavedLayout(on: target.workDisplay) == nil ? "This desktop does not follow a Saved Layout." : nil
+        case .action(.saveCurrentLayout): return model.saveCurrentLayoutProblem(on: target.workDisplay)
         case .action(.savedLayoutsMenu), .action(.openSettings), .unknown: return nil
         case .action(.nextPreset):
             if let problem = model.commandSettingsProblem { return problem }
@@ -199,18 +202,18 @@ enum CommandAvailability: Equatable {
             if let display = modeDisplay(target) { model.setActiveMode(mode, on: display) } else { model.setActiveMode(mode) }
         case let .preset(preset): model.performTabbed(.preset(preset, grouping: .keepTabGroups))
         case let .toggle(value): toggle(value, target)
-        case let .savedLayout(file): model.applySavedLayoutReportingRefusal(file)
+        case let .savedLayout(file): model.applySavedLayoutReportingRefusal(file, display: target.workDisplay)
         case .desktop, .workspace: travel(.to(command), target)
         case .unknown: break
         case let .action(action):
             switch action {
             case .repairLayout: model.repairCurrentLayout()
-            case .chooseLayout: model.showLayoutGallery(on: target.wheel?.displayID ?? target.display)
-            case .undoApply: model.undoApply()
+            case .chooseLayout: model.showLayoutGallery(on: target.workDisplay)
+            case .undoApply: model.undoApply(on: target.wheel?.displayID)
             case .stopFollowing:
-                model.stopFollowingSavedLayout()
+                model.stopFollowingSavedLayout(on: target.workDisplay)
                 confirm("Stopped following the Saved Layout", target)
-            case .saveCurrentLayout: model.saveCurrentLayout(on: target.wheel?.displayID ?? target.display)
+            case .saveCurrentLayout: model.saveCurrentLayout(on: target.workDisplay)
             case .savedLayoutsMenu: presentMenu(savedLayoutsMenu(target))
             case .desktopsMenu: presentMenu(desktopsMenu(target))
             case .nextDesktop: travel(.steps(1), target)
@@ -259,8 +262,12 @@ enum CommandAvailability: Equatable {
         return known
     }
 
+    /// The display of the desktop commands. A wheel without a window opened
+    /// for one desktop, so it keeps that display when the pointer leaves it.
     private func display(_ target: CommandTarget) -> DisplayID? {
-        target.display ?? target.desktop?.displayID ?? (target.surface == nil ? nil : runtime?.displayUnderPointer())
+        if let named = target.display ?? target.desktop?.displayID { return named }
+        if let wheel = target.wheel, wheel.windowID == nil { return wheel.displayID }
+        return target.surface == nil ? nil : runtime?.displayUnderPointer()
     }
 
     /// Nil means the display in use, for the check and for the command.
@@ -434,7 +441,18 @@ enum CommandAvailability: Equatable {
     }
 
     func savedLayoutsMenu(_ target: CommandTarget) -> NSMenu {
-        let layouts = model.savedLayoutActions.entries.map { menuItem(.savedLayout(file: $0.file), target, showsReason: true) }
+        func items(_ entries: [SavedLayoutActionEntry]) -> [NSMenuItem] {
+            entries.map { menuItem(.savedLayout(file: $0.file), target, showsReason: true) }
+        }
+        // As in Grouped, "Show in the Layout Wheel" puts a layout in reach.
+        let shown = model.savedLayoutActions.wheelEntries, files = Set(shown.map(\.file))
+        let others = model.savedLayoutActions.entries.filter { !files.contains($0.file) }
+        var layouts = items(shown.isEmpty ? others : shown)
+        if !shown.isEmpty, !others.isEmpty {
+            let more = NSMenuItem(title: "Other Saved Layouts", action: nil, keyEquivalent: "")
+            more.submenu = menu(more.title, items(others))
+            layouts.append(more)
+        }
         return menu("Saved Layouts", layouts + (layouts.isEmpty ? [] : [nil]) + [
             menuItem(.action(.saveCurrentLayout), target, showsReason: true),
             WorkspaceMenuItem(title: "Open Saved Layouts Settings…") { [weak self] in self?.openSettings(.savedLayouts) },

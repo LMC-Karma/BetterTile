@@ -16,6 +16,10 @@ public struct LayoutWheelTarget: Equatable, Sendable {
     public var layoutMode: LayoutMode?
     public var desktopSessionID: DesktopSessionID?
     public var nativeSpaceID: NativeSpaceID?
+    /// The wheel opened for a desktop that shows no window at all.
+    public var desktopIsEmpty = false
+    /// Why a window command cannot run on a target without a window.
+    public var noWindowReason: String { desktopIsEmpty ? "No window on this desktop." : "No eligible focused window." }
 
     public init(windowID: WindowID? = nil, displayID: DisplayID, visibleFrame: BTRect,
                 desktopSessionID: DesktopSessionID? = nil, nativeSpaceID: NativeSpaceID? = nil, layoutMode: LayoutMode? = nil) {
@@ -46,6 +50,10 @@ public struct LayoutWheelPresentation: Equatable, Sendable {
     public var layoutAvailable: Bool = true
     /// The mode of the target desktop. The Mode parent shows its icon.
     public var currentMode: LayoutMode?
+    /// Named in the hub after a preset swap, until something is selected.
+    public var presetName: String?
+    /// The area that every preset of this wheel needs, so a swap never resizes the panel.
+    public var reservedFrame: BTRect?
 }
 
 @MainActor
@@ -64,6 +72,10 @@ protocol LayoutWheelPresenting: AnyObject {
     func discardPreparation()
     func open(_ presentation: LayoutWheelPresentation)
     func update(_ presentation: LayoutWheelPresentation)
+    /// Shows another preset in the open wheel. The placement may be larger, or moved to stay on the screen.
+    func swap(_ presentation: LayoutWheelPresentation)
+    /// Gives the presenter time to get ready for the swap that would come next.
+    func prepareSwap(to presentation: LayoutWheelPresentation)
     func showPlacements(_ placements: [Placement])
     func hidePlacements()
     func close()
@@ -78,6 +90,8 @@ extension LayoutWheelPresenting {
     func beginGesture() {}
     func prepareToOpen(configuration: LayoutWheelConfiguration, appearance: OverlayAppearance) {}
     func discardPreparation() {}
+    func swap(_ presentation: LayoutWheelPresentation) { update(presentation) }
+    func prepareSwap(to presentation: LayoutWheelPresentation) {}
 
     func end(_ acknowledgment: LayoutWheelAcknowledgment) { close() }
 }
@@ -141,6 +155,15 @@ public final class LayoutWheelController {
     }
     public var gestureBeganHandler: (() -> Void)?
     public var gestureEndedHandler: (() -> Void)?
+    /// The presets that a swap goes through, and the active one. Read once, when the wheel opens.
+    /// The active preset is `configuration.layoutWheel`. Nil, or fewer than two, turns swapping off.
+    public var presets: (() -> (all: [LayoutWheelPreset], active: UUID))?
+    /// The user's own name for a Saved Layout or a workspace in a slot. Read when a gesture starts.
+    public var commandName: ((AppCommand) -> String?)?
+    private var commandNames: [AppCommand: String] = [:]
+    /// Receives the preset that the wheel showed last, after the wheel has closed, also after a
+    /// cancel. Not called when it is the preset that opened.
+    public var onPresetChange: ((UUID) -> Void)?
 
     public var isOpen: Bool {
         if case .open = phase { return true }
@@ -194,7 +217,22 @@ public final class LayoutWheelController {
         var openedAt: TimeInterval = 0
         var pointerSamples = 0
         var lastSampleAt: TimeInterval?
+        /// Present only when there is another preset to swap to.
+        var cycle: LayoutWheelPresetCycle?
+        var swapModifier: ShortcutModifiers?
+        /// Set while the swap modifier is down: the number of key presses the system had seen then.
+        var swapKeyCount: UInt32?
+        /// Where the pointer must move away from before it selects: the opening position, or its
+        /// position at the last swap.
+        var restOrigin: BTPoint
+        var swappedAt: TimeInterval?
+        var namesPreset = false
+        var reservedFrame: BTRect?
     }
+    /// After a swap the pointer selects nothing for this long, because the new icons are not all
+    /// visible yet.
+    static let swapRest: TimeInterval = 0.1
+    private var armTask: Task<Void, Never>?
     private var holdBeganAt: TimeInterval = 0
     // Remains set through target capture and monitor installation. Those can
     // skip an open after the pending phase has become an open session.
@@ -232,6 +270,7 @@ public final class LayoutWheelController {
         @escaping @MainActor (LayoutWheelInput) -> Bool
     ) -> Any?
     private let modifierFlagsProvider: @MainActor () -> UInt?
+    private let keyDownCount: @MainActor () -> UInt32
     private var lastModifierInput = LayoutWheelInput()
     private var middleClickIsHeld = false
     private let removeMonitor: (Any) -> Void
@@ -245,6 +284,8 @@ public final class LayoutWheelController {
     /// hold that just committed would immediately start another activation.
     private var isArmed = true
     private var isStarted = false
+    private var menuObserver: (any NSObjectProtocol)?
+    private var keysAfterMenuTask: Task<Void, Never>?
     private var flagsMonitorGeneration: UInt64 = 0
     private var keyMonitorGeneration: UInt64 = 0
     private var pointerMonitorGeneration: UInt64 = 0
@@ -295,6 +336,9 @@ public final class LayoutWheelController {
         },
         removeMonitor: @escaping (Any) -> Void = { NSEvent.removeMonitor($0) },
         modifierFlagsProvider: @escaping @MainActor () -> UInt? = { nil },
+        keyDownCount: @escaping @MainActor () -> UInt32 = {
+            CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        },
         middleClickMonitor: LayoutWheelMiddleClickMonitoring = LayoutWheelMiddleClickMonitor()
     ) {
         self.configuration = configuration
@@ -308,6 +352,7 @@ public final class LayoutWheelController {
         self.addLocalMonitor = addLocalMonitor
         self.removeMonitor = removeMonitor
         self.modifierFlagsProvider = modifierFlagsProvider
+        self.keyDownCount = keyDownCount
         self.middleClickMonitor = middleClickMonitor
         configurePresenter(presenter)
         middleClickMonitor.eventHandler = { [weak self] event in
@@ -359,11 +404,46 @@ public final class LayoutWheelController {
     public func start() {
         installedPresenter?.prewarm(configuration: wheel, appearance: configuration.overlayAppearance)
         isStarted = true
+        if menuObserver == nil {
+            menuObserver = NotificationCenter.default.addObserver(
+                forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.readKeysAfterMenu() } }
+        }
         syncMonitoring()
+    }
+
+    /// The key monitors see nothing while a menu of BetterTile is open. The wheel can open one
+    /// while the last trigger keys are still coming up, and the next press would then not count.
+    /// A desktop shortcut such as Control-Right Arrow closes the menu with its key still down, and
+    /// that key-up can be lost too, so the keys are read for one more second at most.
+    private func readKeysAfterMenu() {
+        keysAfterMenuTask?.cancel()
+        keysAfterMenuTask = nil
+        guard !armIfKeysAreUp() else { return }
+        keysAfterMenuTask = Task { @MainActor [weak self] in
+            for _ in 0..<50 {
+                do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                guard let self, !self.armIfKeysAreUp() else { return }
+            }
+        }
+    }
+
+    /// True when there is nothing more to read.
+    private func armIfKeysAreUp() -> Bool {
+        guard isStarted, case .idle = phase, let flags = modifierFlagsProvider() else { return true }
+        let input = LayoutWheelInput(flags: NSEvent.ModifierFlags(rawValue: flags))
+        lastModifierInput = input
+        guard keyboardIsNeutral(input) else { return false }
+        isArmed = true
+        return true
     }
 
     public func stop() {
         isStarted = false
+        if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
+        menuObserver = nil
+        keysAfterMenuTask?.cancel()
+        keysAfterMenuTask = nil
         cancel(reason: .stopped)
         syncMonitoring()
     }
@@ -386,9 +466,21 @@ public final class LayoutWheelController {
 
     private var wheel: LayoutWheelConfiguration {
         var wheel = configuration.layoutWheel
+        // An open wheel reads its preset from its own session, so a swap changes no configuration.
+        if case let .open(session) = phase, let cycle = session.cycle, cycle.changed != nil {
+            wheel = wheel.showing(cycle.shown.contents)
+        }
         wheel.savedLayouts = savedLayouts
         wheel.browsingSavedLayouts = browsingSavedLayouts
+        wheel.names = commandNames
         return wheel
+    }
+
+    /// Before the wheel draws anything, for every preset that this gesture can show.
+    private func readCommandNames() {
+        guard let commandName else { return }
+        let contents = (presets?().all ?? []).map(\.contents) + [configuration.layoutWheel]
+        commandNames = contents.reduce(into: [:]) { $0.merge($1.names(commandName)) { first, _ in first } }
     }
     private var cachedLiquidContent: LayoutWheelLiquidContent?
 
@@ -441,32 +533,7 @@ public final class LayoutWheelController {
 
     private func syncMonitoring() {
         if isStarted, isKeyboardTriggerEnabled {
-            let generation = flagsMonitorGeneration
-            let handler: (NSEvent) -> Void = { [weak self] event in
-                let input = Self.localMonitorInput(for: event)
-                Task { @MainActor in
-                    #if BETTERTILE_TEST_HOOKS
-                    defer { self?.globalInputHandledForTesting?() }
-                    #endif
-                    guard let self, self.isStarted, self.flagsMonitorGeneration == generation else { return }
-                    self.handleModifierInput(input)
-                }
-            }
-            if flagsMonitor == nil, localFlagsMonitor == nil, let flags = modifierFlagsProvider() {
-                let input = LayoutWheelInput(flags: NSEvent.ModifierFlags(rawValue: flags))
-                lastModifierInput = input
-                isArmed = keyboardIsNeutral(input)
-            }
-            if flagsMonitor == nil {
-                flagsMonitor = addGlobalMonitor([.flagsChanged], handler)
-            }
-            if localFlagsMonitor == nil {
-                localFlagsMonitor = addLocalMonitor([.flagsChanged]) { [weak self] input in
-                    guard let self, self.isStarted, self.flagsMonitorGeneration == generation else { return false }
-                    self.handleModifierInput(input)
-                    return false
-                }
-            }
+            installModifierMonitors()
             if flagsMonitor == nil || localFlagsMonitor == nil {
                 keyboardMonitoringFailure =
                     "BetterTile could not monitor the Layout Wheel modifier trigger."
@@ -489,6 +556,46 @@ public final class LayoutWheelController {
         publishMonitoringFailure()
     }
 
+    private func installModifierMonitors() {
+        let generation = flagsMonitorGeneration
+        let handler: (NSEvent) -> Void = { [weak self] event in
+            let input = Self.localMonitorInput(for: event)
+            Task { @MainActor in
+                #if BETTERTILE_TEST_HOOKS
+                defer { self?.globalInputHandledForTesting?() }
+                #endif
+                guard let self, self.isStarted, self.flagsMonitorGeneration == generation else { return }
+                self.handleModifierInput(input)
+            }
+        }
+        if flagsMonitor == nil, localFlagsMonitor == nil, let flags = modifierFlagsProvider() {
+            let input = LayoutWheelInput(flags: NSEvent.ModifierFlags(rawValue: flags))
+            lastModifierInput = input
+            isArmed = keyboardIsNeutral(input)
+        }
+        if flagsMonitor == nil {
+            flagsMonitor = addGlobalMonitor([.flagsChanged], handler)
+        }
+        if localFlagsMonitor == nil {
+            localFlagsMonitor = addLocalMonitor([.flagsChanged]) { [weak self] input in
+                guard let self, self.isStarted, self.flagsMonitorGeneration == generation else { return false }
+                self.handleModifierInput(input)
+                return false
+            }
+        }
+    }
+
+    /// Without a keyboard trigger, BetterTile watches modifiers only while a wheel that can swap
+    /// presets is open. The wheel works without swapping when these monitors are unavailable.
+    private func syncSwapModifierMonitors() {
+        guard isStarted, !isKeyboardTriggerEnabled else { return }
+        if case let .open(session) = phase, session.swapModifier != nil {
+            installModifierMonitors()
+            if flagsMonitor != nil, localFlagsMonitor != nil { return }
+        }
+        if flagsMonitor != nil || localFlagsMonitor != nil { retireModifierMonitors() }
+    }
+
     private func retireModifierMonitors() {
         flagsMonitorGeneration &+= 1
         if let flagsMonitor { removeMonitor(flagsMonitor); self.flagsMonitor = nil }
@@ -498,6 +605,7 @@ public final class LayoutWheelController {
     @discardableResult
     private func syncGestureMonitors() -> Bool {
         syncMouseOwnership()
+        syncSwapModifierMonitors()
         let needsKeys: Bool
         let needsPointer: Bool
         switch phase {
@@ -636,6 +744,7 @@ public final class LayoutWheelController {
         let wasOpen = isOpen
         phase = .idle
         presenter.discardPreparation()
+        cancelArming()
         fanTask?.cancel()
         fanTask = nil
         activationTask?.cancel()
@@ -666,6 +775,7 @@ public final class LayoutWheelController {
         if let mouseDownMonitor { removeMonitor(mouseDownMonitor); self.mouseDownMonitor = nil }
         if let localMouseDownMonitor { removeMonitor(localMouseDownMonitor); self.localMouseDownMonitor = nil }
         syncMouseOwnership()
+        syncSwapModifierMonitors()
         keyboardMonitoringFailure = "BetterTile could not monitor the active Layout Wheel gesture."
         publishMonitoringFailure()
     }
@@ -691,9 +801,91 @@ public final class LayoutWheelController {
         var input = input
         if isOpen, !input.isFunctionKeyEvent { input = input.withoutFunctionFlag }
         lastModifierInput = input
+        if handleSwapModifier(input) { return }
         guard !middleClickIsHeld else { return }
         if wheel.triggers.keyboard == .rightControl { handleRightControl(input) }
         else { handleChordModifiers(input) }
+    }
+
+    /// Pressing and releasing the swap modifier alone, with the trigger still held, shows the next
+    /// preset. Any other change while it is down cancels. Returns true when the gesture goes on, so
+    /// the trigger's own rules must not read this input.
+    private func handleSwapModifier(_ input: LayoutWheelInput) -> Bool {
+        guard case var .open(session) = phase, let swapModifier = session.swapModifier else { return false }
+        let rest = input.removing(swapModifier)
+        let triggerIsHeld = switch session.trigger {
+        case .keyboard:
+            rest.modifiers.intersection(LayoutWheelConfiguration.supportedKeyboardModifiers)
+                == wheel.keyboardModifiers && !input.functionIsDown
+        case .rightControl: rest.isRightControlOnly
+        case .middleClick:
+            // Option can come up during an Option-middle click, as it can without presets.
+            (wheel.triggers.mouse == .optionMiddleClick ? rest.removing(.option) : rest).modifiers.isEmpty
+                && !input.functionIsDown
+        }
+        let isDown = input.modifiers.contains(swapModifier)
+        guard triggerIsHeld else {
+            if isDown || session.swapKeyCount != nil || session.trigger == .middleClick {
+                cancel(reason: .extraModifier)
+            }
+            return false
+        }
+        if isDown {
+            if session.swapKeyCount == nil {
+                session.swapKeyCount = keyDownCount()
+                phase = .open(session)
+            }
+        } else if let count = session.swapKeyCount {
+            // The key monitors do not see a hot key, or a key that another app takes. The system's
+            // count of key presses does, so Command-Space, for example, never swaps.
+            if count == keyDownCount() { swapPreset() } else { cancel(reason: .ordinaryKey) }
+        }
+        return true
+    }
+
+    /// Shows the next preset over the same window. Nothing is selected until the pointer moves
+    /// away from where it is now, or a key selects.
+    private func swapPreset() {
+        guard case var .open(session) = phase, session.cycle != nil else { return }
+        let began = now()
+        let pointer = pointerProvider()
+        fanTask?.cancel()
+        fanTask = nil
+        cancelArming()
+        browsingSavedLayouts = false; savedNavigationOrigin = nil
+        session.cycle?.swap()
+        session.swapKeyCount = nil
+        session.selection = nil
+        session.fan = .init()
+        session.previewedFan = nil
+        session.pointerVector = nil
+        session.hasPointerMoved = false
+        session.restOrigin = pointer
+        session.lastPointerPosition = pointer
+        session.swappedAt = now()
+        session.namesPreset = true
+        phase = .open(session)
+        // The wheel stays where it is, unless a larger preset would leave the screen.
+        var placement = makePlacement(anchor: session.placement.center, target: session.target)
+        placement.anchor = session.placement.anchor
+        session.placement = placement
+        phase = .open(session)
+        presenter.hidePlacements()
+        presenter.swap(presentation(for: session))
+        Self.log.debug("""
+            wheel preset swapped: took \((self.now() - began) * 1000, format: .fixed(precision: 1), privacy: .public) ms
+            """)
+        prepareNextSwap()
+        checkCommands()
+    }
+
+    private func prepareNextSwap() {
+        guard case let .open(session) = phase, let cycle = session.cycle else { return }
+        var next = presentation(for: session)
+        next.configuration = next.configuration.showing(cycle.next.contents)
+        next.selection = nil
+        next.fan = .init()
+        presenter.prepareSwap(to: next)
     }
 
     private func keyboardIsNeutral(_ input: LayoutWheelInput) -> Bool {
@@ -798,6 +990,7 @@ public final class LayoutWheelController {
         holdBeganAt = now()
         unresolvedHold = generation
         recordActivation("wheel hold started: hold=\(generation)")
+        readCommandNames()
         presenter.prepareToOpen(configuration: wheel, appearance: configuration.overlayAppearance)
         phase = .pending(generation: generation, trigger: trigger)
         guard syncGestureMonitors() else { return }
@@ -839,8 +1032,11 @@ public final class LayoutWheelController {
     }
 
     private func handleKeyDown(keyCode: UInt16) {
-        if isOpen {
-            if let key = LayoutWheelKey(keyCode: keyCode) {
+        if case let .open(session) = phase {
+            if session.swapKeyCount != nil {
+                // The swap modifier is part of a shortcut.
+                cancel(reason: .ordinaryKey)
+            } else if let key = LayoutWheelKey(keyCode: keyCode) {
                 handleKey(key)
             } else {
                 cancel(reason: .ordinaryKey)
@@ -899,6 +1095,34 @@ public final class LayoutWheelController {
         )
     }
 
+    /// The drawn sizes of the presets at the last opening. Working them out costs part of a
+    /// millisecond, so an opening reuses them until a preset changes.
+    private var presetSizes: (wheels: [LayoutWheelConfiguration], diameters: [Double]) = ([], [])
+
+    private func diameters(of wheels: [LayoutWheelConfiguration]) -> [Double] {
+        if presetSizes.wheels != wheels {
+            presetSizes = (wheels, wheels.map { LayoutWheelLiquidDefaults.content(configuration: $0).diameter })
+        }
+        return presetSizes.diameters
+    }
+
+    /// The area that covers the open wheel and every preset it can swap to.
+    private func reservedFrame(for cycle: LayoutWheelPresetCycle, placement: LayoutWheelPlacement,
+                               target: LayoutWheelTarget) -> BTRect? {
+        guard presenter.usesLiquidGeometry else { return nil }
+        let wheel = wheel
+        let padding = LayoutWheelLiquidDefaults.overflowPadding * wheel.appearance.size.scale
+        var left = placement.frame.minX, top = placement.frame.minY
+        var right = placement.frame.maxX, bottom = placement.frame.maxY
+        for diameter in diameters(of: cycle.presets.map { wheel.showing($0.contents) }) {
+            let frame = LayoutWheelPlacement.clamped(anchor: placement.center, diameter: diameter,
+                                                     overflowPadding: padding, visibleFrame: target.visibleFrame).frame
+            left = min(left, frame.minX); top = min(top, frame.minY)
+            right = max(right, frame.maxX); bottom = max(bottom, frame.maxY)
+        }
+        return BTRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
     private func open(anchor: BTPoint, trigger: Trigger) {
         guard let target = captureHandler?(anchor) else {
             // Nothing eligible to act on. Do not open an empty wheel.
@@ -910,15 +1134,26 @@ public final class LayoutWheelController {
             isArmed = false
             return
         }
+        if trigger == .middleClick { readCommandNames() }
         presenter.beginGesture()
         let placement = makePlacement(anchor: anchor, target: target)
-        var session = Session(target: target, trigger: trigger, placement: placement)
+        var session = Session(target: target, trigger: trigger, placement: placement, restOrigin: anchor)
         session.openedAt = now()
         if target.windowID == nil {
-            for action in WindowAction.allCases {
-                session.unavailableReasons[.windowAction(action)] = "No eligible focused window."
+            // Show Tab Bar acts on the desktop. Its preview knows whether it can.
+            for action in WindowAction.allCases where action != .showTabBar {
+                session.unavailableReasons[.windowAction(action)] = target.noWindowReason
             }
-            session.unavailableReasons[.repairBento] = "No eligible focused window."
+            session.unavailableReasons[.repairBento] = target.noWindowReason
+        }
+        if let presets = presets?(),
+           let cycle = LayoutWheelPresetCycle(presets: presets.all, active: presets.active, configuration: wheel) {
+            session.swapModifier = trigger == .middleClick ? wheel.triggers.mouseSwapModifier
+                : wheel.triggers.keyboardSwapModifier
+            if session.swapModifier != nil {
+                session.cycle = cycle
+                session.reservedFrame = reservedFrame(for: cycle, placement: placement, target: target)
+            }
         }
         phase = .open(session)
         guard syncGestureMonitors() else { return }
@@ -934,6 +1169,7 @@ public final class LayoutWheelController {
         if usedLiquidGeometry != presenter.usesLiquidGeometry {
             presenter.close()
             session.placement = makePlacement(anchor: anchor, target: target)
+            session.reservedFrame = nil
             phase = .open(session)
             presenter.open(presentation(for: session))
         }
@@ -941,6 +1177,26 @@ public final class LayoutWheelController {
             wheel presenter returned \((self.now() - session.openedAt) * 1000, format: .fixed(precision: 1), privacy: .public) ms after the open request
             """)
         refreshPreview()
+        prepareNextSwap()
+        checkCommands()
+    }
+
+    /// Dims the commands that cannot run now. The wheel is already visible, so
+    /// a slow check cannot delay it.
+    private func checkCommands() {
+        guard case let .open(opened) = phase, wheel.style == .custom else { return }
+        Task { @MainActor [weak self] in
+            guard let self, case var .open(session) = phase, session.openedAt == opened.openedAt,
+                  session.swappedAt == opened.swappedAt else { return }
+            let before = session.unavailableReasons
+            for command in Set(wheel.activeRings.flatMap { $0 == .inner ? wheel.innerSlots : wheel.outerSlots }.compactMap { $0 }) {
+                guard case .app = command, case let .unavailable(reason) = previewHandler?(command, session.target) else { continue }
+                session.unavailableReasons[command] = reason
+            }
+            guard session.unavailableReasons != before else { return }
+            phase = .open(session)
+            presenter.update(presentation(for: session))
+        }
     }
 
     func handleMiddleClick(_ event: LayoutWheelMiddleClickEvent) {
@@ -953,16 +1209,23 @@ public final class LayoutWheelController {
             middleClickIsHeld = true
             open(anchor: event.position, trigger: .middleClick)
         case .dragged:
-            guard isMiddleClickGestureOpen else { return }
+            // A drag from before the last swap says nothing about the preset shown now.
+            guard case let .open(session) = phase, session.trigger == .middleClick,
+                  Double(event.timestamp) / 1e9 >= session.swappedAt ?? 0 else { return }
             handlePointer(event.position)
         case .up:
             middleClickIsHeld = false
             isArmed = keyboardIsNeutral(lastModifierInput)
             syncMouseOwnership()
-            guard isMiddleClickGestureOpen else { return }
+            guard case let .open(session) = phase, session.trigger == .middleClick else { return }
+            if let swapModifier = session.swapModifier,
+               session.swapKeyCount != nil || event.modifiers.contains(swapModifier) {
+                cancel(reason: .extraModifier)
+                return
+            }
             if wheel.style == .grouped {
                 handlePointer(event.position)
-            } else if case let .open(session) = phase {
+            } else {
                 resampleCustomPointer(at: event.position, in: session)
             }
             release()
@@ -975,9 +1238,14 @@ public final class LayoutWheelController {
         phase = .open(session)
         if !session.hasPointerMoved {
             // Opening near an edge can place a slice under the stationary
-            // pointer. Require deliberate movement before choosing anything.
-            guard hypot(position.x - session.placement.anchor.x,
-                        position.y - session.placement.anchor.y) > 5 else { return }
+            // pointer, and a swap changes the slice under it. Require
+            // deliberate movement before choosing anything.
+            guard hypot(position.x - session.restOrigin.x,
+                        position.y - session.restOrigin.y) > 5 else { return }
+            if let restEnds = session.swappedAt.map({ $0 + Self.swapRest }), now() < restEnds {
+                scheduleArming(at: restEnds)
+                return
+            }
             session.hasPointerMoved = true
             Self.log.debug("""
                 wheel pointer armed \((self.now() - session.openedAt) * 1000, format: .fixed(precision: 0), privacy: .public) ms after open
@@ -1028,9 +1296,28 @@ public final class LayoutWheelController {
     /// Custom keeps no hysteresis, so the release position is the selection.
     /// An unchanged position leaves keyboard navigation in charge.
     private func resampleCustomPointer(at position: BTPoint, in session: Session) {
-        guard position != (session.lastPointerPosition ?? session.placement.anchor) else { return }
+        guard position != (session.lastPointerPosition ?? session.restOrigin) else { return }
         handlePointer(position)
     }
+
+    /// The pointer can move and stop before the rest after a swap is over. It selects then.
+    private func scheduleArming(at deadline: TimeInterval) {
+        guard armTask == nil else { return }
+        let delay = max(0, deadline - now())
+        armTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.handleArmingDeadline()
+        }
+    }
+
+    func handleArmingDeadline() {
+        armTask = nil
+        guard case let .open(session) = phase, let position = session.lastPointerPosition else { return }
+        handlePointer(position)
+    }
+
+    private func cancelArming() { armTask?.cancel(); armTask = nil }
 
     private func scheduleFanDeadline() {
         fanTask?.cancel()
@@ -1068,6 +1355,11 @@ public final class LayoutWheelController {
         case .commit:
             if session.trigger != .middleClick { release() }
         default:
+            // After a swap, a key selects at once. The pointer must then move again to take over.
+            if session.swappedAt != nil, !session.hasPointerMoved, let position = session.lastPointerPosition {
+                session.restOrigin = position
+                phase = .open(session)
+            }
             if wheel.style == .grouped {
                 if key == .outerRing, session.fan.command == .savedLayouts {
                     browsingSavedLayouts = true
@@ -1121,7 +1413,9 @@ public final class LayoutWheelController {
             fan: session.fan,
             pointer: presenter.usesLiquidGeometry ? session.pointerVector : nil,
             layoutAvailable: session.target.layoutMode == .tabbed,
-            currentMode: session.target.layoutMode
+            currentMode: session.target.layoutMode,
+            presetName: session.namesPreset && session.selection == nil ? session.cycle?.shown.name : nil,
+            reservedFrame: session.reservedFrame
         )
     }
 
@@ -1129,6 +1423,8 @@ public final class LayoutWheelController {
     /// shows nothing, so the wheel never implies a placement that cannot happen.
     private func refreshPreview() {
         guard case var .open(session) = phase else { return }
+        // The hub names a new preset only until something is selected.
+        if session.selection != nil { session.namesPreset = false; phase = .open(session) }
         defer { presenter.update(presentation(for: session)) }
         if session.previewedFan != session.fan.openSector {
             session.previewedFan = session.fan.openSector
@@ -1227,11 +1523,14 @@ public final class LayoutWheelController {
 
     private func finish(_ acknowledgment: LayoutWheelAcknowledgment = .cancel) {
         let endedWithKeyboard: Bool
+        var changedPreset: UUID?
         if case let .open(session) = phase {
             endedWithKeyboard = session.trigger != .middleClick
+            changedPreset = session.cycle?.changed
         } else {
             endedWithKeyboard = false
         }
+        cancelArming()
         phase = .idle
         browsingSavedLayouts = false; savedNavigationOrigin = nil
         activationTask?.cancel()
@@ -1243,6 +1542,7 @@ public final class LayoutWheelController {
         presenter.hidePlacements()
         presenter.end(acknowledgment)
         gestureEndedHandler?()
+        if let changedPreset { onPresetChange?(changedPreset) }
     }
 
     static func systemPointerPosition() -> BTPoint {
@@ -1348,6 +1648,12 @@ final class LayoutWheelPanelPresenter: LayoutWheelPresenting {
         if scene.presentation != presentation { scene.presentation = presentation }
     }
 
+    func swap(_ presentation: LayoutWheelPresentation) {
+        update(presentation)
+        guard let scene else { return }
+        position(at: presentation.placement, size: scene.renderer.intrinsicContentSize)
+    }
+
     func close() {
         presentationGeneration += 1
         scene?.renderer.stop()
@@ -1401,6 +1707,7 @@ struct LayoutWheelRuntimeContent: View {
     var body: some View {
         var view = LayoutWheelView(scene.presentation)
         view.retainedRenderer = scene.renderer
+        view.presetName = scene.presentation.presetName
         return view
     }
 }

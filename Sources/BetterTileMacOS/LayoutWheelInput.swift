@@ -37,6 +37,21 @@ struct LayoutWheelInput: Equatable, Sendable {
         input.rawModifierFlags &= ~NSEvent.ModifierFlags.function.rawValue
         return input
     }
+    /// The same input without one modifier, on either side of the keyboard.
+    func removing(_ modifier: ShortcutModifiers) -> Self {
+        var input = self
+        input.modifiers.subtract(modifier)
+        let keys: [(ShortcutModifiers, NSEvent.ModifierFlags, Int32)] = [
+            (.command, .command, NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK),
+            (.shift, .shift, NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK),
+            (.option, .option, NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK),
+            (.control, .control, NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK),
+        ]
+        for (key, flag, sides) in keys where modifier.contains(key) {
+            input.rawModifierFlags &= ~(flag.rawValue | UInt(sides))
+        }
+        return input
+    }
     var isRightControlOnly: Bool {
         modifiers == .control && rightControlIsDown && !hasOtherSideKey && !functionIsDown
     }

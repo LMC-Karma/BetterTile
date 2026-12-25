@@ -33,9 +33,12 @@ enum LayoutWheelEditorSelection: Equatable, Hashable {
         }
     }
 
-    /// The command Reset Slot restores, from the Core defaults for this content and level count.
-    func defaultCommand(in wheel: LayoutWheelConfiguration) -> LayoutWheelCommand? {
+    /// The command Reset Slot restores: the one of the built-in preset, else the Core default for
+    /// this content and level count.
+    func defaultCommand(in wheel: LayoutWheelConfiguration, builtIn: LayoutWheelPreset? = nil) -> LayoutWheelCommand? {
         guard case let .slot(slot) = self else { return nil }
+        // Windows is the Core default. Its bottom slot depends on the level count.
+        if wheel.style == .custom, let builtIn, builtIn.contents.levelCount == .two { return builtIn.contents.command(at: slot) }
         return LayoutWheelConfiguration(style: wheel.style, levelCount: wheel.levelCount).command(at: slot)
     }
 
@@ -96,14 +99,14 @@ enum LayoutWheelEditorSelection: Equatable, Hashable {
         switch self {
         case let .slot(slot):
             let ring = wheel.levelCount == .two ? (slot.ring == .inner ? "Inner · " : "Outer · ") : ""
-            return (ring + slot.sector.displayName, LayoutWheelSlot(command: command(in: wheel)).label)
+            return (ring + slot.sector.displayName, wheel.slot(command(in: wheel)).label)
         case let .group(sector):
             let contents = wheel.group(at: sector)
-            let name = contents.quickAction.map { LayoutWheelSlot(command: $0).label }
+            let name = contents.quickAction.map { wheel.slot($0).label }
                 ?? (contents.options.isEmpty ? LayoutWheelSlot.empty.label : "Open fan")
             return (LayoutWheelGroup.at(sector).title, name)
         case let .child(sector, _):
-            return (LayoutWheelGroup.at(sector).title, LayoutWheelSlot(command: command(in: wheel)).label)
+            return (LayoutWheelGroup.at(sector).title, wheel.slot(command(in: wheel)).label)
         }
     }
 }
@@ -461,7 +464,7 @@ struct LayoutWheelEditorDiagram: View {
                        geometry: LayoutWheelEditorGeometry) -> some View {
         let size = LayoutWheelEditorGeometry.childSize
         let isSelected = selection == item
-        let label = LayoutWheelSlot(command: item.command(in: wheel)).label
+        let label = wheel.slot(item.command(in: wheel)).label
         return Button { select(item) } label: {
             ZStack {
                 if let droplet = picture?.droplet {
@@ -699,43 +702,5 @@ struct LayoutWheelCommandIcon: View {
             }
         }
         .frame(width: size * 1.3, height: size * 1.3)
-    }
-}
-
-struct LayoutWheelCommandPicker: View {
-    let choose: (LayoutWheelCommand?) -> Void
-    @State private var query = ""
-
-    static let commands: [LayoutWheelCommand?] = [nil]
-        + LayoutWheelActionGroup.groupedActions.map { .windowAction($0) }
-        + [.windowAction(.showTabBar), .repairBento]
-        + LayoutMode.allCases.map { .setMode($0) }
-        + TabbedPreset.allCases.map { .chooseLayout($0) }
-
-    static func matches(_ query: String) -> [LayoutWheelCommand?] {
-        commands.filter { query.isEmpty || LayoutWheelSlot(command: $0).label.localizedStandardContains(query) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("Search commands", text: $query).textFieldStyle(.roundedBorder)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Self.matches(query), id: \.self) { command in
-                        Button { choose(command) } label: {
-                            HStack(spacing: 10) {
-                                LayoutWheelCommandIcon(command: command)
-                                Text(LayoutWheelSlot(command: command).label)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(6).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    if Self.matches(query).isEmpty { Text("No commands match.").foregroundStyle(.secondary).padding(6) }
-                }
-            }
-        }
-        .padding(16).frame(width: 290, height: 330)
     }
 }

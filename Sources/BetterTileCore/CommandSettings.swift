@@ -38,15 +38,20 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     /// Set from the first write of a save until its last one. It is what
     /// `configuration.json` holds when the second write did not happen.
     public private(set) var previousMirror: Mirror?
+    /// The built-in presets join once, so one that the user deleted stays
+    /// deleted. A file without this value is from before they existed.
+    private var hasBuiltIns: Bool?
 
-    /// First launch: the user's wheel becomes the first preset, unchanged.
+    /// First launch: the user's wheel becomes the first preset, unchanged, and
+    /// the built-in presets follow.
     public init(_ configuration: BetterTileConfiguration) {
-        let preset = LayoutWheelPreset(name: "My Wheel", icon: "circle.grid.3x3", contents: configuration.layoutWheel.normalized())
+        let preset = LayoutWheelPreset(name: LayoutWheelPreset.ownWheelName, contents: configuration.layoutWheel.normalized())
         presets = [preset]
         activePreset = preset.id
         shortcuts = [:]
         panelItems = configuration.menuBarActions.map(AppCommand.window)
         mirror = Mirror(configuration)
+        addBuiltIns()
     }
 
     public var active: LayoutWheelPreset {
@@ -71,12 +76,98 @@ public struct CommandSettings: Codable, Equatable, Sendable {
         return current.withContents(of: preset.contents)
     }
 
-    /// Refuses a list that leaves the active preset or two presets with one ID.
-    public mutating func setPresets(_ next: [LayoutWheelPreset]) -> Bool {
-        guard Self.valid(next, active: activePreset) else { return false }
-        presets = next
+    /// Adds the built-in presets after the user's own, once for each user. A
+    /// wheel that nobody edited becomes the built-in one with the same slots.
+    public mutating func addBuiltIns() {
+        guard hasBuiltIns != true else { return }
+        hasBuiltIns = true
+        let known = Set(presets.map(\.id))
+        for preset in LayoutWheelPreset.builtIns where !known.contains(preset.id) {
+            if let index = presets.firstIndex(where: {
+                $0.name == LayoutWheelPreset.ownWheelName && $0.contents.hasContents(of: preset.contents)
+            }) {
+                if presets[index].id == activePreset { activePreset = preset.id }
+                presets[index] = preset
+            } else if presets.count < Self.maximumPresets {
+                presets.append(preset)
+            }
+        }
+    }
+
+    // MARK: The list of presets
+
+    /// The name without spaces around it, shortened to what the file allows,
+    /// with a number when another preset has it. Nil when nothing is left.
+    public func presetName(_ name: String, for id: UUID? = nil) -> String? {
+        func fitted(_ name: String, _ bytes: Int) -> String {
+            var name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            while name.utf8.count > bytes { name.removeLast() }
+            return name
+        }
+        let name = fitted(name.components(separatedBy: .newlines).joined(separator: " "), Self.maximumNameBytes - 4)
+        guard !name.isEmpty else { return nil }
+        let taken = Set(presets.lazy.filter { $0.id != id }.map(\.name))
+        return ([name] + (2...Self.maximumPresets + 1).map { "\(name) \($0)" }).first { !taken.contains($0) }
+    }
+
+    /// A new preset with the standard slots. It becomes the active one, as the
+    /// editor always shows the active preset.
+    public mutating func addPreset(named name: String) -> Bool {
+        guard presets.count < Self.maximumPresets, let name = presetName(name) else { return false }
+        let preset = LayoutWheelPreset(name: name, contents: .init())
+        presets.append(preset)
+        activePreset = preset.id
         return true
     }
+
+    /// The copy follows the original and becomes the active preset.
+    public mutating func duplicatePreset(_ id: UUID) -> Bool {
+        guard presets.count < Self.maximumPresets, let index = presets.firstIndex(where: { $0.id == id }),
+              let name = presetName(presets[index].name + " Copy") else { return false }
+        let copy = LayoutWheelPreset(name: name, contents: presets[index].contents)
+        presets.insert(copy, at: index + 1)
+        activePreset = copy.id
+        return true
+    }
+
+    public mutating func renamePreset(_ id: UUID, to name: String) -> Bool {
+        guard let index = presets.firstIndex(where: { $0.id == id }), let name = presetName(name, for: id) else { return false }
+        presets[index].name = name
+        return true
+    }
+
+    /// The next preset, or the last one, becomes active after the active one.
+    public mutating func deletePreset(_ id: UUID) -> Bool {
+        guard presets.count > 1, let index = presets.firstIndex(where: { $0.id == id }) else { return false }
+        presets.remove(at: index)
+        if activePreset == id { activePreset = presets[min(index, presets.count - 1)].id }
+        return true
+    }
+
+    /// Gives a built-in preset its own slots back and any other the standard
+    /// ones. The name stays.
+    public mutating func resetPreset(_ id: UUID) -> Bool {
+        guard let index = presets.firstIndex(where: { $0.id == id }) else { return false }
+        presets[index].contents = presets[index].standardContents
+        return true
+    }
+
+    /// Brings the built-in presets back as they came, also deleted ones, and
+    /// makes the first of them active. Every preset that the user made stays.
+    public mutating func resetBuiltIns() {
+        for preset in LayoutWheelPreset.builtIns {
+            if let index = presets.firstIndex(where: { $0.id == preset.id }) {
+                presets[index] = preset
+            } else {
+                // More than the maximum would make the file unreadable.
+                if presets.count < Self.maximumPresets { presets.append(preset) }
+            }
+        }
+        activePreset = presets.first { $0.id == LayoutWheelPreset.builtIns[0].id }?.id ?? activePreset
+        hasBuiltIns = true
+    }
+
+    private static let maximumNameBytes = 256
 
     /// The caller also writes the window actions to `menuBarActions`.
     public mutating func setPanelItems(_ items: [AppCommand]) {
@@ -186,7 +277,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
 
     private static func valid(_ presets: [LayoutWheelPreset], active: UUID) -> Bool {
         !presets.isEmpty && presets.count <= maximumPresets && Set(presets.map(\.id)).count == presets.count
-            && presets.contains { $0.id == active } && presets.allSatisfy { !$0.name.isEmpty && $0.name.utf8.count <= 256 }
+            && presets.contains { $0.id == active } && presets.allSatisfy { !$0.name.isEmpty && $0.name.utf8.count <= maximumNameBytes }
     }
 }
 
@@ -211,6 +302,9 @@ extension LayoutWheelConfiguration {
         result.groupOverrides = other.groupOverrides
         return result
     }
+
+    /// Whether the preset part is the same.
+    public func hasContents(of other: Self) -> Bool { withContents(of: other) == self }
 
     func differences(from other: Self) -> Int {
         let slots = [\Self.innerSlots, \.outerSlots, \.groupedInnerSlots].map { path in

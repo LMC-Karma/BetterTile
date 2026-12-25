@@ -286,7 +286,7 @@ private struct WorkspacePreviewView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("Desktop Workspaces").font(.title2.bold())
-                Button("Switch Windows", systemImage: "rectangle.on.rectangle") {
+                Button("Switch Windows", systemImage: "macwindow.and.cursorarrow") {
                     showSwitcher = true
                 }
                 .keyboardShortcut("k", modifiers: .command)

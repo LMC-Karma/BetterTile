@@ -33,7 +33,7 @@ struct SavedLayoutAnywhereSettings: View {
                 Toggle("Show in the menu bar panel", isOn: Binding(get: { settings.showInMenuBar }, set: { on in update { $0.showInMenuBar = on } }))
                     .labelsHidden().toggleStyle(.switch)
             }
-            SettingsRow("Show in the Layout Wheel") {
+            SettingsRow("Show in the Layout Wheel", caption: "Listed first in the wheel’s Saved Layouts menu, and in its Choose Layout group when Grouped.") {
                 Toggle("Show in the Layout Wheel", isOn: Binding(get: { settings.showInWheel }, set: { on in update { $0.showInWheel = on } }))
                     .labelsHidden().toggleStyle(.switch)
             }

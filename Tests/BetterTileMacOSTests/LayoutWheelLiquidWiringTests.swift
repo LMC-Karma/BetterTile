@@ -359,4 +359,57 @@ import Testing
         CATransaction.flush()
         #expect(weakCoordinator == nil && weakRenderer == nil && weakView == nil)
     }
+
+    // MARK: Swapping presets
+
+    /// The real controller, adapter and renderer together. The next wheel is saved in the
+    /// callback, as the owner of the presets does.
+    @Test(.liquidPipeline) func aSwapReachesTheRendererAndSavingItDoesNotRedrawTheClosingWheel() throws {
+        try #require(MTLCreateSystemDefaultDevice() != nil)
+        let clock = WheelTestClock()
+        let renderer = LayoutWheelLiquidPresenter(clock: clock)
+        var preparedWhenSaved = 0
+        let first = LayoutWheelConfiguration(levelCount: .one)
+        let second = LayoutWheelConfiguration(style: .grouped, levelCount: .two)
+        let presets = [LayoutWheelPreset(name: "One", contents: first),
+                       LayoutWheelPreset(name: "Two", contents: second)]
+        let controller = LayoutWheelController(
+            configuration: .init(layoutWheel: first), presenter: LayoutWheelLiquidAdapter(renderer: renderer),
+            pointerProvider: { .init(x: -20_000, y: -20_000) }, addGlobalMonitor: { _, _ in NSObject() },
+            addLocalMonitor: { _, _ in NSObject() }, removeMonitor: { _ in }, keyDownCount: { 0 })
+        controller.captureHandler = { _ in
+            .init(displayID: .init(rawValue: "display"), visibleFrame: .init(x: -21_000, y: -21_000, width: 1600, height: 1600))
+        }
+        controller.presets = { (presets, presets[0].id) }
+        var saved: [UUID] = []
+        controller.onPresetChange = { id in
+            saved.append(id)
+            preparedWhenSaved = renderer.preparationCountForTesting
+            controller.configuration.layoutWheel = controller.configuration.layoutWheel.showing(second)
+        }
+        controller.start()
+        defer { controller.stop() }
+        let chord: ShortcutModifiers = [.control, .option, .shift]
+        controller.handleModifiers(chord)
+        controller.handleActivationDeadline(generation: 1)
+        clock.settle()
+        let panel = renderer.panelForTesting.frame
+
+        controller.handleModifiers(chord.union(.command))
+        controller.handleModifiers(chord)
+        #expect(renderer.contentForTesting?.configuration.style == .grouped)
+        #expect(renderer.stateForTesting.presetName == "Two")
+        clock.settle()
+        #expect(renderer.panelForTesting.frame == panel && panel.width >= LayoutWheelLiquidDefaults.content(configuration: second).diameter - 1)
+
+        controller.handleModifiers([])
+        #expect(saved == [presets[1].id])
+        #expect(renderer.isOpen && !renderer.acceptsInput)
+        // The closing motion goes on. Saving prepares nothing again on its frames.
+        #expect(controller.configuration.layoutWheel.style == .grouped)
+        #expect(renderer.preparationCountForTesting == preparedWhenSaved && renderer.isOpen)
+        clock.settle()
+        #expect(!renderer.isOpen && !renderer.isVisible)
+        #expect(renderer.drawableSizeForTesting == CGSize(width: 1, height: 1))
+    }
 }

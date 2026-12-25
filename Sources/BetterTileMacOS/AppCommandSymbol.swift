@@ -4,15 +4,16 @@
 import BetterTileCore
 
 public extension AppCommand {
-    /// The SF Symbol for menus and wheel slots.
+    /// The SF Symbol for menus and wheel slots. One command has one icon on
+    /// every surface. A wheel shows its icons without names, so no two
+    /// commands of a preset look alike, also not like the drawn mode icons.
     var symbolName: String {
         switch self {
         case let .window(action): action.layoutWheelSymbolName
         case .mode: "slider.horizontal.3"
         case .preset: "rectangle.split.2x2"
         case .savedLayout: "rectangle.split.2x2"
-        case .desktop: "macwindow.on.rectangle"
-        case .workspace: "square.stack.3d.up"
+        case .desktop, .workspace: "rectangle.3.group"
         case .unknown: "questionmark.circle"
         case let .toggle(value):
             switch value {
@@ -23,7 +24,7 @@ public extension AppCommand {
             case .border: "square.dashed"
             case .dimming: "circle.lefthalf.filled"
             case .glide: "wind"
-            case .desktopBar: "menubar.dock.rectangle"
+            case .desktopBar: "dock.rectangle"
             case .desktopBarFold: "rectangle.compress.vertical"
             }
         case let .action(action):
@@ -34,14 +35,14 @@ public extension AppCommand {
             case .stopFollowing: "xmark.circle"
             case .saveCurrentLayout: "viewfinder"
             case .savedLayoutsMenu: "rectangle.stack"
-            case .desktopsMenu: "macwindow.on.rectangle"
-            case .nextDesktop: "arrow.right.square"
-            case .previousDesktop: "arrow.left.square"
-            case .addDesktop: "plus.rectangle.on.rectangle"
+            case .desktopsMenu: "rectangle.3.group"
+            case .nextDesktop: "chevron.right.square"
+            case .previousDesktop: "chevron.left.square"
+            case .addDesktop: "plus.square"
             case .nameDesktop: "pencil"
             case .saveSetup: "square.and.arrow.down"
             case .restoreSetup: "clock.arrow.circlepath"
-            case .windowSwitcher: "rectangle.on.rectangle"
+            case .windowSwitcher: "macwindow.and.cursorarrow"
             case .nextPreset: "circle.grid.3x3"
             case .openSettings: "gearshape"
             }

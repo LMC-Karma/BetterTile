@@ -114,6 +114,9 @@ public struct LayoutWheelConfiguration: Codable, Hashable, Sendable {
     /// Session-only catalog: excluded from CodingKeys and from layout/configuration exports.
     public var savedLayouts: [LayoutWheelSavedLayout] = []
     public var browsingSavedLayouts = false
+    /// Session-only too: the user's own names for the Saved Layouts and
+    /// workspaces in the slots. They are drawn instead of the general titles.
+    public var names: [AppCommand: String] = [:]
     public var style: LayoutWheelStyle
     public var isEnabled: Bool
     public var levelCount: LayoutWheelLevelCount
@@ -440,6 +443,22 @@ public extension LayoutWheelConfiguration {
         let slots = selection.ring == .inner ? innerSlots : outerSlots
         guard slots.indices.contains(selection.sector.rawValue) else { return nil }
         return slots[selection.sector.rawValue]
+    }
+
+    /// Every catalog command in a slot or a group, in either layout.
+    var assignedCommands: Set<AppCommand> {
+        let groups = groupOverrides.values.flatMap { [$0.quickAction] + $0.options }
+        return Set((innerSlots + outerSlots + groupedInnerSlots + groups).compactMap { $0?.appCommand })
+    }
+
+    /// The user's own names for the Saved Layouts and workspaces in the slots.
+    func names(_ title: (AppCommand) -> String?) -> [AppCommand: String] {
+        assignedCommands.reduce(into: [:]) { names, command in
+            switch command {
+            case .savedLayout, .workspace: names[command] = title(command)
+            default: break
+            }
+        }
     }
 
     var activeRings: [LayoutWheelRing] {
