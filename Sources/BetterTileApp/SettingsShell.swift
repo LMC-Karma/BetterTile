@@ -67,9 +67,9 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         switch self {
         case .general: "Check that BetterTile is ready, then adjust how it starts and looks."
         case .windowLayout: "Choose how windows are arranged on each desktop."
-        case .shortcuts: "Set keyboard shortcuts for window actions."
+        case .shortcuts: "Set keyboard shortcuts for BetterTile actions."
         case .snapZones: "Drag a window to a screen edge or corner to place it."
-        case .menuBar: "Choose the menu bar icons and the window actions in your menu."
+        case .menuBar: "Choose the menu bar icons and the actions in your menu."
         case .layoutWheel: "Window, layout and desktop commands around the pointer."
         case .applicationRules: "Choose apps BetterTile leaves alone, in whole or in part."
         case .savedLayouts: "Bring your apps back into place."
@@ -320,8 +320,14 @@ struct SettingsView: View {
             if request == .workspaces, let draft = model.workspaceRuntime?.takeContinuityRequest() {
                 workspaceEditor.open(draft)
             }
-            show(request)
+            if let row = model.requestedSettingsRow, row.page == request {
+                search.phrase = ""
+                search.choose(row)
+            } else {
+                show(request)
+            }
             model.requestedSettingsDestination = nil
+            model.requestedSettingsRow = nil
         }
     }
 

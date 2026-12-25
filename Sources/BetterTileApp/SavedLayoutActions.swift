@@ -136,7 +136,8 @@ enum SavedLayoutShortcutPolicy {
             let trigger = configuration.layoutWheel.triggers
             if (trigger.keyboard == .modifiers && key.modifiers.isSuperset(of: trigger.modifiers))
                 || (trigger.keyboard == .rightControl && key.modifiers.contains(.control)) {
-                return "Conflicts with the Layout Wheel trigger. Choose another shortcut."
+                let keys = trigger.keyboard == .modifiers ? trigger.modifiers.displayText : "⌃"
+                return "Conflicts with the Layout Wheel. Holding \(keys) opens it, so a shortcut cannot include \(keys). Choose another shortcut."
             }
         }
         if let file = layouts.keys.sorted().first(where: { $0 != excluding && layouts[$0]?.shortcut.map { same($0, key) } == true }) {

@@ -198,6 +198,8 @@ final class BetterTileModel {
     private(set) var displayTriggerRuntime: DisplayTriggerRuntime?
     /// The Settings page that a Result pill button asks to show. Settings clears it.
     var requestedSettingsDestination: SettingsDestination?
+    /// The row on that page to show. Settings clears it.
+    var requestedSettingsRow: SettingsSearchKey?
     var openSettings: () -> Void = {}
     /// Shows or hides the BetterTile status items. The app delegate owns them.
     var setMenuBarItemsVisible: (MenuBarItemVisibility) -> Void = { _ in }
@@ -657,9 +659,21 @@ final class BetterTileModel {
     }
     /// The display a keyboard or menu action acts on.
     private func actionDisplayID(requiringUserAction: Bool = false, connectedIDs: Set<DisplayID>? = nil) -> DisplayID? {
+        actionDisplayID(requiringUserAction: requiringUserAction, connectedIDs: connectedIDs, focused: try? system.focusedWindow())
+    }
+
+    /// Both answers from one read of the focused window.
+    func displayInUse() -> CommandTarget.DisplayInUse {
+        let focused = try? system.focusedWindow()
+        return .init(mode: actionDisplayID(focused: focused), saving: actionDisplayID(requiringUserAction: true, focused: focused))
+    }
+
+    private func actionDisplayID(requiringUserAction: Bool = false, connectedIDs: Set<DisplayID>? = nil,
+                                 focused: @autoclosure () -> WindowSnapshot?) -> DisplayID? {
+        // The displays come first, then the focused window.
         let connected = connectedIDs ?? system.connectedDisplayIDs()
         if let remembered = userActionDisplayID, !connected.contains(remembered) { userActionDisplayID = nil }
-        if let focused = try? system.focusedWindow(), connected.contains(focused.displayID),
+        if let focused = focused(), connected.contains(focused.displayID),
            !requiringUserAction || (focused.isEligible && rule(for: focused).allowsDirectPlacement) {
             return focused.displayID
         }
@@ -3581,6 +3595,15 @@ final class BetterTileModel {
                 let reason = "Conflicts with \(commands.title(command)). Choose another shortcut."
                 if validated.layoutWheel != configuration.layoutWheel { layoutWheelRefusal = reason }
                 statusMessage = reason
+                return false
+            }
+            // Nor the keys of the Window Switcher. A stored clash is not a new choice.
+            let switcherKeys = switcherTrigger.keys
+            if validated.shortcuts.contains(where: { binding in
+                switcherKeys.contains { key in binding.shortcut.map { SavedLayoutShortcutPolicy.same($0, key) } == true }
+                    && !configuration.shortcuts.contains(binding)
+            }) {
+                statusMessage = "Conflicts with Window Switcher. Choose another shortcut."
                 return false
             }
             let previous = configuration
@@ -12227,19 +12250,20 @@ extension BetterTileModel {
 
     func undoApply(on displayID: DisplayID?) { savedLayoutApplier?.startUndo(displayID: displayID) }
 
-    private func captureDisplayID(_ requested: DisplayID?) -> DisplayID? {
-        requested ?? actionDisplayID(requiringUserAction: true)
+    private func captureDisplayID(_ requested: DisplayID?, _ inUse: CommandTarget.DisplayInUse?) -> DisplayID? {
+        if requested == nil, let inUse { return inUse.saving }
+        return requested ?? actionDisplayID(requiringUserAction: true)
     }
 
-    func saveCurrentLayoutProblem(on displayID: DisplayID?) -> String? {
+    func saveCurrentLayoutProblem(on displayID: DisplayID?, inUse: CommandTarget.DisplayInUse? = nil) -> String? {
         guard hasAccessibilityPermission else { return "Save Current Layout needs Accessibility access." }
         guard savedLayoutApplier?.isBusy == false else { return "Wait until Apply finishes." }
-        return captureDisplayID(displayID) == nil ? "Focus an app window to save its layout." : nil
+        return captureDisplayID(displayID, inUse) == nil ? "Focus an app window to save its layout." : nil
     }
 
     /// The capture of the Saved Layouts page, without the page.
     func saveCurrentLayout(on displayID: DisplayID?) {
-        guard let display = captureDisplayID(displayID) else { return }
+        guard let display = captureDisplayID(displayID, nil) else { return }
         let editor = SavedLayoutEditor(files: savedLayoutActions.files)
         let message = SavedLayoutQuickCapture.save(model: self, editor: editor, displayID: display)
         savedLayoutActions.refresh()
@@ -12298,6 +12322,69 @@ extension BetterTileModel {
         scheduleConfigurationSave()
         refreshSavedLayoutActions()
         return nil
+    }
+
+    /// Gives every window action its own shortcut back and clears the others.
+    /// Saved Layouts keep theirs.
+    func resetShortcuts() {
+        let before = commandSettings.settings.shortcuts
+        // A default can be in use by a command, so the commands let go first.
+        commandSettings.update { settings in
+            settings.shortcuts = settings.shortcuts.filter { AppCommand(id: $0.key).exclusion(on: .shortcut) != nil }
+        }
+        guard updateConfiguration({ $0.shortcuts = BetterTileConfiguration.defaultShortcuts }) else {
+            commandSettings.update { $0.shortcuts = before }
+            return
+        }
+        guard commandSettings.settings.shortcuts != before else { return }
+        scheduleConfigurationSave()
+        refreshSavedLayoutActions()
+    }
+
+    var hasDefaultShortcuts: Bool {
+        configuration.shortcuts == BetterTileConfiguration.defaultShortcuts && commandShortcuts.isEmpty
+    }
+
+    // MARK: Menu bar panel
+
+    /// Everything that the user put in the panel, in order. The window actions
+    /// are also in `configuration.json`, which can change before the next save.
+    private var allPanelItems: [AppCommand] {
+        var settings = commandSettings.settings
+        if settings.panelWindowActions != configuration.menuBarActions { settings.adopt(configuration) }
+        return settings.panelItems
+    }
+
+    /// What the panel shows. A command from a newer version stays in the file.
+    var panelCommands: [AppCommand] { allPanelItems.filter { $0.exclusion(on: .panel) == nil } }
+
+    /// Returns the reason when a part did not change.
+    @discardableResult func setPanelCommands(_ commands: [AppCommand]) -> String? {
+        let items = commands + allPanelItems.filter { $0.exclusion(on: .panel) != nil }
+        let actions = commands.compactMap { if case let .window(action) = $0 { action } else { nil } }
+        guard updateConfiguration({ $0.menuBarActions = actions }) else { return statusMessage }
+        guard allPanelItems != items else { return nil }
+        if let problem = commandSettingsProblem { return problem }
+        commandSettings.update { $0.setPanelItems(items) }
+        scheduleConfigurationSave()
+        return nil
+    }
+
+    // MARK: Desktops
+
+    /// The desktops of one display. It reads no windows, so the panel can use
+    /// it before it shows.
+    func desktopOrder(on display: DisplayID) -> DesktopNavigation? {
+        guard hasAccessibilityPermission else { return nil }
+        return system.navigationTopology(displays: system.displays()).flatMap { DesktopNavigation($0, display: display) }
+    }
+
+    /// The most desktops on one display.
+    var highestDesktopNumber: Int {
+        guard hasAccessibilityPermission else { return 0 }
+        let displays = system.displays()
+        guard let live = system.navigationTopology(displays: displays) else { return 0 }
+        return displays.compactMap { DesktopNavigation(live, display: $0.id)?.order.count }.max() ?? 0
     }
 
     private func handleNamedShortcut(_ name: String) {
@@ -12517,7 +12604,7 @@ extension BetterTileModel {
             savedLayoutActions.message = conflict; return false
         }
         let saved = savedLayoutActions.store.set(file, value)
-        savedLayoutActions.message = saved ? nil : savedLayoutActions.store.message
+        savedLayoutActions.message = saved ? nil : savedLayoutActions.store.message ?? "This shortcut cannot be used. Choose another shortcut."
         return saved
     }
 
@@ -13097,6 +13184,9 @@ extension BetterTileModel {
     func isWorkspaceCurrent(_ generation: Int) -> Bool {
         workspaceAvailable && spaceStabilizationGeneration == generation
     }
+
+    /// Also while a desktop or a display changes, for a surface that opens then.
+    func connectedDisplays() -> [DisplaySnapshot] { system.displays() }
 
     func workspaceDisplays() -> [DisplaySnapshot] { workspaceAvailable ? system.displays() : [] }
 

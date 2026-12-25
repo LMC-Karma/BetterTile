@@ -79,6 +79,24 @@ import Testing
         ("delete shortcut", ["Group:Shortcuts", "Page:Shortcuts"]),
     ]
 
+    /// A command leads to its shortcut. A setting or a page with the same title comes first.
+    @Test(arguments: AppCommand.catalog.filter { $0.exclusion(on: .shortcut) == nil } + [.desktop(1), .desktop(3)])
+    func aCommandIsFoundByItsTitle(_ command: AppCommand) throws {
+        let hits = SettingsSearchIndex.index.results(for: command.title).hits.map { SettingsSearchIndex.entries[$0.entry] }
+        let title = command == .desktop(3) ? "Desktop 1" : command.title
+        let place = try #require(hits.firstIndex { $0.page == .shortcuts && $0.title == title }, "\(command.title) is not found")
+        let namesakes = SettingsSearchIndex.entries.filter { $0.page != .shortcuts && $0.title.lowercased() == command.title.lowercased() }
+        let shown = hits.prefix(4).map { "\($0.page.rawValue): \($0.title)" }
+        if namesakes.isEmpty {
+            #expect(place == 0, "\(command.title): \(shown)")
+        } else {
+            #expect(place < 3 && namesakes.contains { $0.key == hits[0].key }, "\(command.title): \(shown)")
+        }
+        #expect(hits[place].reveal == .shortcutGroup(try #require(CommandSection.allCases.first {
+            $0.catalog(on: .shortcut).contains(command) || ($0 == .desktops && command.title.hasPrefix("Desktop "))
+        })))
+    }
+
     static func name(_ entry: SettingsSearchEntry) -> String {
         switch entry.key.kind {
         case .page: "Page:" + entry.title

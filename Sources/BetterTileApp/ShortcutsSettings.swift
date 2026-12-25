@@ -8,14 +8,14 @@ import SwiftUI
 
 struct ShortcutsSettings: View {
     @Bindable var model: BetterTileModel
-    @State private var recordingAction: WindowAction?
-    @State private var shortcutError: (action: WindowAction, message: String)?
+    @State private var recordingAction: AppCommand?
+    @State private var shortcutError: (action: AppCommand, message: String)?
     @State private var shortcutSearch = ""
-    @State private var expandedGroups: Set<WindowActionGroup> = [.halves, .thirds]
+    @State private var expandedGroups: Set<CommandSection> = [.halves, .thirds]
 
-    init(model: BetterTileModel, shortcutError: (action: WindowAction, message: String)? = nil,
-         expandedGroups: Set<WindowActionGroup> = [.halves, .thirds], search: String = "",
-         recordingAction: WindowAction? = nil) {
+    init(model: BetterTileModel, shortcutError: (action: AppCommand, message: String)? = nil,
+         expandedGroups: Set<CommandSection> = [.halves, .thirds], search: String = "",
+         recordingAction: AppCommand? = nil) {
         self.model = model
         _shortcutError = State(initialValue: shortcutError)
         _expandedGroups = State(initialValue: expandedGroups)
@@ -43,8 +43,8 @@ struct ShortcutsSettings: View {
                         NoticeBanner(.problem, title: "Shortcut could not be changed", message: error.message,
                                      action: .init(title: "Show Conflict") {
                             shortcutSearch = ""
-                            if let group = WindowActionGroup.allCases.first(where: { $0.actions.contains(error.action) }) {
-                                expandedGroups.insert(group)
+                            if let group = model.commandSections(on: .shortcut).first(where: { $0.commands.contains(error.action) }) {
+                                expandedGroups.insert(group.section)
                             }
                             DispatchQueue.main.async { proxy.scrollTo(error.action, anchor: .center) }
                         })
@@ -68,9 +68,7 @@ struct ShortcutsSettings: View {
                 ),
                 capture: { captured in
                     guard let recordingAction else { return }
-                    model.assign(shortcut: captured, to: recordingAction)
-                    if model.configuration.shortcuts.first(where: { $0.action == recordingAction })?.shortcut != captured,
-                       let message = model.statusMessage {
+                    if let message = model.setShortcut(captured, for: recordingAction) {
                         shortcutError = (recordingAction, message)
                     }
                     self.recordingAction = nil
@@ -94,14 +92,14 @@ struct ShortcutsSettings: View {
 
     /// The group title with its aside, drawn outside `SettingsGroup` so the Accessibility note can sit
     /// between the title and the card.
-    private var shortcutsHeader: some View {
+    private func shortcutsHeader(_ all: [(section: CommandSection, commands: [AppCommand])]) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s3) {
             SettingsSearchTitle("Shortcuts", kind: .group)
                 .font(SettingsFont.headline)
                 .foregroundStyle(SettingsColor.text1)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: SettingsSpacing.s3)
-            Text("\(WindowActionGroup.flattenedActions.count) actions in \(WindowActionGroup.allCases.count) groups")
+            Text("\(all.map(\.commands.count).reduce(0, +)) actions in \(all.count) groups")
                 .font(SettingsFont.caption)
                 .foregroundStyle(SettingsColor.text2)
         }
@@ -115,8 +113,9 @@ struct ShortcutsSettings: View {
     }
 
     private var shortcutsGroup: some View {
-        VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-            shortcutsHeader
+        let all = model.commandSections(on: .shortcut), groups = filteredGroups(in: all)
+        return VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            shortcutsHeader(all)
             if let note = Self.accessibilityNote(hasAccessibilityPermission: model.hasAccessibilityPermission) {
                 Text(note)
                     .font(SettingsFont.caption)
@@ -129,23 +128,25 @@ struct ShortcutsSettings: View {
                 SettingsSearchField("Search actions", text: $shortcutSearch)
                     .padding(.horizontal, SettingsSpacing.s3)
                     .padding(.vertical, 10)
-                if filteredGroups.isEmpty {
+                if groups.isEmpty {
                     HelpText("No actions match “\(shortcutSearch)”. Try another action name.")
                         .padding(.vertical, SettingsSpacing.s3)
                 }
-                ForEach(filteredGroups) { group in
+                ForEach(groups, id: \.section) { group, actions in
                     VStack(alignment: .leading, spacing: 0) {
-                        ShortcutGroupRow(title: group.title, count: shortcutCount(group), isExpanded: isExpanded(group)) {
+                        ShortcutGroupRow(title: group.title, count: shortcutCount(actions), isExpanded: isExpanded(group)) {
                             if expandedGroups.contains(group) { expandedGroups.remove(group) }
                             else { expandedGroups.insert(group) }
                         }
                         if isExpanded(group) {
-                            ForEach(filteredActions(group)) { action in
-                                ShortcutActionRow(model: model, action: action, isRecording: recordingAction == action) {
+                            ForEach(actions) { action in
+                                ShortcutActionRow(model: model, action: action, isRecording: recordingAction == action, beginRecording: {
                                     shortcutError = nil
                                     model.setShortcutCaptureActive(true)
                                     recordingAction = action
-                                }
+                                }, change: { key in
+                                    shortcutError = model.setShortcut(key, for: action).map { (action, $0) }
+                                })
                                 .id(action)
                                 if let problem = problem(for: action) {
                                     Label(problem, systemImage: "exclamationmark.circle")
@@ -162,11 +163,11 @@ struct ShortcutsSettings: View {
                 }
             } footer: {
                 GroupFooter(
-                    help: "Click an action to try it. Select its shortcut to record a replacement; duplicate combinations are rejected. Changed shortcuts show Reset.",
-                    isAtDefault: model.configuration.shortcuts == BetterTileConfiguration.defaultShortcuts,
+                    help: "Click a window action to try it. Select a shortcut to record a replacement; duplicate combinations are rejected. Changed shortcuts show Reset. Reset All Shortcuts keeps the shortcuts of Saved Layouts.",
+                    isAtDefault: model.hasDefaultShortcuts,
                     resetTitle: "Reset All Shortcuts"
                 ) {
-                    model.updateConfiguration { $0.shortcuts = BetterTileConfiguration.defaultShortcuts }
+                    model.resetShortcuts()
                     shortcutError = nil
                 }
             }
@@ -175,29 +176,21 @@ struct ShortcutsSettings: View {
     }
 
     /// A rejected recording, or a saved shortcut that macOS refused.
-    private func problem(for action: WindowAction) -> String? {
+    private func problem(for action: AppCommand) -> String? {
         if let error = shortcutError, error.action == action { return error.message }
-        return model.shortcutProblem(action)
+        return model.shortcutProblem(for: action)
     }
 
-    var filteredGroups: [WindowActionGroup] {
-        WindowActionGroup.allCases.filter { !filteredActions($0).isEmpty }
+    func filteredGroups(in all: [(section: CommandSection, commands: [AppCommand])]? = nil) -> [(section: CommandSection, commands: [AppCommand])] {
+        model.commandSections(on: .shortcut, matching: shortcutSearch, in: all)
     }
 
-    func filteredActions(_ group: WindowActionGroup) -> [WindowAction] {
-        let query = shortcutSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        return group.actions.filter { query.isEmpty || $0.title.localizedStandardContains(query) || group.title.localizedStandardContains(query) }
-    }
-
-    func isExpanded(_ group: WindowActionGroup) -> Bool {
+    func isExpanded(_ group: CommandSection) -> Bool {
         !shortcutSearch.isEmpty || expandedGroups.contains(group)
     }
 
-    private func shortcutCount(_ group: WindowActionGroup) -> String {
-        let set = group.actions.filter { action in
-            model.configuration.shortcuts.contains { $0.action == action && $0.shortcut != nil }
-        }.count
-        return "\(set) of \(group.actions.count) set"
+    private func shortcutCount(_ actions: [AppCommand]) -> String {
+        "\(actions.filter { model.shortcut(for: $0) != nil }.count) of \(actions.count) set"
     }
 
 }
@@ -243,44 +236,56 @@ private struct ShortcutActionRow: View {
     static let shortcutWidth: CGFloat = 112
 
     @Bindable var model: BetterTileModel
-    let action: WindowAction
+    let action: AppCommand
     let isRecording: Bool
     let beginRecording: () -> Void
+    /// Resets or clears the shortcut. The page shows a refusal in the row.
+    let change: (BetterTileCore.KeyboardShortcut?) -> Void
 
-    private var shortcut: BetterTileCore.KeyboardShortcut? {
-        model.configuration.shortcuts.first(where: { $0.action == action })?.shortcut
+    private var title: String { model.commands.title(action) }
+    /// Empty for the user's own names, which the Settings search does not know.
+    private var searchTitle: String {
+        SettingsSearchIndex.byKey[.init(page: .shortcuts, kind: .setting, title: title)] == nil ? "" : title
+    }
+    private var shortcut: BetterTileCore.KeyboardShortcut? { model.shortcut(for: action) }
+
+    /// Only window actions have a default. Another command is changed when it has a shortcut, which Clear shows.
+    private var isModified: Bool {
+        guard case let .window(action) = action else { return false }
+        return shortcut != BetterTileConfiguration.defaultShortcuts.first { $0.action == action }?.shortcut
     }
 
-    private var defaultShortcut: BetterTileCore.KeyboardShortcut? {
-        BetterTileConfiguration.defaultShortcuts
-            .first(where: { $0.action == action })?
-            .shortcut
+    private var name: some View {
+        HStack(spacing: 10) {
+            CommandGlyph(command: action)
+            Group { if searchTitle.isEmpty { Text(title) } else { SettingsSearchTitle(searchTitle) } }
+                .foregroundStyle(SettingsColor.text1)
+                .lineLimit(1)
+        }
+        .frame(minWidth: 145, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     var body: some View {
         HStack(spacing: SettingsSpacing.s2) {
-            Button {
-                model.perform(action)
-            } label: {
-                HStack(spacing: 10) {
-                    WindowActionGlyph(action: action)
-                    SettingsSearchTitle(action.title)
-                        .foregroundStyle(SettingsColor.text1)
-                        .lineLimit(1)
-                }
-                .frame(minWidth: 145, alignment: .leading)
-                .contentShape(Rectangle())
+            if case let .window(action) = action {
+                Button { model.perform(action) } label: { name }
+                    .buttonStyle(.plain)
+                    .disabled(!model.hasAccessibilityPermission)
+                    .help("Try it on the focused window")
+            } else {
+                // Trying one of these could change every desktop.
+                name
             }
-            .buttonStyle(.plain)
-            .disabled(!model.hasAccessibilityPermission)
-            .help("Try it on the focused window")
 
-            if shortcut != defaultShortcut { SettingsPill("Modified") }
+            if isModified { SettingsPill("Modified") }
             Spacer(minLength: SettingsSpacing.s2)
 
             // Reset sits before the shortcut, so the shortcuts stay in one column.
-            if shortcut != defaultShortcut {
-                Button("Reset") { model.assign(shortcut: defaultShortcut, to: action) }
+            if isModified, case let .window(window) = action {
+                Button("Reset") {
+                    change(BetterTileConfiguration.defaultShortcuts.first { $0.action == window }?.shortcut)
+                }
                     .controlSize(.small)
                     .fixedSize()
             }
@@ -304,10 +309,10 @@ private struct ShortcutActionRow: View {
                         .allowsHitTesting(false)
                 }
             }
-            .accessibilityLabel("Shortcut for \(action.title)")
+            .accessibilityLabel("Shortcut for \(title)")
 
             Button {
-                model.assign(shortcut: nil, to: action)
+                change(nil)
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundStyle(SettingsColor.text2)
@@ -323,7 +328,7 @@ private struct ShortcutActionRow: View {
         .padding(.trailing, SettingsMetrics.rowInset)
         .padding(.vertical, SettingsSpacing.s1)
         .frame(minHeight: SettingsMetrics.rowMinHeight)
-        .settingsSearchRow(action.title)
+        .settingsSearchRow(searchTitle)
     }
 }
 
@@ -351,6 +356,7 @@ private struct InlineKeyCaptureView: NSViewRepresentable {
     }
 
     private func update(_ view: InlineKeyCaptureNSView) {
+        view.isRecording = isRecording
         view.capture = capture
         view.cancel = cancel
     }
@@ -359,8 +365,24 @@ private struct InlineKeyCaptureView: NSViewRepresentable {
 final class InlineKeyCaptureNSView: NSView {
     var capture: ((BetterTileCore.KeyboardShortcut) -> Void)?
     var cancel: (() -> Void)?
+    var isRecording = false
 
     override var acceptsFirstResponder: Bool { true }
+
+    /// Every shortcut is off during a recording. A closed window or an inactive
+    /// app gets no key that could end it, so it ends when the user leaves.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        let center = NotificationCenter.default
+        center.removeObserver(self)
+        guard let newWindow else { return }
+        center.addObserver(self, selector: #selector(userLeft), name: NSWindow.willCloseNotification, object: newWindow)
+        center.addObserver(self, selector: #selector(userLeft), name: NSApplication.didResignActiveNotification, object: nil)
+    }
+
+    @objc private func userLeft() {
+        if isRecording { cancel?() }
+    }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {

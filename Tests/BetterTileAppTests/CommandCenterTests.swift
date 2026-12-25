@@ -67,6 +67,7 @@ extension BetterTileModel {
     var menus: [NSMenu] = []
     var menuWork: [@MainActor @Sendable () -> Void] = []
     var settings: [SettingsDestination?] = []
+    var settingsRows: [String?] = []
     var keysAreDown = false
     var buttonIsDown = false
     @MainActor final class Count { var count = 0 }
@@ -145,7 +146,10 @@ extension BetterTileModel {
         model.commands.mouseButtonsAreUp = { [unowned self] in !buttonIsDown }
         model.commands.whenMenuIsOpen = { [unowned self] in menuWork.append($0) }
         model.commands.presentMenu = { [unowned self] in menus.append($0) }
-        model.openSettings = { [unowned self] in settings.append(model.requestedSettingsDestination) }
+        model.openSettings = { [unowned self] in
+            settings.append(model.requestedSettingsDestination)
+            settingsRows.append(model.requestedSettingsRow?.title)
+        }
         model.configuration.defaultLayoutMode = .manual
         if mode != .manual { model.setActiveMode(mode) }
     }
@@ -410,6 +414,7 @@ extension BetterTileModel {
         world.commands.perform(.toggle(.glide), .shortcut)
         world.commands.perform(.toggle(.windowPreviews), .shortcut)
         #expect(world.settings == [.windowLayout, .windowPreviews])
+        #expect(world.settingsRows == [WindowMotionText.title, "Screen Recording"])
         #expect(world.model.effectiveWindowMotion == .instant && !world.model.windowPreviews.requested)
         // Turning one off needs no question.
         world.model.windowPreviews.enable()

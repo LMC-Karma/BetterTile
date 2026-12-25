@@ -8,11 +8,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum MenuActionOrder {
-    static func moving(
-        _ action: WindowAction,
+    static func moving<Item: Equatable>(
+        _ action: Item,
         toInsertionIndex insertionIndex: Int,
-        in actions: [WindowAction]
-    ) -> [WindowAction]? {
+        in actions: [Item]
+    ) -> [Item]? {
         guard let sourceIndex = actions.firstIndex(of: action),
               (0 ... actions.count).contains(insertionIndex)
         else { return nil }
@@ -23,11 +23,11 @@ enum MenuActionOrder {
         return result == actions ? nil : result
     }
 
-    static func moving(
-        _ action: WindowAction,
+    static func moving<Item: Equatable>(
+        _ action: Item,
         by offset: Int,
-        in actions: [WindowAction]
-    ) -> [WindowAction]? {
+        in actions: [Item]
+    ) -> [Item]? {
         guard let sourceIndex = actions.firstIndex(of: action) else { return nil }
         let destinationIndex = sourceIndex + offset
         guard actions.indices.contains(destinationIndex) else { return nil }
@@ -38,21 +38,10 @@ enum MenuActionOrder {
     }
 }
 
-/// The Menu Bar page's action catalogue: which actions each group lists for a search, and how a
-/// checkbox changes the menu. The catalogue keeps group order; the menu keeps its own order.
+/// How a checkbox of the Menu Bar page changes the menu. The list keeps its groups; the menu keeps its own order.
 enum MenuActionCatalogue {
-    /// The groups shown for a search, in catalogue order, with no empty group.
-    static func groups(search: String) -> [(group: WindowActionGroup, actions: [WindowAction])] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return WindowActionGroup.allCases.compactMap { group in
-            let actions = query.isEmpty || group.title.localizedStandardContains(query)
-                ? group.actions : group.actions.filter { $0.title.localizedStandardContains(query) }
-            return actions.isEmpty ? nil : (group, actions)
-        }
-    }
-
     /// A checked action joins the end of the menu. An unchecked action leaves it; the others keep their order.
-    static func setting(_ action: WindowAction, visible: Bool, in selected: [WindowAction]) -> [WindowAction]? {
+    static func setting(_ action: AppCommand, visible: Bool, in selected: [AppCommand]) -> [AppCommand]? {
         var actions = selected
         if visible {
             guard !actions.contains(action) else { return nil }
@@ -67,12 +56,12 @@ enum MenuActionCatalogue {
 #if BETTERTILE_TEST_HOOKS
 /// Tests observe which catalogue rows the lazy stack builds.
 @MainActor enum MenuActionCatalogueTestHooks {
-    static var rowAppeared: ((WindowAction) -> Void)?
+    static var rowAppeared: ((AppCommand) -> Void)?
 }
 #endif
 
 private extension View {
-    func catalogueRowTestHook(_ action: WindowAction) -> some View {
+    func catalogueRowTestHook(_ action: AppCommand) -> some View {
 #if BETTERTILE_TEST_HOOKS
         onAppear { MenuActionCatalogueTestHooks.rowAppeared?(action) }
 #else
@@ -84,13 +73,22 @@ private extension View {
 struct MenuBarSettings: View {
     @Bindable var model: BetterTileModel
     @State private var search = ""
+    /// Why the last change of the menu did not happen.
+    @State private var problem: String?
 
-    private var selectedActions: [WindowAction] { model.configuration.menuBarActions }
+    init(model: BetterTileModel, search: String = "") {
+        self.model = model
+        _search = State(initialValue: search)
+    }
+
+    private static let defaultActions = WindowAction.menuBarDefaultOrder.map(AppCommand.window)
+    private var selectedActions: [AppCommand] { model.panelCommands }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
                 MenuBarIconsGroup(model: model)
+                if let problem { NoticeBanner(.problem, title: "The menu did not change", message: problem) }
                 HStack(alignment: .top, spacing: SettingsSpacing.s6) {
                     actionCatalog
                         .settingsSearchGroup("Available actions")
@@ -123,25 +121,27 @@ struct MenuBarSettings: View {
     }
 
     private var actionCatalog: some View {
-        let groups = MenuActionCatalogue.groups(search: search)
+        let all = model.commandSections(on: .panel)
+        let groups = model.commandSections(on: .panel, matching: search, in: all)
+        let selected = Set(selectedActions)
         return VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             columnHeader("Available actions",
-                         aside: "\(WindowActionGroup.flattenedActions.count) actions in \(WindowActionGroup.allCases.count) groups")
+                         aside: "\(all.map(\.commands.count).reduce(0, +)) actions in \(all.count) groups")
             SettingsSearchField("Search actions", text: $search)
                 .padding(.bottom, SettingsSpacing.s1)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: SettingsSpacing.s4) {
-                    ForEach(groups, id: \.group) { group, actions in
-                        SettingsGroup(group.title, aside: "\(actions.filter { selectedActions.contains($0) }.count) of \(actions.count)") {
+                    ForEach(groups, id: \.section) { group, actions in
+                        SettingsGroup(group.title, aside: "\(actions.filter(selected.contains).count) of \(actions.count)") {
                             ForEach(actions) { action in
                                 Toggle(isOn: actionBinding(action)) {
                                     HStack(spacing: 10) {
-                                        WindowActionGlyph(action: action)
-                                        Text(action.title)
+                                        CommandGlyph(command: action)
+                                        Text(model.commands.title(action))
                                             .foregroundStyle(SettingsColor.text1)
                                         Spacer(minLength: 0)
-                                        ShortcutLabel(shortcut: shortcut(for: action), emptyLabel: "")
+                                        ShortcutLabel(shortcut: model.shortcut(for: action), emptyLabel: "")
                                             .foregroundStyle(SettingsColor.text2)
                                     }
                                     .font(SettingsFont.control)
@@ -154,7 +154,7 @@ struct MenuBarSettings: View {
                         }
                     }
                     if groups.isEmpty {
-                        HelpText("No actions match “\(search)”. Try a shorter word, such as “third” or “display”.")
+                        HelpText("No actions match “\(search)”. Try a shorter word, such as “third” or “desktop”.")
                             .padding(.vertical, SettingsSpacing.s4)
                     }
                 }
@@ -189,8 +189,8 @@ struct MenuBarSettings: View {
         HStack(spacing: SettingsSpacing.s2) {
             Button("Deselect All") { setActions([]) }
                 .disabled(selectedActions.isEmpty)
-            Button("Reset to Default") { setActions(WindowAction.menuBarDefaultOrder) }
-                .disabled(selectedActions == WindowAction.menuBarDefaultOrder)
+            Button("Reset to Default") { setActions(Self.defaultActions) }
+                .disabled(selectedActions == Self.defaultActions)
         }
         .controlSize(.small)
         .buttonBorderShape(.capsule)
@@ -204,7 +204,7 @@ struct MenuBarSettings: View {
     private var editablePreview: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             columnHeader("Your menu",
-                         pill: "\(selectedActions.count) of \(WindowActionGroup.flattenedActions.count) in menu",
+                         pill: "\(selectedActions.count) in menu",
                          aside: "Drag tiles to arrange")
 
             let shape = RoundedRectangle.settings(SettingsRadius.group)
@@ -219,14 +219,16 @@ struct MenuBarSettings: View {
             .modifier(MenuReplicaShadow(shape: shape))
             .settingsSearchCard("Your menu")
 
-            HelpText("Window mode, drag snapping, Repair Layout, Settings, and Quit always stay in your menu. Move onto a neighboring tile to reorder. Hold Option and press an arrow key to move the focused tile.")
+            HelpText("Window mode, drag snapping, Repair Layout, the desktops, Settings, and Quit always stay in your menu. So does the Layout Wheel preset while the wheel is on and has more than one. Move onto a neighboring tile to reorder. Hold Option and press an arrow key to move the focused tile.")
         }
     }
 
     private var actionGrid: some View {
         MenuActionCollection(
             actions: selectedActions,
-            shortcuts: model.configuration.shortcuts,
+            title: model.commands.title,
+            shortcut: model.shortcut,
+            isOn: { model.commands.isOn($0, .init(surface: .panel, inUse: .init(mode: model.activeDisplayID))) },
             commit: { actions, moved in
                 setActions(actions)
                 announceMove(moved, actions: actions)
@@ -234,7 +236,7 @@ struct MenuBarSettings: View {
         )
     }
 
-    private func actionBinding(_ action: WindowAction) -> Binding<Bool> {
+    private func actionBinding(_ action: AppCommand) -> Binding<Bool> {
         Binding(
             get: { selectedActions.contains(action) },
             set: { isVisible in
@@ -244,18 +246,12 @@ struct MenuBarSettings: View {
         )
     }
 
-    private func shortcut(for action: WindowAction) -> BetterTileCore.KeyboardShortcut? {
-        model.configuration.shortcuts.first(where: { $0.action == action })?.shortcut
-    }
+    private func setActions(_ actions: [AppCommand]) { problem = model.setPanelCommands(actions) }
 
-    private func setActions(_ actions: [WindowAction]) {
-        model.updateConfiguration { $0.menuBarActions = actions }
-    }
-
-    private func announceMove(_ action: WindowAction, actions: [WindowAction]) {
+    private func announceMove(_ action: AppCommand, actions: [AppCommand]) {
         guard let index = actions.firstIndex(of: action) else { return }
         AccessibilityNotification.Announcement(
-            "\(action.title), position \(index + 1) of \(actions.count)"
+            "\(model.commands.title(action)), position \(index + 1) of \(actions.count)"
         ).post()
     }
 }
@@ -465,12 +461,12 @@ private struct RepairIconPreview: View {
     }
 }
 
-struct MenuActionDrag {
-    let source: WindowAction
-    let original: [WindowAction]
-    var preview: [WindowAction]
+struct MenuActionDrag<Item: Equatable> {
+    let source: Item
+    let original: [Item]
+    var preview: [Item]
 
-    init(source: WindowAction, actions: [WindowAction]) {
+    init(source: Item, actions: [Item]) {
         self.source = source
         original = actions
         preview = actions
@@ -484,15 +480,34 @@ struct MenuActionDrag {
         return (from, to)
     }
 
-    var committedOrder: [WindowAction]? { preview == original ? nil : preview }
+    var committedOrder: [Item]? { preview == original ? nil : preview }
 }
 
 /// AppKit owns the full drag session, including cancellation and edge scrolling.
 /// Hover ordering stays local; configuration is written only after a valid drop.
 struct MenuActionCollection: NSViewRepresentable {
-    var actions: [WindowAction]
-    var shortcuts: [ShortcutBinding]
-    var commit: ([WindowAction], WindowAction) -> Void
+    /// One tile. A new name, shortcut or state draws the tile again.
+    struct Tile: Equatable {
+        let command: AppCommand
+        let title: String
+        let shortcut: BetterTileCore.KeyboardShortcut?
+        let isOn: Bool?
+    }
+
+    private(set) var tiles: [Tile]
+    var actions: [AppCommand] {
+        get { tiles.map(\.command) }
+        set { tiles = newValue.compactMap { command in tiles.first { $0.command == command } } }
+    }
+    var commit: ([AppCommand], AppCommand) -> Void
+
+    init(actions: [AppCommand], title: (AppCommand) -> String = \.title,
+         shortcut: (AppCommand) -> BetterTileCore.KeyboardShortcut? = { _ in nil },
+         isOn: (AppCommand) -> Bool? = { _ in nil },
+         commit: @escaping ([AppCommand], AppCommand) -> Void) {
+        tiles = actions.map { Tile(command: $0, title: title($0), shortcut: shortcut($0), isOn: isOn($0)) }
+        self.commit = commit
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -538,7 +553,7 @@ struct MenuActionCollection: NSViewRepresentable {
     func updateNSView(_ scroll: ChromelessScrollView, context: Context) {
         guard let view = scroll.documentView as? MenuReorderCollectionView else { return }
         let coordinator = context.coordinator
-        let changed = coordinator.parent.actions != actions || coordinator.parent.shortcuts != shortcuts
+        let changed = coordinator.parent.tiles != tiles
         coordinator.parent = self
         if changed {
             coordinator.endDrag(in: view)
@@ -553,8 +568,8 @@ struct MenuActionCollection: NSViewRepresentable {
         static let itemID = NSUserInterfaceItemIdentifier("menu-action")
         static let dragType = NSPasteboard.PasteboardType("com.lmckarma.BetterTile.menu-action")
         var parent: MenuActionCollection
-        var displayed: [WindowAction]
-        var drag: MenuActionDrag?
+        var displayed: [AppCommand]
+        var drag: MenuActionDrag<AppCommand>?
         private var reorderAnimationEndsAt: TimeInterval = 0
 
         init(parent: MenuActionCollection) {
@@ -569,7 +584,8 @@ struct MenuActionCollection: NSViewRepresentable {
         func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
             let item = collectionView.makeItem(withIdentifier: Self.itemID, for: indexPath) as! MenuActionCollectionItem
             let action = displayed[indexPath.item]
-            let label = MenuPanelActionButton(action: action, shortcut: parent.shortcuts.first { $0.action == action }?.shortcut) {}
+            let tile = parent.tiles.first { $0.command == action }
+            let label = MenuPanelActionButton(command: action, title: tile?.title, shortcut: tile?.shortcut, isOn: tile?.isOn) {}
                 .accessibilityHint("Drag to reorder. Option with arrow keys moves the selected action.")
                 .accessibilityValue("Position \(indexPath.item + 1) of \(displayed.count)")
                 .accessibilityAction(named: "Move Earlier") { [weak self, weak collectionView] in
@@ -588,7 +604,7 @@ struct MenuActionCollection: NSViewRepresentable {
         func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
             guard displayed.indices.contains(indexPath.item) else { return nil }
             let writer = NSPasteboardItem()
-            writer.setString(displayed[indexPath.item].rawValue, forType: Self.dragType)
+            writer.setString(displayed[indexPath.item].id, forType: Self.dragType)
             return writer
         }
 
@@ -683,7 +699,7 @@ struct MenuActionCollection: NSViewRepresentable {
             }
         }
 
-        func move(_ action: WindowAction, by offset: Int, in view: NSCollectionView) {
+        func move(_ action: AppCommand, by offset: Int, in view: NSCollectionView) {
             guard drag == nil, let order = MenuActionOrder.moving(action, by: offset, in: parent.actions),
                   let index = order.firstIndex(of: action) else { return }
             displayed = order

@@ -13,7 +13,9 @@ public extension AppCommand {
         case .mode: "slider.horizontal.3"
         case .preset: "rectangle.split.2x2"
         case .savedLayout: "rectangle.split.2x2"
-        case .desktop, .workspace: "rectangle.3.group"
+        // The numbers that SF Symbols draws in a square.
+        case let .desktop(number): 1...50 ~= number ? "\(number).square" : "rectangle.3.group"
+        case .workspace: "square.stack.3d.up"
         case .unknown: "questionmark.circle"
         case let .toggle(value):
             switch value {

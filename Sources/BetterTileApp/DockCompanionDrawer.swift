@@ -3,6 +3,7 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
 import SwiftUI
 
 /// Choose the presentation before the panel opens so its hit region and glass
@@ -49,7 +50,7 @@ struct DockCompanionControl: View {
 }
 
 /// The caller supplies eligible windows in display order and owns all actions.
-/// App hover uses DockWindowPreview. The drawer groups windows, workspaces and layouts.
+/// App hover uses DockWindowPreview. The drawer groups windows, workspaces, layouts and modes.
 struct DockCompanionDrawer: View {
     struct Window: Identifiable {
         let id: WindowID
@@ -79,6 +80,7 @@ struct DockCompanionDrawer: View {
         let id: String
         let title: String
         var layout: SavedLayoutDocument? = nil
+        var mode: LayoutMode? = nil
         var verb: String? = nil
         var number: Int?
         var caption: String?
@@ -90,6 +92,7 @@ struct DockCompanionDrawer: View {
     let windows: [Window]
     var workspaces: [Action] = []
     var savedLayouts: [Action] = []
+    var modes: [Action] = []
     var thumbnails: WindowThumbnails? = nil
     var grid = false
     var otherWindows: (() -> Void)? = nil
@@ -144,7 +147,7 @@ struct DockCompanionDrawer: View {
         } else {
             height += CGFloat(windows.count) * (windowHeight + gap)
         }
-        for count in [workspaces.count + (showsAdd ? 1 : 0), savedLayouts.count] where count > 0 {
+        for count in [workspaces.count + (showsAdd ? 1 : 0), savedLayouts.count, modes.count] where count > 0 {
             let lines = grid ? (count + Self.columns - 1) / Self.columns : count
             let rows = CGFloat(lines) * ((grid ? Self.tileHeight : Self.actionHeight) + gap)
             if toggleSearch != nil {
@@ -159,15 +162,16 @@ struct DockCompanionDrawer: View {
     }
 
     enum Destination: String, CaseIterable {
-        case windows = "Windows", workspaces = "Desktops", layouts = "Layouts"
+        case windows = "Windows", workspaces = "Desktops", layouts = "Layouts", modes = "Modes"
     }
 
     // A long list must not bury the saved arrangements below dozens of windows.
     var shortcuts: [Destination] {
-        guard contentHeight > 320, !workspaces.isEmpty || !savedLayouts.isEmpty else { return [] }
+        guard contentHeight > 320, !workspaces.isEmpty || !savedLayouts.isEmpty || !modes.isEmpty else { return [] }
         var result: [Destination] = [.windows]
         if !workspaces.isEmpty { result.append(.workspaces) }
         if !savedLayouts.isEmpty { result.append(.layouts) }
+        if !modes.isEmpty { result.append(.modes) }
         return result
     }
 
@@ -175,7 +179,7 @@ struct DockCompanionDrawer: View {
     /// again whenever the rows change. The model keeps searchable text and
     /// window IDs only; workspace and layout actions stay click-only.
     func prepareSearch() {
-        search?.prepare(windows: windows, workspaces: workspaces, layouts: savedLayouts,
+        search?.prepare(windows: windows, workspaces: workspaces, layouts: savedLayouts, modes: modes,
                         scoped: toggleSearch != nil, focus: focus)
     }
 
@@ -185,11 +189,12 @@ struct DockCompanionDrawer: View {
         var windows: [Window]
         var workspaces: [Action]
         var layouts: [Action]
+        var modes: [Action]
         var filtering = false
         var section: Destination?
 
-        var isEmpty: Bool { windows.isEmpty && workspaces.isEmpty && layouts.isEmpty }
-        var first: Destination? { [Destination.windows, .workspaces, .layouts].first(where: contains) }
+        var isEmpty: Bool { windows.isEmpty && workspaces.isEmpty && layouts.isEmpty && modes.isEmpty }
+        var first: Destination? { Destination.allCases.first(where: contains) }
 
         func contains(_ destination: Destination) -> Bool {
             if let section, destination != section { return false }
@@ -197,6 +202,7 @@ struct DockCompanionDrawer: View {
             case .windows: !filtering || !windows.isEmpty
             case .workspaces: !workspaces.isEmpty
             case .layouts: !layouts.isEmpty
+            case .modes: !modes.isEmpty
             }
         }
     }
@@ -213,7 +219,7 @@ struct DockCompanionDrawer: View {
         }
         return Shown(windows: pick(windows, matches?.windows, in: .windows),
                      workspaces: pick(workspaces, matches?.workspaces, in: .workspaces),
-                     layouts: pick(savedLayouts, matches?.layouts, in: .layouts),
+                     layouts: pick(savedLayouts, matches?.layouts, in: .layouts), modes: pick(modes, matches?.modes, in: .modes),
                      filtering: matches != nil, section: section)
     }
 
@@ -261,14 +267,14 @@ struct DockCompanionDrawer: View {
     }
 
     private func sectionPicker(_ search: DockDrawerSearch) -> some View {
-        HStack(spacing: 1) {
+        EvenSpacing {
             ForEach(Destination.allCases, id: \.self) { section in
                 let selected = (search.section ?? .windows) == section
                 Button { search.select(section) } label: {
                     Text(section.rawValue)
-                        .font(.callout.weight(selected ? .semibold : .medium))
-                        .lineLimit(1).minimumScaleFactor(0.85)
-                        .padding(.horizontal, 5).frame(maxWidth: .infinity, minHeight: 26)
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .lineLimit(1).fixedSize()
+                        .frame(maxWidth: .infinity, minHeight: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(DockButtonStyle(radius: 13, selected: selected))
@@ -278,6 +284,26 @@ struct DockCompanionDrawer: View {
         }
         .padding(3)
         .background(.primary.opacity(0.07), in: Capsule())
+    }
+
+    /// Every name keeps its whole word and has the same space on both sides.
+    /// Four equal parts would cut off the longest.
+    private struct EvenSpacing: Layout {
+        private func widths(_ subviews: Subviews) -> [CGFloat] { subviews.map { $0.sizeThatFits(.unspecified).width } }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let names = widths(subviews).reduce(0, +)
+            return CGSize(width: max(names, proposal.width ?? names), height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let names = widths(subviews), space = max(0, bounds.width - names.reduce(0, +)) / CGFloat(max(names.count, 1))
+            var x = bounds.minX
+            for (view, name) in zip(subviews, names) {
+                view.place(at: CGPoint(x: x, y: bounds.minY), proposal: .init(width: name + space, height: bounds.height))
+                x += name + space
+            }
+        }
     }
 
     private func sectionLinks(_ visible: Shown, proxy: ScrollViewProxy) -> some View {
@@ -311,8 +337,8 @@ struct DockCompanionDrawer: View {
             if shown.filtering {
                 noResults
             } else if let section = shown.section, section != .windows {
-                Label(section == .layouts ? "No Saved Layouts" : "No desktops available",
-                      systemImage: section == .layouts ? "rectangle.split.2x1" : "rectangle.3.group")
+                Label(section == .layouts ? "No Saved Layouts" : section == .modes ? "No window modes available" : "No desktops available",
+                      systemImage: section == .workspaces ? "rectangle.3.group" : "rectangle.split.2x1")
                     .font(.callout).foregroundStyle(.primary.opacity(0.86))
                     .frame(maxWidth: .infinity, minHeight: Self.headerHeight + Self.spacing + Self.actionHeight)
             }
@@ -363,6 +389,10 @@ struct DockCompanionDrawer: View {
         if !shown.layouts.isEmpty {
             actions(shown.layouts, destination: .layouts, title: "Saved Layouts", symbol: "rectangle.split.2x1",
                     verb: "Apply Saved Layout", divider: shown.contains(.windows) || !shown.workspaces.isEmpty)
+        }
+        if !shown.modes.isEmpty {
+            actions(shown.modes, destination: .modes, title: "Window mode of this desktop", symbol: "rectangle.split.2x1",
+                    verb: "Use", divider: shown.contains(.windows) || !shown.workspaces.isEmpty || !shown.layouts.isEmpty)
         }
     }
 
@@ -482,6 +512,8 @@ struct DockCompanionDrawer: View {
                 }
             }
             .opacity(0.86)
+        } else if let mode = item.mode {
+            LayoutGlyphView(.mode(mode), size: grid ? 24 : 20)
         } else {
             Image(systemName: symbol).resizable().scaledToFit().foregroundStyle(.primary.opacity(0.85))
         }
@@ -604,7 +636,7 @@ struct DockButtonStyle: ButtonStyle {
 
 /// Filters the explicit List and Grid drawers while the user types. The
 /// search field, its keys and its glass live outside the drawer. Return and
-/// the arrow keys reach windows only. Desktops, workspaces and Saved Layouts
+/// the arrow keys reach windows only. Desktops, workspaces, Saved Layouts and modes
 /// act only on a deliberate click.
 @MainActor @Observable final class DockDrawerSearch {
     /// Positions in the drawer's own arrays, in their original order.
@@ -612,8 +644,9 @@ struct DockButtonStyle: ButtonStyle {
         var windows: [Int] = []
         var workspaces: [Int] = []
         var layouts: [Int] = []
+        var modes: [Int] = []
 
-        var isEmpty: Bool { windows.isEmpty && workspaces.isEmpty && layouts.isEmpty }
+        var isEmpty: Bool { windows.isEmpty && workspaces.isEmpty && layouts.isEmpty && modes.isEmpty }
     }
 
     /// The serial makes a repeated target scroll again.
@@ -645,6 +678,7 @@ struct DockButtonStyle: ButtonStyle {
         case .windows: "Try a window title or app name."
         case .workspaces: "Try a desktop number or workspace name."
         case .layouts: "Try a Saved Layout name."
+        case .modes: "Try Manual, Adaptive or Tabbed."
         case nil: "Try a window, app, desktop or layout name."
         }
     }
@@ -685,6 +719,7 @@ struct DockButtonStyle: ButtonStyle {
     @ObservationIgnored private var windowText: [String] = []
     @ObservationIgnored private var workspaceText: [String] = []
     @ObservationIgnored private var layoutText: [String] = []
+    @ObservationIgnored private var modeText: [String] = []
     @ObservationIgnored private var focus: ((WindowID) -> Void)?
     @ObservationIgnored private var serial = 0
 
@@ -702,7 +737,7 @@ struct DockButtonStyle: ButtonStyle {
     /// `DockCompanionDrawer.prepareSearch()` calls this. A refresh keeps the
     /// query and keeps the selection while it still matches.
     func prepare(windows: [DockCompanionDrawer.Window], workspaces: [DockCompanionDrawer.Action],
-                 layouts: [DockCompanionDrawer.Action], scoped: Bool = false, focus: @escaping (WindowID) -> Void) {
+                 layouts: [DockCompanionDrawer.Action], modes: [DockCompanionDrawer.Action] = [], scoped: Bool = false, focus: @escaping (WindowID) -> Void) {
         if scoped, section == nil { section = .windows }
         windowIDs = windows.map(\.id)
         windowText = windows.map {
@@ -713,6 +748,7 @@ struct DockButtonStyle: ButtonStyle {
                              action.number.map { "Desktop \($0)" }])
         }
         layoutText = layouts.map { Self.searchable([$0.title, $0.caption]) }
+        modeText = modes.map { Self.searchable([$0.title, "Mode"]) }
         self.focus = focus
         refilter(keepingSelection: true, scrolls: false)
     }
@@ -753,6 +789,7 @@ struct DockButtonStyle: ButtonStyle {
         windowText = []
         workspaceText = []
         layoutText = []
+        modeText = []
         if !query.isEmpty { query = "" }
         if matches != nil { matches = nil }
         if selection != nil { selection = nil }
@@ -764,7 +801,8 @@ struct DockButtonStyle: ButtonStyle {
         let next: Matches? = terms.isEmpty ? nil : Matches(
             windows: section == nil || section == .windows ? Self.positions(windowText, terms) : [],
             workspaces: section == nil || section == .workspaces ? Self.positions(workspaceText, terms) : [],
-            layouts: section == nil || section == .layouts ? Self.positions(layoutText, terms) : [])
+            layouts: section == nil || section == .layouts ? Self.positions(layoutText, terms) : [],
+            modes: section == nil || section == .modes ? Self.positions(modeText, terms) : [])
         if next != matches { matches = next }
         let pool = reachableWindows
         let chosen: WindowID?

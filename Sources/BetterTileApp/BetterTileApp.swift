@@ -775,6 +775,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
     private var modelStarted = false
     private var menuPanel: MenuPanelController<BetterTileMenuPanel>?
+    private lazy var menuPanelDesktops = MenuPanelDesktops(model: model)
     private var statusItem: NSStatusItem!
     private var repairStatusItem: NSStatusItem!
     private var updateBadge: MenuBarUpdateBadgeView?
@@ -1073,9 +1074,11 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 for: button, isVisible: statusItem.isVisible, window: button.window,
                 visibleFrame: button.window?.screen?.visibleFrame) else { return }
         let panelHeight = max(0, geometry.visibleFrame.height - 24)
+        menuPanelDesktops.willOpen()
 #if DEBUG
         let panel = BetterTileMenuPanel(
             model: model,
+            desktops: menuPanelDesktops,
             panelHeight: panelHeight,
             openSetup: { [weak self] in self?.showSetupAssistant() },
             openSettings: { [weak self] in self?.showSettings() },
@@ -1086,6 +1089,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 #else
         let panel = BetterTileMenuPanel(
             model: model,
+            desktops: menuPanelDesktops,
             panelHeight: panelHeight,
             updatePresentation: updatePresentation,
             checkForUpdates: { [weak self] in self?.checkForUpdates(nil) },
@@ -1106,12 +1110,13 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 closeReason: { [weak self] in self?.menuPanel?.closeReason },
                 onDismiss: { [weak self, weak button] in
                     if let button { MenuPanelStatusButton.setPanelShown(false, on: button) }
+                    self?.menuPanelDesktops.didClose()
                     self?.stopPanelDismissWatchers()
                 })
             controller = MenuPanelController(rootView: panel, appearance: model.configuration.overlayAppearance,
                 onShow: { [weak button] in
                     if let button { MenuPanelStatusButton.setPanelShown(true, on: button) }
-                }, onDismiss: closeCallbacks.onDismiss)
+                }, onShown: { [weak self] in self?.menuPanelDesktops.didOpen() }, onDismiss: closeCallbacks.onDismiss)
             menuPanel = controller
             Self.signposter.endInterval("createPopoverHost", creation)
         }
@@ -1579,6 +1584,7 @@ enum ChromeButtonFeedback {
 
 private struct BetterTileMenuPanel: View {
     @Bindable var model: BetterTileModel
+    let desktops: MenuPanelDesktops
     let panelHeight: CGFloat
 #if !DEBUG
     @Bindable var updatePresentation: UpdatePresentationModel
@@ -1593,24 +1599,14 @@ private struct BetterTileMenuPanel: View {
     var body: some View {
         MenuPanelContent(
             model: model,
+            desktops: desktops,
             availableHeight: panelHeight,
             openSetup: openSetup,
             openSettings: openSettings,
             quit: quit,
             close: close
         ) {
-            LazyVGrid(columns: MenuPanelMetrics.columns, spacing: MenuPanelMetrics.gap) {
-                ForEach(model.configuration.menuBarActions) { action in
-                    MenuPanelActionButton(
-                        action: action,
-                        shortcut: model.configuration.shortcuts.first(where: { $0.action == action })?.shortcut,
-                        isEnabled: model.hasAccessibilityPermission
-                    ) {
-                        close()
-                        model.perform(action, halo: .command)
-                    }
-                }
-            }
+            MenuPanelCommandGrid(model: model, desktops: desktops, close: close)
         } notice: {
 #if !DEBUG
             if let update = updatePresentation.state.availableUpdate {
@@ -1644,6 +1640,8 @@ private struct BetterTileMenuPanel: View {
 struct MenuPanelContent<Actions: View, Notice: View>: View {
     @Bindable var model: BetterTileModel
     var isEditing = false
+    /// Nil in the editor, which shows a sample instead of a live desktop.
+    var desktops: MenuPanelDesktops?
     var availableHeight: CGFloat = 760
     var openSetup: (() -> Void)?
     var openSettings: (() -> Void)?
@@ -1654,7 +1652,7 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
     @State private var chromeHeight: CGFloat = 286
 
     private var actionHeight: CGFloat {
-        MenuPanelMetrics.viewportHeight(actionCount: model.configuration.menuBarActions.count, editing: isEditing,
+        MenuPanelMetrics.viewportHeight(actionCount: model.panelCommands.count, editing: isEditing,
                                         availableHeight: availableHeight, chromeHeight: chromeHeight)
     }
 
@@ -1674,6 +1672,8 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
     }
 
     var body: some View {
+        let commands = model.panelCommands
+        let hasOnlyWindowActions = commands.allSatisfy { if case .window = $0 { true } else { false } }
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 // The row keeps about the height of the earlier 20 pt symbol, so the panel below barely moves.
@@ -1693,22 +1693,28 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
 
             controls
 
+            // Unused rows must not leave the space of a section.
+            if isEditing || desktops != nil, isEditing || desktops?.keepsSpace == true
+                || model.configuration.layoutWheel.isEnabled && model.commandSettings.settings.presets.count > 1 {
+                VStack(spacing: MenuPanelMetrics.gap) { MenuPanelRows(model: model, desktops: desktops, close: { close?() }) }
+            }
+
             if !isEditing { SavedLayoutPanelSection(model: model, openSettings: openSettings) }
 
             HStack {
-                Text("Window actions")
+                Text(hasOnlyWindowActions ? "Window actions" : "Actions")
                 Spacer()
-                Text("\(model.configuration.menuBarActions.count) selected")
+                Text("\(commands.count) selected")
             }
             .font(.system(size: 11))
             .foregroundStyle(PopupGlass.secondaryText)
 
             Group {
-                if isEditing && !model.configuration.menuBarActions.isEmpty {
+                if isEditing && !commands.isEmpty {
                     actions()
                 } else {
                     MenuPanelScrollView {
-                        if model.configuration.menuBarActions.isEmpty {
+                        if commands.isEmpty {
                             VStack(spacing: 6) {
                                 Text("No window actions").fontWeight(.medium)
                                 Text(isEditing ? "Choose actions on the left." : "Add actions in Menu Bar Settings.")
@@ -1734,7 +1740,8 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
                             .foregroundStyle(feedback.kind == .success ? Color.green : Color.orange)
                     }
                 } else {
-                    Text(isEditing ? "Drag window actions into your preferred order." : "Choose an action for the focused window.")
+                    Text(isEditing ? "Drag \(hasOnlyWindowActions ? "window actions" : "actions") into your preferred order."
+                        : hasOnlyWindowActions ? "Choose an action for the focused window." : "Window actions use the focused window.")
                         .foregroundStyle(PopupGlass.secondaryText)
                 }
             }
@@ -1870,6 +1877,7 @@ struct MenuPanelAnimation {
     private let host: MenuPanelHostingController<Content>
     private let presentWindow: (NSPanel) -> Void
     private let onShow: () -> Void
+    private let onShown: () -> Void
     private let onDismiss: () -> Void
     private let onDidClose: (MenuPanelCloseReason) -> Void
     private weak var responderBeforeClosing: NSResponder?
@@ -1885,6 +1893,7 @@ struct MenuPanelAnimation {
     init(rootView: Content, appearance: OverlayAppearance,
          presentWindow: @escaping (NSPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
          onShow: @escaping () -> Void = {},
+         onShown: @escaping () -> Void = {},
          onDismiss: @escaping () -> Void = {},
          onDidClose: @escaping (MenuPanelCloseReason) -> Void = { _ in },
          reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
@@ -1896,6 +1905,7 @@ struct MenuPanelAnimation {
         glass = PopupGlassHost(content: host.view, appearance: appearance)
         self.presentWindow = presentWindow
         self.onShow = onShow
+        self.onShown = onShown
         self.onDismiss = onDismiss
         self.onDidClose = onDidClose
         panel.isReleasedWhenClosed = false
@@ -1951,6 +1961,7 @@ struct MenuPanelAnimation {
         transitionAnimation(transition) { [weak self] in
             guard let self, self.presentationGeneration == generation, self.phase == .opening else { return }
             self.phase = .shown
+            self.onShown()
         }
         // The status button's mouse-up tracking can clear its highlight after the action.
         // Reapply only for this opening; a queued callback must not revive a closed panel.
@@ -2359,21 +2370,40 @@ struct MenuPanelControls: View {
 }
 
 struct MenuPanelActionButton: View {
-    let action: WindowAction
+    let command: AppCommand
+    var title: String?
     let shortcut: BetterTileCore.KeyboardShortcut?
+    /// The state of a switch or a mode. Nil for a command without one.
+    var isOn: Bool?
     var isEnabled = true
+    /// Why the command cannot run now.
+    var problem: String?
     let perform: () -> Void
+
+    private var name: String { title ?? command.title }
+    private var state: String? {
+        guard let isOn else { return nil }
+        if case .mode = command { return isOn ? "Current" : nil }
+        return isOn ? "On" : "Off"
+    }
 
     var body: some View {
         Button(action: perform) {
             HStack(spacing: 8) {
-                WindowActionGlyph(action: action)
+                CommandGlyph(command: command)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(action.title)
+                    Text(name)
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    ShortcutLabel(shortcut: shortcut)
+                    if let state {
+                        HStack(spacing: 5) {
+                            Text(state).font(.system(size: 11, weight: .medium))
+                            if shortcut != nil { ShortcutLabel(shortcut: shortcut) }
+                        }
+                    } else {
+                        ShortcutLabel(shortcut: shortcut)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -2384,9 +2414,9 @@ struct MenuPanelActionButton: View {
         }
         .buttonStyle(ActionTileButtonStyle())
         .disabled(!isEnabled)
-        .accessibilityLabel(action.title)
-        .accessibilityValue(shortcut?.displayText ?? "No shortcut")
-        .help(action.title)
+        .accessibilityLabel(name)
+        .accessibilityValue([state, shortcut?.displayText ?? "No shortcut"].compactMap { $0 }.joined(separator: ", "))
+        .help(problem ?? name)
     }
 }
 

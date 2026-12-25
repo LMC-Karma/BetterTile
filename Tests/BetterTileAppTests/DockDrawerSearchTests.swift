@@ -219,7 +219,7 @@ extension DockDrawerSearchTests {
         #expect(search.commit() && log.focused == [Self.ids[2]])
         search.collapse()
         #expect(search.nextSection(reverse: true))
-        #expect(search.section == .layouts && search.query.isEmpty)
+        #expect(search.section == .modes && search.query.isEmpty)
         search.reset()
         view.prepareSearch()
         #expect(search.section == .windows && search.query.isEmpty && !search.showsField)

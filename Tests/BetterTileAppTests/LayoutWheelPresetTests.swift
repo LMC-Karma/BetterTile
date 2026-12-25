@@ -341,7 +341,7 @@ import Testing
         world.runtime.readPointer = { NSPoint(x: 500, y: 400) }
         let item = try #require(world.menus.flatMap(\.items).first { $0.title.hasPrefix(title) && $0.isEnabled }, "\(world.menus.flatMap(\.items).map(\.title))")
         let applies = title == "Writing"
-        let before = mainDisplay(world, applies: applies), entries = world.model.savedLayoutActions.entries.count
+        let before = mainDisplay(world, applies: applies), saved = try world.model.savedLayoutActions.files.entries()
         _ = item.target?.perform(item.action)
         await settled(world)
         #expect(mainDisplay(world, applies: applies) == before)
@@ -350,7 +350,7 @@ import Testing
         case "Desktop 2": #expect(await world.settle { world.visits == [world.middle] })
         case "Add a Desktop…": #expect(world.questions.count == 1)
         case "Name This Desktop…": #expect(world.settings.count == 1)
-        default: #expect(world.model.savedLayoutActions.entries.count == entries + 1 || world.model.statusMessage != nil)
+        default: #expect(try world.savedLayout(addedTo: saved).slots.isEmpty, "The other display has the windows.")
         }
     }
 

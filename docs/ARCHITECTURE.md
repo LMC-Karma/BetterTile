@@ -3200,9 +3200,10 @@ Switcher or a stop removes the mark and the wait without a message. A desktop
 on the way does not end the mark. A menu, the panel and the Desktop Bar
 do not read it, so a choice there starts a new visit.
 
-Saving or restoring the setup from the wheel or a shortcut asks first. Turning on
-Glide or Window Previews opens its Settings page, because each needs its
-explanation there. When Focus Effects is off, the command for the halo, the border
+Saving or restoring the setup from the wheel or a shortcut asks first. A panel tile
+or a menu item does not ask, because a click on its name is deliberate. Turning on
+Glide or Window Previews opens its row in Settings and changes nothing, because
+each needs its explanation there. When Focus Effects is off, the command for the halo, the border
 or the dimming turns on that effect alone.
 
 `Command Settings.json` sits beside `configuration.json`. It holds the wheel
@@ -3275,6 +3276,37 @@ suppressed pill still hides the older pill it would have replaced. When the
 setting changes, `ConfigurationChangeSet.resultPills` makes the model hide each
 pill on screen that the new value suppresses; allowed pills stay. The gate never
 changes `statusMessage`.
+
+The panel holds any command that `AppCommand` allows there. `panelCommands` on the
+model lists them in the user's order; a command from a newer version stays in the
+file and is not shown. `setPanelCommands` writes the window actions to
+`configuration.json` and the whole list to `Command Settings.json`. A tile is dim
+only for a known reason, which is its help text. A window action explains itself
+when it runs. A switch and Next Preset keep the panel open and show their state.
+
+`MenuPanelDesktops` is the Desktops row: the desktop of the display under the
+pointer, its neighbors, and the Desktops menu of the Layout Wheel. Before the panel
+shows, it reads the desktop order, and the focused window once when a mode or Save
+Current Layout needs the display in use. It reads no list of windows and no file.
+What the order rules out is dim from the start. The rest needs one read of every
+window for `reachability`. That read starts after the opening animation, once the
+pointer and the keys rest. Each desktop then has its own short step, so a click
+does not wait for all of them. Every control stays enabled until the answer.
+
+The row also shows while a desktop or a display settles. While the panel is open, it
+reads the order again when that ends, when a workspace gets a new name, and when
+the pointer enters the row, because macOS does not report a desktop that is added
+elsewhere. If its display leaves, the row goes and its place stays empty until the
+panel opens again, so nothing moves under the pointer. All of this ends when the
+panel closes. The preset menu shows while the wheel is on and has two or more presets. Neither takes
+space in a panel that opens without it. The editor in Settings shows a sample of
+the row that does nothing.
+
+`CommandSection` groups the catalog for Settings → Menu Bar and Settings →
+Shortcuts, and `CommandLists` supplies both lists and their search. Both pages use
+the same titles as the commands themselves. Numbered desktops go up to the longest
+row of desktops on this Mac; a stored higher number gets its own row. Only a window action has a default shortcut, so only
+it shows Modified and Reset, and only it can be tried from its row.
 
 Settings → Menu Bar owns the status items. `showMenuBarIcon` shows both items.
 `showRepairMenuBarItem` shows the Repair Layout item beside the BetterTile item;
@@ -3889,8 +3921,9 @@ The Settings search has four parts. `SearchIndex` in Core matches and ranks
 text and knows nothing about Settings. It ignores case, accents and small
 words. It accepts the start of a word, a synonym, British spelling and one
 typing error in a word of five letters or more. `SettingsSearchIndex` lists
-every page, group, setting and shortcut action, with plain synonyms, what
-hides it, and where to land while it stays hidden. Add an entry there with
+every page, group, setting and command, with plain synonyms, what
+hides it, and where to land while it stays hidden. A command leads to its row
+in Shortcuts. A setting or a page with the same title comes first. Add an entry there with
 each new row or titled group. `SettingsSearchIndexTests` fails without one.
 It also opens every entry and checks that a marked control shows.
 `SettingsSearchModel` holds the results and what the page shows for them.
@@ -4386,7 +4419,9 @@ geometry permits trimming. A hidden title bar keeps the whole picture.
 
 The explicit drawer opens on Windows in either List or Grid. The Desktops
 section includes linked and unlinked workspaces. Layouts opens the existing
-Saved Layout review for the current desktop. Changing sections or switching
+Saved Layout review for the current desktop. Modes changes the window mode of the
+bar's own display through `CommandCenter`; a choice for a desktop that has left
+changes nothing. Changing sections or switching
 views retains the inventory and the in-memory query for each section. Tab
 and Shift-Tab cycle sections in the search field. Closing search clears the
 queries. The drawer and Window Switcher reserve room above their results
@@ -4401,7 +4436,7 @@ Closing the drawer search releases keyboard focus after the animation.
 The switcher returns to browsing. A revision distinguishes two toggles in
 a single update.
 A refreshed inventory rebuilds the index and keeps valid selection.
-Return can focus a matching window. A workspace, layout or desktop needs
+Return can focus a matching window. A workspace, layout, desktop or mode needs
 an explicit click. The drawer keeps its outside-click monitor while the
 Dock slides away. One missed Dock read changes nothing. A Dock that stays
 away parks the bar behind the edge.

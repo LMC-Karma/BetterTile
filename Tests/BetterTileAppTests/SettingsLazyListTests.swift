@@ -8,10 +8,10 @@ import Testing
 @MainActor @Suite(.appTestApplication, .settingsUI, .serialized)
 struct SettingsLazyListTests {
     @Test func menuCollectionPreservesScrolledSelectionAcrossAddRemoveAndShortcutEdits() async throws {
-        let all = WindowActionGroup.flattenedActions
+        let all = WindowActionGroup.flattenedActions.map(AppCommand.window)
         #expect(all.count >= 40)
         var saved = Array(all.dropLast())
-        let host = NSHostingView(rootView: AnyView(MenuActionCollection(actions: saved, shortcuts: [],
+        let host = NSHostingView(rootView: AnyView(MenuActionCollection(actions: saved,
             commit: { order, _ in saved = order }).frame(width: 328, height: 200)))
         host.frame = NSRect(x: 0, y: 0, width: 328, height: 200)
         let window = OffscreenTestWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -27,9 +27,10 @@ struct SettingsLazyListTests {
         try await settle(host)
         let scroll = try #require(collection.enclosingScrollView)
         let origin = scroll.contentView.bounds.origin
-        func update(_ actions: [WindowAction], shortcuts: [ShortcutBinding] = []) async throws {
+        func update(_ actions: [AppCommand], shortcuts: [ShortcutBinding] = []) async throws {
             saved = actions
-            host.rootView = AnyView(MenuActionCollection(actions: actions, shortcuts: shortcuts,
+            host.rootView = AnyView(MenuActionCollection(actions: actions,
+                shortcut: { command in shortcuts.first { .window($0.action) == command }?.shortcut },
                 commit: { order, _ in saved = order }).frame(width: 328, height: 200))
             try await settle(host)
         }
@@ -57,39 +58,40 @@ struct SettingsLazyListTests {
     /// The catalogue lists every group in its own order, whatever order the menu has, and a search
     /// filters the lower groups too, not only the groups a lazy stack has built.
     @Test func menuCatalogueKeepsGroupOrderAndSearchesEveryGroup() throws {
-        let all = MenuActionCatalogue.groups(search: "")
-        #expect(all.map(\.group) == WindowActionGroup.allCases)
-        #expect(all.flatMap(\.actions) == WindowActionGroup.flattenedActions)
+        let model = makeModel(system: FakeAppWindowSystem())
+        defer { model.shutdown() }
+        let all = model.commandSections(on: .panel)
+        #expect(all.map(\.section) == CommandSection.allCases)
+        #expect(Array(all.flatMap(\.commands).prefix(41)) == WindowActionGroup.flattenedActions.map(AppCommand.window))
+        #expect(Set(all.flatMap(\.commands)).isSuperset(of: AppCommand.catalog.filter { $0.exclusion(on: .panel) == nil }))
+        #expect(Set(all.flatMap(\.commands)).count == all.flatMap(\.commands).count, "A command is listed once")
 
-        let lastGroup = try #require(WindowActionGroup.allCases.last)
-        let lastAction = try #require(lastGroup.actions.last)
-        let found = MenuActionCatalogue.groups(search: "  \(lastAction.title)  ")
-        #expect(found.contains { $0.group == lastGroup && $0.actions.contains(lastAction) })
-        for query in [lastAction.title, "display", "third"] {
-            let shown = MenuActionCatalogue.groups(search: query)
-            let expected = WindowActionGroup.allCases.flatMap { group in
-                group.actions.filter { $0.title.localizedStandardContains(query) || group.title.localizedStandardContains(query) }
+        for query in ["display", "third", "Restore Setup"] {
+            let shown = model.commandSections(on: .panel, matching: "  \(query)  ").flatMap(\.commands)
+            let titled = all.flatMap { section, commands in
+                commands.filter { $0.title.localizedStandardContains(query) || section.title.localizedStandardContains(query) }
             }
-            #expect(shown.flatMap(\.actions) == expected, "query \(query)")
-            #expect(shown.allSatisfy { !$0.actions.isEmpty })
+            #expect(!titled.isEmpty && Set(shown).isSuperset(of: titled), "query \(query)")
         }
-        let byGroup = MenuActionCatalogue.groups(search: lastGroup.title)
-        #expect(byGroup.first { $0.group == lastGroup }?.actions == lastGroup.actions)
-        #expect(MenuActionCatalogue.groups(search: "unmatched-action-query").isEmpty)
+        // Other words find a command, but never every window action.
+        #expect(model.commandSections(on: .panel, matching: "alt tab").flatMap(\.commands) == [.action(.windowSwitcher)])
+        #expect(!model.commandSections(on: .panel, matching: "snap").flatMap(\.commands).contains(.window(.leftHalf)))
+        #expect(model.commandSections(on: .panel, matching: CommandSection.setup.title).first { $0.section == .setup }?.commands
+            == [.action(.saveSetup), .action(.restoreSetup)])
+        #expect(model.commandSections(on: .panel, matching: "unmatched-action-query").isEmpty)
     }
 
     /// A checkbox adds its action at the end of the menu and removes it in place. Reordering the menu
     /// changes neither the catalogue order nor which actions are checked.
     @Test func menuCatalogueSelectionKeepsTheMenuOrder() throws {
-        let reordered = Array(WindowAction.menuBarDefaultOrder.reversed())
-        let lower = try #require(WindowActionGroup.allCases.last?.actions.first { !reordered.contains($0) })
+        let reordered = Array(WindowAction.menuBarDefaultOrder.reversed()).map(AppCommand.window)
+        let lower = AppCommand.action(.restoreSetup)
         let added = try #require(MenuActionCatalogue.setting(lower, visible: true, in: reordered))
         #expect(added == reordered + [lower])
         #expect(MenuActionCatalogue.setting(lower, visible: true, in: added) == nil)
         let middle = reordered[reordered.count / 2]
         let removed = try #require(MenuActionCatalogue.setting(middle, visible: false, in: added))
         #expect(removed == added.filter { $0 != middle })
-        #expect(MenuActionCatalogue.groups(search: "").flatMap(\.actions) == WindowActionGroup.flattenedActions)
     }
 
     /// A drag in Your menu starts in the native collection view. Nothing the page draws around the menu replica,
