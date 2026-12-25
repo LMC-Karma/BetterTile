@@ -104,6 +104,18 @@ import Testing
         }
         #expect(model.configuration == before && model.statusMessage == "Conflicts with Next Desktop. Choose another shortcut.")
         #expect(model.commandShortcutProblem(next) == nil)
+
+        runtime.switching.shortcut = .option
+        let tab = command(48, .option, "Tab"), leftHalf = AppCommand.window(.leftHalf)
+        #expect(model.setShortcut(tab, for: leftHalf) == "Conflicts with Window Switcher. Choose another shortcut.")
+        #expect(model.shortcut(for: leftHalf) == left)
+        // A clash that is already stored does not block other changes.
+        runtime.switching.shortcut = .off
+        try #require(model.setShortcut(tab, for: leftHalf) == nil)
+        runtime.switching.shortcut = .option
+        #expect(model.updateConfiguration { $0.snappingEnabled.toggle() } && model.setShortcut(left, for: leftHalf) == nil)
+        // A dead key has no label, which the file of Saved Layouts refuses.
+        #expect(model.setShortcut(command(33, [.command, .option], ""), for: .savedLayout(file: file)) != nil)
     }
 
     @Test func onlyTheExactDesktopKeysOfMacOSAreReserved() throws {

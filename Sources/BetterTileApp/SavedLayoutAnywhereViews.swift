@@ -64,7 +64,7 @@ private struct SavedLayoutKeyCapture: NSViewRepresentable {
     let cancel: () -> Void
     func makeNSView(context: Context) -> InlineKeyCaptureNSView { InlineKeyCaptureNSView() }
     func updateNSView(_ view: InlineKeyCaptureNSView, context: Context) {
-        view.capture = capture; view.cancel = cancel
+        view.isRecording = recording; view.capture = capture; view.cancel = cancel
         if recording {
             DispatchQueue.main.async { if recording { view.window?.makeFirstResponder(view) } }
         } else if view.window?.firstResponder === view { view.window?.makeFirstResponder(nil) }

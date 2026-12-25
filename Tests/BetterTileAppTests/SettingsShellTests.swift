@@ -252,7 +252,7 @@ import Testing
 }
 
 /// An offscreen Settings window and the AppKit handles a test reads from it.
-@MainActor private struct ShellWindow {
+@MainActor struct ShellWindow {
     let model: BetterTileModel
     let host: SettingsSnapshotHost
     /// The weight each sidebar label last drew with.

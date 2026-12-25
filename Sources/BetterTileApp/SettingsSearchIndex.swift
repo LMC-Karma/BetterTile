@@ -20,7 +20,7 @@ struct SettingsSearchKey: Hashable, Sendable {
 enum SettingsSearchReveal: Hashable, Sendable {
     /// Window Layout's "Show settings for" choice.
     case mode(LayoutMode)
-    case shortcutGroup(WindowActionGroup)
+    case shortcutGroup(CommandSection)
     /// Snap Zones' Custom activation area.
     case customActivation
     case privacyDetails
@@ -170,15 +170,24 @@ struct SettingsSearchEntry: Sendable {
             row("BetterTile keyboard shortcuts", "hotkeys off, turn off shortcuts, disable shortcuts, enable shortcuts, all shortcuts, master switch, hotkeys on, pause shortcuts"),
         ])
         + group(.shortcuts, "Shortcuts", "record shortcut, change shortcut, shortcut conflict, duplicate shortcut, clear shortcut, remove shortcut, delete shortcut, reset all shortcuts, default shortcuts, restore default shortcuts", [])
-        + WindowActionGroup.allCases.flatMap { group in
-            group.actions.map { action in
+        + CommandSection.allCases.flatMap { section in
+            (section.catalog(on: .shortcut) + (section == .desktops ? [.desktop(1)] : [])).map { command in
                 SettingsSearchEntry(
-                    key: .init(page: .shortcuts, kind: .setting, title: action.title), group: "Shortcuts",
-                    keywords: [group.title, action.title + " shortcut"] + (actionKeywords[action] ?? []),
-                    reveal: .shortcutGroup(group), parents: [.init(page: .shortcuts, kind: .group, title: "Shortcuts")],
+                    key: .init(page: .shortcuts, kind: .setting, title: command.title), group: "Shortcuts",
+                    keywords: [section.title, command.title + " shortcut"] + commandKeywords(command),
+                    reveal: .shortcutGroup(section), parents: [.init(page: .shortcuts, kind: .group, title: "Shortcuts")],
                     priority: -3)
             }
         }
+
+    private static func commandKeywords(_ command: AppCommand) -> [String] {
+        switch command {
+        case let .window(action): actionKeywords[action] ?? []
+        // The page lists as many desktops as the Mac has. The first row stands for all of them.
+        case .desktop: words(command.searchWords) + (2...16).map { "Desktop \($0)" }
+        default: words(command.searchWords)
+        }
+    }
 
     /// Other names people use for a window action.
     private static let actionKeywords: [WindowAction: [String]] = [

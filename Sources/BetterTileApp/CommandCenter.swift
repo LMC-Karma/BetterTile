@@ -17,8 +17,17 @@ struct CommandTarget {
     /// What a menu showed when it opened. A later change refuses the choice.
     var desktop: SavedLayoutDesktop?
     var setupRevision: Int?
+    /// The display in use when a surface opened, so that drawing it reads no
+    /// window again. Nil means that each check reads it.
+    var inUse: DisplayInUse?
+
+    struct DisplayInUse: Equatable {
+        /// For the modes, and for Save Current Layout, which needs a window that BetterTile can place.
+        var mode: DisplayID?, saving: DisplayID?
+    }
 
     /// The display of the window, mode and Saved Layout commands. Nil means the display in use.
+    /// A surface that names its display gets these commands there, also when another one is in use.
     var workDisplay: DisplayID? { wheel?.displayID ?? display }
 
     static let panel = CommandTarget(surface: .panel)
@@ -64,6 +73,11 @@ enum CommandAvailability: Equatable {
         RunLoop.main.perform { MainActor.assumeIsolated { _ = menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) } }
     }
 
+    /// Opens a menu under the button that asked for it.
+    var presentMenuBelow: (NSMenu, NSView) -> Void = { menu, view in
+        _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 5 : -5), in: view)
+    }
+
     /// Runs work once the menu tracks the pointer, so a slow app cannot keep
     /// the menu from opening.
     var whenMenuIsOpen: (@escaping @MainActor @Sendable () -> Void) -> Void = { work in
@@ -99,7 +113,7 @@ enum CommandAvailability: Equatable {
         let configuration = model.configuration
         switch command {
         case let .mode(mode):
-            let display = target.wheel?.displayID ?? modeDisplay(target) ?? model.modeCommandDisplayID
+            let display = target.wheel?.displayID ?? modeDisplay(target) ?? (target.inUse.map(\.mode) ?? model.modeCommandDisplayID)
             return mode == (display.flatMap(model.activeMode) ?? configuration.defaultLayoutMode)
         case let .toggle(value):
             switch value {
@@ -120,7 +134,7 @@ enum CommandAvailability: Equatable {
     // MARK: Availability
 
     private static let noRuntime = "Desktop Workspaces are not available."
-    private static let needsAccess = "Needs Accessibility access"
+    static let needsAccess = "Needs Accessibility access"
 
     /// A quick check that a surface can make while it is open. It reads no
     /// other desktop: `reachability(_:_:)` answers that after the surface shows.
@@ -144,10 +158,11 @@ enum CommandAvailability: Equatable {
         case let .savedLayout(file): return model.savedLayoutProblem(file)
         case .action(.undoApply): return model.undoApplyProblem(on: target.wheel?.displayID)
         case .action(.stopFollowing): return model.followedSavedLayout(on: target.workDisplay) == nil ? "This desktop does not follow a Saved Layout." : nil
-        case .action(.saveCurrentLayout): return model.saveCurrentLayoutProblem(on: target.workDisplay)
+        case .action(.saveCurrentLayout): return model.saveCurrentLayoutProblem(on: target.workDisplay, inUse: target.inUse)
         case .action(.savedLayoutsMenu), .action(.openSettings), .unknown: return nil
         case .action(.nextPreset):
             if let problem = model.commandSettingsProblem { return problem }
+            guard model.configuration.layoutWheel.isEnabled else { return "Layout Wheel is off." }
             return model.commandSettings.settings.presets.count > 1 ? nil : "There is only one Layout Wheel preset."
         case let .toggle(value):
             switch value {
@@ -158,6 +173,8 @@ enum CommandAvailability: Equatable {
         case .desktop, .workspace, .action(.nextDesktop), .action(.previousDesktop), .action(.desktopsMenu), .action(.addDesktop),
              .action(.nameDesktop), .action(.saveSetup), .action(.restoreSetup), .action(.windowSwitcher):
             guard let runtime else { return Self.noRuntime }
+            // The right-click menus keep the conditions they always had.
+            guard target.surface == nil || model.hasAccessibilityPermission else { return Self.needsAccess }
             return runtime.problem(command, on: display(target), menu: target.surface == nil)
         }
     }
@@ -318,10 +335,10 @@ enum CommandAvailability: Equatable {
             }
         // Turning these on needs the explanation and consent in Settings.
         case .windowPreviews:
-            guard wasOn else { return openSettings(.windowPreviews) }
+            guard wasOn else { return openSettings(.windowPreviews, row: "Screen Recording") }
             model.windowPreviews.disable()
         case .glide:
-            guard wasOn else { return openSettings(.windowLayout) }
+            guard wasOn else { return openSettings(.windowLayout, row: WindowMotionText.title) }
             model.setWindowMotion(.instant)
         case .desktopBar: runtime?.setDesktopBarEnabled(!wasOn)
         case .desktopBarFold:
@@ -336,7 +353,8 @@ enum CommandAvailability: Equatable {
         confirm(name + (wasOn ? " off" : " on"), target)
     }
 
-    private func openSettings(_ page: SettingsDestination) {
+    private func openSettings(_ page: SettingsDestination, row: String? = nil) {
+        model.requestedSettingsRow = row.map { .init(page: page, kind: .setting, title: $0) }
         model.requestedSettingsDestination = page
         model.openSettings()
     }
@@ -422,8 +440,10 @@ enum CommandAvailability: Equatable {
 
     /// One command as a menu item. The title, the check and the enabled state
     /// come from the catalog; the reason shows only where the menu has room.
-    func menuItem(_ command: AppCommand, _ target: CommandTarget, showsReason: Bool = false) -> NSMenuItem {
+    func menuItem(_ command: AppCommand, _ target: CommandTarget, showsReason: Bool = false,
+                  willPerform: @escaping () -> Void = {}) -> NSMenuItem {
         let item = WorkspaceMenuItem(title: menuTitle(command, desktop: target.desktop)) { [weak self] in
+            willPerform()
             self?.perform(command, target)
         }
         let availability = availability(command, target)
@@ -459,7 +479,8 @@ enum CommandAvailability: Equatable {
         ])
     }
 
-    func desktopsMenu(_ target: CommandTarget) -> NSMenu {
+    /// `willPerform` lets the menu bar panel close before the desktop changes.
+    func desktopsMenu(_ target: CommandTarget, willPerform: @escaping () -> Void = {}) -> NSMenu {
         var items: [NSMenuItem?] = []
         // The pointer can leave the display while the menu is open.
         var target = target
@@ -467,7 +488,7 @@ enum CommandAvailability: Equatable {
         if let runtime, let display = target.display {
             var others: [(command: AppCommand, item: NSMenuItem)] = []
             for (command, name, isCurrent) in runtime.desktopCommands(on: display) {
-                let item = menuItem(command, target)
+                let item = menuItem(command, target, willPerform: willPerform)
                 item.title = name
                 item.state = isCurrent ? .on : .off
                 if item.isEnabled { others.append((command, item)) }
@@ -486,8 +507,20 @@ enum CommandAvailability: Equatable {
             }
             items += items.isEmpty ? [] : [nil]
         }
-        items += [.addDesktop, .nameDesktop].map { menuItem(.action($0), target, showsReason: true) }
-        items += [nil] + [.saveSetup, .restoreSetup].map { menuItem(.action($0), target, showsReason: true) }
+        items += [.addDesktop, .nameDesktop].map { menuItem(.action($0), target, showsReason: true, willPerform: willPerform) }
+        items += [nil] + [.saveSetup, .restoreSetup].map { menuItem(.action($0), target, showsReason: true, willPerform: willPerform) }
         return menu("Desktops", items)
+    }
+
+    func presetsMenu(_ target: CommandTarget) -> NSMenu {
+        let settings = model.commandSettings.settings
+        return menu("Layout Wheel", settings.presets.map { preset in
+            let item = WorkspaceMenuItem(title: preset.name) { [weak self] in
+                guard let self, !model.activateWheelPreset(preset.id) else { return }
+                refuse(.action(.nextPreset), model.statusMessage ?? "Try again.", target)
+            }
+            item.state = preset.id == settings.activePreset ? .on : .off
+            return item
+        })
     }
 }

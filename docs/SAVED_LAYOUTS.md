@@ -143,8 +143,8 @@ choices and workspaces.
   the window to finish opening before bringing it forward. Scroll
   or use the arrows for more windows. **List** and **Grid** open the same
   drawer. Use **Windows** to focus a window, **Desktops** to visit or
-  manage a desktop and **Layouts** to apply a Saved Layout to the current
-  desktop. Switch views to keep your place. Each section keeps its own
+  manage a desktop, **Layouts** to apply a Saved Layout to the current
+  desktop and **Modes** to change its window mode. Switch views to keep your place. Each section keeps its own
   query until you close search. Click **+** in the Desktops grid to
   review a new desktop before creating it.
 

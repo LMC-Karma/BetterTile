@@ -16,9 +16,9 @@ import Testing
             let known = entry.parents.contains { SettingsSearchIndex.byKey[$0] != nil }
             #expect(entry.key.kind == .page || known, "\(entry.title) has no parent in the index")
         }
-        for action in WindowAction.allCases where WindowActionGroup.allCases.contains(where: { $0.actions.contains(action) }) {
-            #expect(SettingsSearchIndex.byKey[.init(page: .shortcuts, kind: .setting, title: action.title)] != nil,
-                    "\(action.title) has no entry")
+        for command in AppCommand.catalog where command.exclusion(on: .shortcut) == nil {
+            #expect(SettingsSearchIndex.byKey[.init(page: .shortcuts, kind: .setting, title: command.title)] != nil,
+                    "\(command.title) has no entry")
         }
         for page in SettingsDestination.allCases { #expect(SettingsSearchIndex.byKey[.page(page)] != nil) }
     }

@@ -1973,10 +1973,10 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
 
 @Test(.appTestApplication) @MainActor func menuKeyboardReorderingRetainsSelectionAfterConfigurationRefresh() throws {
     _ = NSApplication.shared
-    var actions: [WindowAction] = [.leftHalf, .rightHalf, .topHalf, .bottomHalf]
+    var actions: [AppCommand] = [.window(.leftHalf), .window(.rightHalf), .window(.topHalf), .window(.bottomHalf)]
     var commits = 0
     func content() -> some View {
-        MenuActionCollection(actions: actions, shortcuts: [], commit: { order, _ in
+        MenuActionCollection(actions: actions, commit: { order, _ in
             actions = order
             commits += 1
         }).frame(width: 328, height: 160)
@@ -1998,7 +1998,7 @@ func aDeferredFocusPartitionRevalidatesItsCapturedContext(fromWheel: Bool, chang
     #expect(collection.selectionIndexPaths == [IndexPath(item: 1, section: 0)])
     collection.moveSelection?(1)
     #expect(commits == 2)
-    #expect(actions == [.rightHalf, .topHalf, .leftHalf, .bottomHalf])
+    #expect(actions == [.window(.rightHalf), .window(.topHalf), .window(.leftHalf), .window(.bottomHalf)])
 }
 
 @Test(.appTestApplication, arguments: [false, true]) @MainActor
@@ -2020,8 +2020,8 @@ func shutdownRemovesApplicationNotificationObservers(queuedBeforeShutdown: Bool)
 
 @Test(.appTestApplication) @MainActor func menuConfigurationRefreshCancelsActiveDrag() async throws {
     _ = NSApplication.shared
-    let actions = WindowAction.menuBarDefaultOrder
-    let content = MenuActionCollection(actions: actions, shortcuts: [], commit: { _, _ in
+    let actions = WindowAction.menuBarDefaultOrder.map(AppCommand.window)
+    let content = MenuActionCollection(actions: actions, commit: { _, _ in
         Issue.record("An external configuration refresh must not commit the drag")
     })
     let host = NSHostingView(rootView: content.frame(width: 328, height: 200))
@@ -2097,8 +2097,8 @@ func shutdownIgnoresPendingWindowEvents(deliveredAfterShutdown: Bool) async thro
 
 @Test(.appTestApplication) @MainActor func menuAdjacentDragSwapsOnEnteringItsNeighborAndKeepsTheAcceptedOrder() async throws {
     _ = NSApplication.shared
-    var saved: [WindowAction] = [.leftHalf, .rightHalf, .topHalf, .bottomHalf]
-    let host = NSHostingView(rootView: MenuActionCollection(actions: saved, shortcuts: [], commit: { order, _ in
+    var saved: [AppCommand] = [.window(.leftHalf), .window(.rightHalf), .window(.topHalf), .window(.bottomHalf)]
+    let host = NSHostingView(rootView: MenuActionCollection(actions: saved, commit: { order, _ in
         saved = order
     }).frame(width: 328, height: 200))
     let window = OffscreenTestWindow(contentRect: CGRect(x: 0, y: 0, width: 328, height: 200),
@@ -2118,38 +2118,38 @@ func shutdownIgnoresPendingWindowEvents(deliveredAfterShutdown: Bool) async thro
     var proposed = NSIndexPath(forItem: 1, inSection: 0)
     var operation = NSCollectionView.DropOperation.before
     #expect(coordinator.collectionView(view, validateDrop: info, proposedIndexPath: &proposed, dropOperation: &operation) == .move)
-    #expect(coordinator.displayed == [.rightHalf, .leftHalf, .topHalf, .bottomHalf])
+    #expect(coordinator.displayed == [.window(.rightHalf), .window(.leftHalf), .window(.topHalf), .window(.bottomHalf)])
     #expect(view.item(at: IndexPath(item: 1, section: 0))?.view.alphaValue == 0)
     // Staying over the new slot must not repeatedly flip the two neighbors.
     _ = coordinator.collectionView(view, validateDrop: info, proposedIndexPath: &proposed, dropOperation: &operation)
-    #expect(coordinator.displayed == [.rightHalf, .leftHalf, .topHalf, .bottomHalf])
+    #expect(coordinator.displayed == [.window(.rightHalf), .window(.leftHalf), .window(.topHalf), .window(.bottomHalf)])
     #expect(coordinator.collectionView(view, acceptDrop: info, indexPath: proposed as IndexPath, dropOperation: operation))
-    #expect(saved == [.rightHalf, .leftHalf, .topHalf, .bottomHalf])
+    #expect(saved == [.window(.rightHalf), .window(.leftHalf), .window(.topHalf), .window(.bottomHalf)])
     // The drag-end callback must see the new order before SwiftUI refreshes.
     #expect(coordinator.parent.actions == saved)
     coordinator.endDrag(in: view)
     #expect(coordinator.displayed == saved)
     // A second drag starts from the accepted order, even before a SwiftUI update.
-    coordinator.drag = MenuActionDrag(source: .leftHalf, actions: coordinator.parent.actions)
+    coordinator.drag = MenuActionDrag(source: .window(.leftHalf), actions: coordinator.parent.actions)
     info.draggingLocation = view.convert(CGPoint(x: 30, y: 30), to: nil)
     _ = coordinator.collectionView(view, validateDrop: info, proposedIndexPath: &proposed, dropOperation: &operation)
-    #expect(coordinator.displayed.first == .leftHalf)
+    #expect(coordinator.displayed.first == .window(.leftHalf))
     coordinator.endDrag(in: view) // Escape/outside drop: restore the saved order.
     #expect(coordinator.displayed == saved)
     #expect(coordinator.drag == nil)
     #expect(view.visibleItems().allSatisfy { $0.view.alphaValue == 1 })
 
-    coordinator.drag = MenuActionDrag(source: .rightHalf, actions: saved)
+    coordinator.drag = MenuActionDrag(source: .window(.rightHalf), actions: saved)
     coordinator.previewDrop(at: CGPoint(x: neighbor.midX, y: neighbor.midY), in: view, time: 1)
     let firstPreview = coordinator.displayed
     coordinator.previewDrop(at: CGPoint(x: neighbor.midX, y: 100), in: view, time: 1.01)
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-        #expect(coordinator.displayed.last == .rightHalf)
+        #expect(coordinator.displayed.last == .window(.rightHalf))
     } else {
         #expect(coordinator.displayed == firstPreview)
     }
     coordinator.previewDrop(at: CGPoint(x: neighbor.midX, y: 100), in: view, time: 1.2)
-    #expect(coordinator.displayed.last == .rightHalf)
+    #expect(coordinator.displayed.last == .window(.rightHalf))
     coordinator.endDrag(in: view)
     #expect(coordinator.displayed == saved)
 }
@@ -2161,10 +2161,10 @@ private final class MenuTestDraggingSession: NSDraggingSession {
 
 @Test(.appTestApplication) @MainActor func menuSourceDragScrollsBeyondBothEdgesAndStopsOnCancellation() throws {
     _ = NSApplication.shared
-    let actions = WindowAction.menuBarDefaultOrder
+    let actions = WindowAction.menuBarDefaultOrder.map(AppCommand.window)
     var commits = 0
     let host = NSHostingView(rootView: MenuActionCollection(actions: actions,
-        shortcuts: [], commit: { _, _ in commits += 1 }).frame(width: 328, height: 200))
+        commit: { _, _ in commits += 1 }).frame(width: 328, height: 200))
     let window = OffscreenTestWindow(contentRect: CGRect(x: 300, y: 250, width: 328, height: 200),
                           styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = host

@@ -62,6 +62,52 @@ import Testing
         #expect(settings.active.contents == original.layoutWheel.normalized() && settings.previousMirror == nil)
     }
 
+    @Test func theItemsOfThePanelKeepTheirOrderAndANewerCommand() throws {
+        let folder = try Folder()
+        defer { folder.close() }
+        let model = folder.launch(), newer = AppCommand(id: "app.fromTheFuture")
+        model.commandSettings.update { $0.setPanelItems([.window(.center), newer]) }
+        model.updateConfiguration { $0.menuBarActions = [.center] }
+        #expect(model.panelCommands == [.window(.center)])
+        let items: [AppCommand] = [.action(.nextDesktop), .window(.rightHalf), .mode(.tabbed), .window(.leftHalf)]
+        #expect(model.setPanelCommands(items) == nil)
+        #expect(model.panelCommands == items && model.configuration.menuBarActions == [.rightHalf, .leftHalf])
+        model.flushConfiguration()
+        let again = folder.launch()
+        #expect(again.panelCommands == items)
+        #expect(again.commandSettings.settings.panelItems == items + [newer], "A newer version finds its command again")
+        // An older version reads the window actions only.
+        #expect(try ConfigurationStore(fileURL: folder.configuration).load().menuBarActions == [.rightHalf, .leftHalf])
+        #expect(again.setPanelCommands([]) == nil && again.panelCommands.isEmpty)
+    }
+
+    @Test func aPanelThatCannotKeepACommandSaysSo() throws {
+        let folder = try Folder(fixture: "new")
+        defer { folder.close() }
+        try Data(#"{ "version": 2 }"#.utf8).write(to: folder.commands)
+        let model = folder.launch(), before = model.panelCommands
+        let problem = try #require(model.setPanelCommands(before + [.action(.nextDesktop)]))
+        #expect(problem.contains("newer BetterTile") && model.panelCommands == before)
+        // Window actions live in the other file, so they still work.
+        #expect(model.setPanelCommands([.window(.maximize)]) == nil && model.panelCommands == [.window(.maximize)])
+    }
+
+    @Test func resetAllShortcutsClearsTheCommandsAndRestoresTheDefaults() throws {
+        let folder = try Folder()
+        defer { folder.close() }
+        let model = folder.launch()
+        #expect(model.hasDefaultShortcuts)
+        let left = try #require(model.shortcut(for: .window(.leftHalf)))
+        #expect(model.setShortcut(nil, for: .window(.leftHalf)) == nil)
+        // The command takes the keys that the default needs.
+        #expect(model.setShortcut(left, for: .action(.nextDesktop)) == nil && !model.hasDefaultShortcuts)
+        model.resetShortcuts()
+        #expect(model.hasDefaultShortcuts && model.shortcut(for: .window(.leftHalf)) == left)
+        #expect(model.shortcut(for: .action(.nextDesktop)) == nil)
+        model.flushConfiguration()
+        #expect(folder.launch().hasDefaultShortcuts)
+    }
+
     /// The fixtures come from `tools/command-settings-fixtures/make.sh` in the
     /// specification folder. It runs the real 0.7.4 Core (commit 2ccef414).
     @Test func theRoundTripThroughVersion074KeepsBothSides() throws {
@@ -356,7 +402,7 @@ import Testing
     }
 
     /// The strip in Settings shows this text on every page.
-    private static let notSaved = "Some Layout Wheel presets and menu bar panel settings are not saved. "
+    private static let notSaved = "Some Layout Wheel presets, command shortcuts and menu bar panel settings are not saved. "
 
     /// The merge at launch exists only in memory until both files are written.
     @Test(arguments: ["changed outside", "locked"])

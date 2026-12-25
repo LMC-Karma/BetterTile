@@ -116,7 +116,7 @@ struct LayoutWheelCommandPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s3) {
             TextField("Search commands", text: $query).textFieldStyle(.roundedBorder).focused($searches)
-                .onSubmit { if let match = markedMatch { choose(match) } }
+                .onSubmit { if let match = markedMatch { choose(match) } else if Self.findsEmpty(query) { choose(nil) } }
                 .onKeyPress(keys: [.upArrow, .downArrow]) { press in
                     guard isSearching else { return .ignored }
                     marked = Self.moved(marked, by: press.key == .downArrow ? 1 : -1, in: list.matches(query).count)
@@ -149,6 +149,12 @@ struct LayoutWheelCommandPicker: View {
         return matches.indices.contains(marked) ? matches[marked].item.command : nil
     }
 
+    /// Emptying a slot is a choice of the list, so the search finds it too.
+    static func findsEmpty(_ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return !query.isEmpty && "Empty".range(of: query, options: [.anchored, .caseInsensitive]) != nil
+    }
+
     static func moved(_ index: Int, by step: Int, in count: Int) -> Int { max(0, min(count - 1, index + step)) }
 
     @ViewBuilder private var sections: some View {
@@ -166,7 +172,9 @@ struct LayoutWheelCommandPicker: View {
         ForEach(matches, id: \.item.id) { match in
             row(match.item.command, match.item.label, group: match.section.title, isMarked: match.item.command == markedMatch)
         }
-        if matches.isEmpty {
+        if Self.findsEmpty(query) {
+            row(nil, "Empty", isMarked: matches.isEmpty)
+        } else if matches.isEmpty {
             Text("No commands match.").font(SettingsFont.control).foregroundStyle(SettingsColor.text2).padding(SettingsSpacing.s2)
         }
     }

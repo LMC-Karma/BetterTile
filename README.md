@@ -182,7 +182,8 @@
 ## Default shortcuts
 
 These bindings are on in a new installation. Change or clear any of them in
-**Settings → Shortcuts**. Drag snapping and the Layout Wheel have their own
+**Settings → Shortcuts**. You can also give a shortcut to the modes, desktops,
+Saved Layout commands and switches there. Drag snapping and the Layout Wheel have their own
 Settings pages. In the table, ⌃ is Control, ⌥ is Option, and ⌘ is Command.
 
 | Action | Shortcut |

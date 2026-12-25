@@ -44,7 +44,7 @@ import Observation
         } catch {
             let isNewer = error as? CommandSettings.FileError == .newer
             loadProblem = "\(url.lastPathComponent) \(isNewer ? "is from a newer BetterTile" : "could not be read"), "
-                + "so Layout Wheel presets and some menu bar panel settings are not available. BetterTile did not change the file. "
+                + "so Layout Wheel presets, command shortcuts and some menu bar panel settings are not available. BetterTile did not change the file. "
                 + (isNewer ? "Update BetterTile, or move \(url.path)" : "Fix or move \(url.path)")
                 + ", then quit and reopen BetterTile."
             return
@@ -89,7 +89,7 @@ import Observation
             message = nil
             return (configuration, true)
         } catch {
-            message = "Some Layout Wheel presets and menu bar panel settings are not saved. "
+            message = "Some Layout Wheel presets, command shortcuts and menu bar panel settings are not saved. "
                 + error.localizedDescription
         }
         var allowed = configuration

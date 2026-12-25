@@ -177,7 +177,9 @@ import os
     let panels: WorkspacePanels
     private let secureInputEnabled: @MainActor () -> Bool
     var visitInputIsQuiet: @MainActor (TimeInterval) -> Bool = WindowCoordinator.noWorkspaceInput(since:)
-    var bindings = WorkspaceBindings()
+    var bindings = WorkspaceBindings() { didSet { bindingsDidChange?() } }
+    /// Tells the open menu bar panel about a new name. It must not read `bindings` in this call.
+    var bindingsDidChange: (() -> Void)?
     let setup = WorkspaceSetupStatus()
     private var setupModes: [WorkspaceID: WorkspaceDefaultMode] = [:]
     private static let setupLaunchKey = "BetterTileSavedSetupApprovals"
@@ -2036,7 +2038,7 @@ import os
     private func explain(_ message: String) {
         let prompt = WorkspacePrompt("Desktop Workspaces", detail: message, icon: "info.circle", action: "OK")
         prompt.dismissible = false
-        present(prompt)
+        _ = ask(prompt)
     }
 
     func chooseShortcut(_ choice: Trigger) {
@@ -3924,7 +3926,7 @@ import os
                 explain(preview.problem ?? "Wait for the layout to finish loading and try again.")
                 return
             }
-            let answer = present(prompt)
+            let answer = ask(prompt)
             if answer == .alertThirdButtonReturn, !apps.isEmpty {
                 guard available() else { reportChanged(); return }
                 confirmOpening(apps, on: routes.target) { runtime, app in
@@ -3996,6 +3998,41 @@ import os
         return workspaces
     }
 
+    /// The modes of the desktop that this display shows.
+    func modeActions(on display: DisplayID, source: WorkspaceObservation) -> [DockCompanionDrawer.Action] {
+        let target = CommandTarget.desktopBar(display)
+        return LayoutMode.availableModes.map { mode in
+            let current = model.commands.isOn(.mode(mode), target) == true
+            return .init(id: AppCommand.mode(mode).id, title: mode.title + (current ? " ✓" : ""), mode: mode,
+                         verb: current ? "Current mode" : "Use", caption: mode.title,
+                         badge: current ? "checkmark.circle.fill" : nil, current: current) { [weak self] in
+                guard let self else { return }
+                closeDrawer()
+                // The desktop changed while the drawer was open, so the choice was for another one.
+                guard model.isWorkspaceCurrent(source.generation) else { return }
+                if !current { model.commands.perform(.mode(mode), target) }
+            }
+        }
+    }
+
+    /// The Saved Layouts for the drawer of one display.
+    func layoutActions(on display: DisplayID, source: WorkspaceObservation) -> [DockCompanionDrawer.Action] {
+        guard let observation = source.desktop,
+              let routes = layoutRoutes(display: display, observation: observation) else { return [] }
+        let file = bindings.entry(for: routes.target)?.defaultLayoutFile
+        return model.savedLayoutActions.entries.map { layout in
+            let choices = routes.destinations[layout.file]
+            let active = choices?.contains(where: { $0.desktop == routes.target }) == true
+            let suffix = active ? " ✓" : (choices != nil ? " ↗" : (layout.file == file ? " · Default" : ""))
+            let badge = active ? "checkmark.circle.fill" : (choices != nil ? "arrow.up.right.circle.fill"
+                : (layout.file == file ? "star.circle.fill" : nil))
+            return .init(id: layout.file, title: layout.name + suffix, layout: layout.document,
+                         verb: "Review Saved Layout", caption: layout.name, badge: badge) { [weak self] in
+                self?.chooseLayout(layout, from: routes, source: source)
+            }
+        }
+    }
+
     private func showDrawer(frame: BTRect, anchorY: Double, grid: Bool) {
         guard let main = NSScreen.screens.first?.frame, let placement else { closeDrawer(); return }
         let data: WorkspaceRows
@@ -4009,25 +4046,10 @@ import os
         }
         let source = data.source
         let workspaces = workspaceActions(on: placement.displayID, observation: source.desktop)
-        var layouts: [DockCompanionDrawer.Action] = []
-        if let observation = source.desktop,
-           let routes = layoutRoutes(display: placement.displayID, observation: observation) {
-            let file = bindings.entry(for: routes.target)?.defaultLayoutFile
-            layouts = model.savedLayoutActions.entries.map { layout in
-                let choices = routes.destinations[layout.file]
-                let active = choices?.contains(where: { $0.desktop == routes.target }) == true
-                let suffix = active ? " ✓" : (choices != nil ? " ↗" : (layout.file == file ? " · Default" : ""))
-                let badge = active ? "checkmark.circle.fill" : (choices != nil ? "arrow.up.right.circle.fill"
-                    : (layout.file == file ? "star.circle.fill" : nil))
-                return .init(id: layout.file, title: layout.name + suffix, layout: layout.document,
-                             verb: "Review Saved Layout", caption: layout.name, badge: badge) { [weak self] in
-                    self?.chooseLayout(layout, from: routes, source: source)
-                }
-            }
-        }
         thumbnails = grid ? nil : model.thumbnails(for: source, rows: data.rows)
-        var view = DockCompanionDrawer(windows: data.drawer, workspaces: workspaces, savedLayouts: layouts,
-            thumbnails: thumbnails, grid: grid, otherWindows: { [weak self] in
+        var view = DockCompanionDrawer(windows: data.drawer, workspaces: workspaces,
+            savedLayouts: layoutActions(on: placement.displayID, source: source),
+            modes: modeActions(on: placement.displayID, source: source), thumbnails: thumbnails, grid: grid, otherWindows: { [weak self] in
                 self?.showPanelMenu(.drawer, from: source)
             }, focus: { [weak self] id in self?.choose(id, from: source) })
         if grid, workspaces.contains(where: { $0.current }) {
@@ -4477,6 +4499,10 @@ extension WorkspaceRuntime {
     /// A visit is on its way, or the keys that interrupted it are down.
     var isTravelling: Bool { isVisiting || stopsNextPress }
 
+    /// False while a desktop settles or a password field has the keys. A
+    /// reason from such a moment is out of date soon, so it dims nothing.
+    var canCheckDesktops: Bool { !suspended && !secureInputEnabled() && model.workspaceAvailable }
+
     func stopTravel() {
         navigation?.cancel()
         if keyActivation != nil || interruptedVisit != nil { cancelVisit() }
@@ -4492,7 +4518,7 @@ extension WorkspaceRuntime {
     func displayUnderPointer() -> DisplayID? {
         guard let main = readScreens().first else { return nil }
         let point = CoordinateConverter.pointToTopLeft(readPointer(), mainScreenFrame: main)
-        return PointerDisplay.display(at: point, in: model.workspaceDisplays())?.id
+        return PointerDisplay.display(at: point, in: model.connectedDisplays())?.id
     }
 
     func workspaceEntry(_ id: UUID) -> WorkspaceCatalog.Entry? {
@@ -4522,23 +4548,27 @@ extension WorkspaceRuntime {
         guard !suspended else { return Self.busy }
         guard !secureInputEnabled() else { return "Finish with the password field, then try again." }
         guard model.workspaceAvailable else { return Self.unavailable }
-        let step: Int
         switch command {
-        case .action(.nextDesktop): step = 1
-        case .action(.previousDesktop): step = -1
-        case .desktop: step = 0
+        case .action(.nextDesktop), .action(.previousDesktop), .desktop: break
         default: return nil
         }
-        guard let display, let (_, proof) = model.navigationOrigin(on: display),
-              let current = proof.order.firstIndex(of: proof.current) else {
-            return "BetterTile could not verify the desktop order on this display."
-        }
-        if case let .desktop(number) = command {
-            if number > proof.order.count { return "This display has no Desktop \(number)." }
+        guard let display, let (_, proof) = model.navigationOrigin(on: display) else { return Self.unknownOrder }
+        return Self.problem(command, in: proof)
+    }
+
+    private static let unknownOrder = "BetterTile could not verify the desktop order on this display."
+
+    /// What the desktop order alone rules out.
+    static func problem(_ command: AppCommand, in order: DesktopNavigation) -> String? {
+        guard let current = order.order.firstIndex(of: order.current) else { return unknownOrder }
+        switch command {
+        case let .desktop(number):
+            if number > order.order.count { return "This display has no Desktop \(number)." }
             return number == current + 1 ? "Desktop \(number) is already visible." : nil
+        case .action(.nextDesktop): return current + 1 < order.order.count ? nil : "This is the last desktop."
+        case .action(.previousDesktop): return current > 0 ? nil : "This is the first desktop."
+        default: return nil
         }
-        if proof.order.indices.contains(current + step) { return nil }
-        return step > 0 ? "This is the last desktop." : "This is the first desktop."
     }
 
     func step(by steps: Int, on display: DisplayID) {
@@ -4563,9 +4593,13 @@ extension WorkspaceRuntime {
     func desktopCommands(on display: DisplayID) -> [(command: AppCommand, name: String, isCurrent: Bool)] {
         guard let (_, proof) = model.navigationOrigin(on: display) else { return [] }
         return proof.order.enumerated().map { index, space in
-            let entry = bindings.entry(for: .init(displayID: display, spaceID: space))
-            return (.desktop(index + 1), entry?.customName ?? "Desktop \(index + 1)", space == proof.current)
+            (.desktop(index + 1), desktopName(space, number: index + 1, on: display), space == proof.current)
         }
+    }
+
+    /// The name that the Desktop Bar shows.
+    func desktopName(_ space: NativeSpaceID, number: Int, on display: DisplayID) -> String {
+        bindings.entry(for: .init(displayID: display, spaceID: space))?.customName ?? "Desktop \(number)"
     }
 
     /// The destination needs a reachable window.
