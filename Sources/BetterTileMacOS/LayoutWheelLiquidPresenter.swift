@@ -1204,7 +1204,10 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
                                                                   width: width, height: height, mipmapped: false)
         descriptor.usage = [.renderTarget]
         descriptor.storageMode = .shared
-        guard let texture = pipeline.device.makeTexture(descriptor: descriptor),
+        // A frame is skipped while the GPU holds every buffer, and the next callback draws it.
+        // This picture has no next callback, so it first waits for the earlier frames.
+        guard let earlier = pipeline.queue.makeCommandBuffer(), LayoutWheelLiquidPipeline.commitAndWait(earlier),
+              let texture = pipeline.device.makeTexture(descriptor: descriptor),
               render(drawable: OffscreenWheelDrawable(texture: texture)),
               let fence = pipeline.queue.makeCommandBuffer() else { return nil }
         guard LayoutWheelLiquidPipeline.commitAndWait(fence) else { return nil }
