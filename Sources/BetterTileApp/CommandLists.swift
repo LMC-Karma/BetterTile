@@ -38,7 +38,11 @@ extension BetterTileModel {
     /// A command that is in use stays listed after its layout or desktop is
     /// gone, so that the user can remove it.
     func commandSections(on surface: AppCommandSurface) -> [(section: CommandSection, commands: [AppCommand])] {
-        let used = surface == .panel ? panelCommands : commandSettings.settings.shortcuts.keys.map(AppCommand.init(id:))
+        var used = surface == .panel ? panelCommands : commandSettings.settings.shortcuts.keys.map(AppCommand.init(id:))
+        // While Saved Layouts is off, its library is not read. A layout with a shortcut stays listed.
+        if surface == .shortcut, !savedLayoutsEnabled {
+            used += savedLayoutActions.store.values.filter { $0.value.shortcut != nil }.keys.sorted().map { .savedLayout(file: $0) }
+        }
         return CommandSection.allCases.compactMap { section in
             var commands = section.catalog(on: surface)
             switch section {

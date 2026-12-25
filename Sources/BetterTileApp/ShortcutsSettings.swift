@@ -243,6 +243,8 @@ private struct ShortcutActionRow: View {
     let change: (BetterTileCore.KeyboardShortcut?) -> Void
 
     private var title: String { model.commands.title(action) }
+    /// The command waits for a feature that is off. Its shortcut stays, and works again with the feature.
+    private var offReason: String? { model.commands.offReason(action) }
     /// Empty for the user's own names, which the Settings search does not know.
     private var searchTitle: String {
         SettingsSearchIndex.byKey[.init(page: .shortcuts, kind: .setting, title: title)] == nil ? "" : title
@@ -264,6 +266,7 @@ private struct ShortcutActionRow: View {
         }
         .frame(minWidth: 145, alignment: .leading)
         .contentShape(Rectangle())
+        .opacity(offReason == nil ? 1 : MenuBarIconsGroup.disabledOpacity)
     }
 
     var body: some View {
@@ -279,6 +282,9 @@ private struct ShortcutActionRow: View {
             }
 
             if isModified { SettingsPill("Modified") }
+            if let offReason {
+                Text(offReason).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2).lineLimit(1)
+            }
             Spacer(minLength: SettingsSpacing.s2)
 
             // Reset sits before the shortcut, so the shortcuts stay in one column.

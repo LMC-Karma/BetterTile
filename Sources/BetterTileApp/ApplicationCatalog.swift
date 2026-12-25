@@ -106,8 +106,9 @@ actor InstalledApplicationCatalog {
     private let load: @Sendable () async -> [ApplicationChoice]
     private let isPresent: @Sendable (ApplicationChoice) -> Bool
     private var scan: Task<[ApplicationChoice], Never>?
-    private var cached: [ApplicationChoice]?
+    private(set) var cached: [ApplicationChoice]?
     private var scannedAt: Date?
+    private var releases = 0
 
     init(
         now: @escaping @Sendable () -> Date = { Date() },
@@ -126,11 +127,22 @@ actor InstalledApplicationCatalog {
         if let cached, let scannedAt, now().timeIntervalSince(scannedAt) < 300 { return cached.filter(isPresent) }
         let scan = Task.detached(priority: .utility, operation: load)
         self.scan = scan
+        let before = releases
         let applications = await scan.value
+        guard before == releases else { return applications }
         cached = applications
         scannedAt = now()
         self.scan = nil
         return applications
+    }
+
+    /// Lets go of the list. The next request reads it again. A scan that still runs answers its
+    /// callers, but its result is not kept.
+    func release() {
+        releases += 1
+        scan = nil
+        cached = nil
+        scannedAt = nil
     }
 }
 

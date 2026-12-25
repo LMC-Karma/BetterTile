@@ -117,11 +117,20 @@ struct LayoutWheelLiquidStyle: Equatable {
     }
 
     private(set) static var buildCount = 0
-    private static var shared: LayoutWheelLiquidPipeline?
+    static var shared: LayoutWheelLiquidPipeline?
     /// Set once when `prepare()` fails; nil while no attempt has failed.
     private(set) static var failure: Failure?
 
     static var current: LayoutWheelLiquidPipeline? { shared }
+
+    /// Forgets the pipeline when no wheel and no preview draws with it. The next `prepare()` builds it again.
+    static func releaseIfUnused() { releaseIfUnused(&shared) }
+
+    static func releaseIfUnused<Object: AnyObject>(_ kept: inout Object?) {
+        weak let used = kept
+        kept = nil
+        kept = used
+    }
 
     /// Returns the pipeline, building it on the first call. Nil when this Mac
     /// has no Metal device or the library is missing; the caller then keeps

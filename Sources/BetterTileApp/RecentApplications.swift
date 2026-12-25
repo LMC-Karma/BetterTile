@@ -49,6 +49,12 @@ import Foundation
         }
     }
 
+    /// Lets go of the lists. The next `prepare` or picker fills them again.
+    func releaseLists() {
+        lastLoaded = ([], [], [], [:])
+        hasPrepared = false
+    }
+
     private let defaults: UserDefaults
     private let key: String
     private let limit: Int

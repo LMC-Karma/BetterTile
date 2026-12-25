@@ -108,7 +108,8 @@ private struct Harness {
         controller.commitHandler = { command, target in
             if let windowID = target.windowID { box.commits.append((command, windowID)) }
         }
-        controller.unavailableHandler = { reason, target in
+        controller.unavailableHandler = { command, reason, target in
+            box.unavailableCommands.append(command)
             box.unavailable.append((reason, target))
         }
         controller.gestureEndedHandler = { box.endedCount += 1 }
@@ -119,6 +120,7 @@ private struct Harness {
         var pointer = anchor
         var commits: [(LayoutWheelCommand, WindowID)] = []
         var unavailable: [(String, LayoutWheelTarget)] = []
+        var unavailableCommands: [LayoutWheelCommand] = []
         var captureCount = 0
         var endedCount = 0
     }
@@ -356,6 +358,7 @@ private struct Harness {
     #expect(harness.box.commits.isEmpty)
     #expect(harness.box.unavailable.first?.0 == "Repair Layout is available only on an Adaptive desktop.")
     #expect(harness.box.unavailable.first?.1 == target)
+    #expect(harness.box.unavailableCommands == [.repairBento])
 }
 
 @Test(.macOSTestApplication) @MainActor func aModifierMonitorRegistrationFailureIsReportedInline() {

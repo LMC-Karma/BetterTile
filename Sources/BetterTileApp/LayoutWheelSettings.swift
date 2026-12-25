@@ -45,11 +45,9 @@ struct LayoutWheelSettings: View {
                 ForEach(activationProblems, id: \.self) { problem in
                     NoticeBanner(.problem, title: problem).settingsSearchRecedes()
                 }
-                if !wheel.isEnabled {
-                    NoticeBanner(.info, title: "The Layout Wheel is off",
+                // The page shows a refusal above, so the banner does not repeat it.
+                FeatureOffBanner(model: model, feature: .layoutWheel, showsRefusal: false,
                                  message: "You can still edit it. Changes apply when you turn it on.")
-                        .settingsSearchRecedes()
-                }
                 SettingsGroup(searchTitle: "Wheel") {
                     SettingsRow("Layout Wheel", caption: "Hold your trigger, point to an action, then release to apply. Release in the center or press Escape to cancel.") {
                         Toggle("Layout Wheel", isOn: binding(\.isEnabled)).labelsHidden().toggleStyle(.switch)

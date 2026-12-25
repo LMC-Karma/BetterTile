@@ -105,6 +105,9 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     @discardableResult
     public static func prepare() -> Bool { LayoutWheelLiquidPipeline.prepare() != nil }
 
+    /// Frees the shader pipeline when the wheel is off and nothing previews it.
+    public static func releaseUnusedPipeline() { LayoutWheelLiquidPipeline.releaseIfUnused() }
+
     let frameSource: any LayoutWheelLiquidFrameSource
     private let panel: NSPanel
     let capturePolicy: OverlayCapturePolicy
@@ -579,13 +582,21 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
     }
 
     func releaseResources() {
-        close()
+        releaseLayer()
         atlas = nil
         atlasKey = nil
         images = LayoutWheelLiquidImages()
         content = nil
         label.contents = nil
         encoder = nil
+    }
+
+    /// Even an empty layer keeps the surfaces of its last frames. The icons and the encoder stay,
+    /// because a middle click opens the wheel with no time to make them again.
+    func releaseLayer() {
+        close()
+        metalLayer?.removeFromSuperlayer()
+        metalLayer = nil
     }
 
     private func finishClose() {

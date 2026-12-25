@@ -106,6 +106,48 @@ explicit flushes, and shutdown saves. Settings shows a persistent explanation
 independent of action status. Runtime configuration changes remain usable for
 the session. Restoring a valid file and relaunching resumes normal saving.
 
+## Feature switches
+
+`AppFeature` in `FeaturesSettings.swift` lists the parts of the app that a user
+can turn off. It stores nothing. `BetterTileModel.isOn(_:)` and
+`setFeature(_:_:)` read and change the setting that each feature already has:
+
+| Feature | Setting |
+| --- | --- |
+| Drag Snapping, Linked Resizing, Layout Wheel, Focus Effects | `configuration.json` |
+| Window Switcher | Its shortcut in `UserDefaults`; off is the choice Off |
+| Dock Window Previews, Desktop Bar | Their values in `UserDefaults` |
+| Saved Layouts | `BetterTileSavedLayoutsEnabled` in `UserDefaults`; no value means on |
+
+`setFeature` returns the reason when a feature did not start, and the row on the
+Features page shows it. When the user turns Window Switcher off, BetterTile
+stores the last shortcut, and turning it on uses that shortcut again.
+
+`SavedLayoutActions.isEnabled` is the switch of Saved Layouts. While it is off,
+the app starts no library watcher, no display-trigger runtime and no App Groups
+load, so it does not read the list of installed apps. No layout is listed and no
+layout shortcut is registered. Turning it off also stops a layout that is being
+applied and ends following. It does not stop a workspace restore or an Undo,
+which use the same applier. Following then ends when that run ends. `store`
+keeps the settings of each layout, and `activeSettings` is empty while the
+feature is off. A new shortcut cannot take the keys of a stored layout shortcut.
+To name a layout that is still in a wheel slot or a list, the app reads that one
+file, once.
+
+`CommandCenter.offReason(_:)` is the one place that dims a command because its
+feature is off. A command that turns a feature on has no such reason, and Undo
+Apply has none while there is something to undo. The right-click menu follows
+the same rule. Window Switcher runs from a command until the user turns it off.
+A stored last shortcut is the sign of that. The choice Off alone is not, because
+a user can have no Tab shortcut and still open the list with a command.
+
+When Saved Layouts goes off, the Result pills with an **Apply** button close,
+because the button needs the display bindings. Other pills stay.
+
+Two features depend on another setting. Drag Snapping also provides title-bar
+drags in Adaptive and Tabbed. **BetterTile keyboard shortcuts** also stops the
+Window Switcher shortcut; the switch then stays on and its row gives the reason.
+
 ## Time source
 
 `BetterTileClock` in Core wraps Swift's `Clock` protocol with `Duration` and
@@ -2541,6 +2583,25 @@ and remove the blocker and monitor. Ordinary dismissal restores the parent's
 previous responder without bringing a hidden parent onscreen. No configuration
 migration, placement policy or new permission is involved.
 
+`MenuPanelHolder` keeps the closed menu bar panel for one minute, then frees it.
+The panel goes at once when its menu bar icon is hidden. It is never freed while
+it is open or while its closing animation runs, and the wait starts again while a
+menu is open.
+
+`SettingsWindowHolder` owns the Settings window while it is open and for one
+minute after it closes. Closing stores a number that is still being typed and
+ends open sheets. An opening within the minute shows the same window again, with
+its page and scroll position. After the minute the window is freed with its
+pages, previews and lists, and the next opening builds a new one at the same size
+and place. Both are centred when their title bar can no longer be reached. An
+unsaved layout or workspace draft stays until the user saves or discards it. The
+search text, the page and the scroll position do not stay in a new window. A
+reopened Saved Layouts page shows the last run of its own file again, with Undo
+Apply.
+
+A new Settings window gets its style, size and last frame before it gets its
+page. SwiftUI lays the page out again for each change after that.
+
 The menu bar panel is a transparent, key-capable, borderless `NSPanel` with
 `PopupGlassHost` as its only material. Its glass, plate and hosted text use
 BetterTile's app appearance. The panel keeps its 332-point width, uses a
@@ -2661,8 +2722,13 @@ The renderer owns no command callback, window observation or mutation path.
 at launch if the Layout Wheel is enabled with a keyboard or mouse trigger.
 Otherwise it waits for the first configuration change that meets both
 conditions. It applies the current capture setting and prewarms the presenter
-before installing input monitors. Disabling the wheel later keeps the
-presenter for reuse. Icons, names, the atlas and hidden panel content
+before installing input monitors. A wheel that can no longer open, because it
+is off or has no trigger, frees its presenter: the panel, the observers and the
+Metal objects. The shared Metal pipeline goes too when no Settings preview
+draws with it, or when Settings closes later. One minute after its last use, an
+enabled wheel frees its Metal layer (`IdleRelease`). It keeps the icons and the
+encoder, because a middle click opens the wheel with no hold to prepare them in.
+Icons, names, the atlas and hidden panel content
 prepare when the trigger hold starts, within the existing 220 ms hold. An open
 wheel refreshes changed drawing content and appearance in place. Every cancelled hold releases its drawables. Opening uses the
 captured pointer and the content's full fan extent when clamping to the display.

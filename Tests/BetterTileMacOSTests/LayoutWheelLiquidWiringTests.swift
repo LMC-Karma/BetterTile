@@ -55,9 +55,9 @@ import Testing
 
         controller.configuration.layoutWheel.isEnabled = false
         controller.configuration.showsOverlaysInScreenRecordings = false
-        #expect(presenter.showsInRecordings == false)
         controller.configuration.layoutWheel.isEnabled = true
-        #expect(presenter.events.filter { $0 == "make" }.count == 1)
+        #expect(presenter.showsInRecordings == false)
+        #expect(presenter.events.filter { $0 == "make" }.count == 2, "Off lets the presenter go")
     }
 
     @Test(arguments: ["release", "stop", "disable", "triggerChange", "noTarget", "ownership", "monitorFailure"])

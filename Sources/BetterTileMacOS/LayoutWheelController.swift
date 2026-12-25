@@ -70,6 +70,8 @@ protocol LayoutWheelPresenting: AnyObject {
     func beginGesture()
     func prepareToOpen(configuration: LayoutWheelConfiguration, appearance: OverlayAppearance)
     func discardPreparation()
+    /// Frees the surfaces of the last wheel. Called only while no wheel is open.
+    func releaseGraphics()
     func open(_ presentation: LayoutWheelPresentation)
     func update(_ presentation: LayoutWheelPresentation)
     /// Shows another preset in the open wheel. The placement may be larger, or moved to stay on the screen.
@@ -90,6 +92,7 @@ extension LayoutWheelPresenting {
     func beginGesture() {}
     func prepareToOpen(configuration: LayoutWheelConfiguration, appearance: OverlayAppearance) {}
     func discardPreparation() {}
+    func releaseGraphics() {}
     func swap(_ presentation: LayoutWheelPresentation) { update(presentation) }
     func prepareSwap(to presentation: LayoutWheelPresentation) {}
 
@@ -132,6 +135,7 @@ public final class LayoutWheelController {
             }
             cancel(reason: .configurationChanged)
             syncMonitoring()
+            if !Self.canOpen(configuration.layoutWheel) { releasePresenter() }
         }
     }
 
@@ -149,7 +153,7 @@ public final class LayoutWheelController {
     public var captureHandler: ((_ pointer: BTPoint) -> LayoutWheelTarget?)?
     public var previewHandler: ((LayoutWheelCommand, LayoutWheelTarget) -> LayoutWheelPreviewOutcome)?
     public var commitHandler: ((LayoutWheelCommand, LayoutWheelTarget) -> Void)?
-    public var unavailableHandler: ((String, LayoutWheelTarget) -> Void)?
+    public var unavailableHandler: ((LayoutWheelCommand, String, LayoutWheelTarget) -> Void)?
     public var monitoringFailureHandler: ((String?) -> Void)? {
         didSet { publishMonitoringFailure() }
     }
@@ -250,6 +254,7 @@ public final class LayoutWheelController {
 
     private let makePresenter: @MainActor () -> LayoutWheelPresenting
     private var installedPresenter: LayoutWheelPresenting?
+    private let idle: IdleRelease
 
     /// Every gesture starts after configuration has installed a presenter.
     private var presenter: LayoutWheelPresenting {
@@ -339,10 +344,12 @@ public final class LayoutWheelController {
         keyDownCount: @escaping @MainActor () -> UInt32 = {
             CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
         },
-        middleClickMonitor: LayoutWheelMiddleClickMonitoring = LayoutWheelMiddleClickMonitor()
+        middleClickMonitor: LayoutWheelMiddleClickMonitoring = LayoutWheelMiddleClickMonitor(),
+        idle: IdleRelease = IdleRelease()
     ) {
         self.configuration = configuration
-        self.makePresenter = makePresenter
+        if let presenter { self.makePresenter = { presenter } } else { self.makePresenter = makePresenter }
+        self.idle = idle
         self.metrics = metrics
         self.activationDelay = activationDelay
         self.activationWait = activationWait
@@ -354,7 +361,7 @@ public final class LayoutWheelController {
         self.modifierFlagsProvider = modifierFlagsProvider
         self.keyDownCount = keyDownCount
         self.middleClickMonitor = middleClickMonitor
-        configurePresenter(presenter)
+        configurePresenter(isInjected: presenter != nil)
         middleClickMonitor.eventHandler = { [weak self] event in
             self?.handleMiddleClick(event)
         }
@@ -388,17 +395,37 @@ public final class LayoutWheelController {
 
     // MARK: - Lifecycle
 
+    /// Without a trigger, nothing can open the wheel.
+    private static func canOpen(_ wheel: LayoutWheelConfiguration) -> Bool {
+        wheel.isEnabled && (wheel.triggers.keyboardEnabled || wheel.triggers.mouse != .off)
+    }
+
     /// Creating the liquid presenter also builds the Metal pipeline. Do this
     /// before monitoring starts, even when the first trigger is added later.
-    private func configurePresenter(_ injected: LayoutWheelPresenting? = nil) {
+    private func configurePresenter(isInjected: Bool = false) {
         if installedPresenter == nil {
-            let wheel = configuration.layoutWheel
-            let hasTrigger = wheel.triggers.keyboardEnabled || wheel.triggers.mouse != .off
-            guard injected != nil || (wheel.isEnabled && hasTrigger) else { return }
-            installedPresenter = injected ?? makePresenter()
+            guard isInjected || Self.canOpen(configuration.layoutWheel) else { return }
+            installedPresenter = makePresenter()
             presenter.presentationFailureHandler = { [weak self] in self?.cancel(reason: .presenterFailed) }
         }
         presenter.setCaptureVisibility(showsInRecordings: configuration.showsOverlaysInScreenRecordings)
+    }
+
+    /// Frees the panel, its observers and its Metal objects.
+    private func releasePresenter() {
+        idle.cancel()
+        installedPresenter = nil
+        cachedLiquidContent = nil
+        LayoutWheelLiquidPipeline.releaseIfUnused()
+    }
+
+    /// A wheel that was not used for a while lets go of the surfaces it drew on. It keeps its icons,
+    /// so that the next one opens as fast, also with a middle click.
+    private func releaseAfterIdle() {
+        idle.start { [weak self] in
+            guard let self, case .idle = phase, installedPresenter != nil else { return }
+            presenter.releaseGraphics()
+        }
     }
 
     public func start() {
@@ -744,6 +771,7 @@ public final class LayoutWheelController {
         let wasOpen = isOpen
         phase = .idle
         presenter.discardPreparation()
+        releaseAfterIdle()
         cancelArming()
         fanTask?.cancel()
         fanTask = nil
@@ -991,6 +1019,7 @@ public final class LayoutWheelController {
         unresolvedHold = generation
         recordActivation("wheel hold started: hold=\(generation)")
         readCommandNames()
+        idle.cancel()
         presenter.prepareToOpen(configuration: wheel, appearance: configuration.overlayAppearance)
         phase = .pending(generation: generation, trigger: trigger)
         guard syncGestureMonitors() else { return }
@@ -1026,6 +1055,7 @@ public final class LayoutWheelController {
         activationTask = nil
         phase = .idle
         presenter.discardPreparation()
+        releaseAfterIdle()
         syncGestureMonitors()
         // The trigger modifiers are still down; do not reopen until released.
         isArmed = false
@@ -1130,10 +1160,12 @@ public final class LayoutWheelController {
             recordActivationOutcome("skip", reason: "noEligibleTarget")
             phase = .idle
             presenter.discardPreparation()
+            releaseAfterIdle()
             syncGestureMonitors()
             isArmed = false
             return
         }
+        idle.cancel()
         if trigger == .middleClick { readCommandNames() }
         presenter.beginGesture()
         let placement = makePlacement(anchor: anchor, target: target)
@@ -1482,7 +1514,7 @@ public final class LayoutWheelController {
             return
         }
         if let reason = session.unavailableReasons[command] {
-            unavailableHandler?(reason, session.target)
+            unavailableHandler?(command, reason, session.target)
         } else {
             commitHandler?(command, session.target)
         }
@@ -1541,6 +1573,7 @@ public final class LayoutWheelController {
         syncGestureMonitors()
         presenter.hidePlacements()
         presenter.end(acknowledgment)
+        releaseAfterIdle()
         gestureEndedHandler?()
         if let changedPreset { onPresetChange?(changedPreset) }
     }

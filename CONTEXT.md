@@ -39,6 +39,18 @@ excludes also has a reason.
 
 _Avoid_: shortcut action, menu action
 
+## Feature
+
+A part of BetterTile that the user can turn off on the Features page: Drag
+Snapping, Linked Resizing, Layout Wheel, Window Switcher, Dock Window Previews,
+Desktop Bar, Saved Layouts and Focus Effects. Window tiling and the menu bar
+panel are the **base** and have no switch. A feature's switch is the setting on
+its own page, never a second one. A feature that is **off** does no work and
+keeps the user's settings and files. Its commands stay in their places, dimmed,
+and give the reason, such as "Saved Layouts is off."
+
+_Avoid_: module, plug-in, component
+
 ## Window mutation
 
 An operation that changes what the user sees on screen: moving or resizing one

@@ -111,10 +111,10 @@ struct SavedLayoutSettings: View {
             }, onCancel: { editor.pendingImport = nil })
         }
         // A plan belongs to one layout. Opening another, or editing this one, drops it.
-        .onChange(of: editor.url) { if !isApplying { resetApplyGroup(); refreshPagePlan() } }
+        .onChange(of: editor.url) { old, _ in if !isApplying { resetApplyGroup(isFirstLayout: old == nil); refreshPagePlan() } }
         // A plan or result describes the layout as it was. Any edit or reload makes it stale, so the
         // group returns to Apply (a run in progress keeps going).
-        .onChange(of: editor.document) { resetApplyGroup(); refreshTarget() }
+        .onChange(of: editor.document) { old, _ in resetApplyGroup(isFirstLayout: old == nil); refreshTarget() }
         .onChange(of: editor.entries) { model?.savedLayoutActions.checkForChanges() }
         .task { initializePage() }
         .task(id: preferenceAppIDs) { resolvePageApplications() }
@@ -179,14 +179,14 @@ struct SavedLayoutSettings: View {
             ownedSession = SavedLayoutApplySession(applier: applier, positions: { [editor] in editor.positionContext })
         }
         editor.refreshLibrary()
-        if !editor.isDirty, let entry = editor.entries.first(where: { $0.lastPathComponent == model?.savedLayoutActionFile }),
+        if !editor.isDirty, let entry = editor.entries.first(where: { $0.lastPathComponent == lastRunFile }),
            editor.url != entry {
             _ = editor.load(entry)
         } else if editor.document == nil {
             let entry = editor.entries.first
             if let entry { _ = editor.load(entry) }
         }
-        _ = adoptOutsideRun()
+        _ = adoptRun(of: lastRunFile)
     }
     var appGroupsEditorBridge: AppGroupsEditorBridge {
         AppGroupsEditorBridge(
@@ -1428,13 +1428,17 @@ struct SavedLayoutSettings: View {
         default: "Continuing replaces this draft. Save or export it first to keep it. A failed import or reload keeps the last valid layout and source file."
         }
     }
-    @discardableResult func adoptOutsideRun() -> Bool {
-        guard let file = model?.savedLayoutActionFile, editor.url?.lastPathComponent == file,
-              let document = editor.document else { return false }
+    /// The layout of the last run, which started in another place or in an earlier Settings window.
+    private var lastRunFile: String? { model?.savedLayoutActionFile ?? session?.owner?.fileURL?.lastPathComponent }
+    /// Shows the run of `file` when the page has that layout open.
+    private func adoptRun(of file: String?) -> Bool {
+        guard let file, editor.url?.lastPathComponent == file, let document = editor.document else { return false }
         return session?.adoptRun(document: document) == true
     }
-    private func resetApplyGroup() {
-        guard !adoptOutsideRun() else { return }
+    /// The first layout of a new page keeps its last run. After that, a run of this page ends when
+    /// the user opens another layout or edits this one.
+    func resetApplyGroup(isFirstLayout: Bool = false) {
+        guard !adoptRun(of: isFirstLayout ? lastRunFile : model?.savedLayoutActionFile) else { return }
         if model?.savedLayoutActionFile != nil { session?.cancelReview() }
         else { session?.reset() }
     }

@@ -9,6 +9,7 @@ import SwiftUI
 /// Every page of the Settings window. The sidebar groups the pages (see `SettingsView`).
 enum SettingsDestination: String, CaseIterable, Identifiable {
     case general = "General"
+    case features = "Features"
     case windowLayout = "Window Layout"
     case shortcuts = "Shortcuts"
     case snapZones = "Snap Zones"
@@ -33,6 +34,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
     var icon: SidebarGlyph.Icon {
         switch self {
         case .general: .symbol("gearshape")
+        case .features: .symbol("switch.2")
         case .windowLayout: .layoutGlyph(.layouts)
         case .shortcuts: .symbol("keyboard")
         case .snapZones: .symbol("square.grid.3x3.fill")
@@ -54,7 +56,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .snapZones: SettingsColor.teal
         case .menuBar: SettingsColor.orange
         case .layoutWheel: SettingsColor.purple
-        case .applicationRules: SettingsColor.green
+        case .applicationRules, .features: SettingsColor.green
         case .savedLayouts: SettingsColor.indigo
         case .workspaces: SettingsColor.purple
         case .windowSwitcher: SettingsColor.blue
@@ -66,6 +68,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: "Check that BetterTile is ready, then adjust how it starts and looks."
+        case .features: "Turn off the parts that you do not use."
         case .windowLayout: "Choose how windows are arranged on each desktop."
         case .shortcuts: "Set keyboard shortcuts for BetterTile actions."
         case .snapZones: "Drag a window to a screen edge or corner to place it."
@@ -247,7 +250,7 @@ struct SettingsView: View {
     @State private var search: SettingsSearchModel
     /// One editor for the whole life of the window, so an unsaved draft survives page changes.
     @State private var layoutEditor: SavedLayoutEditor
-    @State private var workspaceEditor = WorkspaceSettingsEditor()
+    @State private var workspaceEditor: WorkspaceSettingsEditor
     @FocusState private var finderHasFocus: Bool
 
 #if DEBUG
@@ -256,7 +259,8 @@ struct SettingsView: View {
         openSetup: @escaping () -> Void,
         selection: SettingsDestination = .general,
         search: String = "",
-        layoutEditor: SavedLayoutEditor = SavedLayoutEditor()
+        layoutEditor: SavedLayoutEditor = SavedLayoutEditor(),
+        workspaceEditor: WorkspaceSettingsEditor = WorkspaceSettingsEditor()
     ) {
         self.model = model
         self.openSetup = openSetup
@@ -264,6 +268,7 @@ struct SettingsView: View {
         _navigator = State(initialValue: navigator)
         _search = State(initialValue: SettingsSearchModel(navigator: navigator, phrase: search))
         _layoutEditor = State(initialValue: layoutEditor)
+        _workspaceEditor = State(initialValue: workspaceEditor)
     }
 #else
     init(
@@ -274,7 +279,8 @@ struct SettingsView: View {
         openSetup: @escaping () -> Void,
         selection: SettingsDestination = .general,
         search: String = "",
-        layoutEditor: SavedLayoutEditor = SavedLayoutEditor()
+        layoutEditor: SavedLayoutEditor = SavedLayoutEditor(),
+        workspaceEditor: WorkspaceSettingsEditor = WorkspaceSettingsEditor()
     ) {
         self.model = model
         self.updatePresentation = updatePresentation
@@ -285,6 +291,7 @@ struct SettingsView: View {
         _navigator = State(initialValue: navigator)
         _search = State(initialValue: SettingsSearchModel(navigator: navigator, phrase: search))
         _layoutEditor = State(initialValue: layoutEditor)
+        _workspaceEditor = State(initialValue: workspaceEditor)
     }
 #endif
 
@@ -341,8 +348,13 @@ struct SettingsView: View {
 
     private var sidebarColumn: some View {
         VStack(spacing: 0) {
-            SettingsSidebarBrand()
-            SettingsFinderBox(focus: $finderHasFocus, search: search)
+            Group {
+                SettingsSidebarBrand()
+                SettingsFinderBox(focus: $finderHasFocus, search: search)
+            }
+            // SwiftUI draws text and fills on the sidebar glass brighter or paler. The brand and the
+            // find box keep their plain colors.
+            .environment(\.backgroundMaterial, nil)
             if search.showsResults { SettingsSearchResultsList(search: search) } else { pageList }
             SettingsVersionFooter()
         }
@@ -389,7 +401,8 @@ struct SettingsView: View {
             destination: destination,
             navigator: navigator,
             count: sidebarCount(destination),
-            state: sidebarState(destination)
+            state: sidebarState(destination),
+            isOff: SettingsSidebarMarks.isOff(destination, model: model)
         )
     }
 
@@ -420,7 +433,7 @@ struct SettingsView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    if page != .savedLayouts {
+                    if page != .savedLayouts || !model.savedLayoutsEnabled {
                         SettingsPageHeader(destination: page)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, SettingsSpacing.s6)
@@ -480,6 +493,7 @@ struct SettingsView: View {
                 openWindowLayout: generalLinks.openWindowLayout
             )
 #endif
+        case .features: FeaturesSettings(model: model)
         case .windowLayout: WindowLayoutSettings(model: model)
         case .shortcuts: ShortcutsSettings(model: model)
         case .snapZones: ZoneSettings(model: model)
@@ -498,7 +512,13 @@ struct SettingsView: View {
                 ContentUnavailableView("Settings unavailable", systemImage: "macwindow")
             }
         case .savedLayouts:
-            SavedLayoutSettings(editor: layoutEditor, model: model, displayTriggers: model.displayTriggerStore)
+            // The page reads the library and the installed apps, so it waits for the feature.
+            // An unsaved draft stays in `layoutEditor`.
+            if model.savedLayoutsEnabled {
+                SavedLayoutSettings(editor: layoutEditor, model: model, displayTriggers: model.displayTriggerStore)
+            } else {
+                SavedLayoutsOffPage(model: model)
+            }
         }
     }
 }
@@ -519,7 +539,7 @@ private struct SidebarGroup: Identifiable {
     var id: String { heading }
 
     static let all: [SidebarGroup] = [
-        SidebarGroup(heading: "Essentials", members: [.general]),
+        SidebarGroup(heading: "Essentials", members: [.general, .features]),
         SidebarGroup(heading: "Window Management", members: SettingsDestination.windowManagementDestinations),
         SidebarGroup(heading: "Switching & Dock", members: SettingsDestination.switchingDestinations),
         SidebarGroup(heading: "Advanced", members: [.applicationRules]),
@@ -531,24 +551,17 @@ private struct SidebarGroup: Identifiable {
 enum SettingsWindowChrome {
     static let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
 
-    /// A window for `host` with the Settings title bar. `make` builds the window around the
-    /// controller; tests pass their own window class.
-    @MainActor static func makeWindow(
-        host: NSHostingController<some View>,
-        make: (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }
-    ) -> NSWindow {
-        // A hosting controller that becomes a window's content view controller passes its view's
-        // navigation title and toolbar items to the window: `sceneBridgingOptions` becomes `.all`
-        // unless it was set. The shell uses neither, so SwiftUI must never add a toolbar or show
-        // the title. Set before the window exists, so SwiftUI never bridges either one.
-        host.sceneBridgingOptions = []
-        let window = make(host)
-        window.styleMask = styleMask
+    /// Call before the window gets `host`.
+    @MainActor static func hideTitle(of window: NSWindow, host: NSHostingController<some View>) {
         // The page header names the page; the title stays for the Window menu and Mission Control.
         window.titleVisibility = .hidden
         // A transparent title bar keeps an empty bar from banding the top of the page column.
         window.titlebarAppearsTransparent = true
-        return window
+        // A hosting controller that becomes a window's content view controller passes its view's
+        // navigation title and toolbar items to the window: `sceneBridgingOptions` becomes `.all`
+        // unless it was set. The shell uses neither, so SwiftUI must never add a toolbar or show
+        // the title.
+        host.sceneBridgingOptions = []
     }
 
     /// The name under which AppKit keeps the Settings window's frame.
@@ -556,22 +569,29 @@ enum SettingsWindowChrome {
 
     /// The Settings window exactly as `showSettings()` builds it, before it is placed and shown.
     /// Tests pass their own `make` and autosave name; everything else is the app's.
+    ///
+    /// The window gets its style, size and last frame before its page. SwiftUI lays the page out
+    /// again for each change after that, and three layouts made Settings slow to open.
     @MainActor static func makeSettingsWindow(
         host: NSHostingController<some View>,
         title: String,
         frameAutosaveName: String = frameAutosaveName,
-        make: (NSViewController) -> NSWindow = { NSWindow(contentViewController: $0) }
+        make: (NSRect, NSWindow.StyleMask) -> NSWindow = {
+            NSWindow(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
+        }
     ) -> NSWindow {
-        let window = makeWindow(host: host, make: make)
+        // Full-size content includes the title bar, where the page header sits.
+        let window = make(NSRect(x: 0, y: 0, width: 1060, height: 812), styleMask)
         window.title = title
-        // Full-size content includes the title bar, where the page header sits. 1060 × 812 is the
-        // first size. The hosting controller replaces this minimum with the view's own (980 × 640
-        // plus the title bar, 980 × 672 today), as it does on main.
-        window.contentMinSize = NSSize(width: 980, height: 692)
-        window.setContentSize(NSSize(width: 1060, height: 812))
+        hideTitle(of: window, host: host)
         window.isReleasedWhenClosed = false
         ApplicationWindowPresentation.configure(window)
         window.setFrameAutosaveName(frameAutosaveName)
+        // SwiftUI keeps the window's minimum at the view's own, 980 × 640 plus the title bar.
+        host.sizingOptions = .minSize
+        // AppKit gives the window the size that the view has.
+        host.view.frame = NSRect(origin: .zero, size: window.contentRect(forFrameRect: window.frame).size)
+        window.contentViewController = host
         return window
     }
 
@@ -1011,6 +1031,18 @@ enum SettingsSidebarMarks {
               rules: model.configuration.applicationRules.ruledBundleIdentifiers.count)
     }
 
+    /// True when a page's feature is off, for the quiet "Off" after its name. Window Layout
+    /// holds two features and the window modes, so it never counts as off.
+    @MainActor static func isOff(_ destination: SettingsDestination, model: BetterTileModel) -> Bool {
+        switch destination {
+        // The page also holds the window pictures of the Window Switcher.
+        case .windowPreviews: !model.isOn(.dockWindowPreviews) && !model.windowPreviews.requested && model.workspaceRuntime != nil
+        case .windowSwitcher, .desktopBar: model.workspaceRuntime != nil && AppFeature.at(destination).map(model.isOn) == false
+        case .snapZones, .layoutWheel, .savedLayouts: AppFeature.at(destination).map(model.isOn) == false
+        default: false
+        }
+    }
+
     /// The state dot after General: a missing permission first, then an available update.
     static func state(for destination: SettingsDestination, hasAccessibility: Bool,
                       availableUpdate: String?) -> SidebarStateDot.State? {
@@ -1021,7 +1053,7 @@ enum SettingsSidebarMarks {
     }
 }
 
-/// One sidebar row: the label, then a state dot or a count at the trailing edge.
+/// One sidebar row: the label, then a state dot, "Off" or a count at the trailing edge.
 ///
 /// The row reads the selection from the navigator itself. The list keeps row views between
 /// updates, so a selection passed in from the parent can leave an old row's weight behind.
@@ -1030,6 +1062,7 @@ struct SettingsSidebarRow: View {
     let navigator: SettingsNavigator
     let count: Int?
     let state: SidebarStateDot.State?
+    var isOff = false
 
     private var isSelected: Bool { navigator.page == destination }
 
@@ -1040,6 +1073,10 @@ struct SettingsSidebarRow: View {
             Spacer(minLength: SettingsSpacing.s1)
             if let state {
                 SidebarStateDot(state: state)
+            } else if isOff {
+                Text("Off")
+                    .font(SettingsFont.sidebarDetail)
+                    .foregroundStyle(SettingsColor.text2)
             } else if let count {
                 Text(count, format: .number)
                     .font(SettingsFont.sidebarDetail)

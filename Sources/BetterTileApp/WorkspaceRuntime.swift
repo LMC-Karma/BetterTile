@@ -166,6 +166,9 @@ import os
     enum Trigger: String, CaseIterable {
         case off = "Off", option = "Option-Tab", command = "Replace Command-Tab"
 
+        /// The keys, for a sentence. The titles above belong to the picker.
+        var keyName: String { self == .command ? "Command-Tab" : "Option-Tab" }
+
         var keys: [BetterTileCore.KeyboardShortcut] {
             guard self != .off else { return [] }
             let base: ShortcutModifiers = self == .command ? .command : .option
@@ -714,10 +717,12 @@ import os
     func shortcutConflict(_ choice: Trigger) -> Bool { shortcutConflictDetail(choice) != nil }
 
     /// Name what uses the chosen keys, so the user knows what to change.
-    private func shortcutConflictDetail(_ choice: Trigger) -> String? {
+    /// `choosing`: a new choice also leaves the keys of layouts that are off now.
+    private func shortcutConflictDetail(_ choice: Trigger, choosing: Bool = false) -> String? {
         let config = model.configuration
         guard config.keyboardShortcutsEnabled else { return "BetterTile shortcuts are off. Turn them on in Shortcuts." }
-        let saved = model.savedLayoutActions.store.values
+        let actions = model.savedLayoutActions
+        let saved = choosing ? actions.store.values : actions.activeSettings
         for key in choice.keys {
             if choice == .option {
                 if let conflict = SavedLayoutShortcutPolicy.conflict(key, configuration: config, layouts: saved) { return conflict }
@@ -1973,7 +1978,7 @@ import os
         }
         if defaultFile != settings.entry?.defaultLayoutFile,
            !next.setDefault(defaultFile, for: id, library: Set(model.savedLayoutActions.entries.map(\.file))) {
-            return "That Saved Layout is no longer available. Choose another layout."
+            return model.savedLayoutsEnabled ? "That Saved Layout is no longer available. Choose another layout." : BetterTileModel.savedLayoutsOff
         }
 
         next.setDefaultMode(settings.defaultMode, for: id)
@@ -2041,11 +2046,38 @@ import os
         _ = ask(prompt)
     }
 
+    static let switcherOff = "Window Switcher is off."
+    private static let lastShortcutKey = "BetterTileLastSwitcherShortcut"
+
+    /// The user turned a working switcher off. Off alone does not say that: on
+    /// a new Mac it is the start value, and an earlier build also stored it for
+    /// a user who wanted no Tab shortcut and opened the list with a command.
+    /// Only the step from a shortcut to Off stores the last shortcut.
+    var switcherIsTurnedOff: Bool {
+        switching.shortcut == .off && defaults?.string(forKey: Self.lastShortcutKey) != nil
+    }
+
+    /// The shortcut that `setSwitcherEnabled(true)` uses: the last one, or Option-Tab.
+    var shortcutWhenTurnedOn: Trigger {
+        defaults?.string(forKey: Self.lastShortcutKey) == Trigger.command.rawValue ? .command : .option
+    }
+
+    /// The switch of the Window Switcher. Off is the shortcut choice Off, and
+    /// on brings back the last choice.
+    func setSwitcherEnabled(_ enabled: Bool) {
+        guard enabled != (switching.shortcut != .off) else { return }
+        guard enabled else { chooseShortcut(.off); return }
+        let choice = shortcutWhenTurnedOn
+        chooseShortcut(choice)
+        // The row has no list of shortcuts, so it names what is in the way.
+        if switching.problem != nil, let conflict = shortcutConflictDetail(choice, choosing: true) { switching.problem = conflict }
+    }
+
     func chooseShortcut(_ choice: Trigger) {
         switching.problem = nil
         if choice == trigger && choice == switching.shortcut { return }
         let previous = trigger
-        if choice != .off && (!model.workspaceAvailable || shortcutConflict(choice)) {
+        if choice != .off && (!model.workspaceAvailable || shortcutConflictDetail(choice, choosing: true) != nil) {
             switching.problem = "Check Accessibility and turn on BetterTile shortcuts. Choose a shortcut that’s free."
             return
         }
@@ -2060,6 +2092,11 @@ import os
             else if switching.shortcut == .command { retryCommand() }
             switching.problem = Self.shortcutInUse
             return
+        }
+        if choice == .off {
+            if switching.shortcut != .off { defaults?.set(switching.shortcut.rawValue, forKey: Self.lastShortcutKey) }
+            // A command can open the list without the shortcut.
+            cancelPicker()
         }
         switching.shortcut = trigger
         defaults?.set(trigger.rawValue, forKey: Self.shortcutKey)
@@ -2119,7 +2156,7 @@ import os
             }
         }
         menu.addItem(.sectionHeader(title: "Windows"))
-        command(.action(.windowSwitcher), .menu)
+        command(.action(.windowSwitcher), .menu, showsReason: true)
         command(.toggle(.desktopBar), .menu, showsReason: true)
         let settings = NSMenu(title: "Switching & Dock")
         for page in SettingsDestination.switchingDestinations {
@@ -2140,7 +2177,9 @@ import os
         if let current, let (desktop, _) = context {
             if let file = current.defaultLayoutFile {
                 let layout = model.savedLayoutActions.entries.first { $0.file == file }
-                action(layout.map { "Apply “\($0.name)”" } ?? "Linked layout unavailable", enabled: layout != nil) {
+                let off = !model.savedLayoutsEnabled
+                action(layout.map { "Apply “\($0.name)”" } ?? (off ? "Apply Linked Layout" : "Linked layout unavailable"),
+                       enabled: layout != nil, note: off ? BetterTileModel.savedLayoutsOff : nil) {
                     $0.apply(file, on: desktop)
                 }
             }
@@ -4017,7 +4056,7 @@ import os
 
     /// The Saved Layouts for the drawer of one display.
     func layoutActions(on display: DisplayID, source: WorkspaceObservation) -> [DockCompanionDrawer.Action] {
-        guard let observation = source.desktop,
+        guard model.savedLayoutsEnabled, let observation = source.desktop,
               let routes = layoutRoutes(display: display, observation: observation) else { return [] }
         let file = bindings.entry(for: routes.target)?.defaultLayoutFile
         return model.savedLayoutActions.entries.map { layout in

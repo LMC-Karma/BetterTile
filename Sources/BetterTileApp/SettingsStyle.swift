@@ -688,6 +688,7 @@ struct SettingsSeparator: View {
 struct SettingsRow<Control: View>: View {
     private let title: String
     private let searchTitle: String
+    private let glyph: SidebarGlyph?
     private let caption: String?
     private let valueCaption: String?
     private let hint: String?
@@ -696,6 +697,7 @@ struct SettingsRow<Control: View>: View {
     @Namespace private var accessibilityNamespace
 
     /// - Parameters:
+    ///   - glyph: A page's sidebar glyph, for a row that stands for a page or a feature.
     ///   - valueCaption: A second caption line about the current value. Nil shows nothing.
     ///   - controlAlignment: `.center` (default) or `.top` for a row whose text grows.
     ///   - searchTitle: The row's title in `SettingsSearchIndex` when the shown title changes with its value.
@@ -703,6 +705,7 @@ struct SettingsRow<Control: View>: View {
     init(
         _ title: String,
         searchTitle: String? = nil,
+        glyph: SidebarGlyph? = nil,
         caption: String? = nil,
         valueCaption: String? = nil,
         controlAlignment: VerticalAlignment = .center,
@@ -710,6 +713,7 @@ struct SettingsRow<Control: View>: View {
     ) {
         self.title = title
         self.searchTitle = searchTitle ?? title
+        self.glyph = glyph
         self.caption = caption
         self.valueCaption = valueCaption
         let hint = [caption, valueCaption].compactMap { $0 }.joined(separator: " ")
@@ -720,6 +724,7 @@ struct SettingsRow<Control: View>: View {
 
     var body: some View {
         HStack(alignment: controlAlignment, spacing: SettingsSpacing.s4) {
+            if let glyph { glyph.padding(.trailing, SettingsSpacing.s1 - SettingsSpacing.s2) }
             VStack(alignment: .leading, spacing: 1) {
                 SettingsSearchTitle(title, title: searchTitle)
                     .font(SettingsFont.body)
@@ -1629,17 +1634,27 @@ struct SidebarGlyph: View {
         case wheel
     }
 
-    let destination: SettingsDestination
+    let icon: Icon
+    let color: Color
+
+    init(destination: SettingsDestination) {
+        self.init(destination.icon, color: destination.tileColor)
+    }
+
+    init(_ icon: Icon, color: Color) {
+        self.icon = icon
+        self.color = color
+    }
 
     var body: some View {
         glyph
-            .foregroundStyle(destination.tileColor)
+            .foregroundStyle(color)
             .frame(width: SettingsMetrics.sidebarGlyph, height: SettingsMetrics.sidebarGlyph)
             .accessibilityHidden(true)
     }
 
     @ViewBuilder private var glyph: some View {
-        switch destination.icon {
+        switch icon {
         case let .symbol(name):
             Image(systemName: name)
                 .resizable()

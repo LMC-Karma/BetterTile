@@ -91,7 +91,7 @@ enum CommandAvailability: Equatable {
     /// The title with the user's own names.
     func title(_ command: AppCommand) -> String {
         switch command {
-        case let .savedLayout(file): model.savedLayoutActions.names[file] ?? command.title
+        case let .savedLayout(file): model.savedLayoutActions.name(of: file) ?? command.title
         case let .workspace(id): runtime?.workspaceEntry(id)?.name ?? command.title
         default: command.title
         }
@@ -133,6 +133,22 @@ enum CommandAvailability: Equatable {
 
     // MARK: Availability
 
+    /// Why the command waits for a feature that the user turned off. The
+    /// commands that turn a feature on have no such reason. Undo Apply has none
+    /// either, because an earlier Apply can still be undone.
+    func offReason(_ command: AppCommand) -> String? {
+        switch command {
+        case .savedLayout, .action(.savedLayoutsMenu), .action(.saveCurrentLayout), .action(.stopFollowing):
+            model.savedLayoutsEnabled ? nil : BetterTileModel.savedLayoutsOff
+        case .action(.nextPreset):
+            model.configuration.layoutWheel.isEnabled ? nil : BetterTileModel.layoutWheelOff
+        case .action(.windowSwitcher):
+            // A user who never had a shortcut can still open the list with the command.
+            runtime?.switcherIsTurnedOff == true ? WorkspaceRuntime.switcherOff : nil
+        default: nil
+        }
+    }
+
     private static let noRuntime = "Desktop Workspaces are not available."
     static let needsAccess = "Needs Accessibility access"
 
@@ -144,6 +160,7 @@ enum CommandAvailability: Equatable {
 
     private func problem(_ command: AppCommand, _ target: CommandTarget) -> String? {
         if case .unknown = command { return AppCommand.unknownReason }
+        if let reason = offReason(command) { return reason }
         if let wheel = target.wheel, let known = knownToTheWheel(command) {
             if case let .unavailable(reason) = model.previewLayoutWheel(known, for: wheel) { return reason }
             return nil
@@ -296,7 +313,8 @@ enum CommandAvailability: Equatable {
         model.presentActionResult(succeeded: true, successMessage: message, displayID: target.wheel?.displayID ?? display(target))
     }
 
-    private func refuse(_ command: AppCommand, _ reason: String, _ target: CommandTarget) {
+    /// Says that nothing happened, and why.
+    func refuse(_ command: AppCommand, _ reason: String, _ target: CommandTarget) {
         model.statusMessage = reason
         model.presentActionResult(succeeded: false, feedback: .failure(title: title(command) + " is not available", detail: reason),
                                   displayID: target.wheel?.displayID ?? display(target))

@@ -136,13 +136,8 @@ struct ZoneSettingsPage: View {
                 model.updateConfiguration { $0.macOSTilingRecommendationAcknowledged = true }
             })
         }
-        if !model.configuration.snappingEnabled {
-            NoticeBanner(.warning, title: "Drag snapping is off",
-                         message: "Edits stay saved until you turn it on.",
-                         action: .init(title: "Turn On", isPrimary: true) {
-                model.updateConfiguration { $0.snappingEnabled = true }
-            })
-        }
+        FeatureOffBanner(model: model, feature: .dragSnapping,
+                         message: "Your zones stay saved. Dragging a title bar does not swap windows in Adaptive or Tabbed either.")
     }
 
     private var screenEdgeActions: some View {

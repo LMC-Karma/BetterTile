@@ -116,6 +116,15 @@ import Testing
         #expect(model.updateConfiguration { $0.snappingEnabled.toggle() } && model.setShortcut(left, for: leftHalf) == nil)
         // A dead key has no label, which the file of Saved Layouts refuses.
         #expect(model.setShortcut(command(33, [.command, .option], ""), for: .savedLayout(file: file)) != nil)
+        // A layout keeps its keys while Saved Layouts is off.
+        runtime.chooseShortcut(.off)
+        #expect(model.setFeature(.savedLayouts, false) == nil)
+        try #require(model.setSavedLayoutActions(file, .init(shortcut: layoutKey)))
+        #expect(!model.updateConfiguration { $0.layoutWheel.triggers.modifiers = [.command, .option] })
+        #expect(model.layoutWheelRefusal?.contains("Writing") == true)
+        try #require(model.setSavedLayoutActions(file, .init(shortcut: command(48, .option, "Tab"))))
+        #expect(model.setFeature(.windowSwitcher, true) == "Conflicts with another Saved Layout. Choose another shortcut.")
+        #expect(runtime.trigger == .off)
     }
 
     @Test func onlyTheExactDesktopKeysOfMacOSAreReserved() throws {

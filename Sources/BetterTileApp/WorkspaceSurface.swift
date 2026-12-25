@@ -104,7 +104,10 @@ extension View {
 extension SettingsWindowChrome {
     @MainActor static func makeGuidedWindow(host: NSHostingController<some View>, title: String,
                                             minimum: NSSize, size: NSSize) -> NSWindow {
-        let window = makeWindow(host: host)
+        host.sceneBridgingOptions = []
+        let window = NSWindow(contentViewController: host)
+        window.styleMask = styleMask
+        hideTitle(of: window, host: host)
         window.title = title
         window.isReleasedWhenClosed = false
         window.backgroundColor = .clear

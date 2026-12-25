@@ -37,7 +37,8 @@ import SwiftUI
         openSetup: @escaping () -> Void,
         selection: SettingsDestination = .general,
         search: String = "",
-        layoutEditor: SavedLayoutEditor = SavedLayoutEditor()
+        layoutEditor: SavedLayoutEditor = SavedLayoutEditor(),
+        workspaceEditor: WorkspaceSettingsEditor = WorkspaceSettingsEditor()
     ) -> SettingsView {
 #if !DEBUG
         SettingsView(
@@ -48,11 +49,12 @@ import SwiftUI
             openSetup: openSetup,
             selection: selection,
             search: search,
-            layoutEditor: layoutEditor
+            layoutEditor: layoutEditor,
+            workspaceEditor: workspaceEditor
         )
 #else
         SettingsView(model: model, openSetup: openSetup, selection: selection, search: search,
-                     layoutEditor: layoutEditor)
+                     layoutEditor: layoutEditor, workspaceEditor: workspaceEditor)
 #endif
     }
 
