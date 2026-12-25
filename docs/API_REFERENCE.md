@@ -93,8 +93,9 @@ macOS permission or public extension setting.
 ### Private symbols in release builds
 
 These read-only observations have maintainer approval in
-[issue #32](https://github.com/LMC-Karma/BetterTile/issues/32). See
-[Private window observations](SECURITY_DISCLOSURES.md#private-window-observations).
+[issue #32](https://github.com/LMC-Karma/BetterTile/issues/32) and in
+[Where the Space observation is used](SECURITY_DISCLOSURES.md#where-the-space-observation-is-used),
+which lists each feature, when it reads and why.
 
 | Name | Purpose | Gate and validation | Failure and fallback |
 | --- | --- | --- | --- |

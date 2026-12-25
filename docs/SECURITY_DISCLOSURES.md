@@ -642,6 +642,7 @@ three private functions. All calls are in one file,
 | Window previews | A picture is requested, only after the user turned previews on | Confirm that the window is still on the expected desktop |
 | Desktop Bar | The bar is on and its content needs an update | Show the desktop numbers and mark the current one |
 | Desktop Workspaces | A workspace is named, remembered, restored or visited | Link a name to a desktop and verify the arrival |
+| Glide | A move starts, only after the user chose Glide, and again before BetterTile places the windows | Confirm that each window is on the current desktop and not in full screen. If not, the windows move instantly or the action stops |
 
 These functions only read. BetterTile does not use them to move a window,
 switch, add or remove a desktop, or change a macOS setting. They return
@@ -651,13 +652,13 @@ and the desktop number, never the private ID.
 
 The [`disablePrivateAPIs` setting](#private-window-observations) turns these reads off.
 Layouts then use public data. The switcher lists no windows on other
-desktops, the bar shows no numbers, and workspace actions that need a verified
-desktop do not start.
+desktops, the bar shows no numbers, Glide uses Instant, and workspace actions
+that need a verified desktop do not start.
 
 **Approval.** The maintainer approved these read-only functions for Bento
 sessions in issue #32. On 2026-12-24 the maintainer approved the same
 reads for Window Switcher, window previews, Desktop Bar and Desktop
-Workspaces. Another function, or any use that writes, needs a new approval.
+Workspaces, and on 2026-12-25 for Glide. Another function, or any use that writes, needs a new approval.
 
 Exact identity and native Space identity stay process-local. BetterTile includes the owning PID and an
 application launch generation in each identity record. It retains AX hashes
