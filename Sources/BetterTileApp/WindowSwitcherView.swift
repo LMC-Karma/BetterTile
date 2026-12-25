@@ -87,6 +87,7 @@ struct WindowSwitcherView: View {
     var thumbnails: WindowThumbnails? = nil
     var otherWindows: (() -> Void)? = nil
     var windowAction: ((WindowSwitcherAction, WindowID) -> Void)? = nil
+    var windowMenu: ((WindowID) -> Void)? = nil
     var icon: (WindowID) -> NSImage? = { _ in nil }
 
     var layout: WindowSwitcherLayout {
@@ -138,7 +139,7 @@ struct WindowSwitcherView: View {
                     VStack(spacing: 10) {
                         Text(session.query.isEmpty ? "No windows to switch to" : "No matching windows")
                         if session.query.isEmpty, let otherWindows {
-                            Button("Window Actions and Settings…", action: otherWindows)
+                            Button("Hidden Windows and Settings…", action: otherWindows)
                         }
                     }
                     .font(.body)
@@ -161,7 +162,7 @@ struct WindowSwitcherView: View {
     private func result(_ row: WindowSwitcherRow, metrics: WindowSwitcherLayout) -> some View {
         WindowSwitcherButton(session: session, row: row, image: icon(row.id), thumbnails: thumbnails,
                              grid: style == .grid, width: metrics.cardWidth, height: metrics.rowHeight, scale: sizing.scale,
-                             windowAction: row.canCloseOrMinimize ? windowAction : nil)
+                             windowAction: row.canCloseOrMinimize ? windowAction : nil, windowMenu: windowMenu)
     }
 }
 
@@ -220,11 +221,12 @@ private struct WindowSwitcherButton: View {
     let height: CGFloat
     let scale: CGFloat
     let windowAction: ((WindowSwitcherAction, WindowID) -> Void)?
+    let windowMenu: ((WindowID) -> Void)?
     var body: some View {
         WindowSwitcherCard(row: row, image: image, grid: grid, width: width, height: height, scale: scale,
             pictures: grid ? thumbnails?.hasTarget(row.id) == true : thumbnails != nil,
             loaded: !grid && thumbnails?.images[row.id] != nil,
-            highlight: session.highlight(for: row.id), windowAction: windowAction,
+            highlight: session.highlight(for: row.id), windowAction: windowAction, windowMenu: windowMenu,
             choose: { session.choose(row.id) },
             point: { session.point(to: row.id, at: NSEvent.mouseLocation) }) { radius, icon in
                 if let thumbnails {
@@ -247,6 +249,7 @@ struct WindowSwitcherCard<Picture: View>: View {
     let loaded: Bool
     let highlight: WindowSwitcherSession.Highlight
     let windowAction: ((WindowSwitcherAction, WindowID) -> Void)?
+    var windowMenu: ((WindowID) -> Void)? = nil
     let choose: () -> Void
     let point: () -> Void
     @ViewBuilder var picture: (CGFloat, Image) -> Picture
@@ -263,7 +266,7 @@ struct WindowSwitcherCard<Picture: View>: View {
         windowButton.modifier(WindowHoverActions(
             hovered: $hovered, id: row.id, label: row.accessibilityText,
             placement: actions,
-            perform: windowAction
+            perform: windowAction, menu: windowMenu
         ))
         .onContinuousHover { phase in
             if case .active = phase { point() }
@@ -336,7 +339,9 @@ struct WindowSwitcherCard<Picture: View>: View {
         .padding(inset)
     }
 
-    private var actionSpace: CGFloat { hovered && windowAction != nil ? actions.reservedWidth : 0 }
+    private var actionSpace: CGFloat {
+        hovered ? actions.reservedWidth(closes: windowAction != nil, menu: windowMenu != nil) : 0
+    }
 
     private var listRow: some View {
         let pictureWidth = min(88 * scale, max(32, width * 0.23))
@@ -480,6 +485,11 @@ struct WindowHoverActions: ViewModifier {
             return WindowHoverActions.width
         }
 
+        /// A list row keeps all its buttons in one line. A card shows More over its picture.
+        func reservedWidth(closes: Bool, menu: Bool) -> CGFloat {
+            (closes ? reservedWidth : 0) + (menu && self == .list ? WindowHoverActions.target : 0)
+        }
+
         var alignment: Alignment {
             switch self {
             case .thumbnail: .topLeading
@@ -504,35 +514,70 @@ struct WindowHoverActions: ViewModifier {
     let label: String
     let placement: Placement
     let perform: ((WindowSwitcherAction, WindowID) -> Void)?
+    var menu: ((WindowID) -> Void)? = nil
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         if let perform {
-            content
+            controls(content
                 .accessibilityAction(named: "Close window") { if enabled { perform(.close, id) } }
-                .accessibilityAction(named: "Minimize window") { if enabled { perform(.minimize, id) } }
-                .overlay(alignment: placement.alignment) {
-                    HStack(spacing: 0) {
-                        button(.close, title: "Close", perform: perform)
-                        button(.minimize, title: "Minimize", perform: perform)
-                    }
-                    .background {
-                        if placement == .compact { Capsule().fill(.regularMaterial) }
-                    }
-                    .padding(placement.padding)
-                    .opacity(hovered ? 1 : 0)
-                    .allowsHitTesting(hovered)
-                    .accessibilityHidden(!hovered)
-                }
-                // Keep both buttons mounted, but never let an invisible
-                // target intercept the first click on a window.
-                .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.095)) { hovered = inside }
-                }
+                .accessibilityAction(named: "Minimize window") { if enabled { perform(.minimize, id) } })
+        } else if menu != nil {
+            controls(content)
         } else {
             content
         }
+    }
+
+    // Keep the buttons mounted, but never let an invisible target
+    // intercept the first click on a window.
+    private func controls(_ card: some View) -> some View {
+        card
+            .overlay {
+                if let menu { SecondaryClickCatcher { if enabled { menu(id) } } }
+            }
+            .overlay(alignment: placement.alignment) {
+                HStack(spacing: 0) {
+                    if let perform {
+                        button(.close, title: "Close", perform: perform)
+                        button(.minimize, title: "Minimize", perform: perform)
+                    }
+                    if let menu, placement == .list { more(menu, overPicture: false) }
+                }
+                .background {
+                    if placement == .compact, perform != nil { Capsule().fill(.regularMaterial) }
+                }
+                .padding(placement.padding)
+                .modifier(HoverControl(visible: hovered))
+            }
+            .overlay(alignment: .topTrailing) {
+                if let menu, placement != .list {
+                    more(menu, overPicture: true).padding(6).modifier(HoverControl(visible: hovered))
+                }
+            }
+            .onHover { inside in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.095)) { hovered = inside }
+            }
+    }
+
+    private struct HoverControl: ViewModifier {
+        let visible: Bool
+        func body(content: Content) -> some View {
+            content.opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
+        }
+    }
+
+    private func more(_ menu: @escaping (WindowID) -> Void, overPicture: Bool) -> some View {
+        Button { menu(id) } label: {
+            WindowMenuMark(overPicture: overPicture)
+                .frame(width: Self.target, height: Self.target)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .accessibilityLabel("More actions for \(label)")
+        .help("More actions for \(label)")
     }
 
     private func button(_ action: WindowSwitcherAction, title: String,

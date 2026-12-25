@@ -59,6 +59,7 @@
 		10000000000000000000000A /* LayoutWheelSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000C /* LayoutWheelSettings.swift */; };
 		100000000000000000000007 /* SetupAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000A /* SetupAssistantView.swift */; };
 		22538FAC4FD83D5A756BA244 /* OtherWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20A770BFC99A16B2A6898EA0 /* OtherWindow.swift */; };
+		22538FAC4FD83D5A756BA2D7 /* WindowMenus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20A770BFC99A16B2A6898ED7 /* WindowMenus.swift */; };
 		5BE6BF653E9EBD74BA7DDA31 /* WorkspaceContinuitySettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA588BAB57ABF22EF01695F9 /* WorkspaceContinuitySettings.swift */; };
 		F3978824F0B1B6CF6A96E4D9 /* SwitchingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5440459C6289DB955E66B882 /* SwitchingSettings.swift */; };
 		3BD2D76EC45BBD1C211ABE92 /* DesktopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B31DD2E80E741A148E7B785 /* DesktopBar.swift */; };
@@ -188,6 +189,7 @@
 		200000000000000000000009 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
 		20000000000000000000000A /* SetupAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupAssistantView.swift; sourceTree = "<group>"; };
 		20A770BFC99A16B2A6898EA0 /* OtherWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtherWindow.swift; sourceTree = "<group>"; };
+		20A770BFC99A16B2A6898ED7 /* WindowMenus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowMenus.swift; sourceTree = "<group>"; };
 		AA588BAB57ABF22EF01695F9 /* WorkspaceContinuitySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceContinuitySettings.swift; sourceTree = "<group>"; };
 		5440459C6289DB955E66B882 /* SwitchingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchingSettings.swift; sourceTree = "<group>"; };
 		1B31DD2E80E741A148E7B785 /* DesktopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopBar.swift; sourceTree = "<group>"; };
@@ -334,6 +336,7 @@
 				C02410240000000000000010 /* LayoutWheelAppearanceControls.swift */,
 				20000000000000000000000A /* SetupAssistantView.swift */,
 				20A770BFC99A16B2A6898EA0 /* OtherWindow.swift */,
+				20A770BFC99A16B2A6898ED7 /* WindowMenus.swift */,
 				AA588BAB57ABF22EF01695F9 /* WorkspaceContinuitySettings.swift */,
 				5440459C6289DB955E66B882 /* SwitchingSettings.swift */,
 				1B31DD2E80E741A148E7B785 /* DesktopBar.swift */,
@@ -548,6 +551,7 @@
 				C02410240000000000000000 /* LayoutWheelAppearanceControls.swift in Sources */,
 				100000000000000000000007 /* SetupAssistantView.swift in Sources */,
 				22538FAC4FD83D5A756BA244 /* OtherWindow.swift in Sources */,
+				22538FAC4FD83D5A756BA2D7 /* WindowMenus.swift in Sources */,
 				5BE6BF653E9EBD74BA7DDA31 /* WorkspaceContinuitySettings.swift in Sources */,
 				F3978824F0B1B6CF6A96E4D9 /* SwitchingSettings.swift in Sources */,
 				3BD2D76EC45BBD1C211ABE92 /* DesktopBar.swift in Sources */,

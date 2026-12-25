@@ -330,6 +330,10 @@ import os
     private var previewDisplay: DisplaySnapshot?
     private var previewIsStale = false
     private var previewMenuIsOpen = false
+    /// Draw the open switcher again after its view options change.
+    private var refreshPicker: (() -> Void)?
+    /// The menu of one window in the open switcher.
+    private(set) var openPickerMenu: ((WindowID) -> Void)?
     /// The pointer may have left during a pause and be still now.
     private var checksAfterPause = false
     private var approach = DesktopBarApproach()
@@ -925,6 +929,8 @@ import os
             pickerDelay?.cancel()
             pickerDelay = nil
             presentHeldPicker = nil
+            refreshPicker = nil
+            openPickerMenu = nil
             picker = nil
             closeWindowMenu()
             let retireHold = pickerInput != .inactive
@@ -959,24 +965,40 @@ import os
             if held { session.updateRows(data.rows) }
             session.beginBrowsing(pointer: NSEvent.mouseLocation)
             if thumbnails?.closed != false { thumbnails = makeThumbnails(source, data.rows, false) }
+            let closeOrMinimize: (WindowSwitcherAction, WindowID) -> Void = { [weak self, weak session] action, id in
+                guard let self, let session, picker === session else { return }
+                panels.afterOptionRelease { [weak self, weak session] in
+                    guard let self, let session, picker === session else { return }
+                    guard !suspended, !secureInputEnabled() else { cancelPicker(); return }
+                    guard !NSEvent.modifierFlags.contains(.option), session.dismissForWindowAction(id) else {
+                        NSSound.beep()
+                        return
+                    }
+                    // Leave the application free to show a save sheet or minimize.
+                    if !model.performSwitcherAction(action, on: id, from: source) { NSSound.beep() }
+                }
+            }
+            let openMenu: (WindowID) -> Void = { [weak self, weak session] id in
+                guard let self, let session, picker === session,
+                      let row = data.rows.first(where: { $0.id == id }) else { return }
+                showWindowMenu(row, from: source) { [weak self, weak session] choice in
+                    guard let self, let session, picker === session else { return }
+                    switch choice {
+                    case .focus: session.choose(id)
+                    case let .window(action): closeOrMinimize(action, id)
+                    case .place, .application:
+                        cancelPicker()
+                        finishWindowMenu(choice, on: id, from: source)
+                    }
+                }
+            }
+            openPickerMenu = openMenu
             let content = WindowSwitcherView(session: session, appearance: model.configuration.overlayAppearance,
                 style: switching.switcherStyle, sizing: switching.switcherSize,
                 availableWidth: area.width, availableHeight: area.height,
                 thumbnails: thumbnails, otherWindows: { [weak self] in
-                    self?.showOtherWindows(from: source)
-                }, windowAction: { [weak self, weak session] action, id in
-                    guard let self, let session, picker === session else { return }
-                    panels.afterOptionRelease { [weak self, weak session] in
-                        guard let self, let session, picker === session else { return }
-                        guard !suspended, !secureInputEnabled() else { cancelPicker(); return }
-                        guard !NSEvent.modifierFlags.contains(.option), session.dismissForWindowAction(id) else {
-                            NSSound.beep()
-                            return
-                        }
-                        // Leave the application free to show a save sheet or minimize.
-                        if !model.performSwitcherAction(action, on: id, from: source) { NSSound.beep() }
-                    }
-                }, icon: { data.icons[$0] })
+                    self?.showPanelMenu(.switcher, from: source)
+                }, windowAction: closeOrMinimize, windowMenu: openMenu, icon: { data.icons[$0] })
             // A second press or another display can change what is in view.
             let opening = content.layout.opening(data.rows, selected: session.selection?.index).map(\.id)
             thumbnails?.keep(only: opening)
@@ -994,15 +1016,18 @@ import os
                 }
                 pickerInput = .interactive
             }
-            let modifier: NSEvent.ModifierFlags = held ? (trigger == .command ? .command : .option) : []
+            // A view change draws again after a click ended the hold.
+            let holds = pickerInput == .held
+            let modifier: NSEvent.ModifierFlags = holds ? (trigger == .command ? .command : .option) : []
             panels.showSwitcher(content: AnyView(content), preferredSize: content.layout.size, in: area,
-                                heldModifier: modifier, onTakeover: held ? takeOver : nil,
+                                heldModifier: modifier, onTakeover: holds ? takeOver : nil,
                                 onCancel: { [weak self, weak session] in
                                     guard let self, let session, picker === session else { return }
                                     cancelPicker()
                                 })
             if pickerInput == .held, picker === session { command?.beginBrowsing() }
         }
+        refreshPicker = show
         if held {
             // One quick tap can commit without a panel. A second Tab is an
             // explicit request to browse, even while the first timer is pending.
@@ -1027,49 +1052,131 @@ import os
         thumbnails.prepare(layout.opening(rows, selected: selected).map(\.id))
     }
 
-    func showOtherWindows(from source: WorkspaceObservation, app: String? = nil) {
-        guard dialog == nil, opening == nil, !suspended, !secureInputEnabled(),
-              model.isWorkspaceCurrent(source.generation) else { return }
-        let anchor = panels.windowMenuAnchor
-        cancelPicker()
-        // A menu opened from a preview belongs to it, and the cards stay
-        // behind the menu. Any other panel gives way.
-        if case .preview = interaction, app != nil { previewMenuIsOpen = true } else { closeDrawer() }
-        defer { previewMenuIsOpen = false }
-        // End tracking before restoring a window or opening Settings. A
-        // desktop change, Quit or a lock can cancel tracking synchronously.
-        let menu = NSMenu(title: "Window Actions")
-        var selected: OtherWindow?
-        var destination: SettingsDestination?
-        let windows = model.otherWindows(from: source, app: app, includeRemote: switching.remote)
-        if !windows.isEmpty {
-            let labels = OtherWindow.labels(windows, displayName: panelDisplayName())
-            for (window, label) in zip(windows, labels) {
-                let item = WorkspaceMenuItem(title: label.title) { selected = window }
-                item.subtitle = label.detail
-                item.image = label.image?.copy() as? NSImage
-                item.image?.size = .init(width: 20, height: 20)
-                menu.addItem(item)
+    /// Which panel a menu belongs to. The panel stays open behind its menu.
+    enum MenuOwner: Equatable {
+        case switcher, preview(app: String), drawer
+
+        var settings: SettingsDestination {
+            switch self {
+            case .switcher: .windowSwitcher
+            case .preview: .windowPreviews
+            case .drawer: .desktopBar
             }
-            menu.addItem(.separator())
         }
-        menu.addItem(.sectionHeader(title: "Settings"))
-        for page in SettingsDestination.switchingDestinations {
-            menu.addItem(WorkspaceMenuItem(title: page.rawValue + "…") { destination = page })
-        }
+    }
+
+    /// Run one menu. End tracking before acting on a window or opening Settings. A
+    /// desktop change, Quit or a lock can cancel tracking synchronously.
+    /// - Returns: Whether the choice may still act.
+    private func track(_ menu: NSMenu, at anchor: NSPoint, generation: Int) -> Bool {
+        if case .preview = interaction { previewMenuIsOpen = true }
+        defer { previewMenuIsOpen = false }
         windowMenu = menu
         suspended = true
         presentWindowMenu(menu, anchor)
         suspended = false
-        guard windowMenu === menu else { return }
+        guard windowMenu === menu else { return false }
         windowMenu = nil
-        if selected != nil || destination != nil { closeDrawer() }
-        guard !secureInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
-        if let selected {
-            chooseOtherWindow(selected, generation: source.generation)
-        } else if let destination {
-            model.requestedSettingsDestination = destination
-            model.openSettings()
+        return !secureInputEnabled() && model.isWorkspaceCurrent(generation)
+    }
+
+    private func canOpenMenu(_ source: WorkspaceObservation) -> Bool {
+        dialog == nil && opening == nil && !suspended && !secureInputEnabled() && model.isWorkspaceCurrent(source.generation)
+    }
+
+    /// The panel's own menu: windows it does not list, how it looks, and its Settings page.
+    func showPanelMenu(_ owner: MenuOwner, from source: WorkspaceObservation) {
+        guard canOpenMenu(source) else { return }
+        // Open just below the pointer, so the menu hangs from the button that was clicked.
+        let pointer = NSEvent.mouseLocation
+        let anchor = NSPoint(x: pointer.x - 14, y: pointer.y - 16)
+        // The list drawer has no room behind a menu. It gives way, as before.
+        if owner == .drawer { closeDrawer() }
+        let menu = NSMenu(title: "More")
+        var act: (() -> Void)?
+        var app: String?
+        if case let .preview(shown) = owner { app = shown }
+        let windows = model.otherWindows(from: source, app: app, includeRemote: switching.remote)
+        WindowPanelMenu.addOther(OtherWindow.labels(windows, displayName: panelDisplayName()), to: menu) { [weak self] index in
+            act = {
+                guard let self else { return }
+                self.closePanel(owner)
+                self.chooseOtherWindow(windows[index], generation: source.generation)
+            }
+        }
+        if !windows.isEmpty { menu.addItem(.separator()) }
+        switch owner {
+        case .switcher:
+            for (style, title, symbol) in [(WindowSwitcherStyle.grid, "Show as Grid", "square.grid.2x2"), (.list, "Show as List", "list.bullet")] {
+                menu.addItem(WindowPanelMenu.option(title, symbol: symbol, on: switching.switcherStyle == style) { [weak self] in
+                    act = { self?.setSwitcherStyle(style); self?.refreshPicker?() }
+                })
+            }
+            menu.addItem(WindowPanelMenu.sizes("Size", current: switching.switcherSize) { [weak self] size in
+                act = { self?.setSwitcherSize(size); self?.refreshPicker?() }
+            })
+            menu.addItem(.separator())
+            menu.addItem(WindowPanelMenu.option("Show Other Desktops", on: switching.remote) { [weak self] in
+                act = {
+                    guard let self else { return }
+                    self.setIncludeOtherDesktops(!self.switching.remote)
+                    self.beginPicker()
+                }
+            })
+        case .preview:
+            for (style, title) in [(DockWindowPreviewLayout.Style.regular, "Show Titles"), (.compact, "Pictures Only")] {
+                menu.addItem(WindowPanelMenu.option(title, on: switching.previewStyle == style) { [weak self] in
+                    act = { self?.changePreview { $0.setPreviewStyle(style) } }
+                })
+            }
+            menu.addItem(WindowPanelMenu.sizes("Size", current: switching.previewSize) { [weak self] size in
+                act = { self?.changePreview { $0.setPreviewSize(size) } }
+            })
+        case .drawer: break
+        }
+        if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
+        let page = owner.settings
+        menu.addItem(WorkspaceMenuItem(title: page.rawValue + " Settings…") { [weak self] in
+            act = {
+                guard let self else { return }
+                self.closePanel(owner)
+                self.model.requestedSettingsDestination = page
+                self.model.openSettings()
+            }
+        })
+        guard track(menu, at: anchor, generation: source.generation) else { return }
+        act?()
+    }
+
+    private func closePanel(_ owner: MenuOwner) {
+        if owner == .switcher { cancelPicker() } else { closeDrawer() }
+    }
+
+    /// The menu of one window. `perform` gets the choice after tracking ends.
+    private func showWindowMenu(_ row: WindowSwitcherRow, from source: WorkspaceObservation,
+                                perform: @escaping (WindowMenuChoice) -> Void) {
+        guard canOpenMenu(source), let window = source.inventory.rows.first(where: { $0.id == row.id }) else { return }
+        var choice: WindowMenuChoice?
+        let menu = WindowMenu(app: row.appName, title: row.title, canCloseOrMinimize: row.canCloseOrMinimize,
+            canPlace: row.canCloseOrMinimize && window.location == .visible
+                && model.configuration.applicationRules.rule(for: window.bundleIdentifier).allowsDirectPlacement,
+            hasOtherDisplay: model.workspaceDisplays().count > 1,
+            canControlApplication: window.processIdentifier != getpid(),
+            canQuit: WindowApplicationAction.quit.isAllowed(for: window.bundleIdentifier)).make { choice = $0 }
+        guard track(menu, at: NSEvent.mouseLocation, generation: source.generation), let choice else { return }
+        perform(choice)
+    }
+
+    private func finishWindowMenu(_ choice: WindowMenuChoice, on id: WindowID, from source: WorkspaceObservation) {
+        let done = switch choice {
+        case let .place(action): model.placeWorkspaceWindow(action, id: id, from: source)
+        case let .application(action): model.performApplicationAction(action, on: id, from: source)
+        case .focus, .window: true
+        }
+        if !done {
+            report("The window or desktop changed. Open the window menu again.", title: "The window or desktop changed",
+                   detail: "Open the window menu again.", on: source.inventory.rows.first { $0.id == id }?.displayID)
+            NSSound.beep()
         }
     }
 
@@ -1091,7 +1198,7 @@ import os
                detail: "Open the window menu again.", on: display)
     }
 
-    private func chooseOtherWindow(_ choice: OtherWindow, generation: Int, fromDock: Bool = false) {
+    private func chooseOtherWindow(_ choice: OtherWindow, generation: Int) {
         let started = ProcessInfo.processInfo.systemUptime
         if case let .fullScreen(window, _, _) = choice {
             cancelVisit()
@@ -1107,7 +1214,6 @@ import os
             }
             return
         }
-        let focusSince = fromDock ? started : nil
         if case let .minimized(_, target, _, .some) = choice {
             guard let origin = model.restoreVisitOrigin(choice, generation: generation) else {
                 reportChangedWindow(on: target.displayID)
@@ -1118,28 +1224,24 @@ import os
                     runtime.reportChangedWindow(on: target.displayID)
                     return
                 }
-                runtime.restore(arrived, generation: arrival.generation,
-                                focusSince: fromDock ? arrival.inputSince : nil)
+                runtime.restore(arrived, generation: arrival.generation, focusSince: arrival.inputSince)
             }
             return
         }
-        restore(choice, generation: generation, focusSince: focusSince)
+        restore(choice, generation: generation, focusSince: started)
     }
 
-    private func restore(_ choice: OtherWindow, generation: Int, focusSince: TimeInterval?) {
-        let requested: (@MainActor () -> Bool)?
-        if let started = focusSince {
-            requested = { [weak self] in
-                guard let self, picker == nil, !suspended else { return false }
-                return WindowCoordinator.noWorkspaceInput(since: started)
-            }
-        } else { requested = nil }
+    private func restore(_ choice: OtherWindow, generation: Int, focusSince: TimeInterval) {
+        let requested: @MainActor () -> Bool = { [weak self] in
+            guard let self, picker == nil, !suspended else { return false }
+            return WindowCoordinator.noWorkspaceInput(since: focusSince)
+        }
         opening = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { opening = nil } }
             guard !secureInputEnabled(), !suspended else { return }
             let restored = await model.restoreOtherWindow(choice, generation: generation, focusIfRequested: requested)
-            if requested?() == false { return }
+            guard requested() else { return }
             if !restored, !Task.isCancelled, model.isWorkspaceCurrent(generation) {
                 report("Couldn’t restore this window or app. Open the window menu again.",
                        title: "Couldn’t restore this window or app", detail: "Open the window menu again.")
@@ -2462,6 +2564,18 @@ import os
         defaults?.set(style.rawValue, forKey: Self.switcherStyleKey)
     }
 
+    /// Show the same preview again with its new look, under the menu that changed it.
+    private func changePreview(_ change: (WorkspaceRuntime) -> Void) {
+        guard case let .preview(.application(app), _) = interaction, let area = previewArea, let anchor = previewAnchor,
+              let main = readScreens().first else { return }
+        let tile = previewLayout?.tile, shown = interaction, display = previewDisplay
+        change(self)
+        guard interaction != shown else { return }
+        interaction = shown
+        showAppPreview(app, in: area, anchor: anchor, main: main, tile: tile)
+        if drawerFrame != nil { previewDisplay = display }
+    }
+
     func setDockPreviewAxis(_ axis: DockWindowPreviewLayout.Axis) {
         guard switching.previewAxis != axis else { return }
         switching.previewAxis = axis
@@ -3517,6 +3631,22 @@ import os
         return model.performSwitcherAction(action, on: id, from: data.source)
     }
 
+    func showDockWindowMenu(_ id: WindowID, revision: UInt64) {
+        guard let data = drawerRows, data.source.inventory.revision == revision, picker == nil,
+              let row = data.rows.first(where: { $0.id == id }) else { return }
+        showWindowMenu(row, from: data.source) { [weak self] choice in
+            guard let self else { return }
+            switch choice {
+            case .focus: choose(id, from: data.source)
+            case let .window(action):
+                if !actOnDockWindow(action, id: id, revision: revision) { NSSound.beep() }
+            case .place, .application:
+                closeDrawer()
+                finishWindowMenu(choice, on: id, from: data.source)
+            }
+        }
+    }
+
     func showAppPreview(_ app: String, in area: DockPreviewArea, anchor: BTPoint, main: NSRect, tile: BTRect? = nil,
                         holding pointer: BTPoint? = nil) {
         previewLayout = nil
@@ -3529,7 +3659,7 @@ import os
         bindings.reconcile(source.desktop)
         let data = switchingRows(source, app: app)
         drawerRows = data
-        let other: () -> Void = { [weak self] in self?.showOtherWindows(from: source, app: app) }
+        let other: () -> Void = { [weak self] in self?.showPanelMenu(.preview(app: app), from: source) }
         let frame: BTRect
         let view: AnyView
         if data.rows.isEmpty {
@@ -3539,14 +3669,14 @@ import os
                 emptyDockApp = app
                 return
             }
-            let labels = OtherWindow.labels(choices, fromDock: true, displayName: panelDisplayName())
+            let labels = OtherWindow.labels(choices, displayName: panelDisplayName())
             let actions = OtherWindowActions(labels: labels) {
                 [weak self] index in
                 guard let self, choices.indices.contains(index), !suspended, opening == nil,
                       drawerRows?.source.inventory.revision == source.inventory.revision,
                       !secureInputEnabled(), model.isWorkspaceCurrent(source.generation) else { return }
                 closeDrawer()
-                chooseOtherWindow(choices[index], generation: source.generation, fromDock: true)
+                chooseOtherWindow(choices[index], generation: source.generation)
             }
             guard let bounds = area.frame(size: .init(width: 288, height: actions.height), at: anchor) else {
                 closeDrawer()
@@ -3561,7 +3691,7 @@ import os
             var restores: [WindowID: OtherWindow] = [:]
             if source.windows.contains(where: { $0.bundleIdentifier == app && $0.isMinimized }) {
                 let choices = model.otherWindows(from: source, app: app, includeRemote: switching.remote, running: { [] })
-                let labels = OtherWindow.labels(choices, fromDock: true, displayName: panelDisplayName())
+                let labels = OtherWindow.labels(choices, displayName: panelDisplayName())
                 for (choice, label) in zip(choices, labels) {
                     guard case let .minimized(window, _, _, _) = choice else { continue }
                     restores[window.id] = choice
@@ -3591,13 +3721,15 @@ import os
                     if self?.actOnDockWindow(action, id: id, revision: source.inventory.revision) == false {
                         NSSound.beep()
                     }
+                }, windowMenu: { [weak self] id in
+                    self?.showDockWindowMenu(id, revision: source.inventory.revision)
                 }, focus: { [weak self, restores] id in
                     guard let self, !suspended, opening == nil, !secureInputEnabled(),
                           drawerRows?.source.inventory.revision == source.inventory.revision,
                           model.isWorkspaceCurrent(source.generation) else { return }
                     if let choice = restores[id] {
                         closeDrawer()
-                        chooseOtherWindow(choice, generation: source.generation, fromDock: true)
+                        chooseOtherWindow(choice, generation: source.generation)
                     } else {
                         choose(id, from: source)
                     }
@@ -3808,7 +3940,7 @@ import os
         thumbnails = grid ? nil : model.thumbnails(for: source, rows: data.rows)
         var view = DockCompanionDrawer(windows: data.drawer, workspaces: workspaces, savedLayouts: layouts,
             thumbnails: thumbnails, grid: grid, otherWindows: { [weak self] in
-                self?.showOtherWindows(from: source)
+                self?.showPanelMenu(.drawer, from: source)
             }, focus: { [weak self] id in self?.choose(id, from: source) })
         if grid, workspaces.contains(where: { $0.current }) {
             view.addDesktop = { [weak self] in
@@ -3848,18 +3980,6 @@ import os
                           onDismiss: { [weak self] in self?.closeDrawer() })
     }
 }
-
-@MainActor private final class WorkspaceMenuItem: NSMenuItem {
-    private let performAction: () -> Void
-    init(title: String, action: @escaping () -> Void) {
-        performAction = action
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
-        target = self
-    }
-    required init(coder: NSCoder) { fatalError("Workspace controls are created in code") }
-    @objc private func run() { performAction() }
-}
-
 
 /// All ambiguous positions share one review. The diagrams use the same
 /// normalized geometry as Saved Layouts. Window titles live only in this view.

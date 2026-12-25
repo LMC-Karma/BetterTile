@@ -16,6 +16,7 @@ struct DockWindowPreview: View {
     var requestKeyboard: (() -> Bool)? = nil
     var otherWindows: (() -> Void)? = nil
     var windowAction: ((WindowSwitcherAction, WindowID) -> Void)? = nil
+    var windowMenu: ((WindowID) -> Void)? = nil
     let focus: (WindowID) -> Void
     /// The first card in view. Trackpad scrolling and the arrows both set it.
     @State private var leading: WindowID?
@@ -165,7 +166,7 @@ struct DockWindowPreview: View {
                     DockRestoreCard(window: window, layout: layout, focus: focus)
                 } else {
                     DockPreviewCard(window: window, layout: layout, thumbnails: thumbnails,
-                                    action: window.canCloseOrMinimize ? windowAction : nil, focus: focus)
+                                    action: window.canCloseOrMinimize ? windowAction : nil, menu: windowMenu, focus: focus)
                 }
             }
             .overlay {
@@ -278,10 +279,11 @@ private struct DockPreviewCard: View {
     let layout: DockWindowPreviewLayout
     let thumbnails: WindowThumbnails?
     let action: ((WindowSwitcherAction, WindowID) -> Void)?
+    let menu: ((WindowID) -> Void)?
     let focus: (WindowID) -> Void
     var body: some View {
         DockWindowCard(window: window, layout: layout, loaded: thumbnails?.images[window.id] != nil,
-                       action: action, focus: focus) { picture }
+                       action: action, menu: menu, focus: focus) { picture }
     }
 
     @ViewBuilder private var picture: some View {
@@ -305,6 +307,7 @@ struct DockWindowCard<Picture: View>: View {
     let layout: DockWindowPreviewLayout
     let loaded: Bool
     let action: ((WindowSwitcherAction, WindowID) -> Void)?
+    var menu: ((WindowID) -> Void)? = nil
     let focus: (WindowID) -> Void
     @ViewBuilder var picture: () -> Picture
     @State private var hovered = false
@@ -349,7 +352,7 @@ struct DockWindowCard<Picture: View>: View {
         .accessibilityLabel("Focus \(window.label)")
         .help(window.label)
         .modifier(WindowHoverActions(hovered: $hovered, id: window.id, label: window.label,
-            placement: placement, perform: action))
+            placement: placement, perform: action, menu: menu))
     }
 }
 

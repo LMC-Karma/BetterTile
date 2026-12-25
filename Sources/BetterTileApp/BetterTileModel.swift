@@ -164,6 +164,15 @@ final class BetterTileModel {
     // Offscreen models must not claim system shortcuts. Shortcut tests
     // provide their own monitor with a fake registration function.
     private let runsActionRegistration: Bool
+    /// Tests replace this, so that no test hides or quits a real application.
+    @ObservationIgnored var applicationControl: @MainActor (WindowApplicationAction, Int32, String) -> Bool = { action, pid, bundle in
+        guard let app = RunningApplicationLookup.application(processIdentifier: pid),
+              app.bundleIdentifier == bundle, !app.isTerminated else { return false }
+        return switch action {
+        case .hide: app.hide()
+        case .quit: app.terminate()
+        }
+    }
     var savedLayoutScreenName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     private(set) var savedLayoutActionTargetName: String?
     private var userActionDisplayID: DisplayID?
@@ -13597,6 +13606,29 @@ extension BetterTileModel {
             case .minimize: return coordinator.minimizeWindow(id).isApplied
             }
         }
+    }
+
+    /// Bring the chosen window forward, then place it like any other window action.
+    func placeWorkspaceWindow(_ action: WindowAction, id: WindowID, from source: WorkspaceObservation) -> Bool {
+        guard isWorkspaceCurrent(source.generation),
+              let row = source.inventory.rows.first(where: { $0.id == id }), row.canCloseOrMinimize, row.location == .visible,
+              focusWorkspaceWindow(id, from: source, localPick: true),
+              let window = try? system.windowSnapshots(ids: [id]).first, window.id == id,
+              window.processIdentifier == row.processIdentifier else { return false }
+        perform(action, halo: .command, window: window)
+        return true
+    }
+
+    /// Hide or quit the application of the chosen window. Quit asks like the
+    /// Dock does, so the application can offer to save changes.
+    func performApplicationAction(_ action: WindowApplicationAction, on id: WindowID, from source: WorkspaceObservation) -> Bool {
+        guard isWorkspaceCurrent(source.generation), let row = source.inventory.rows.first(where: { $0.id == id }),
+              row.processIdentifier != getpid(), let bundle = row.bundleIdentifier, action.isAllowed(for: bundle),
+              pickerBindingMatches(row, in: source),
+              // A closed window can stay in the list off screen.
+              let hit = windowServerPresence(for: [id])?[id], hit.processIdentifier == row.processIdentifier,
+              hit.isOnScreen || row.location != .visible else { return false }
+        return applicationControl(action, row.processIdentifier, bundle)
     }
 
     @discardableResult

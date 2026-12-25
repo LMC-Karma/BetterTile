@@ -19,7 +19,7 @@ import SwiftUI
         let image: NSImage?
     }
 
-    static func labels(_ choices: [Self], fromDock: Bool = false,
+    static func labels(_ choices: [Self],
                        displayName: (DisplayID) -> String? = { _ in nil }) -> [MenuLabel] {
         var applications: [Int32: (String, NSImage?)] = [:]
         return choices.map { choice in
@@ -39,14 +39,13 @@ import SwiftUI
                 if case .fullScreen = choice {
                     return .init(title: "Switch to “\(title)”", detail: name + " · Full Screen", image: image)
                 }
-                let action = fromDock ? "Restore & Focus" : "Restore"
                 if case let .minimized(_, target, _, proof?) = choice,
                    let index = proof.order.firstIndex(of: target.spaceID) {
                     let display = displayName(target.displayID).map { " · " + $0 } ?? ""
-                    return .init(title: "\(action) “\(title)”", detail: "Desktop \(index + 1)" + display + " · " + name,
+                    return .init(title: "Restore & Focus “\(title)”", detail: "Desktop \(index + 1)" + display + " · " + name,
                                  image: image)
                 }
-                return .init(title: "\(action) “\(title)”", detail: name + " · Minimized", image: image)
+                return .init(title: "Restore & Focus “\(title)”", detail: name + " · Minimized", image: image)
             }
         }
     }
@@ -98,7 +97,7 @@ struct OtherWindowsButton: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Window actions and settings")
-        .help("Window actions and settings")
+        .accessibilityLabel("Hidden windows, view options and settings")
+        .help("Hidden windows, view options and settings")
     }
 }

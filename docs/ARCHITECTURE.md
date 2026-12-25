@@ -3942,11 +3942,27 @@ to 50 ms when the button accepts a timeout. It neither retries the press
 nor treats a late reply as proof that the application stalled or the window
 closed. The reads before the press still respect the responsiveness check.
 
-The ellipsis opens an AppKit menu with explicit window actions and Settings
-destinations. An empty action list leaves the Settings links available.
-The menu retires the held gesture. Selection runs after tracking ends and
-only if the desktop generation still matches. Interruption and Quit cancel
-tracking. Confirmations and forms use a solid background.
+Each card has its own AppKit menu. The card's ellipsis and a secondary click
+open the same one: Switch to Window, Move & Resize, Minimize, Close, and Hide
+or Quit for the application. Move & Resize appears only for a window that is on
+screen now. The choice focuses the exact window, then runs the ordinary
+`WindowCoordinator` action, so tiling modes and undo behave as with a shortcut.
+Minimize and Close use the same checks as the hover buttons. Hide and Quit
+check the window and its owner first, and Quit leaves any save prompt to the
+application. BetterTile's own windows offer neither.
+
+The ellipsis in the header belongs to the whole panel. It lists minimized,
+hidden and full-screen windows, then the view options and the Settings page of
+that panel. The switcher and a Dock preview stay open behind both menus, and
+Escape returns to them. The list drawer closes first. A menu retires the held
+gesture. A choice runs after tracking ends and only if the desktop generation
+still matches. Interruption and Quit cancel tracking. Confirmations and forms
+use a solid background.
+
+The switcher takes the keyboard while its application stays in the background.
+macOS then sends most pointer moves to the application in front, and the cards
+lose hover. The panel's global move monitor gives those moves back to the
+panel. Dock previews do not take the keyboard and need no such step.
 
 Minimized and full-screen windows come from the picker sweep. They cannot
 enter quick switching or thumbnail requests. When the menu opens, the
