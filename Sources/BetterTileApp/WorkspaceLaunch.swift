@@ -205,8 +205,11 @@ struct WorkspaceLaunchApproval {
         return pending
     }
 
-    static func makePrompt(summary: String) -> WorkspacePrompt {
-        let detail = summary + "\nRestore window positions and modes across saved desktops. BetterTile asks before opening missing apps."
+    /// A restore at launch always asks again before it opens an app. One that
+    /// the user starts can open the apps of an unchanged save without asking.
+    static func makePrompt(summary: String, asksBeforeOpeningApps: Bool = true) -> WorkspacePrompt {
+        let detail = summary + "\nRestore window positions and modes across saved desktops. "
+            + (asksBeforeOpeningApps ? "BetterTile asks before opening missing apps." : "This can open missing apps.")
         let prompt = WorkspacePrompt("Restore your setup?", detail: detail, icon: "rectangle.stack", action: "Restore")
         prompt.cancelLabel = "Not Now"
         return prompt

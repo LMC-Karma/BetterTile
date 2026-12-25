@@ -49,6 +49,57 @@ public enum LayoutWheelCommand: Codable, Hashable, Sendable {
     case savedLayout(file: String, name: String)
     case moreSavedLayouts
     case moreLayoutChoices
+    /// Any command that has no case above. Only `Command Settings.json` stores
+    /// it; `configuration.json` gets an Empty slot, which older builds can read.
+    case app(AppCommand)
+
+    /// One form for each command. A command that 0.7.4 can run keeps its old form.
+    public init(_ command: AppCommand) {
+        self = switch command {
+        case let .window(action): .windowAction(action)
+        case let .mode(mode): .setMode(mode)
+        case let .preset(preset): .chooseLayout(preset)
+        case .action(.repairLayout): .repairBento
+        default: .app(command)
+        }
+    }
+
+    /// The catalog command in this slot. Nil for the entries that only the
+    /// open Grouped wheel creates.
+    public var appCommand: AppCommand? {
+        switch self {
+        case let .windowAction(action): .window(action)
+        case let .setMode(mode): .mode(mode)
+        case let .chooseLayout(preset): .preset(preset)
+        case .repairBento: .action(.repairLayout)
+        case let .savedLayout(file, _): .savedLayout(file: file)
+        case let .app(command): command
+        case .customZone, .savedLayouts, .moreSavedLayouts, .moreLayoutChoices: nil
+        }
+    }
+}
+
+extension CodingUserInfoKey {
+    /// Set by `CommandSettings` to store `LayoutWheelCommand.app`. Without it
+    /// the wheel encodes for `configuration.json`, where that case is Empty.
+    static let keepsAppCommands = CodingUserInfoKey(rawValue: "BetterTile.keepsAppCommands")!
+}
+
+extension Optional where Wrapped == LayoutWheelCommand {
+    func stored(by encoder: any Encoder) -> Self {
+        if case .app = self, encoder.userInfo[.keepsAppCommands] as? Bool != true { return nil }
+        return self
+    }
+
+    /// Drops legacy Custom Zones and the entries that only the open wheel
+    /// creates, and gives each catalog command its one form.
+    var assignable: Self {
+        switch self {
+        case .customZone, .savedLayouts, .savedLayout, .moreSavedLayouts, .moreLayoutChoices: nil
+        case let .app(command): LayoutWheelCommand(command)
+        default: self
+        }
+    }
 }
 
 public struct LayoutWheelConfiguration: Codable, Hashable, Sendable {
@@ -195,15 +246,15 @@ public struct LayoutWheelConfiguration: Codable, Hashable, Sendable {
         if style != .custom { try container.encode(style, forKey: .style) }
         try container.encode(isEnabled, forKey: .isEnabled)
         try container.encode(levelCount, forKey: .levelCount)
-        try container.encode(innerSlots, forKey: .innerSlots)
-        try container.encode(outerSlots, forKey: .outerSlots)
+        try container.encode(innerSlots.map { $0.stored(by: encoder) }, forKey: .innerSlots)
+        try container.encode(outerSlots.map { $0.stored(by: encoder) }, forKey: .outerSlots)
         try container.encode(keyboardTriggerEnabled, forKey: .keyboardTriggerEnabled)
         try container.encode(keyboardModifiers, forKey: .keyboardModifiers)
         try container.encode(middleClickTriggerEnabled, forKey: .middleClickTriggerEnabled)
         try container.encode(scale, forKey: .scale)
         try container.encode(appearance, forKey: .appearance)
         try container.encode(groupOverrides, forKey: .groupOverrides)
-        try container.encode(groupedInnerSlots, forKey: .groupedInnerSlots)
+        try container.encode(groupedInnerSlots.map { $0.stored(by: encoder) }, forKey: .groupedInnerSlots)
         try container.encode(triggers.normalized(), forKey: .triggers)
         try container.encode(Self.currentSlotDefaults, forKey: .slotDefaults)
     }
@@ -282,7 +333,7 @@ public struct LayoutWheelConfiguration: Codable, Hashable, Sendable {
         if result.groupedInnerSlots.count != Self.slotCount {
             result.groupedInnerSlots = Self.defaultInnerSlots
         }
-        result.groupedInnerSlots = result.groupedInnerSlots.removingCustomZoneAssignments()
+        result.groupedInnerSlots = result.groupedInnerSlots.map(\.assignable)
         result.groupOverrides = result.groupOverrides.filter { LayoutWheelSector(rawValue: $0.key) != nil }
             .mapValues { $0.normalized() }
 
@@ -293,21 +344,9 @@ public struct LayoutWheelConfiguration: Codable, Hashable, Sendable {
         // Custom Zones were never a complete Layout Wheel surface. Keep the
         // old enum case readable, but remove those assignments from runtime
         // configuration instead of exposing a dead picker.
-        result.innerSlots = result.innerSlots.removingCustomZoneAssignments()
-        result.outerSlots = result.outerSlots.removingCustomZoneAssignments()
+        result.innerSlots = result.innerSlots.map(\.assignable)
+        result.outerSlots = result.outerSlots.map(\.assignable)
         return result
-    }
-}
-
-private extension Array where Element == LayoutWheelCommand? {
-    func removingCustomZoneAssignments() -> Self {
-        map { command in
-            switch command {
-            case .customZone, .savedLayouts, .savedLayout, .moreSavedLayouts, .moreLayoutChoices: return nil
-            default: break
-            }
-            return command
-        }
     }
 }
 

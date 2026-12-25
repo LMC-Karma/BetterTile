@@ -1498,8 +1498,8 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
 
         addItem("Setup Assistant…", action: #selector(showSetupAssistant))
-        addItem("Settings…", action: #selector(showSettings), keyEquivalent: ",")
-        addItem("Show Tab Bar", action: #selector(showTabBar))
+        addItem(model.commands.menuTitle(.action(.openSettings)), action: #selector(showSettings), keyEquivalent: ",")
+        addItem(model.commands.menuTitle(.window(.showTabBar)), action: #selector(showTabBar))
         let workspaceItem = NSMenuItem(title: "Desktop Workspaces", action: nil, keyEquivalent: "")
         workspaceItem.submenu = workspaces.makeMenu()
         menu.addItem(workspaceItem)

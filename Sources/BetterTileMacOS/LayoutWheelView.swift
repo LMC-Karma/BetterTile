@@ -199,6 +199,8 @@ public struct LayoutWheelSlot: Equatable, Sendable {
             self.init(label: name, symbolName: "rectangle.split.2x2", isEmpty: false, isAvailable: isAvailable)
         case .moreSavedLayouts, .moreLayoutChoices:
             self.init(label: "More…", symbolName: "ellipsis", isEmpty: false, isAvailable: isAvailable)
+        case let .app(command):
+            self.init(label: command.title, symbolName: command.symbolName, isEmpty: false, isAvailable: isAvailable)
         case .repairBento:
             self.init(
                 label: "Repair Layout",

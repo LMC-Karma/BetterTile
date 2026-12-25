@@ -163,7 +163,15 @@ import os
 }
 
 @MainActor final class WorkspaceRuntime: NSObject, NSMenuDelegate {
-    enum Trigger: String, CaseIterable { case off = "Off", option = "Option-Tab", command = "Replace Command-Tab" }
+    enum Trigger: String, CaseIterable {
+        case off = "Off", option = "Option-Tab", command = "Replace Command-Tab"
+
+        var keys: [BetterTileCore.KeyboardShortcut] {
+            guard self != .off else { return [] }
+            let base: ShortcutModifiers = self == .command ? .command : .option
+            return [base, base.union(.shift)].map { .init(keyCode: 48, modifiers: $0, keyLabel: "Tab") }
+        }
+    }
     let model: BetterTileModel
     var displayName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     let panels: WorkspacePanels
@@ -232,6 +240,19 @@ import os
     private var foldIsClosing = false
     /// Where `navigation` goes while it is one visit to an existing desktop.
     private var travelling: SavedLayoutDesktop?
+    /// True while a wheel slot or a shortcut starts a visit.
+    private var startsFromKeys = false
+    /// A visit that keys started and that waits for an app to bring its
+    /// desktop. `navigation` holds the visits that BetterTile makes itself.
+    private var keyActivation: WorkspaceVisitCheck?
+    /// New input ended a visit whose desktop can still arrive. This task
+    /// reports the failure if it does not. New work cancels it.
+    private var interruptedVisit: Task<Void, Never>?
+    /// The keys of that input are still down. Only the desktop commands read
+    /// this mark; everything else works again at once.
+    private var stopsNextPress = false
+    /// From the start of a visit until its desktop must be visible.
+    private static let arrivalLimit = Duration.milliseconds(1_500)
     private var visit: Task<Void, Never>?
     private var visitGeneration: UInt64 = 0
     private var opening: Task<Void, Never>?
@@ -416,6 +437,8 @@ import os
             if self.model.isShortcutCaptureActive || shortcutConflict(trigger) { disableShortcuts() }
         }
         model.workspaceRuntime = self
+        // The switcher's keys are known only now.
+        if !model.commandSettings.settings.shortcuts.isEmpty { model.refreshSavedLayoutActions() }
         model.workspaceGeometryChanged = { [weak self] in self?.scheduleCapture(for: $0) }
         model.workspaceResumed = { [weak self] in self?.resumePreferences() }
         model.workspaceInterrupted = { [weak self] stop in
@@ -693,9 +716,7 @@ import os
         let config = model.configuration
         guard config.keyboardShortcutsEnabled else { return "BetterTile shortcuts are off. Turn them on in Shortcuts." }
         let saved = model.savedLayoutActions.store.values
-        let base: ShortcutModifiers = choice == .command ? .command : .option
-        for modifiers in [base, base.union(.shift)] {
-            let key = BetterTileCore.KeyboardShortcut(keyCode: 48, modifiers: modifiers, keyLabel: "Tab")
+        for key in choice.keys {
             if choice == .option {
                 if let conflict = SavedLayoutShortcutPolicy.conflict(key, configuration: config, layouts: saved) { return conflict }
                 continue
@@ -709,7 +730,7 @@ import os
             }
             let wheel = config.layoutWheel.triggers
             if config.layoutWheel.isEnabled, wheel.keyboardEnabled, wheel.keyboard == .modifiers,
-               modifiers.isSuperset(of: wheel.modifiers) {
+               key.modifiers.isSuperset(of: wheel.modifiers) {
                 return "Conflicts with the Layout Wheel trigger. Choose another shortcut."
             }
         }
@@ -1254,8 +1275,53 @@ import os
         // visit before that placement can ask for focus again.
         visitGeneration &+= 1
         model.pendingWorkspaceVisit = nil
+        keyActivation = nil
+        interruptedVisit?.cancel()
+        (interruptedVisit, stopsNextPress) = (nil, false)
         visit?.cancel()
         visit = nil
+    }
+
+    /// The modifier keys of a second shortcut end a visit before the shortcut
+    /// itself arrives. The mark lets that shortcut stop the visit and start no
+    /// new move. It lasts until the keys are up or the desktop settles after
+    /// `generation`. A desktop on the way to `target` does not end it. A move
+    /// that macOS already began at `moved` then gets time to arrive, because a
+    /// scroll or a key press does not stop it. Without an arrival, it says so.
+    private func markInterruptedVisit(since generation: Int?, to target: SavedLayoutDesktop? = nil,
+                                      moved: ContinuousClock.Instant? = nil, fromKeys: Bool = true) {
+        guard !hasSettled(since: generation), !(target.map { model.workspaceAvailable && isVisible($0) } ?? false) else { return }
+        let clock = model.clock, deadline = clock.now + CommandCenter.releaseLimit
+        stopsNextPress = fromKeys
+        interruptedVisit = Task { [weak self] in
+            // A release reaches the wheel a moment after the key is up.
+            var wereUp = false
+            while !Task.isCancelled, clock.now < deadline, let self, stopsNextPress,
+                  !(hasSettled(since: generation) && target.map(isVisible) != false) {
+                let areUp = model.commands.inputIsUp
+                if areUp, wereUp { break }
+                wereUp = areUp
+                try? await clock.sleep(for: .milliseconds(20))
+            }
+            if !Task.isCancelled { self?.stopsNextPress = false }
+            while !Task.isCancelled, let self, let target, let moved, clock.now < moved + Self.arrivalLimit,
+                  !hasSettled(since: generation), !isVisible(target) {
+                try? await clock.sleep(for: .milliseconds(50))
+            }
+            guard !Task.isCancelled, let self else { return }
+            interruptedVisit = nil
+            // A dialog or a setup run is newer work.
+            if let target, !suspended, !isVisible(target) { reportUnavailable(on: target.displayID) }
+        }
+    }
+
+    private func hasSettled(since generation: Int?) -> Bool {
+        model.workspaceAvailable && model.workspaceGeneration != generation
+    }
+
+    private func isVisible(_ desktop: SavedLayoutDesktop) -> Bool {
+        let live = model.settlingDesktopTopology() ?? model.workspaceDesktop(on: desktop.displayID)?.1
+        return live?.currentSpace(on: desktop.displayID) == desktop.spaceID
     }
 
     private func choose(_ id: WindowID, from source: WorkspaceObservation,
@@ -1302,6 +1368,8 @@ import os
         guard let row = source.inventory.rows.first(where: { $0.id == id }) else { return }
         let check = WorkspaceVisitCheck(process: row.processIdentifier)
         model.pendingWorkspaceVisit = check
+        let fromKeys = startsFromKeys && !navigated
+        if fromKeys { keyActivation = check }
         let clock = model.clock
         let start = clock.now
         visit = Task { [weak self] in
@@ -1312,13 +1380,17 @@ import os
             var reachedTarget = false
             defer {
                 if let self, self.model.pendingWorkspaceVisit === check { self.model.pendingWorkspaceVisit = nil }
+                if let self, self.keyActivation === check { self.keyActivation = nil }
             }
             while let self {
                 @MainActor func requested() -> Bool {
                     !Task.isCancelled && !self.suspended && !self.secureInputEnabled()
                         && self.model.pendingWorkspaceVisit === check && self.visitInputIsQuiet(started)
                 }
-                guard requested() else { return }
+                guard requested() else {
+                    if keyActivation === check { markInterruptedVisit(since: source.generation) }
+                    return
+                }
                 guard clock.now < deadline else {
                     if reachedTarget {
                         // We reached the right desktop and window. Leave the
@@ -1336,7 +1408,9 @@ import os
                 switch status {
                 case .arrived: return
                 case .cancelled:
-                    if requested(), model.isWorkspaceCurrent(arrivalGeneration ?? source.generation + 1) {
+                    if keyActivation === check {
+                        markInterruptedVisit(since: source.generation)
+                    } else if requested(), model.isWorkspaceCurrent(arrivalGeneration ?? source.generation + 1) {
                         // The desktop is here, but the window closed or refused.
                         reportUnavailable(on: row.displayID, window: true)
                     }
@@ -1344,7 +1418,7 @@ import os
                 case .confirmingFocus: reachedTarget = true
                 case .waiting: break
                 }
-                guard requested() else { return }
+                guard requested() else { continue }
                 // Events can wake this task many times. Only elapsed time
                 // permits the one fallback, and only on the original desktop.
                 if let due = fallback, clock.now >= due {
@@ -1354,12 +1428,16 @@ import os
                            id, from: source, afterActivation: true, stillRequested: requested
                        ), requested() {
                         WorkspaceVisitCheck.trace("VerifiedFallback")
+                        startsFromKeys = fromKeys
                         visitWindow(id, from: source, origin: origin, space: space, started: started, afterActivation: true)
+                        startsFromKeys = false
                         return
                     }
                 }
                 if model.isWorkspaceCurrent(arrivalGeneration ?? source.generation + 1) {
                     fallback = nil
+                    // The desktop is here. Only the focus check is left.
+                    if keyActivation === check { keyActivation = nil }
                     delay = min(delay * 2, .milliseconds(400))
                 }
                 let next = min(deadline, fallback ?? deadline, clock.now + delay)
@@ -1431,9 +1509,11 @@ import os
         travelling = target.map { SavedLayoutDesktop(displayID: origin.displayID, spaceID: $0) }
         ignoreRestingPointer()
         if let main = readScreens().first { followDesktopChange(main: main) }
+        let fromKeys = startsFromKeys
         navigation = Task { [weak self] in
             guard let self else { return }
             defer { navigation = nil; suspended = false; travelling = nil }
+            let clock = model.clock, began = clock.now
             let result: BetterTileModel.WorkspaceArrival?
             if let target {
                 result = await model.navigateWorkspace(from: origin, to: target, started: started, choice: choice,
@@ -1448,7 +1528,14 @@ import os
                            title: "Couldn’t confirm a new desktop", detail: "Check Mission Control before you add another one.",
                            on: origin.displayID)
                     NSSound.beep()
-                } else { reportUnavailable(on: origin.displayID) }
+                } else if let target {
+                    // Input can end a visit while the app still brings the desktop.
+                    let moved = visitInputIsQuiet(started) ? nil : began
+                    guard fromKeys || moved != nil else { return reportUnavailable(on: origin.displayID) }
+                    // The arrival can be settling already.
+                    markInterruptedVisit(since: model.workspaceAvailable ? model.workspaceGeneration : nil,
+                                         to: .init(displayID: origin.displayID, spaceID: target), moved: moved, fromKeys: fromKeys)
+                }
                 return
             }
             guard target == nil || visitInputIsQuiet(result.inputSince) else { return }
@@ -1458,6 +1545,11 @@ import os
     }
 
     private var dialog: WorkspaceDialogPanel?
+    /// Tests replace these to answer a question and to start no app.
+    lazy var ask: (WorkspacePrompt) -> NSApplication.ModalResponse = { [unowned self] in present($0) }
+    lazy var runSetup: (_ saving: Bool, _ revision: Int) -> String? = { [unowned self] saving, revision in
+        saving ? saveCurrentSetup(revision: revision, editing: nil) : restoreSetup(revision: revision)
+    }
     private weak var windowMenu: NSMenu?
     var presentWindowMenu: (NSMenu, NSPoint) -> Void = { menu, point in
         menu.popUp(positioning: nil, at: point, in: nil)
@@ -1487,7 +1579,7 @@ import os
         return presentDialog(panel)
     }
 
-    private func addDesktop(for entry: WorkspaceCatalog.Entry? = nil, display: DisplayID? = nil) {
+    func addDesktop(for entry: WorkspaceCatalog.Entry? = nil, display: DisplayID? = nil) {
         guard navigation == nil, !suspended, model.workspaceAvailable else { return }
         if let entry, bindings.desktop(for: entry.id) != nil { return }
         let screens = NSScreen.screens
@@ -1505,7 +1597,7 @@ import os
         prompt.existingNames = bindings.catalog.entries.map(\.name)
         prompt.layouts = model.savedLayoutActions.entries
         prompt.nameNote = keepsWorkspaces ? nil : Self.nameNote
-        guard present(prompt) == .alertFirstButtonReturn, prompt.isValid, displayIDs.indices.contains(prompt.selection),
+        guard ask(prompt) == .alertFirstButtonReturn, prompt.isValid, displayIDs.indices.contains(prompt.selection),
               model.workspaceAvailable else { return }
         let display = displayIDs[prompt.selection]
         guard let original = originalDisplays.first(where: { $0.id == display }),
@@ -1955,6 +2047,11 @@ import os
             switching.problem = "Check Accessibility and turn on BetterTile shortcuts. Choose a shortcut that’s free."
             return
         }
+        // A command loses to a stored choice, but a new choice must not take its keys.
+        if let holder = model.commandHolding(choice.keys) {
+            switching.problem = "Conflicts with \(model.commands.title(holder)). Choose another shortcut."
+            return
+        }
         selectTrigger(choice, interactive: false)
         guard trigger == choice else {
             if previous != .off { selectTrigger(previous, interactive: false) }
@@ -1964,6 +2061,8 @@ import os
         }
         switching.shortcut = trigger
         defaults?.set(trigger.rawValue, forKey: Self.shortcutKey)
+        // A command can now have the keys that the switcher held.
+        if !model.commandSettings.settings.shortcuts.isEmpty { model.refreshSavedLayoutActions() }
     }
 
     func setIncludeOtherDesktops(_ include: Bool) {
@@ -2004,32 +2103,22 @@ import os
             item.subtitle = note
             menu.addItem(item)
         }
+        func command(_ command: AppCommand, _ target: CommandTarget, showsReason: Bool = false) {
+            menu.addItem(model.commands.menuItem(command, target, showsReason: showsReason))
+        }
         if hasWorkspaceStore {
             let revision = setup.revision
             menu.addItem(.sectionHeader(title: "Setup"))
             if setup.busy {
                 action("Cancel", enabled: true) { $0.cancelSetup() }
             } else {
-                action("Save Current Setup", enabled: model.workspaceAvailable && !suspended) { runtime in
-                    if let problem = runtime.saveCurrentSetup(revision: revision, editing: nil) { runtime.explain(problem) }
-                }
-                action("Restore Setup", enabled: setup.summary != nil && model.workspaceAvailable && !suspended) { runtime in
-                    if let problem = runtime.restoreSetup(revision: revision) { runtime.explain(problem) }
-                }
+                command(.action(.saveSetup), .init(setupRevision: revision))
+                command(.action(.restoreSetup), .init(setupRevision: revision))
             }
         }
         menu.addItem(.sectionHeader(title: "Windows"))
-        action("Window Switcher…") { $0.beginPicker() }
-        let barAvailable = switching.dock || model.workspaceAvailable
-        action("Show Desktop Bar", checked: switching.dock, enabled: barAvailable, note: barAvailable ? nil
-            : model.hasAccessibilityPermission ? "Wait for the desktop to settle" : "Needs Accessibility access") { runtime in
-            runtime.setDesktopBarEnabled(!runtime.switching.dock)
-            // The menu has closed. Nothing else would show the reason.
-            if let problem = runtime.switching.problem {
-                runtime.switching.problem = nil
-                runtime.explain(problem)
-            }
-        }
+        command(.action(.windowSwitcher), .menu)
+        command(.toggle(.desktopBar), .menu, showsReason: true)
         let settings = NSMenu(title: "Switching & Dock")
         for page in SettingsDestination.switchingDestinations {
             settings.addItem(WorkspaceMenuItem(title: page.rawValue + "…") { [weak model] in
@@ -2042,9 +2131,7 @@ import os
         if let context { bindings.reconcile(context.1) }
         let current = context.flatMap { bindings.entry(for: $0.0) }
         menu.addItem(.sectionHeader(title: current?.customName ?? "Current desktop"))
-        action(current == nil ? "Name This Desktop…" : "Edit Workspace…", enabled: context != nil) {
-            if let desktop = context?.0 { $0.showContinuity(on: desktop.displayID, requiring: desktop) }
-        }
+        command(.action(.nameDesktop), .init(desktop: context?.0))
         if context == nil {
             action("Focus an app on an available desktop", enabled: false) { _ in }
         }
@@ -2067,7 +2154,7 @@ import os
         if !others.isEmpty { menu.addItem(.sectionHeader(title: "Other workspaces")) }
         for entry in others {
             if bindings.desktop(for: entry.id) != nil {
-                action(entry.name) { $0.openWorkspace(entry) }
+                command(.workspace(entry.id.rawValue), .menu)
             } else {
                 if setupModes[entry.id] == nil && (reservations[entry.id] != nil || entry.remindAtSignIn) {
                     action("Do Nothing at Sign-In for “\(entry.name)”") {
@@ -2096,7 +2183,7 @@ import os
             }
         }
         menu.addItem(.sectionHeader(title: "Manage desktops"))
-        action("Add a Desktop…", enabled: navigation == nil && model.workspaceAvailable) { $0.addDesktop() }
+        command(.action(.addDesktop), .menu)
         if reservations.keys.contains(where: { setupModes[$0] == nil }) {
             action("Reconnect Desktops Now", enabled: !suspended && navigation == nil) { runtime in
                 runtime.loginTask?.cancel()
@@ -4371,5 +4458,190 @@ extension WorkspaceRuntime {
             }
         }
         return count
+    }
+}
+
+// MARK: - Commands: what `CommandCenter` needs from the runtime
+
+/// Whether a desktop can be reached. Only `no` is certain.
+enum DesktopReach: Equatable {
+    case yes, no(String), unknown
+}
+
+extension WorkspaceRuntime {
+    static let busy = "Finish switching desktops or arranging windows, then try again."
+
+    /// One visit to a desktop is on its way.
+    var isVisiting: Bool { (navigation != nil && travelling != nil) || keyActivation != nil }
+
+    /// A visit is on its way, or the keys that interrupted it are down.
+    var isTravelling: Bool { isVisiting || stopsNextPress }
+
+    func stopTravel() {
+        navigation?.cancel()
+        if keyActivation != nil || interruptedVisit != nil { cancelVisit() }
+    }
+
+    /// Starts a visit for a wheel slot or a shortcut.
+    func startFromKeys(_ start: () -> Void) {
+        startsFromKeys = true
+        defer { startsFromKeys = false }
+        start()
+    }
+
+    func displayUnderPointer() -> DisplayID? {
+        guard let main = readScreens().first else { return nil }
+        let point = CoordinateConverter.pointToTopLeft(readPointer(), mainScreenFrame: main)
+        return PointerDisplay.display(at: point, in: model.workspaceDisplays())?.id
+    }
+
+    func workspaceEntry(_ id: UUID) -> WorkspaceCatalog.Entry? {
+        bindings.catalog.entries.first { $0.id.rawValue == id }
+    }
+
+    /// The right-click menu keeps the conditions it always had.
+    func problem(_ command: AppCommand, on display: DisplayID?, menu: Bool) -> String? {
+        switch command {
+        case .action(.saveSetup), .action(.restoreSetup):
+            guard model.workspaceAvailable else { return Self.unavailable }
+            guard !suspended, !setup.busy else { return Self.busy }
+            guard hasWorkspaceStore else { return "Workspaces are not saved on this Mac." }
+            return command == .action(.restoreSetup) && setup.summary == nil ? "Save your setup first." : nil
+        case .action(.nameDesktop): return model.workspaceDesktop(on: display) == nil ? Self.unavailable : nil
+        case .action(.addDesktop):
+            guard model.workspaceAvailable else { return Self.unavailable }
+            return navigation == nil && (menu || !suspended) ? nil : Self.busy
+        case .action(.windowSwitcher), .workspace: break
+        default: guard display != nil else { return Self.unavailable }
+        }
+        if case let .workspace(id) = command {
+            guard let entry = workspaceEntry(id) else { return "This workspace no longer exists." }
+            guard bindings.desktop(for: entry.id) != nil else { return "This workspace has no desktop." }
+        }
+        if menu { return nil }
+        guard !suspended else { return Self.busy }
+        guard !secureInputEnabled() else { return "Finish with the password field, then try again." }
+        guard model.workspaceAvailable else { return Self.unavailable }
+        let step: Int
+        switch command {
+        case .action(.nextDesktop): step = 1
+        case .action(.previousDesktop): step = -1
+        case .desktop: step = 0
+        default: return nil
+        }
+        guard let display, let (_, proof) = model.navigationOrigin(on: display),
+              let current = proof.order.firstIndex(of: proof.current) else {
+            return "BetterTile could not verify the desktop order on this display."
+        }
+        if case let .desktop(number) = command {
+            if number > proof.order.count { return "This display has no Desktop \(number)." }
+            return number == current + 1 ? "Desktop \(number) is already visible." : nil
+        }
+        if proof.order.indices.contains(current + step) { return nil }
+        return step > 0 ? "This is the last desktop." : "This is the first desktop."
+    }
+
+    func step(by steps: Int, on display: DisplayID) {
+        guard let (_, proof) = model.navigationOrigin(on: display),
+              let current = proof.order.firstIndex(of: proof.current) else { reportUnavailable(on: display); return }
+        visitDesktop(proof.order[min(max(current + steps, 0), proof.order.count - 1)], expected: proof)
+    }
+
+    func visitDesktop(number: Int, on display: DisplayID) {
+        guard let (_, proof) = model.navigationOrigin(on: display), proof.order.indices.contains(number - 1) else {
+            reportUnavailable(on: display)
+            return
+        }
+        visitDesktop(proof.order[number - 1], expected: proof)
+    }
+
+    func openWorkspace(_ id: UUID) {
+        if let entry = workspaceEntry(id) { openWorkspace(entry) }
+    }
+
+    /// The desktops of one display, with the names of the Desktop Bar.
+    func desktopCommands(on display: DisplayID) -> [(command: AppCommand, name: String, isCurrent: Bool)] {
+        guard let (_, proof) = model.navigationOrigin(on: display) else { return [] }
+        return proof.order.enumerated().map { index, space in
+            let entry = bindings.entry(for: .init(displayID: display, spaceID: space))
+            return (.desktop(index + 1), entry?.customName ?? "Desktop \(index + 1)", space == proof.current)
+        }
+    }
+
+    /// The destination needs a reachable window.
+    /// `reading` answers several desktops from one read of the windows.
+    func reach(_ command: AppCommand, on display: DisplayID, in reading: WorkspaceObservation? = nil) -> DesktopReach {
+        var display = display, target: NativeSpaceID?
+        if case let .workspace(id) = command {
+            guard let desktop = workspaceEntry(id).flatMap({ bindings.desktop(for: $0.id) }) else {
+                return .no(problem(command, on: display, menu: false) ?? Self.unavailable)
+            }
+            (display, target) = (desktop.displayID, desktop.spaceID)
+        }
+        guard let (origin, proof) = model.navigationOrigin(on: display),
+              let current = proof.order.firstIndex(of: proof.current) else { return .unknown }
+        let index: Int
+        switch command {
+        case .action(.nextDesktop): index = current + 1
+        case .action(.previousDesktop): index = current - 1
+        case let .desktop(number): index = number - 1
+        case .workspace:
+            guard let known = target.flatMap(proof.order.firstIndex) else { return .unknown }
+            index = known
+        default: return .unknown
+        }
+        guard proof.order.indices.contains(index) else { return .no(problem(command, on: display, menu: false) ?? Self.unavailable) }
+        let reach = model.desktopReach(from: origin, to: proof.order[index], in: reading)
+        guard case .no = reach else { return reach }
+        return .no(Self.desktopVisitAdvice)
+    }
+
+    func nameDesktop(_ expected: SavedLayoutDesktop?, on display: DisplayID?) {
+        showContinuity(on: expected?.displayID ?? display, requiring: expected)
+    }
+
+    // MARK: Setup
+
+    /// `asking`: the wheel and a shortcut are easy to hit by accident. The
+    /// question uses only what is known now and reads no other desktop.
+    func startSetup(saving: Bool, revision: Int?, asking: Bool) {
+        let revision = revision ?? setup.revision
+        if asking {
+            guard let prompt = saving ? saveSetupPrompt() : setup.summary.map({
+                WorkspaceLaunchReview.makePrompt(summary: $0, asksBeforeOpeningApps: false)
+            }) else { return }
+            guard ask(prompt) == .alertFirstButtonReturn else { return }
+        }
+        if let problem = runSetup(saving, revision) { explain(problem) }
+    }
+
+    private func saveSetupPrompt() -> WorkspacePrompt {
+        let displays = model.workspaceDisplays()
+        let desktops = model.workspaceTopology().map { live in
+            displays.compactMap { DesktopNavigation(live, display: $0.id)?.order.count }.reduce(0, +)
+        } ?? 0
+        func count(_ number: Int, _ name: String) -> String { "\(number) \(name)\(number == 1 ? "" : "s")" }
+        let now = "Save the windows and modes of \(count(desktops, "desktop")) on \(count(displays.count, "display"))."
+        return WorkspacePrompt("Save your current setup?", detail: now + (setup.summary.map { "\nThis replaces: " + $0 } ?? ""),
+                               icon: "rectangle.stack", action: "Save")
+    }
+
+    // MARK: Desktop Bar
+
+    var desktopBarProblem: String? {
+        if switching.dock || model.workspaceAvailable { return nil }
+        return model.hasAccessibilityPermission ? "Wait for the desktop to settle" : "Needs Accessibility access"
+    }
+
+    var barFoldProblem: String? {
+        guard switching.dock else { return "Show the Desktop Bar first." }
+        guard switching.showsChevron else { return "Turn on Show chevron in Desktop Bar settings." }
+        return dockSlide == nil ? nil : "Wait until the Desktop Bar stops moving."
+    }
+
+    /// The last reason, once. Settings shows it while a page is open.
+    func takeBarProblem() -> String? {
+        defer { switching.problem = nil }
+        return switching.problem
     }
 }

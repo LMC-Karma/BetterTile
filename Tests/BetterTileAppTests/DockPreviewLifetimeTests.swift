@@ -139,7 +139,7 @@ import Testing
             clock.advance(by: .milliseconds(next))
             // A desktop change, a visit or a timer of the model runs before the next sample.
             // Without one there is no pause, so nothing that runs in real time gets ahead.
-            if fixture.model.isStabilizingSpace || clock.pendingSleepCount + clock.returningSleepCount > 0 {
+            if fixture.model.isStabilizingSpace || runtime.isTravelling || clock.pendingSleepCount + clock.returningSleepCount > 0 {
                 repeat {
                     await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
                 } while clock.returningSleepCount > 0

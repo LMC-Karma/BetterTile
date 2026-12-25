@@ -21,6 +21,8 @@ public final class GlobalShortcutMonitor {
     public var actionRegistrationChanged: (Set<WindowAction>) -> Void = { _ in }
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var eventHandler: EventHandlerRef?
+    /// Every binding has its hot key.
+    private var isRegistered = false
     /// Transient: set while the user is recording a replacement shortcut.
     private var isSuspended = false
     /// The user's master switch. Independent of `isSuspended` so recording a
@@ -49,6 +51,9 @@ public final class GlobalShortcutMonitor {
     }
 
     public func update(bindings: [ShortcutBinding], named: [String: KeyboardShortcut] = [:]) {
+        // The keys of the command that caused this update can still be down.
+        // Registering them again could send the press a second time.
+        if isRegistered, bindings == self.bindings, named == namedBindings { return }
         namedIDs = namedIDs.filter { _, file in
             guard let old = namedBindings[file], let new = named[file] else { return false }
             return old.keyCode == new.keyCode && old.modifiers == new.modifiers
@@ -120,6 +125,8 @@ public final class GlobalShortcutMonitor {
             if status == noErr, let ref { hotKeyRefs[id] = ref }
             else { failedActions.insert(action) }
         }
+        // An update tries a refused key again.
+        isRegistered = failedNamedBindings.isEmpty && failedActions.isEmpty
     }
 
     private func installEventHandlerIfNeeded() -> Bool {
@@ -144,6 +151,7 @@ public final class GlobalShortcutMonitor {
     }
 
     private func unregisterHotKeys() {
+        isRegistered = false
         for ref in hotKeyRefs.values {
             unregisterHotKey(ref)
         }

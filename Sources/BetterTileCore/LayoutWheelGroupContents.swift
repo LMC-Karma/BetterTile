@@ -38,18 +38,14 @@ public struct LayoutWheelGroupContents: Codable, Hashable, Sendable {
         self = normalized()
     }
 
-    public func normalized() -> Self {
-        Self(quickAction: quickAction.withoutCustomZone,
-             options: options.prefix(Self.maximumChildren).map(\.withoutCustomZone))
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(quickAction.stored(by: encoder), forKey: .quickAction)
+        try values.encode(options.map { $0.stored(by: encoder) }, forKey: .options)
     }
-}
 
-private extension Optional where Wrapped == LayoutWheelCommand {
-    var withoutCustomZone: Self {
-        switch self {
-        case .customZone, .savedLayouts, .savedLayout, .moreSavedLayouts, .moreLayoutChoices: return nil
-        default: break
-        }
-        return self
+    public func normalized() -> Self {
+        Self(quickAction: quickAction.assignable,
+             options: options.prefix(Self.maximumChildren).map(\.assignable))
     }
 }

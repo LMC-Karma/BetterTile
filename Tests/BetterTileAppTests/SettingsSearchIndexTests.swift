@@ -1,5 +1,6 @@
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
 import Foundation
 import SwiftUI
 import Testing

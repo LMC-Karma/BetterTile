@@ -20,6 +20,8 @@
 		C62610000000000000000003 /* SavedLayoutAnywhereViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62610000000000000000004 /* SavedLayoutAnywhereViews.swift */; };
 		C6261AA00000000000000001 /* SavedLayoutMenuThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6261AA00000000000000002 /* SavedLayoutMenuThumbnail.swift */; };
 		C62610000000000000000001 /* SavedLayoutActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62610000000000000000002 /* SavedLayoutActions.swift */; };
+		C62670000000000000000001 /* CommandSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62670000000000000000002 /* CommandSettingsStore.swift */; };
+		C62680000000000000000001 /* CommandCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62680000000000000000002 /* CommandCenter.swift */; };
 		F52900000000000000000001 /* SavedLayoutFileWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52900000000000000000002 /* SavedLayoutFileWatcher.swift */; };
 		E7B9BA700000000000000003 /* SavedLayoutPositions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B9BA700000000000000004 /* SavedLayoutPositions.swift */; };
 		E7B9BA700000000000000001 /* SavedLayoutPagePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B9BA700000000000000002 /* SavedLayoutPagePlan.swift */; };
@@ -148,6 +150,8 @@
 		C62610000000000000000004 /* SavedLayoutAnywhereViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutAnywhereViews.swift; sourceTree = "<group>"; };
 		C6261AA00000000000000002 /* SavedLayoutMenuThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutMenuThumbnail.swift; sourceTree = "<group>"; };
 		C62610000000000000000002 /* SavedLayoutActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutActions.swift; sourceTree = "<group>"; };
+		C62670000000000000000002 /* CommandSettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandSettingsStore.swift; sourceTree = "<group>"; };
+		C62680000000000000000002 /* CommandCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandCenter.swift; sourceTree = "<group>"; };
 		F52900000000000000000002 /* SavedLayoutFileWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutFileWatcher.swift; sourceTree = "<group>"; };
 		E7B9BA700000000000000004 /* SavedLayoutPositions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutPositions.swift; sourceTree = "<group>"; };
 		E7B9BA700000000000000002 /* SavedLayoutPagePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLayoutPagePlan.swift; sourceTree = "<group>"; };
@@ -321,6 +325,8 @@
 				B3A000000000000000000022 /* SavedLayoutPreferences.swift */,
 				A20000000000000000000101 /* SavedLayoutPagePreview.swift */,
 				C62610000000000000000002 /* SavedLayoutActions.swift */,
+				C62670000000000000000002 /* CommandSettingsStore.swift */,
+				C62680000000000000000002 /* CommandCenter.swift */,
 				F52900000000000000000002 /* SavedLayoutFileWatcher.swift */,
 				C62610000000000000000004 /* SavedLayoutAnywhereViews.swift */,
 				C6261AA00000000000000002 /* SavedLayoutMenuThumbnail.swift */,
@@ -540,6 +546,8 @@
 				B3A000000000000000000021 /* SavedLayoutPreferences.swift in Sources */,
 				A10000000000000000000101 /* SavedLayoutPagePreview.swift in Sources */,
 				C62610000000000000000001 /* SavedLayoutActions.swift in Sources */,
+				C62670000000000000000001 /* CommandSettingsStore.swift in Sources */,
+				C62680000000000000000001 /* CommandCenter.swift in Sources */,
 				F52900000000000000000001 /* SavedLayoutFileWatcher.swift in Sources */,
 				C62610000000000000000003 /* SavedLayoutAnywhereViews.swift in Sources */,
 				C6261AA00000000000000001 /* SavedLayoutMenuThumbnail.swift in Sources */,

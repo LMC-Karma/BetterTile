@@ -446,7 +446,7 @@ struct SettingsView: View {
         .environment(\.settingsNavigator, navigator)
         .environment(\.settingsSearch, search)
         .environment(\.settingsSearchPage, page)
-        .environment(\.settingsSaveBlockedReason, model.configurationSaveBlockedReason)
+        .environment(\.settingsSaveBlockedReason, model.configurationSaveBlockedReason ?? model.commandSettings.problem)
     }
 
     private var generalLinks: GeneralLinkActions { GeneralLinkActions(show: show) }
