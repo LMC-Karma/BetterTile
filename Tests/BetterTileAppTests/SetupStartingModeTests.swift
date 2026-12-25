@@ -8,10 +8,60 @@ import Testing
 @Test(.appTestApplication) @MainActor
 func setupTakesPriorityOverReconnectingDesktopsAtLaunch() {
     let version = SetupAssistantView.currentVersion
-    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: true) == .welcome)
-    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: false) == .welcome)
+    for granted in [true, false] {
+        #expect(SetupPage.atLaunch(completionVersion: 0, granted: granted) == .welcome)
+    }
+    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: true) == .whatsNew)
+    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: false) == .accessibility)
     #expect(SetupPage.atLaunch(completionVersion: version, granted: false) == .accessibility)
     #expect(SetupPage.atLaunch(completionVersion: version, granted: true) == nil)
+    #expect(SetupPage(diagnosticName: "whatsNew") == .whatsNew)
+}
+
+/// What’s New opens once for a user who updates. It never completes Setup for a new user.
+@Test(.appTestApplication) @MainActor
+func whatsNewOpensOnceAndLeavesAnUnfinishedSetupAlone() {
+    _ = NSApplication.shared
+    let model = makeModel(system: FakeAppWindowSystem())
+    defer { model.shutdown() }
+    SetupAssistantView.markWhatsNewSeen(model: model)
+    #expect(model.configuration.setupCompletionVersion == 0)
+    model.updateConfiguration { $0.setupCompletionVersion = 1 }
+    SetupAssistantView.markWhatsNewSeen(model: model)
+    #expect(SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion, granted: true) == nil)
+}
+
+/// The app delegate tells the holder about each close, also while the holder replaces a window.
+@MainActor private final class SetupWindowCloser: NSObject, NSWindowDelegate {
+    let holder = SetupWindowHolder()
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === holder.window { holder.windowWillClose() }
+    }
+}
+
+/// Setup and What’s New share one window. A menu command shows the page that it names.
+@Test(.appTestApplication) @MainActor
+func setupAndWhatsNewReplaceEachOther() {
+    _ = NSApplication.shared
+    let model = makeModel(system: FakeAppWindowSystem())
+    defer { model.shutdown() }
+    model.updateConfiguration { $0.setupCompletionVersion = 1 }
+    let delegate = SetupWindowCloser(), holder = delegate.holder
+    let setup = holder.open(.accessibility, model: model, delegate: delegate)
+    #expect(setup.created && setup.window.title.hasSuffix("Setup"))
+    #expect(holder.open(.welcome, model: model, delegate: delegate).window === setup.window)
+    #expect(model.configuration.setupCompletionVersion == 1)
+
+    let news = holder.open(.whatsNew, model: model, delegate: delegate)
+    #expect(news.created && news.window !== setup.window && news.window.title.hasPrefix("What’s New"))
+    #expect(model.configuration.setupCompletionVersion == SetupAssistantView.currentVersion)
+    #expect(!holder.open(.whatsNew, model: model, delegate: delegate).created)
+
+    let again = holder.open(.welcome, model: model, delegate: delegate)
+    #expect(again.created && again.window.title.hasSuffix("Setup"))
+    #expect(holder.window === again.window)
+    again.window.close()
+    #expect(holder.window == nil)
 }
 
 /// The Setup Assistant's starting mode becomes the default and switches
@@ -61,6 +111,13 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
 
     #expect(model.configuration.defaultLayoutMode == .bento)
     #expect(model.activeMode(for: system.mainDisplay.id) == .tabbed)
+}
+
+@Test func setupTourGoesBackTheWayItCame() {
+    for items in [SetupFeature.tour, SetupFeature.new] {
+        #expect(items.compactMap { $0.next(in: items)?.previous(in: items) } == items.dropLast())
+        #expect(items[0].previous(in: items) == nil)
+    }
 }
 
 @Test func setupPermissionChangesRespectFeaturePreviews() {

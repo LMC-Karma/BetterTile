@@ -924,7 +924,7 @@ private struct SwitchingSampleStage<Content: View>: View {
 }
 
 /// Invented wallpaper. It stays dark in both appearances; the panels on it do not.
-private struct SwitchingBackdrop: View {
+struct SwitchingBackdrop: View {
     let teal: Bool
 
     var body: some View {
@@ -946,9 +946,21 @@ private struct SwitchingBackdrop: View {
 
 /// A drawn window, never a capture. It draws no window controls of its own,
 /// so a card shows only the panel's close and minimize controls.
-private struct SampleWindowArt: View {
+struct SampleWindowArt: View {
     let tint: Color
     var cornerRadius: CGFloat = 8
+
+    var body: some View {
+        SampleWindowFill(tint: tint, cornerRadius: cornerRadius)
+            // Real pictures keep the window's shape inside the card.
+            .aspectRatio(16 / 10, contentMode: .fit)
+    }
+}
+
+/// The same drawn window at any size.
+struct SampleWindowFill: View {
+    let tint: Color
+    let cornerRadius: CGFloat
 
     var body: some View {
         GeometryReader { proxy in
@@ -967,8 +979,6 @@ private struct SampleWindowArt: View {
             .background(LinearGradient(colors: [tint, tint.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
             .clipShape(.rect(cornerRadius: cornerRadius))
         }
-        // Real pictures keep the window's shape inside the card.
-        .aspectRatio(16 / 10, contentMode: .fit)
         .accessibilityHidden(true)
     }
 }
@@ -1590,7 +1600,7 @@ private struct SwitcherShortcutPicker: View {
     }
 }
 
-@MainActor private func switchingSampleIcons() -> [NSImage?] {
+@MainActor func switchingSampleIcons() -> [NSImage?] {
     ["com.apple.Safari", "com.apple.Notes", "com.apple.iCal"].map { bundle in
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle).map {
             NSWorkspace.shared.icon(forFile: $0.path)
@@ -1754,7 +1764,7 @@ struct SwitchingGuide: View {
 
 /// The illustration uses the production bar with local sample actions only.
 /// App icons are resolved when the example appears and released with the view.
-private struct SwitchingExample: View {
+struct SwitchingExample: View {
     let page: SwitchingPage
     let style: DesktopBarStyle
     let switcher: WindowSwitcherStyle
@@ -1762,9 +1772,13 @@ private struct SwitchingExample: View {
     let options: SwitchingPreferences?
     let appearance: OverlayAppearance
     var sampleIcons: [NSImage?]?
+    /// The setup tour moves the mark itself and draws on its own backdrop.
+    var highlight: Int?
+    var tourScale: CGFloat?
     @State private var setupIcons: [NSImage?] = []
     private var icons: [NSImage?] { sampleIcons ?? setupIcons }
-    @State private var selected = 1
+    @State private var choice = 1
+    private var selected: Int { highlight ?? choice }
     @State private var grid: Bool?
     /// The setup sample fold. It starts expanded and changes no setting.
     @State private var collapsed = false
@@ -1776,6 +1790,8 @@ private struct SwitchingExample: View {
     @ViewBuilder var body: some View {
         if sampleIcons == nil {
             setup
+        } else if let tourScale {
+            thumbnail.fixedSize().scaleEffect(tourScale)
         } else {
             Color.clear
                 .background { backdrop }
@@ -1939,7 +1955,7 @@ private struct SwitchingExample: View {
         if let placement = SwitchingSamples.placement(style: style, selected: selected,
                                                       thickness: options?.customThickness, showsChevron: chevron) {
             let visit: (NativeSpaceID) -> Void = { id in
-                if let index = items.firstIndex(where: { $0.id == id }) { selected = index }
+                if let index = items.firstIndex(where: { $0.id == id }) { choice = index }
                 grid = nil
             }
             let open: (Bool) -> Void = { value in

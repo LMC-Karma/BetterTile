@@ -8,6 +8,7 @@ import SwiftUI
 
 enum SetupPage: String {
     case welcome, accessibility, mode, features, previews
+    case whatsNew = "whatsnew"
 
     init?(diagnosticName: String) {
         let name = diagnosticName.lowercased()
@@ -15,8 +16,9 @@ enum SetupPage: String {
     }
 
     @MainActor static func atLaunch(completionVersion: Int, granted: Bool) -> Self? {
-        if completionVersion < SetupAssistantView.currentVersion { return .welcome }
-        return granted ? nil : .accessibility
+        if completionVersion < 1 { return .welcome }
+        if !granted { return .accessibility }
+        return completionVersion < SetupAssistantView.currentVersion ? .whatsNew : nil
     }
 
     func afterPermissionChange(granted: Bool) -> Self {
@@ -27,7 +29,13 @@ enum SetupPage: String {
 }
 
 struct SetupAssistantView: View {
-    static let currentVersion = 1
+    /// Raise it when What’s New has something to show. A user who finished an
+    /// older setup then sees that page once.
+    static let currentVersion = 2
+
+    var windowTitle: String {
+        page == .whatsNew ? "What’s New in \(BetterTileVariant.displayName)" : "\(BetterTileVariant.displayName) Setup"
+    }
 
     func makeWindow(title: String) -> NSWindow {
         SettingsWindowChrome.makeGuidedWindow(
@@ -60,12 +68,14 @@ struct SetupAssistantView: View {
         model = nil
         _page = State(initialValue: .accessibility)
         _startingMode = State(initialValue: .manual)
+        _feature = State(initialValue: .snap)
         close = previewClose
     }
 #endif
     @State private var page: SetupPage
     @State private var startingMode: LayoutMode
-    @State private var feature: SetupFeature = .snap
+    @State private var feature: SetupFeature
+    @State private var refusal: String?
     @State private var switchingPage = SwitchingPage.previews
     @State private var showCompatibility = false
     @State private var guideRequested = false
@@ -76,6 +86,7 @@ struct SetupAssistantView: View {
         self.model = model
         _page = State(initialValue: initialPage)
         _startingMode = State(initialValue: model.configuration.defaultLayoutMode.availableMode)
+        _feature = State(initialValue: initialPage == .whatsNew ? SetupFeature.new[0] : .snap)
         self.close = close
     }
 
@@ -86,13 +97,13 @@ struct SetupAssistantView: View {
 #endif
             HStack {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
-                Text("BetterTile Setup").font(.headline)
+                Text(page == .whatsNew ? "What’s New in BetterTile" : "BetterTile Setup").font(.headline)
                 Spacer()
-                if granted {
-                    Label("Accessibility on", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                } else if waiting {
+                if waiting && !granted {
                     ProgressView().controlSize(.small)
                     Text("Checking for access…")
+                } else if page != .whatsNew {
+                    steps
                 }
             }
             .padding(.horizontal, 22)
@@ -109,7 +120,7 @@ struct SetupAssistantView: View {
                         accessibilityPage
 #endif
                     case .mode: modes
-                    case .features: tour
+                    case .features, .whatsNew: tour
                     case .previews: previewPermission
                     }
                 }
@@ -155,7 +166,8 @@ struct SetupAssistantView: View {
             Toggle("Reduce Motion", isOn: $reduceMotion)
             Button("Replay") { replay += 1 }.disabled(page != .accessibility || reduceMotion)
             Spacer()
-            Button("Welcome") { page = .welcome }
+            Button("What’s New") { feature = SetupFeature.new[0]; page = .whatsNew }
+            Button("Welcome") { feature = .snap; page = .welcome }
         }
         .padding(12)
         .background(.quaternary)
@@ -271,34 +283,81 @@ struct SetupAssistantView: View {
         }
     }
 
+    /// The items that the arrow buttons walk through on this page.
+    private var tourItems: [SetupFeature] { page == .whatsNew ? SetupFeature.new : SetupFeature.tour }
+
     private var tour: some View {
         HStack(alignment: .top, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Things to try").font(.headline)
-                ForEach(SetupFeature.allCases) { item in
-                    choice(item.title, selected: feature == item, action: { feature = item }) {
-                        Image(systemName: item.symbol)
-                            .foregroundStyle(feature == item ? Color.white : item.tint)
-                            .frame(width: 22, height: 22)
-                    }
+            VStack(alignment: .leading, spacing: 2) {
+                if page == .whatsNew {
+                    Text("New in this version").font(.headline).padding(.bottom, 4)
+                    ForEach(SetupFeature.new, content: tourRow)
+                } else {
+                    Text("Arrange windows").font(.headline).padding(.bottom, 4)
+                    ForEach(SetupFeature.basics, content: tourRow)
+                    Text("See and switch").font(.headline).padding(.top, 12).padding(.bottom, 4)
+                    ForEach(SetupFeature.tour.filter { !SetupFeature.basics.contains($0) }, content: tourRow)
                 }
             }
             .frame(width: 196)
             VStack(alignment: .leading, spacing: 10) {
-                SetupClipView(clip: feature.clip).id(feature)
-                Text(feature.summary).font(.title2.bold())
-                Text(feature.tryIt)
-                Menu("Help and Feedback") {
-                    Link("Website", destination: URL(string: "https://lmc-karma.github.io/BetterTile/")!)
-                    Link("Report a Bug", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml")!)
-                    Link("Suggest an Improvement", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=feature.yml")!)
+                if let clip = feature.clip {
+                    SetupClipView(clip: clip).id(feature)
+                } else {
+                    SetupFeaturePicture(feature: feature).id(feature)
                 }
-                .fixedSize()
+                Text(feature.summary).font(.title2.bold())
+                Text(feature.tryIt).fixedSize(horizontal: false, vertical: true)
+                if page == .whatsNew {
+                    featureControls
+                } else {
+                    if feature.isChosenInSwitching {
+                        Text("This is off at first. Turn it on in the Switching step.").fontWeight(.medium)
+                    }
+                    Menu("Help and Feedback") {
+                        Link("Website", destination: URL(string: "https://lmc-karma.github.io/BetterTile/")!)
+                        Link("Report a Bug", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml")!)
+                        Link("Suggest an Improvement", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=feature.yml")!)
+                    }
+                    .fixedSize()
+                }
             }
+        }
+        .onChange(of: feature) { refusal = nil }
+    }
+
+    private func tourRow(_ item: SetupFeature) -> some View {
+        choice(item.title, selected: feature == item, padding: 6, action: { feature = item }) {
+            Image(systemName: item.symbol)
+                .foregroundStyle(feature == item ? Color.white : item.tint)
+                .frame(width: 22, height: 20)
         }
     }
 
-    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void,
+    /// What’s New can turn a feature on at once, or open its settings.
+    private var featureControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                if let part = feature.appFeature {
+                    Toggle(part.title, isOn: Binding(
+                        get: { model?.isOn(part) ?? (part == .focusEffects) },
+                        set: { refusal = model?.setFeature(part, $0) }
+                    ))
+                    .toggleStyle(.switch)
+                }
+                Button("Open Settings…") {
+                    model?.requestedSettingsDestination = feature.settingsPage
+                    model?.openSettings()
+                }
+            }
+            if let reason = refusal ?? feature.appFeature.flatMap({ model?.featureProblem($0) }) {
+                Label(reason, systemImage: "exclamationmark.triangle").font(.callout)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func choice(_ title: String, selected: Bool, padding: CGFloat = 10, action: @escaping () -> Void,
                         @ViewBuilder icon: () -> some View) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
@@ -306,7 +365,8 @@ struct SetupAssistantView: View {
                 Text(title)
                 Spacer(minLength: 0)
             }
-            .padding(10)
+            .padding(.vertical, padding)
+            .padding(.horizontal, 10)
             .foregroundStyle(selected ? Color.white : Color.primary)
             .background(selected ? Color.accentColor : .clear, in: .settings(SettingsRadius.control))
             .contentShape(Rectangle())
@@ -319,23 +379,33 @@ struct SetupAssistantView: View {
         VStack(spacing: 16) {
             Text("Make switching your own").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             SwitchingGuide(runtime: model?.workspaceRuntime, page: $switchingPage)
-            Text("All three are optional. Find each one under Switching & Dock in Settings.")
+            Text("All three are optional. Turn each part of BetterTile on or off later in Settings ▸ Features.")
                 .font(.callout).foregroundStyle(.primary.opacity(0.86))
         }
     }
 
     private var navigation: some View {
-        HStack(spacing: 10) {
-            if page == .previews {
+        let next = feature.next(in: tourItems)
+        return HStack(spacing: 10) {
+            switch page {
+            case .previews:
                 Button("Back to Modes") { page = .mode }
-            } else if page == .features {
-                Button(granted ? "Back to Modes" : "Back") {
-                    page = granted ? .mode : .welcome
+            case .features, .whatsNew:
+                if let previous = feature.previous(in: tourItems) {
+                    Button("Back") { feature = previous }
+                } else if page == .features {
+                    Button(granted ? "Back to Modes" : "Back") { page = granted ? .mode : .welcome }
                 }
-                if let next = feature.next {
-                    Button("Next") { feature = next }
+                if page == .whatsNew {
+                    Button("Close", action: close).keyboardShortcut(.cancelAction)
+                } else if next != nil {
+                    if granted {
+                        Button("Skip Tour") { page = .previews }
+                    } else {
+                        accessButton
+                    }
                 }
-            } else {
+            case .welcome, .accessibility, .mode:
                 Button("Set Up Later", action: close).keyboardShortcut(.cancelAction)
                 Button(page == .mode ? "Take a Quick Tour" : "Preview Features") {
                     dismissGuide()
@@ -345,29 +415,18 @@ struct SetupAssistantView: View {
             }
             Spacer()
             Group {
-                if !granted {
-                    if let model {
-                        Button("Open Accessibility Settings") {
-                            page = .accessibility
-                            guideRequested = true
-                            model.openAccessibilitySettings()
-                            updateGuide()
-                        }
-                    }
-#if DEBUG
-                    if model == nil {
-                        Button(page == .accessibility ? "Simulate Grant" : "Preview Permission") {
-                            if page == .accessibility { preview = .granted }
-                            else { page = .accessibility }
-                        }
-                    }
-#endif
+                if page == .features || page == .whatsNew, let next {
+                    Button("Next") { feature = next }
+                } else if page == .whatsNew {
+                    Button("Done", action: close)
+                } else if !granted {
+                    accessButton
                 } else if page == .welcome {
                     Button("Choose Starting Mode") { page = .mode }
                 } else if page != .previews {
-                    Button(page == .features && feature.next != nil ? "Skip Tour" : "Continue") { page = .previews }
+                    Button("Continue") { page = .previews }
                 } else {
-                    Button(model?.windowPreviews.requested == true ? "Start in \(startingMode.title)" : "Start Without Previews") {
+                    Button("Start in \(startingMode.title)") {
                         guard let model else { close(); return }
                         Self.finish(model: model, mode: startingMode, close: close)
                     }
@@ -376,6 +435,44 @@ struct SetupAssistantView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
         }
+    }
+
+    private var steps: some View {
+        let current = !granted ? 0 : page == .previews ? 2 : 1
+        return HStack(spacing: 16) {
+            ForEach(Array(["Access", "Starting mode", "Switching"].enumerated()), id: \.offset) { index, title in
+                Label(title, systemImage: index < current ? "checkmark.circle.fill"
+                    : index == current ? "\(index + 1).circle.fill" : "\(index + 1).circle")
+                    .fontWeight(index == current ? .semibold : .regular)
+                    .foregroundStyle(index < current ? AnyShapeStyle(.green)
+                        : index == current ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.6)))
+            }
+        }
+    }
+
+    @ViewBuilder private var accessButton: some View {
+        if let model {
+            Button("Open Accessibility Settings") {
+                page = .accessibility
+                guideRequested = true
+                model.openAccessibilitySettings()
+                updateGuide()
+            }
+        }
+#if DEBUG
+        if model == nil {
+            Button(page == .accessibility ? "Simulate Grant" : "Preview Permission") {
+                if page == .accessibility { preview = .granted }
+                else { page = .accessibility }
+            }
+        }
+#endif
+    }
+
+    /// What’s New opens by itself once. A user who never finished Setup still gets Setup.
+    static func markWhatsNewSeen(model: BetterTileModel) {
+        guard (1..<currentVersion).contains(model.configuration.setupCompletionVersion) else { return }
+        model.updateConfiguration { $0.setupCompletionVersion = Self.currentVersion }
     }
 
     static func finish(model: BetterTileModel, mode: LayoutMode, close: () -> Void) {
@@ -518,11 +615,49 @@ struct AccessibilityGuide: View {
     }
 }
 
-/// A feature on the Setup Assistant's last page, with the clip that shows it.
+/// Owns the one guided window. Setup and What’s New share it, so a request for
+/// one of them replaces the other.
+@MainActor final class SetupWindowHolder {
+    private(set) var window: NSWindow?
+    private var showsWhatsNew = false
+
+    /// Returns the window to bring to the front, and whether it is a new one.
+    func open(_ page: SetupPage, model: BetterTileModel,
+              delegate: (any NSWindowDelegate)? = nil) -> (window: NSWindow, created: Bool) {
+        if page == .whatsNew { SetupAssistantView.markWhatsNewSeen(model: model) }
+        if let window {
+            if showsWhatsNew == (page == .whatsNew) { return (window, false) }
+            // AppKit gives a frame name to one window at a time, and the next one needs it.
+            window.setFrameAutosaveName("")
+            window.close()
+        }
+        let view = SetupAssistantView(model: model, initialPage: page,
+                                      close: { [weak self] in self?.window?.performClose(nil) })
+        let window = view.makeWindow(title: view.windowTitle)
+        window.setFrameAutosaveName("BetterTileSetupWindow")
+        window.delegate = delegate
+        self.window = window
+        showsWhatsNew = page == .whatsNew
+        return (window, true)
+    }
+
+    /// A new request starts at its requested page. Retaining the closed
+    /// hosting controller would retain the previous SwiftUI page state.
+    func windowWillClose() { window = nil }
+}
+
+/// A feature in the setup tour or in What’s New, with a clip or a drawn example.
 enum SetupFeature: CaseIterable, Identifiable {
     case snap, resize, wheel, keys, saved, repair
+    case switcher, previews, desktopBar, workspaces, focus, glide, presets
 
     var id: Self { self }
+
+    static let basics: [Self] = [.snap, .resize, .wheel, .keys, .saved, .repair]
+    /// The features that came after 0.7.4. Replace them when What’s New changes.
+    static let new: [Self] = [.switcher, .previews, .desktopBar, .workspaces, .focus, .glide, .presets]
+    /// New users do not need the presets on day one.
+    static let tour = basics + new.filter { $0 != .presets }
 
     var title: String {
         switch self {
@@ -532,6 +667,13 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .keys: "Shortcuts"
         case .saved: "Saved Layouts"
         case .repair: "Repair Layout"
+        case .switcher: "Window Switcher"
+        case .previews: "Window Previews"
+        case .desktopBar: "Desktop Bar"
+        case .workspaces: "Workspaces"
+        case .focus: "Focus effects"
+        case .glide: "Glide"
+        case .presets: "Wheel presets"
         }
     }
 
@@ -543,6 +685,13 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .keys: "Move a window with the keyboard"
         case .saved: "Bring back an arrangement"
         case .repair: "Tidy up your desktop"
+        case .switcher: "Go straight to one window"
+        case .previews: "See an app’s windows from the Dock"
+        case .desktopBar: "Keep your desktops in view"
+        case .workspaces: "Bring back all your desktops"
+        case .focus: "See which window you are in"
+        case .glide: "Watch windows slide into place"
+        case .presets: "Keep more than one wheel"
         }
     }
 
@@ -554,6 +703,13 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .keys: "Press Control-Option-Left Arrow to move the front window to the left half. Control-Option-Return fills the screen."
         case .saved: "Arrange a few windows, then choose Save Current Layout in Settings ▸ Saved Layouts. Apply it later from the menu bar."
         case .repair: "If windows overlap or leave gaps, click BetterTile in the menu bar and choose Repair Layout."
+        case .switcher: "Choose Option-Tab or Command-Tab. Tap it to switch back, or hold the first key to see every window."
+        case .previews: "Point to an app in the Dock and choose one of its windows. Window pictures are optional and need Screen Recording."
+        case .desktopBar: "Your desktops sit beside the Dock or at a screen edge. Point to one to see its windows. Click one with an open window to go there."
+        case .workspaces: "Save Current Setup remembers your apps, window positions and modes. Restore Setup reopens missing apps and puts windows back. Find both in Settings ▸ Workspaces."
+        case .focus: "A short halo marks the window after a shortcut, a menu command or a switch. You can add a border or dim the other windows."
+        case .glide: "Choose Glide in Settings ▸ Window Layout. It needs Screen Recording. Without it, windows move instantly."
+        case .presets: "Each preset is its own Layout Wheel with its own commands. Choose, change or add one in Settings ▸ Layout Wheel."
         }
     }
 
@@ -565,21 +721,32 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .keys: "keyboard"
         case .saved: "bookmark"
         case .repair: "wrench.adjustable"
+        case .switcher: "macwindow.and.cursorarrow"
+        case .previews: "photo.on.rectangle"
+        case .desktopBar: "dock.rectangle"
+        case .workspaces: "rectangle.3.group"
+        case .focus: "rays"
+        case .glide: "wind"
+        case .presets: "circle.grid.2x1"
         }
     }
 
     var tint: Color {
         switch self {
-        case .snap: .blue
-        case .resize: .teal
-        case .wheel: .purple
+        case .snap, .switcher: .blue
+        case .resize, .desktopBar: .teal
+        case .wheel, .workspaces, .presets: .purple
         case .keys: .gray
         case .saved: .indigo
         case .repair: .green
+        case .previews: .pink
+        case .focus: .orange
+        case .glide: .mint
         }
     }
 
-    var clip: SetupClip {
+    /// The features without a recording draw their own example.
+    var clip: SetupClip? {
         switch self {
         case .snap: .snap
         case .resize: .resize
@@ -587,12 +754,40 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .keys: .keys
         case .saved: .saved
         case .repair: .repair
+        case .switcher, .previews, .desktopBar, .workspaces, .focus, .glide, .presets: nil
         }
     }
-}
 
-extension SetupFeature {
-    var next: Self? { Self.allCases.drop(while: { $0 != self }).dropFirst().first }
+    /// These start off. The last Setup step has their switches.
+    var isChosenInSwitching: Bool { self == .switcher || self == .previews || self == .desktopBar }
+
+    /// The switch on the Features page that turns this feature on.
+    var appFeature: AppFeature? {
+        switch self {
+        case .switcher: .windowSwitcher
+        case .previews: .dockWindowPreviews
+        case .desktopBar: .desktopBar
+        case .focus: .focusEffects
+        default: nil
+        }
+    }
+
+    var settingsPage: SettingsDestination {
+        switch self {
+        case .snap: .snapZones
+        case .resize, .repair, .focus, .glide: .windowLayout
+        case .wheel, .presets: .layoutWheel
+        case .keys: .shortcuts
+        case .saved: .savedLayouts
+        case .switcher: .windowSwitcher
+        case .previews: .windowPreviews
+        case .desktopBar: .desktopBar
+        case .workspaces: .workspaces
+        }
+    }
+
+    func next(in items: [Self]) -> Self? { items.drop(while: { $0 != self }).dropFirst().first }
+    func previous(in items: [Self]) -> Self? { items.prefix(while: { $0 != self }).last }
 }
 
 private extension LayoutMode {

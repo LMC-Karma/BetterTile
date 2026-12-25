@@ -95,6 +95,7 @@
 		EBADF8578DDEC977B6965A4F /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10D14DB40D2370AEAD24659E /* WorkspaceStore.swift */; };
 		1FC28FBDDB727FF15F568744 /* WorkspacePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D25B75787E7271CADE916C6 /* WorkspacePreview.swift */; };
 		C7C0000000000000000000B1 /* SetupClipPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7C0000000000000000000A1 /* SetupClipPlayer.swift */; };
+		C7C0000000000000000000B3 /* SetupFeaturePictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7C0000000000000000000A3 /* SetupFeaturePictures.swift */; };
 		100000000000000000000004 /* BetterTileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000000000000000000001 /* BetterTileCore */; };
 		100000000000000000000005 /* BetterTileMacOS in Frameworks */ = {isa = PBXBuildFile; productRef = 700000000000000000000002 /* BetterTileMacOS */; };
 		100000000000000000000006 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* AppIcon.icon */; };
@@ -239,6 +240,7 @@
 		10D14DB40D2370AEAD24659E /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		0D25B75787E7271CADE916C6 /* WorkspacePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePreview.swift; sourceTree = "<group>"; };
 		C7C0000000000000000000A1 /* SetupClipPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupClipPlayer.swift; sourceTree = "<group>"; };
+		C7C0000000000000000000A3 /* SetupFeaturePictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFeaturePictures.swift; sourceTree = "<group>"; };
 		20000000000000000000000B /* AppIconDebug.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Resources/AppIconDebug.icon; sourceTree = "<group>"; };
 		200000000000000000000010 /* AppIconIce.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Resources/AppIconIce.icon; sourceTree = "<group>"; };
 		200000000000000000000011 /* AppIconIceDebug.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Resources/AppIconIceDebug.icon; sourceTree = "<group>"; };
@@ -403,6 +405,7 @@
 				10D14DB40D2370AEAD24659E /* WorkspaceStore.swift */,
 				0D25B75787E7271CADE916C6 /* WorkspacePreview.swift */,
 				C7C0000000000000000000A1 /* SetupClipPlayer.swift */,
+				C7C0000000000000000000A3 /* SetupFeaturePictures.swift */,
 				200000000000000000000007 /* Info.plist */,
 			);
 			name = BetterTileApp;
@@ -632,6 +635,7 @@
 				EBADF8578DDEC977B6965A4F /* WorkspaceStore.swift in Sources */,
 				1FC28FBDDB727FF15F568744 /* WorkspacePreview.swift in Sources */,
 				C7C0000000000000000000B1 /* SetupClipPlayer.swift in Sources */,
+				C7C0000000000000000000B3 /* SetupFeaturePictures.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
