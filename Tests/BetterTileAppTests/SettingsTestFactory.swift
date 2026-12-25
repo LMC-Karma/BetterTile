@@ -6,7 +6,6 @@ import SwiftUI
     static func makeGeneralSettingsPage(
         model: BetterTileModel,
         openSetup: @escaping () -> Void,
-        search: String,
         openShortcuts: @escaping () -> Void,
         openSnapZones: @escaping () -> Void,
         launchAtLogin: any LaunchAtLoginService = SystemLaunchAtLogin.shared
@@ -18,7 +17,6 @@ import SwiftUI
             automaticallyChecksForUpdates: .constant(false),
             checkForUpdates: {},
             openSetup: openSetup,
-            search: search,
             openShortcuts: openShortcuts,
             openSnapZones: openSnapZones,
             launchAtLogin: launchAtLogin
@@ -27,7 +25,6 @@ import SwiftUI
         GeneralSettings(
             model: model,
             openSetup: openSetup,
-            search: search,
             openShortcuts: openShortcuts,
             openSnapZones: openSnapZones,
             launchAtLogin: launchAtLogin

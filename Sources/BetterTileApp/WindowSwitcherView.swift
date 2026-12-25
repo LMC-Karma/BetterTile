@@ -77,7 +77,7 @@ struct WindowSwitcherLayout {
 /// Host on the shared popup glass in a key panel. Supply icons from the
 /// same inventory as the rows. Rendering never queries running applications.
 struct WindowSwitcherView: View {
-    @State private var search = SwitcherSearch()
+    @State private var search = DetachedSearchControl()
     let session: WindowSwitcherSession
     var appearance = OverlayAppearance()
     var style: WindowSwitcherStyle = .list
@@ -101,7 +101,7 @@ struct WindowSwitcherView: View {
             HStack(spacing: 6) {
                 Text("Windows").font(.headline)
                 Text(session.results.count, format: .number)
-                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.callout.monospacedDigit()).opacity(0.85)
                 Spacer(minLength: 0)
                 if let otherWindows {
                     OtherWindowsButton(perform: otherWindows)
@@ -151,6 +151,7 @@ struct WindowSwitcherView: View {
         .padding(metrics.inset)
         .frame(idealWidth: metrics.size.width, idealHeight: metrics.size.height, maxHeight: metrics.size.height)
         .workspaceGlass(appearance)
+        .clippedToPanel()
         .modifier(DetachedSearch(presentation: search.presentation, width: metrics.size.width, appearance: appearance,
                                  finish: .clear, didCollapse: { search.host?.finishCollapse() }) {
             WindowSwitcherSearch(session: session, query: session.query, columns: metrics.columns,
@@ -311,7 +312,7 @@ struct WindowSwitcherCard<Picture: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(row.appName).font(.system(size: 15, weight: .semibold))
                     if let title = row.detail {
-                        Text(title).font(.system(size: 12.5)).opacity(0.84)
+                        Text(title).font(.system(size: 12.5))
                     }
                 }
                 .truncationMode(.middle)
@@ -367,7 +368,7 @@ struct WindowSwitcherCard<Picture: View>: View {
             names {
                 Text(row.appName).font(.body.weight(.semibold))
                 if let title = row.detail {
-                    Text(title).font(width < 400 ? .caption : .body).opacity(0.84).truncationMode(.middle)
+                    Text(title).font(width < 400 ? .caption : .body).truncationMode(.middle)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -640,8 +641,8 @@ struct SwitchingSelection: ViewModifier {
     func body(content: Content) -> some View {
         let solid = Self.solid(surface, contrast: contrast, reduceTransparency: reduceTransparency)
         let shape = RoundedRectangle.settings(radius)
-        let fill = solid ? Color(nsColor: PickerText.selectionBackgroundColor) : Color.accentColor.opacity(0.28)
-        let resting = solid ? Color.clear : Color.primary.opacity(surface == .grid ? 0.06 : 0.025)
+        let fill = solid ? Color(nsColor: PickerText.selectionBackgroundColor) : Color.accentColor.opacity(FloatingPanelStyle.selectedFill)
+        let resting = solid ? Color.clear : Color.primary.opacity(surface == .grid ? FloatingPanelStyle.restingFill : 0.025)
         content
             .foregroundStyle(selected && solid ? Color(nsColor: PickerText.selectedLabelColor) : Color.primary)
             .background(selected ? fill : resting, in: shape)
@@ -663,7 +664,7 @@ private struct SwitcherHighlight: ViewModifier {
     func body(content: Content) -> some View {
         content
             .modifier(SwitchingSelection(surface: grid ? .grid : .list, selected: highlight.selected,
-                                         radius: grid ? 18 : PopupGlass.innerRadius))
+                                         radius: grid ? 18 : FloatingPanelStyle.rowRadius))
             .accessibilityAddTraits(highlight.selected ? .isSelected : [])
     }
 }
@@ -679,25 +680,12 @@ private extension WindowSwitcherRow {
     }
 }
 
-@MainActor private final class SwitcherSearch {
-    let presentation = DetachedSearchPresentation()
-    weak var host: WindowSwitcherSearchHost?
-
-    func toggle() {
-        if presentation.isOpen { host?.collapse() }
-        else { host?.focusSearch() }
-    }
-}
-
-/// The browsing responder owns the arrows until the user starts editing.
-/// Give the very first text event to AppKit so input methods and dead keys
-/// follow the same path as the rest of the query.
 private struct WindowSwitcherSearch: NSViewRepresentable {
     let session: WindowSwitcherSession
     let query: String
     let columns: Int
     let grid: Bool
-    let search: SwitcherSearch
+    let search: DetachedSearchControl
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -722,65 +710,27 @@ private struct WindowSwitcherSearch: NSViewRepresentable {
     }
 }
 
-@MainActor final class WindowSwitcherSearchHost: NSView, NSSearchFieldDelegate {
-    let field: PickerSearchField
-    var presentation = DetachedSearchPresentation()
+@MainActor final class WindowSwitcherSearchHost: DetachedSearchHost, NSSearchFieldDelegate {
     var session: WindowSwitcherSession
     var columns: Int
 
     init(session: WindowSwitcherSession, columns: Int, grid: Bool = false) {
         self.session = session
         self.columns = columns
-        field = PickerSearchField(text: session.query, prompt: grid ? "Type to search" : "Search windows")
-        super.init(frame: .zero)
+        super.init(field: PickerSearchField(text: session.query, prompt: grid ? "Type to search" : "Search windows"))
         field.setAccessibilityLabel("Search windows")
-        field.requestsInitialFocus = false
-        field.onFocusChange = { [weak self] focused in
-            if focused { self?.reveal() }
-        }
         field.delegate = self
-        field.frame = bounds
-        field.autoresizingMask = [.width, .height]
         field.setAccessibilityHelp("Use the arrow keys to select a window. Press Return to switch or Escape to cancel.")
-        addSubview(field)
     }
 
     required init?(coder: NSCoder) { nil }
-    override var acceptsFirstResponder: Bool { true }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard let window, window.initialFirstResponder !== self else { return }
-        window.initialFirstResponder = self
-        window.makeFirstResponder(self)
-    }
+    override var acceptsSearch: Bool { !session.isFinished }
+    override func clearQuery() { session.search("") }
+    override func choose() { session.commit() }
+    override func cancel() { session.cancel() }
 
-    private func reveal() {
-        guard !presentation.isOpen, !session.isFinished else { return }
-        (window as? WorkspacePanel)?.setSearchExpanded(true, tracking: presentation)
-        presentation.isOpen = true
-    }
-
-    @discardableResult func focusSearch() -> Bool {
-        guard !session.isFinished, let window, field.currentEditor() != nil || window.makeFirstResponder(field) else {
-            return false
-        }
-        reveal()
-        return true
-    }
-
-    func collapse() {
-        guard let window, presentation.isOpen, !session.isFinished, window.makeFirstResponder(self) else { return }
-        presentation.isOpen = false
-        session.search("")
-    }
-
-    func finishCollapse() {
-        guard !presentation.isOpen else { return }
-        (window as? WorkspacePanel)?.setSearchExpanded(false)
-    }
-
-    func navigate(with event: NSEvent) -> Bool {
+    override func navigate(with event: NSEvent) -> Bool {
         switch Int(event.keyCode) {
         case kVK_DownArrow: session.moveRow(.forward, columns: columns)
         case kVK_UpArrow: session.moveRow(.reverse, columns: columns)
@@ -792,23 +742,9 @@ private struct WindowSwitcherSearch: NSViewRepresentable {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { super.keyDown(with: event); return }
-        if navigate(with: event) { return }
-        switch Int(event.keyCode) {
-        case kVK_Tab: session.move(event.modifierFlags.contains(.shift) ? .reverse : .forward)
-        case kVK_Return, kVK_ANSI_KeypadEnter: session.commit()
-        case kVK_Escape: session.cancel()
-        default:
-            if !beginTyping(event) { super.keyDown(with: event) }
-        }
-    }
-
-    @discardableResult func beginTyping(_ event: NSEvent) -> Bool {
-        guard !event.modifierFlags.contains(.function), let characters = event.characters,
-              characters.isEmpty || characters.rangeOfCharacter(from: .controlCharacters) == nil,
-              focusSearch(), let editor = field.currentEditor() as? NSTextView else { return false }
-        editor.keyDown(with: event)
-        return true
+        if Int(event.keyCode) == kVK_Tab, event.modifierFlags.isDisjoint(with: [.command, .control]) {
+            session.move(event.modifierFlags.contains(.shift) ? .reverse : .forward)
+        } else { super.keyDown(with: event) }
     }
 
     func controlTextDidChange(_ notification: Notification) {

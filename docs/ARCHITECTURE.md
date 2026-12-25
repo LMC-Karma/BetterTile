@@ -2107,7 +2107,10 @@ Empty panes and populated tab bars expose **Add App**. The overlay emits an
 owner-bound callback to the app model. `PaneApplicationPicker` wraps the shared
 `ApplicationPicker`; it adds no catalog or persisted setting. The shared
 picker lists Recent, Running, and All Apps, and records each choice in the
-local Recent list described in [SECURITY_DISCLOSURES.md](SECURITY_DISCLOSURES.md#permissions-and-dependencies). A nonactivating
+local Recent list described in [SECURITY_DISCLOSURES.md](SECURITY_DISCLOSURES.md#permissions-and-dependencies). `RecentApplications`
+keeps the last loaded lists in memory, so a picker opens with its rows in place.
+The first display that shows Tabbed loads them once, off the main thread. A
+removed app leaves Recent before the next picker draws. A nonactivating
 bar's **Show Tab Bar** keyboard path also accepts `+`. Native buttons and
 existing-window choices have accessibility labels. One presentation holds
 Auto-hide open through application selection, creation, fallback and placement.
@@ -2300,14 +2303,60 @@ remain separate. A state or work-area change dismisses the gallery.
 
 The pane picker and Layout Gallery share `TabbedChooserPresenter`. It owns an
 independent borderless `.nonactivatingPanel` at `.modalPanel`, above normal
-curtains and floating pane panels. It has a rounded 12-point overlay container.
-It never attaches as a pane's child, so pane refreshes cannot reset its level.
+curtains and floating pane panels. Both popups use the surface, 22-point corners,
+hover and selection of the window previews and the Window Switcher. The shared
+values are in `FloatingPanelStyle`. The app supplies the surface through
+`TabbedOverlayController.popupSurface`, because `BetterTileMacOS` cannot import
+the app layer's views. Saved Layouts keeps its 12-point glass container and does
+not animate.
+The panel never attaches as a pane's child, so pane refreshes cannot reset its level.
 It uses `.transient` and `.ignoresCycle` collection behavior and does not hide
-on deactivation. Showing and closing do not activate BetterTile or hand focus
-back to an earlier app explicitly. Any inside click makes the panel key without
-activating BetterTile, so Escape works after a shape or button click as well as
-search-field interaction. Ordering out the nonactivating panel lets AppKit
-return keyboard focus to the previous key window.
+on deactivation. Showing and closing do not activate BetterTile.
+
+The Layout Gallery does not take the keyboard when it opens. An inside click
+makes it key without activating BetterTile, so Escape works after a shape or
+button click. The pane picker is a `WorkspacePanel`, as the switcher is. It takes
+the keyboard when it opens, and the first key opens the pop-out search. The
+search stands above the panel. The presenter keeps space for it (`topReserve`),
+so the list does not move. `WorkspacePanel.deliverMove` hands the panel the
+pointer moves that macOS sends to the application in front. Without them the
+rows lose hover. A click in the clear gap between search and list closes the
+picker.
+
+Closing returns the keyboard at once, before the exit animation ends. An
+invisible panel takes the keyboard from the picker and is ordered out. AppKit
+then returns the keyboard to the window that had it. The picker itself stays on
+screen for its exit and can no longer become key.
+
+`WorkspacePanelMotion` is the only definition of opening and closing for the
+previews, the switcher and the Tabbed popups. A popup grows from the button that
+opened it in 0.165 s and returns to it in 0.14 s. A close during opening starts
+from the shown size and opacity. If the same button opens a popup that is still
+closing, the new one continues from there. A Space change or a hidden overlay
+removes a closing popup at once (`TabbedChooserPresenter.finishLeaving`). A new
+layout lets it finish. Reduce Motion leaves only the short fade.
+
+A panel without a window shadow fades its layer, not its window alpha. AppKit
+steps window alpha on the main thread, and the first step can jump to the end.
+A Tabbed popup therefore drops its window shadow when it starts to close. The
+time of a layer animation starts when it is sent to the screen, normally at the
+end of the current pass of the main thread. An exit is sent at once, so it does
+not wait for the work that follows.
+
+`TabbedGalleryPreview` draws the layout under the pointer in the Layout Gallery.
+One clear window opens with the gallery and holds all panes, because a new window
+reaches the screen after much of its fade is over. Panes fade with the popup's
+timing. A pane that two layouts share stays as it is. Drop previews and the
+Layout Wheel keep `PlacementWireframeController` and its own motion.
+
+While a panel has the keyboard, macOS draws a wide shadow around its glass. The
+switcher, the drawers with search and the Tabbed popups end at their glass, so
+the square window would cut that shadow off. `clippedToPanel` keeps only the
+glass, and the window shadow follows its outline, as in a Dock preview. The
+window shadow is recalculated while the search field moves. It outlines a faint
+field as strongly as a solid one, so in a panel the field grows out of the
+magnifier and shrinks back into it. It does not fade.
+
 Its frame is calculated from the anchor control in AppKit screen coordinates,
 then clamped to the full pane on each axis where it fits. A smaller pane falls
 back to the owning display's visible frame on that axis. AppKit has no popover
@@ -2351,7 +2400,7 @@ straight lines:
 | `popup`: popups, menu bar panel, empty panes, drop targets | 0.13, 0.24, 0.72 | 0, 0.18, 0.75 |
 | `small`: tab strips, result pills, dragged tabs, float target | 0.42, 0.50, 0.82 | 0, 0.18, 0.75 |
 | `curtain`: the Tabbed curtain | 0.14, 0.25, 0.72 | 0.14, 0.25, 0.72 |
-| `panel`: window switcher, drawers, guided windows | 0.38, 0.51, 0.85 | 0.12, 0.51, 0.85 |
+| `panel`: window switcher, drawers, guided windows, the Tabbed app picker and Layout Gallery | 0.38, 0.51, 0.85 | 0.12, 0.51, 0.85 |
 | `regularPanel`: a panel with the Regular finish | 0.48, 0.64, 0.90 | 0.25, 0.64, 0.90 |
 
 The clear end is chosen from window-server captures over a photo, a white page,
@@ -2360,14 +2409,16 @@ glass. Labels in the full text color measure at least 4.5:1 there in both
 appearances, except these:
 
 - 4.4:1 for a drop target's large label over saturated color in Dark.
-- 4.1:1 for a pressed tab that is not selected in Dark. It shows only while a
-  drop settles.
+- 4.2:1 for a pressed tab that is not selected. It shows only while a drop
+  settles.
+- 4.4:1 for the selected tab of a pane that is not active, over dark code in
+  Light.
 - 2.7:1 where a separator crosses the wheel's icon ring over a white page in
   Dark. The icons themselves keep 3:1.
 
-The window switcher draws some text fainter on purpose. At the clear end its
-window titles measure at least 4.4:1 and its window count 2.9:1. The title in the
-selected row measures 3.7:1 on the accent color at every level.
+White fills dim white text on Dark glass. So a tab there has a fainter fill than
+a card without text, and a stronger edge marks the hovered tab and the selected
+tab of a pane that is not active (`drawCard`, `carriesText`).
 
 The thin mark of a hidden tab bar keeps the default `popup` shade.
 
@@ -2386,8 +2437,10 @@ surface. Display-option changes apply while views are visible. Decorative glass
 never owns pointer events. The Desktop Bar has its own finish setting and does
 not follow the slider.
 
-Popups, tab strips and empty panes share a lit rim. Popups use the 12/8/6-point
-radius family in `PopupGlass`. The effective appearance of the view selects the
+The menu bar panel, the Settings pickers, tab strips and empty panes share a lit
+rim. The first two use the 12/8/6-point radius family in `PopupGlass`. The
+Tabbed app picker and Layout Gallery use the material, outline and radii of the
+window switcher (`workspaceGlass`, `FloatingPanelStyle`). The effective appearance of the view selects the
 shade, including when BetterTile and macOS use opposite appearances. Text on
 Dark popup glass is white, because the system's Dark label color is slightly
 gray. AppKit content uses `PopupGlass.labelColor(onGlass:)`. `popupInk(_:)` sets
@@ -2397,8 +2450,8 @@ such as `Color(nsColor: .labelColor)`, keeps that color. Glass dims that color i
 Light too, so popup buttons and links use `.primary`. Under the same conditions,
 the menu bar panel's cards, the rows of a request panel and secondary buttons
 are darker wells, because the system's fill would lighten the glass behind text.
-Popup glass covers the Tabbed "+" chooser, the Layout Gallery, and a pane while it
-shows a request panel. Popup controls live inside the native
+Popup glass covers the menu bar panel, the pickers in Settings, and a pane while
+it shows a request panel. Popup controls live inside the native
 `NSGlassEffectView.contentView`, so AppKit can adapt their foreground to the
 backdrop. The shade and rim stay behind the controls and pass through
 input. Popup content has no full-surface background. Text uses semantic label
@@ -2728,7 +2781,11 @@ Tab dragging changes a provisional display order, without mutating the layout.
 The lifted tab follows the latest pointer sample on each display tick, and
 native layer springs move its neighbors. Insertion uses stable target geometry,
 not animated positions. The same tick scrolls crowded strips at held edge
-positions. Unchanged destinations retain their preview frame and window order.
+positions. The spring is critically damped, so a tab never passes its slot.
+Without a drag, an added or closed tab fades in 0.12 s, a changed selection and
+hover fade in the same time, and the other tabs spring to their new places.
+During a drag nothing fades. The strip glass, its outline and the curtain cutout
+use one radius, `FloatingPanelStyle.stripRadius`. Unchanged destinations retain their preview frame and window order.
 Tooltips and accessibility children refresh when the drag presentation ends,
 instead of on each provisional move. Mouse-up bypasses coalescing, recomputes
 the exact release destination, and emits one intent. The released tab stays at
@@ -3684,6 +3741,30 @@ again and creates new files. If import fails, rollback deletes only the
 unchanged files created by that import. The optional `remindAtSignIn` key
 requests a reminder. A setup file can use the older `prepareAtLogin` spelling
 instead. Supplying both keys is an error. Neither reserves a desktop.
+
+The Settings search has four parts. `SearchIndex` in Core matches and ranks
+text and knows nothing about Settings. It ignores case, accents and small
+words. It accepts the start of a word, a synonym, British spelling and one
+typing error in a word of five letters or more. `SettingsSearchIndex` lists
+every page, group, setting and shortcut action, with plain synonyms, what
+hides it, and where to land while it stays hidden. Add an entry there with
+each new row or titled group. `SettingsSearchIndexTests` fails without one.
+It also opens every entry and checks that a marked control shows.
+`SettingsSearchModel` holds the results and what the page shows for them.
+Results and marks follow each keystroke. When a text finds nothing, the last
+ones stay until the empty state shows. Everything that moves waits for a 500
+ms pause: the page, an opened tab or section, scrolling and the empty state.
+The page is then always the page of the selected result, whatever page
+showed before. A new page, or a tab or section that opens, shows the result
+in the same step. A result that another setting hides shows that setting
+instead. Only a result that needs nothing opened scrolls to its place.
+Return and a click act at once. A page the search picks is not a visit, so
+Back skips it. A page the person chooses is one. Sheets open only for a
+chosen result. Clearing the search closes what it opened, unless the person
+chose a result.
+`SettingsSearchHighlight` draws the marks. `SettingsRow` and `SettingsGroup`
+look themselves up by title, so a page adds code only for other content. The
+marks change no layout. With Reduce Motion they change at once.
 
 Workspaces, Window Previews, Window Switcher and Desktop Bar are destinations
 in the main Settings window. Requests from the menu or Saved Layouts use

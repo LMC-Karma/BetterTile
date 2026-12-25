@@ -359,6 +359,13 @@ Use a normal Debug build with test windows. These commands affect real apps.
   **Desktop Workspaces → Switching & Dock**. Check that all three share the
   main Settings window and history. Try a search with no results, then open
   a page from the menu. The search should clear.
+- Press Command-F in Settings and type "halo". The page should move once
+  you pause and start at the match, with the other groups faded. Try "gaps",
+  "left half", "tranparency" and "zzzz". Press Down and Return to open a
+  result, and Escape to clear. Type slowly, four keys a second: the page
+  should still move once. Open a setting in **Fine-Tuning** from the
+  results. Repeat in Light and Dark, with another accent color, Increase
+  Contrast and Reduce Motion. Nothing should jump or blink.
 - In Saved Layouts choose **Link to Workspace…**. Verify the Workspaces page
   keeps the chosen desktop and file. Edit the name, leave the page, go
   back and choose **Revert**. Verify that no window moved or layout changed.
@@ -703,13 +710,13 @@ run unless they require a real key window while the process is inactive, or have
 test-specific activation evidence. A negative key-state assertion alone does not
 justify excluding an App test from the default run.
 
-The 13 App exceptions are the ordering regression, the already-ordered host
+The 14 App exceptions are the ordering regression, the already-ordered host
 check, the strip ordering/key-status check, two chooser Escape tests, seven
-Settings picker tests, and the Settings window title test. Six Settings picker
-tests call `LivePanelHarness.open`, which requires a real key panel before native
-keyboard dispatch. The title test puts the real Settings window on screen. The
-remaining exceptions assert positive real key status directly. No App exception
-is based on a measured activation episode.
+Settings picker tests, the Settings window title test, and the app picker's
+first-key test. Six Settings picker tests call `LivePanelHarness.open`, which
+requires a real key panel before native keyboard dispatch. The title test puts
+the real Settings window on screen. The remaining exceptions assert positive real
+key status directly. No App exception is based on a measured activation episode.
 
 Gated suites use `.enabled(if: NativeFocusTestLane.isEnabled)` and the recursive
 `.nativeFocus` marker. Every other test stays in the default run, whose activity
@@ -750,7 +757,7 @@ product run: a lane activation can remain active when following default tests ru
 Their strict activity guard will fail, and the process can keep the user's keyboard
 focus. The filtered commands keep these two kinds of checks in separate processes.
 
-`NativeLaneMembershipTests` pins the exact 15 macOS and 13 App function names by
+`NativeLaneMembershipTests` pins the exact 15 macOS and 14 App function names by
 reading the gated suite declarations, including tests inside nested suites. Review
 any membership change and update the documented lane list together with the pin.
 

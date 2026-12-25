@@ -318,6 +318,7 @@ struct SettingsPickerConfirmButton: NSViewRepresentable {
 /// The popup host supplies the only glass surface. Rows and search draw directly over it.
 enum PickerMaterial {
     static let rowHeight = SettingsSpacing.s8
+    static let floatingRowHeight: CGFloat = 36
     static let iconSize = SettingsSpacing.s6
     static let inset = SettingsSpacing.s2
     static let controlRadius = SettingsRadius.control
@@ -328,6 +329,11 @@ enum PickerMaterial {
     }
 }
 
+extension EnvironmentValues {
+    /// Rows on a floating panel look like the switcher's rows and the preview's buttons.
+    @Entry var floatingPanelRows = false
+}
+
 /// The caller owns selection and keyboard navigation. Hover never moves the selection.
 struct PickerMaterialRow<Icon: View, Content: View>: View {
     let selected: Bool
@@ -335,23 +341,41 @@ struct PickerMaterialRow<Icon: View, Content: View>: View {
     @ViewBuilder let icon: Icon
     @ViewBuilder let content: Content
     @State private var hovering = false
+    @Environment(\.floatingPanelRows) private var floating
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var label: some View {
+        HStack(spacing: PickerMaterial.inset) {
+            icon.frame(width: PickerMaterial.iconSize, height: PickerMaterial.iconSize)
+                .accessibilityHidden(true)
+            content
+        }
+        .font(SettingsFont.body)
+        .padding(.horizontal, PickerMaterial.inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: floating ? PickerMaterial.floatingRowHeight : PickerMaterial.rowHeight)
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: PickerMaterial.inset) {
-                icon.frame(width: PickerMaterial.iconSize, height: PickerMaterial.iconSize)
-                    .accessibilityHidden(true)
-                content
-            }
-            .font(SettingsFont.body)
-            .foregroundStyle(selected ? AnyShapeStyle(Color(nsColor: PickerText.selectedLabelColor)) : AnyShapeStyle(.primary))
-            .padding(.horizontal, PickerMaterial.inset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: PickerMaterial.rowHeight)
-            .background {
-                RoundedRectangle.settings(PickerMaterial.controlRadius)
-                    .fill(selected ? AnyShapeStyle(Color(nsColor: PickerText.selectionBackgroundColor))
-                          : hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear))
+            Group {
+                if floating {
+                    label
+                        .background {
+                            RoundedRectangle.settings(FloatingPanelStyle.rowRadius)
+                                .fill(.primary.opacity(hovering && !selected ? FloatingPanelStyle.hoverFill : 0))
+                                .animation(reduceMotion ? nil : .easeOut(duration: FloatingPanelStyle.hoverDuration), value: hovering)
+                        }
+                        .modifier(SwitchingSelection(surface: .list, selected: selected, radius: FloatingPanelStyle.rowRadius))
+                } else {
+                    label
+                        .foregroundStyle(selected ? AnyShapeStyle(Color(nsColor: PickerText.selectedLabelColor)) : AnyShapeStyle(.primary))
+                        .background {
+                            RoundedRectangle.settings(PickerMaterial.controlRadius)
+                                .fill(selected ? AnyShapeStyle(Color(nsColor: PickerText.selectionBackgroundColor))
+                                      : hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear))
+                        }
+                }
             }
             .contentShape(Rectangle())
         }

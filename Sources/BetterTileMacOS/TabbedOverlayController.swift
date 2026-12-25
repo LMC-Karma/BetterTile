@@ -43,6 +43,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         autoHidePointerCache = nil
         onDismissApplicationPicker?()
         gallery?.cancel()
+        TabbedChooserPresenter.finishLeaving()
+        galleryPreview.finishLeaving()
         endKeyboardFocus(returning: false)
         cancelInteraction()
         visibilityTask?.cancel()
@@ -238,6 +240,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private let panelFactory: () -> NSPanel
     private let mainScreenFrame: () -> NSRect
     var chooserPresenterFactory: ((NSView, NSSize) -> TabbedChooserPresenter)?
+    /// The app's preview material. The popup glass stands in when no app supplies one.
+    public var popupSurface: ((OverlayAppearance) -> NSView)?
     private var draggedWindow: WindowID?
     /// The tab the source pane showed before the press that selected the
     /// dragged tab. Nil when the press did not change the selection.
@@ -261,7 +265,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     private var canUndo = false
     private(set) var gallery: TabbedLayoutGallery?
     private let galleryCapturePolicy = OverlayCapturePolicy()
-    private let galleryPreview: PlacementWireframeController
+    private let galleryPreview: TabbedGalleryPreview
     private(set) var previewedGalleryState: TabbedLayoutState?
     private var barVisibility: [UUID: TabbedBarVisibility] = [:]
     private var selectionPanes: Set<UUID> = []
@@ -496,9 +500,9 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
                 // Local monitors run before the chooser's field editor. Let its responder
                 // chain cancel composition, clear search, or close without hiding the bars.
                 // Every display's monitor must yield, including bars without this chooser.
-                // This panel type covers today's Tabbed gallery and popup searches. Other
+                // The presenter marks its panels: the Tabbed gallery and popup searches. Other
                 // popup searches are Settings sheets, outside the pane/auto-hide hosting path.
-                guard !(NSApp.keyWindow is TabbedChooserPanel) else { return false }
+                guard !TabbedChooserPresenter.owns(NSApp.keyWindow) else { return false }
                 self?.dismissBars()
                 return true
             }
@@ -698,7 +702,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         self.visibilityClock = visibilityClock
         self.timerClock = timerClock
         self.automaticallyAdvanceVisibility = automaticallyAdvanceVisibility
-        galleryPreview = PlacementWireframeController(capturePolicy: galleryCapturePolicy, panelFactory: panelFactory)
+        galleryPreview = TabbedGalleryPreview(capturePolicy: galleryCapturePolicy, panelFactory: panelFactory)
         self.primaryButtonIsPressed = primaryButtonIsPressed
         self.pointerLocation = pointerLocation
         self.dragTicks = dragTicks
@@ -900,7 +904,9 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         autoHidePointerCache = nil
         onDismissApplicationPicker?()
         gallery?.cancel()
+        TabbedChooserPresenter.finishLeaving()
         previewLayoutGallery(nil, grouping: .keepTabGroups)
+        galleryPreview.finishLeaving()
         endKeyboardFocus(returning: false)
         visibilityTask?.cancel()
         barVisibility.removeAll()
@@ -1078,39 +1084,52 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         @discardableResult
-        func item(_ title: String, _ intent: TabbedUIIntent, enabled: Bool = true, selected: Bool = false, in menu: NSMenu) -> NSMenuItem {
+        func item(_ title: String, _ symbol: String?, _ intent: TabbedUIIntent, enabled: Bool = true, selected: Bool = false, in menu: NSMenu) -> NSMenuItem {
             let action = TabbedMenuAction { [weak self] in self?.send(intent) }
             let entry = NSMenuItem(title: title, action: #selector(TabbedMenuAction.invoke), keyEquivalent: "")
             entry.target = action
             entry.representedObject = action
             entry.isEnabled = enabled
             entry.state = selected ? .on : .off
+            entry.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
             menu.addItem(entry)
             return entry
         }
+        func submenu(_ title: String, _ symbol: String, _ choices: NSMenu) {
+            guard !choices.items.isEmpty else { return }
+            let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            entry.submenu = choices
+            menu.addItem(entry)
+        }
         if let id = windowID {
-            item("Select Tab", .select(id), in: menu)
-            item("Close Window…", .close(id), in: menu)
-            item("Move out of Tabbed", .float(id), in: menu)
-            let move = NSMenuItem(title: "Move to Pane", action: nil, keyEquivalent: "")
-            let submenu = NSMenu()
+            menu.addItem(.sectionHeader(title: FloatingPanelStyle.menuTitle(tabTitle(id))))
+            item("Select Tab", "macwindow", .select(id), in: menu)
+            menu.addItem(.separator())
+            let others = NSMenu()
             for (index, other) in state.panes.enumerated() where other.id != pane.id {
-                item("Pane \(index + 1)", .move(id, pane: other.id, index: nil), in: submenu)
+                item("Pane \(index + 1)", nil, .move(id, pane: other.id, index: nil), in: others)
             }
-            move.submenu = submenu
-            if !submenu.items.isEmpty { menu.addItem(move) }
+            submenu("Move to Pane", "rectangle.split.2x1", others)
             if let index = pane.tabs.firstIndex(of: id) {
-                if index > 0 { item("Move Tab Left", .move(id, pane: pane.id, index: index - 1), in: menu) }
-                if index + 1 < pane.tabs.count { item("Move Tab Right", .move(id, pane: pane.id, index: index + 1), in: menu) }
+                if index > 0 { item("Move Tab Left", "arrow.left", .move(id, pane: pane.id, index: index - 1), in: menu) }
+                if index + 1 < pane.tabs.count { item("Move Tab Right", "arrow.right", .move(id, pane: pane.id, index: index + 1), in: menu) }
             }
-            for edge in TabbedEdge.allCases { item("Split \(edge.rawValue.capitalized)", .split(id, pane: pane.id, edge: edge), enabled: state.panes.count < TabbedLayoutState.maximumPaneCount, in: menu) }
+            item("Move out of Tabbed", "macwindow.on.rectangle", .float(id), in: menu)
+            menu.addItem(.separator())
+            for edge in TabbedEdge.allCases {
+                item("Split \(edge.rawValue.capitalized)", "rectangle.\(edge.rawValue)half.filled", .split(id, pane: pane.id, edge: edge),
+                     enabled: state.panes.count < TabbedLayoutState.maximumPaneCount, in: menu)
+            }
+            menu.addItem(.separator())
+            item("Close Window…", "xmark", .close(id), in: menu)
             menu.addItem(.separator())
         } else if !pane.tabs.isEmpty {
             menu.addItem(NSMenuItem.sectionHeader(title: "Tabs in This Pane"))
             for id in pane.tabs {
                 let window = windows[id]
-                let title = window.map { $0.title.isEmpty ? ($0.bundleIdentifier ?? "Window") : $0.title } ?? "Unavailable window"
-                let entry = item(title, .select(id), selected: pane.selected == id, in: menu)
+                let title = tabTitle(id)
+                let entry = item(title, nil, .select(id), selected: pane.selected == id, in: menu)
                 entry.toolTip = title
                 if let bundleID = window?.bundleIdentifier {
                     entry.image = (applicationIcons[bundleID] ?? nil)?.copy() as? NSImage
@@ -1121,14 +1140,9 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         }
         let floating = windows.values.filter { state.floatingWindowIDs.contains($0.id) }.sorted { $0.id < $1.id }
         if !floating.isEmpty {
-            let add = NSMenuItem(title: "Add Floating Window Here", action: nil, keyEquivalent: "")
-            let submenu = NSMenu()
-            for window in floating {
-                item(window.title.isEmpty ? (window.bundleIdentifier ?? "Window") : window.title,
-                     .move(window.id, pane: pane.id, index: nil), in: submenu)
-            }
-            add.submenu = submenu
-            menu.addItem(add)
+            let choices = NSMenu()
+            for window in floating { item(tabTitle(window.id), nil, .move(window.id, pane: pane.id, index: nil), in: choices) }
+            submenu("Add Floating Window Here", "plus.rectangle.on.rectangle", choices)
         }
         let action = TabbedMenuAction { [weak self] in
             // Present after NSMenu finishes tracking, anchored to this pane.
@@ -1137,11 +1151,12 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         let layout = NSMenuItem(title: "Layout Gallery…", action: #selector(TabbedMenuAction.invoke), keyEquivalent: "")
         layout.target = action
         layout.representedObject = action
+        layout.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         menu.addItem(layout)
         menu.addItem(.separator())
-        item("Undo Layout Change", .undo, enabled: canUndo, in: menu)
-        item("Repair Layout", .repair, in: menu)
-        if pane.tabs.isEmpty && state.panes.count > 1 { item("Remove Empty Pane", .removePane(pane.id), in: menu) }
+        item("Undo Layout Change", "arrow.uturn.backward", .undo, enabled: canUndo, in: menu)
+        item("Repair Layout", "wrench.adjustable", .repair, in: menu)
+        if pane.tabs.isEmpty && state.panes.count > 1 { item("Remove Empty Pane", "rectangle.badge.minus", .removePane(pane.id), in: menu) }
         return menu
     }
 
@@ -1162,6 +1177,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         let chooser = makeLayoutGallery(paneID: paneID)
         let anchor = view.pane.tabs.isEmpty
             ? view.content.convert(view.content.galleryButton.frame, to: view) : view.strip.menuFrame
+        galleryPreview.open(over: bounds)
         chooser.show(relativeTo: anchor, of: view, paneFrame: paneFrameInAppKit(paneID))
     }
 
@@ -1174,7 +1190,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             self?.previewLayoutGallery(preset, grouping: grouping)
         }, onApply: { [weak self] preset, grouping in
             self?.send(.preset(preset, grouping: grouping))
-        }, appearance: overlayAppearance, presenterFactory: presenterFactory ?? chooserPresenterFactory)
+        }, appearance: overlayAppearance, surface: popupSurface?(overlayAppearance),
+           presenterFactory: presenterFactory ?? chooserPresenterFactory)
         chooser.onDismiss = { [weak self] in
             self?.gallery = nil
             self?.holdBar(paneID, .gallery, enabled: false)
@@ -1188,7 +1205,8 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
     func previewLayoutGallery(_ preset: TabbedPreset?, grouping: TabbedPresetGrouping) {
         guard let preset else {
             previewedGalleryState = nil
-            galleryPreview.hide()
+            // A display whose layout is not in the gallery has nothing to show between two choices.
+            if gallery?.presenter.isPresented == true { galleryPreview.show([], over: bounds) } else { galleryPreview.hide() }
             return
         }
         var candidate = state
@@ -1196,9 +1214,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         candidate = (try? candidate.fittingMinimumWidths(in: bounds, windows: Array(windows.values))) ?? candidate
         previewedGalleryState = candidate
         let frames = candidate.frames(in: bounds)
-        galleryPreview.show(candidate.panes.compactMap { pane in
-            frames[pane.id].map { Placement(windowID: WindowID(rawValue: "gallery-\(pane.id)"), frame: $0) }
-        })
+        galleryPreview.show(candidate.panes.compactMap { frames[$0.id] }, over: bounds)
     }
 
     var hasActiveTabDrag: Bool { isInteracting && draggedWindow != nil }
@@ -1229,7 +1245,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             let proxy = makePanel()
             proxy.ignoresMouseEvents = true
             proxy.hasShadow = true
-            let surface = tabbedGlassSurface(cornerRadius: 7, appearance: overlayAppearance)
+            let surface = tabbedGlassSurface(cornerRadius: FloatingPanelStyle.stripRadius, appearance: overlayAppearance)
             let index = source.pane.tabs.firstIndex(of: id) ?? 0
             let title = NSTextField(labelWithString: source.titles.indices.contains(index) ? source.titles[index] : "Window")
             title.lineBreakMode = .byTruncatingTail
@@ -1628,7 +1644,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         path.addRect(bounds)
         // Match the actual strip glass. Its rounded corners stay covered so
         // inactive windows cannot show through the space outside the strip.
-        for rect in excludedStrips { path.addRoundedRect(in: rect, cornerWidth: 7, cornerHeight: 7) }
+        for rect in excludedStrips { path.addPath(.continuous(rect, radius: FloatingPanelStyle.stripRadius)) }
         cutouts.path = path
         CATransaction.commit()
     }
@@ -1786,8 +1802,29 @@ struct TabbedAutoHideAnimation {
         set {
             let wasEmpty = content.pane.tabs.isEmpty
             content.pane = newValue
-            if wasEmpty != newValue.tabs.isEmpty { refreshAppearance() }
+            if wasEmpty != newValue.tabs.isEmpty {
+                refreshAppearance()
+                if newValue.tabs.isEmpty { fadeIn() }
+            }
         }
+    }
+    /// A pane that becomes empty keeps its number, "+" and "…" on screen. Only the
+    /// part below them is new, and it appears with the same short fade as a popup.
+    func fadeIn() {
+        guard window?.isVisible == true, let layer, layer.mask == nil else { return }
+        let mask = CALayer(), bar = CALayer(), body = CALayer()
+        // The pane gets its full size after this. The parts are larger than any display.
+        bar.frame = CGRect(x: 0, y: 0, width: 20_000, height: presentation.barHeight)
+        body.frame = CGRect(x: 0, y: bar.frame.maxY, width: 20_000, height: 20_000)
+        for part in [bar, body] {
+            part.backgroundColor = .black
+            mask.addSublayer(part)
+        }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { MainActor.assumeIsolated { if layer.mask === mask { layer.mask = nil } } }
+        body.add(TabbedTabView.fade(from: 0, to: 1), forKey: "paneFade")
+        layer.mask = mask
+        CATransaction.commit()
     }
     var overlayAppearance = OverlayAppearance() { didSet { if overlayAppearance != oldValue { refreshAppearance() } } }
     var number: Int { get { content.number } set { content.number = newValue } }
@@ -1868,7 +1905,7 @@ struct TabbedAutoHideAnimation {
         super.init(frame: frameRect)
         wantsLayer = true
         content.wantsLayer = true
-        glass.cornerRadius = 7
+        glass.cornerRadius = FloatingPanelStyle.stripRadius
         for view in [glass, content] as [NSView] {
             view.frame = bounds
             view.autoresizingMask = [.width, .height]
@@ -1907,10 +1944,11 @@ struct TabbedAutoHideAnimation {
         guard let transition = autoHideAnimation, let layer else { return }
         // Clip the full-size content. AppKit and managed window frames never interpolate.
         let mask = CAShapeLayer()
+        func radius(_ fraction: Double) -> Double { 1.5 + (FloatingPanelStyle.stripRadius - 1.5) * fraction }
         func path(_ sample: TabbedAutoHideAnimation.Sample) -> CGPath {
             let fraction = (sample.height - 3) / 31
             return CGPath(roundedRect: NSRect(x: 0, y: 3 * (1 - fraction), width: bounds.width, height: sample.height),
-                          cornerWidth: 1.5 + 5.5 * fraction, cornerHeight: 1.5 + 5.5 * fraction, transform: nil)
+                          cornerWidth: radius(fraction), cornerHeight: radius(fraction), transform: nil)
         }
         mask.path = path(transition.sample(at: transition.start + transition.duration))
         let animation = CAKeyframeAnimation(keyPath: "path")
@@ -1951,7 +1989,8 @@ struct TabbedAutoHideAnimation {
             // A request panel covers the pane with text, so it uses the popup surface.
             glass.isPopup = content.requestStatusView != nil
             glass.setPopupContent(content.requestStatusView, fillsBounds: false)
-            glass.cornerRadius = hidden ? 1.5 : (pane.tabs.isEmpty ? 16 : 7)
+            glass.cornerRadius = hidden ? 1.5
+                : (pane.tabs.isEmpty ? FloatingPanelStyle.panelRadius : FloatingPanelStyle.stripRadius)
             glass.frame = hidden ? indicatorFrame : bounds
             glass.showsBorder = !hidden
             glass.hasLitRim = true
@@ -1965,6 +2004,7 @@ struct TabbedAutoHideAnimation {
         }
         (content.galleryButton as? OverlayButton)?.onGlass = glass.showsGlass
         if let host = content.requestStatusView, host.rootView.appearance != overlayAppearance { host.rootView.appearance = overlayAppearance }
+        content.solidSelection = !glass.showsGlass
         let glassIndicator = hidden && glass.showsGlass
         glass.layer?.backgroundColor = glassIndicator && dark ? NSColor.white.withAlphaComponent(0.15).cgColor : NSColor.clear.cgColor
         glass.alphaValue = glassIndicator ? (active ? 0.75 : 0.60) : 1
@@ -2057,7 +2097,8 @@ struct TabbedAutoHideAnimation {
         super.removeAllToolTips()
     }
 
-    let addButton = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Add App")!, target: nil, action: nil)
+    let addButton: NSButton = TabbedAddButton()
+    private let menuMark = TabbedMenuMark()
     // Overlay buttons draw themselves, so they look the same whether or not the pane is key.
     let emptyAddButton: NSButton = OverlayButton(title: "Open App", kind: .primary)
     let galleryButton: NSButton = OverlayButton(title: "Choose Layout", kind: .secondary)
@@ -2105,6 +2146,8 @@ struct TabbedAutoHideAnimation {
     private var barHeight: Double { presentation.barHeight }
     var pane = TabbedPane() {
         didSet {
+            if pane.tabs != oldValue.tabs { prepareTabChange(from: oldValue.tabs) }
+            defer { fadeSelection() }
             if let pressed = pressedSelection, pane.selected == pressed || !pane.tabs.contains(pressed) { pressedSelection = nil }
             // A preview can include a tab from another pane. Its title
             // affects the slot widths even when our own tabs are unchanged.
@@ -2121,6 +2164,7 @@ struct TabbedAutoHideAnimation {
     private var pressedSelection: WindowID? {
         didSet {
             guard pressedSelection != oldValue else { return }
+            fadeSelection()
             if presentation == .compact {
                 layoutTabs(animated: false)
                 updateToolTips()
@@ -2140,7 +2184,22 @@ struct TabbedAutoHideAnimation {
     /// The icon of the display's current layout, shown in an empty pane. The Layouts icon
     /// stands for a layout that is not one of the five presets.
     var layoutGlyph = LayoutGlyph.layouts { didSet { if layoutGlyph != oldValue, pane.tabs.isEmpty { needsDisplay = true } } }
-    var active = false { didSet { if active != oldValue { needsDisplay = true } } }
+    var active = false {
+        didSet {
+            guard active != oldValue else { return }
+            fadeTabs([displayedSelection])
+            needsDisplay = true
+        }
+    }
+    /// Opaque surfaces use the solid selection color, as lists and accessibility displays do.
+    var solidSelection = false {
+        didSet {
+            guard solidSelection != oldValue else { return }
+            menuMark.onGlass = !solidSelection
+            (addButton as? TabbedAddButton)?.onGlass = !solidSelection
+            needsDisplay = true
+        }
+    }
     var titles: [String] = [] {
         didSet {
             guard titles != oldValue else { return }
@@ -2184,6 +2243,52 @@ struct TabbedAutoHideAnimation {
     private var hoverState = HoverState()
     private var hoverPoint: NSPoint? { didSet { updateHover() } }
 
+    // Fades and springs outside a drag. A drag moves tabs under the pointer
+    // and must add no work to its ticks.
+    private var drawnSelection: WindowID?
+    /// Where the tabs were before the last change of their order or number.
+    private var tabOrigins: [WindowID: CGPoint]?
+    private var arrivingTabs: Set<WindowID> = []
+    /// The drag already carried this tab to its place.
+    private var droppedTab: WindowID?
+    private var canAnimateTabs: Bool { previewOrder == nil && !dragging && window?.isVisible == true && !reduceMotion() }
+
+    private func fadeTabs(_ ids: [WindowID?]) {
+        guard canAnimateTabs else { return }
+        for id in ids { id.flatMap { tabViews[$0] }?.fadeNextDrawing() }
+    }
+
+    private func fadeSelection() {
+        guard drawnSelection != displayedSelection else { return }
+        fadeTabs([drawnSelection, displayedSelection])
+        drawnSelection = displayedSelection
+    }
+
+    /// `layout()` moves the tabs after the titles for the new order arrive.
+    private func prepareTabChange(from previous: [WindowID]) {
+        let changed = Set(pane.tabs).symmetricDifference(previous)
+        let dropped = droppedTab
+        droppedTab = nil
+        guard canAnimateTabs, !previous.isEmpty, !pane.tabs.isEmpty, dropped == nil else { return }
+        if tabOrigins == nil {
+            tabOrigins = tabViews.compactMapValues { $0.layer?.presentation()?.position ?? $0.layer?.position }
+        }
+        arrivingTabs.formUnion(changed.intersection(pane.tabs))
+        for id in changed.subtracting(pane.tabs) { tabViews.removeValue(forKey: id)?.leave() }
+    }
+
+    private func animateTabChange() {
+        guard let origins = tabOrigins else { return }
+        let arriving = arrivingTabs
+        tabOrigins = nil
+        arrivingTabs = []
+        guard canAnimateTabs else { return }
+        for (id, view) in tabViews {
+            if arriving.contains(id) { view.layer?.add(TabbedTabView.fade(from: 0, to: 1), forKey: "tabFade") }
+            else if let origin = origins[id] { view.spring(from: origin) }
+        }
+    }
+
     /// Pointer coordinates are not visual state. Keep the backing layers clean
     /// until the menu, a tab capsule, or a close button changes its highlight.
     private func updateHover() {
@@ -2206,8 +2311,9 @@ struct TabbedAutoHideAnimation {
         let previous = hoverState
         guard next != previous else { return }
         hoverState = next
-        if next.menu != previous.menu { setNeedsDisplay(strip.menuFrame) }
+        menuMark.hovered = next.menu
         for id in Set([previous.tab, next.tab, previous.close, next.close].compactMap { $0 }) {
+            fadeTabs([id])
             tabViews[id]?.needsDisplay = true
         }
     }
@@ -2225,8 +2331,7 @@ struct TabbedAutoHideAnimation {
         tabArea.wantsLayer = true
         tabArea.layer?.masksToBounds = true
         addSubview(tabArea)
-        addButton.bezelStyle = .rounded
-        addButton.controlSize = .small
+        addSubview(menuMark)
         for button in [addButton, emptyAddButton] {
             button.target = self
             button.action = #selector(openApplicationPicker(_:))
@@ -2259,7 +2364,8 @@ struct TabbedAutoHideAnimation {
         layoutTabs(animated: false)
         galleryButton.isHidden = requestStatus != nil || !pane.tabs.isEmpty || bounds.height < 90
         emptyAddButton.isHidden = galleryButton.isHidden
-        addButton.frame = strip.addFrame.insetBy(dx: 2, dy: 2)
+        animateTabChange()
+        addButton.frame = strip.addFrame
         addButton.setAccessibilityLabel("Add app to pane \(number)")
         emptyAddButton.setAccessibilityLabel("Add app to pane \(number)")
         layoutEmptyPaneButtons()
@@ -2344,6 +2450,11 @@ struct TabbedAutoHideAnimation {
         }
     }
 
+    /// An empty pane has rounder corners than a strip, so its number sits further in.
+    static func badgeFrame(barHeight: CGFloat, emptyPane: Bool) -> NSRect {
+        NSRect(x: emptyPane ? 13.5 : 5.5, y: (barHeight - 19) / 2, width: 21, height: 19)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         #if BETTERTILE_TEST_HOOKS
         drawCount += 1
@@ -2351,7 +2462,8 @@ struct TabbedAutoHideAnimation {
         super.draw(dirtyRect)
         // The pane number reads on any glass tint: a solid shaded-accent badge for
         // the active pane, an outlined neutral one otherwise.
-        let badge = NSBezierPath(roundedRect: NSRect(x: 5.5, y: (barHeight - 19) / 2, width: 21, height: 19), xRadius: 6, yRadius: 6)
+        let badgeFrame = Self.badgeFrame(barHeight: barHeight, emptyPane: pane.tabs.isEmpty)
+        let badge = NSBezierPath(roundedRect: badgeFrame, xRadius: 6, yRadius: 6)
         if active {
             // The shared accent shade keeps the white digit at 4.5:1 or better.
             PopupGlass.accentShadeColor.setFill()
@@ -2366,26 +2478,12 @@ struct TabbedAutoHideAnimation {
             badge.lineWidth = 1
             badge.stroke()
         }
-        let ink = PopupGlass.labelColor(onGlass: onGlass)
-        drawText("\(number)", in: NSRect(x: 4, y: (barHeight - 16) / 2, width: 24, height: 18), color: active ? .white : ink, bold: true, centered: true)
-        let strip = strip
-        if hoverState.menu {
-            NSColor.labelColor.withAlphaComponent(0.06).setFill()
-            NSBezierPath(roundedRect: strip.menuFrame.insetBy(dx: 3, dy: 3), xRadius: 5, yRadius: 5).fill()
-        }
-        if strip.hiddenCount > 0 {
-            drawText("+\(strip.hiddenCount)", in: strip.menuFrame.insetBy(dx: 2, dy: (barHeight - 18) / 2), color: ink, bold: true, centered: true)
-        } else {
-            drawSymbol("ellipsis", in: NSRect(x: strip.menuFrame.midX - 8, y: (barHeight - 16) / 2, width: 16, height: 16), color: ink)
-        }
+        drawText("\(number)", in: NSRect(x: badgeFrame.minX - 1.5, y: (barHeight - 16) / 2, width: 24, height: 18), color: active ? .white : PopupGlass.labelColor(onGlass: onGlass), bold: true, centered: true)
         if pane.tabs.isEmpty && requestStatus == nil {
-            // SettingsRadius.panel. BetterTileMacOS cannot import the app layer's SettingsStyle, so these match its tokens by value.
-            let panelRadius: CGFloat = 12
             let centerY = max(52, (bounds.height + barHeight) / 2)
             if bounds.width >= 200 && bounds.height >= 170 {
                 let tile = NSRect(x: bounds.midX - 24, y: centerY - 92, width: 48, height: 48)
-                NSColor.labelColor.withAlphaComponent(0.06).setFill()
-                NSBezierPath(roundedRect: tile, xRadius: panelRadius, yRadius: panelRadius).fill()
+                drawCard(tile, radius: FloatingPanelStyle.cardRadius)
                 // The icon of this display's layout, 1.265 times a 26 point symbol, centred in the tile.
                 if let context = NSGraphicsContext.current?.cgContext {
                     let size = CGFloat(LayoutGlyph.canvasSize(besideSymbolSize: 26))
@@ -2399,12 +2497,13 @@ struct TabbedAutoHideAnimation {
                 paragraph.alignment = .center
                 paragraph.lineBreakMode = .byWordWrapping
                 ("Open an app here, or change how this display is split." as NSString).draw(
-                    in: NSRect(x: max(12, bounds.midX - 144), y: centerY - 4, width: min(288, bounds.width - 24), height: 32),
-                    withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: onGlass ? PopupGlass.labelColor(onGlass: true) : .secondaryLabelColor,
+                    in: NSRect(x: max(12, bounds.midX - 156), y: centerY - 4, width: min(312, bounds.width - 24), height: 32),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: onGlass ? PopupGlass.labelColor(onGlass: true) : NSColor.labelColor.withAlphaComponent(0.75),
                                      .paragraphStyle: paragraph])
             }
         }
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), xRadius: pane.tabs.isEmpty ? 16 : 7, yRadius: pane.tabs.isEmpty ? 16 : 7)
+        let radius = pane.tabs.isEmpty ? FloatingPanelStyle.panelRadius : FloatingPanelStyle.stripRadius
+        let outline = NSBezierPath.continuous(bounds.insetBy(dx: 0.75, dy: 0.75), radius: radius - 0.75)
         outline.lineWidth = active ? 1.5 : 0.75
         (active
             ? NSColor.controlAccentColor.withAlphaComponent(owner?.isInteracting == true ? 0.72 : 0.32)
@@ -2438,6 +2537,7 @@ struct TabbedAutoHideAnimation {
     }
 
     func endDragPreview() {
+        droppedTab = liftedTab ?? droppedTab
         previewOrder = nil
         liftedTab = nil
         if let initialVisibleIndex { firstVisibleIndex = initialVisibleIndex }
@@ -2477,18 +2577,19 @@ struct TabbedAutoHideAnimation {
             view.move(to: frame, animated: animated && existing != nil && !reduceMotion())
             view.needsDisplay = true
         }
+        menuMark.frame = layout.menuFrame
+        menuMark.hiddenCount = layout.hiddenCount
         // A stationary pointer can change target when the strip is laid out.
         updateHover()
     }
 
     /// Text on glass needs more contrast than text on the opaque fallback.
-    private var onGlass: Bool { (superview as? TabbedPaneView)?.showsGlass ?? false }
+    private var onGlass: Bool { !solidSelection }
     private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
-    /// Every tab is an outlined capsule, so tabs stay distinct on Liquid
-    /// Glass whatever the wallpaper tint. The selected tab has a stronger
-    /// outline and, except on Dark glass, a raised plate. An accent bar
-    /// marks it when its pane is active.
+    /// A tab has the switcher's card style. The selected tab of the active pane
+    /// takes the accent: new windows and keys go there. Another pane marks its
+    /// selected tab without the accent.
     private func drawTab(_ id: WindowID, in tab: NSRect) {
         #if BETTERTILE_TEST_HOOKS
         tabDrawCounts[id, default: 0] += 1
@@ -2497,31 +2598,13 @@ struct TabbedAutoHideAnimation {
         let hovered = hoverState.tab == id
         let selected = displayedSelection == id
         let rect = tab.insetBy(dx: 2, dy: presentation == .compact ? 2 : 4)
-        let capsule = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
-        // White fills cost title contrast on Dark glass, so there the outline marks the selection.
-        let darkGlass = isDark && onGlass
-        if selected {
-            NSColor.white.withAlphaComponent(isDark ? (onGlass ? 0.05 : 0.3) : 0.85).setFill()
-            capsule.fill()
-            NSColor.labelColor.withAlphaComponent((active ? 0.55 : 0.38) + (darkGlass ? 0.4 : 0)).setStroke()
-            capsule.lineWidth = 1
-            capsule.stroke()
-            if active {
-                // The accent bar marks where new windows and keys go.
-                NSColor.controlAccentColor.setFill()
-                NSBezierPath(roundedRect: NSRect(x: rect.minX + 9, y: rect.maxY - 3, width: max(0, rect.width - 18), height: 2),
-                             xRadius: 1, yRadius: 1).fill()
-            }
-        } else {
-            NSColor.labelColor.withAlphaComponent((downTab == id ? 0.16 : (hovered ? 0.11 : 0.07)) - (darkGlass ? 0.06 : 0)).setFill()
-            capsule.fill()
-            NSColor.labelColor.withAlphaComponent(hovered ? 0.38 : 0.28).setStroke()
-            capsule.lineWidth = 1
-            capsule.stroke()
-        }
+        let accented = selected && active && solidSelection
+        let ink = accented ? NSColor.white : PopupGlass.labelColor(onGlass: onGlass)
+        drawCard(rect, radius: FloatingPanelStyle.tabRadius, hovered: hovered, pressed: downTab == id && !selected,
+                 selected: selected, active: active, solid: solidSelection, line: 1.5, carriesText: true)
         if keyboardTab == id {
             NSColor.keyboardFocusIndicatorColor.setStroke()
-            let focus = NSBezierPath(roundedRect: tab.insetBy(dx: 2, dy: 1), xRadius: 5, yRadius: 5)
+            let focus = NSBezierPath.continuous(rect.insetBy(dx: -1, dy: -1), radius: FloatingPanelStyle.tabRadius + 1)
             focus.lineWidth = 2
             focus.stroke()
         }
@@ -2530,7 +2613,7 @@ struct TabbedAutoHideAnimation {
         let tabIcon = icons.indices.contains(index) ? icons[index] : nil
         if let icon = tabIcon ?? ((compact || presentation == .compact) ? NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil) : nil) {
             let displayedIcon = icon.isTemplate
-                ? icon.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.labelColor])) ?? icon
+                ? icon.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [ink])) ?? icon
                 : icon
             displayedIcon.draw(in: NSRect(x: rect.minX + (compact ? 4 : 7), y: (barHeight - 16) / 2, width: 16, height: 16),
                                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -2540,38 +2623,19 @@ struct TabbedAutoHideAnimation {
         if !compact {
             // The close button shows on the selected or hovered tab; other
             // tabs give its space to the title.
-            drawText(titles.indices.contains(index) ? titles[index] : "Window", in: titleFrame, color: PopupGlass.labelColor(onGlass: onGlass),
+            drawText(titles.indices.contains(index) ? titles[index] : "Window", in: titleFrame, color: ink,
                      bold: selected, trailing: selected || hovered ? 18 : 0)
         }
         // The close button keeps its slot, so widths never change on hover.
         let close = NSRect(x: tab.maxX - 24, y: 0, width: 24, height: tab.height)
         if hoverState.close == id {
-            NSColor.labelColor.withAlphaComponent(downClose == id ? 0.18 : 0.1).setFill()
+            ink.withAlphaComponent(downClose == id ? FloatingPanelStyle.pressedFill : FloatingPanelStyle.hoverFill).setFill()
             NSBezierPath(roundedRect: NSRect(x: close.midX - 8, y: tab.midY - 8, width: 16, height: 16), xRadius: 8, yRadius: 8).fill()
         }
         if selected || hovered {
             drawSymbol("xmark", in: NSRect(x: close.midX - 4, y: tab.midY - 4, width: 8, height: 8),
-                       color: NSColor.labelColor.withAlphaComponent(selected ? 0.85 : 0.65))
+                       color: ink.withAlphaComponent(selected ? 0.85 : 0.65))
         }
-    }
-
-    private func drawSymbol(_ name: String, in rect: NSRect, color: NSColor) {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
-        let configuration = NSImage.SymbolConfiguration(paletteColors: [color])
-        let scale = min(rect.width / max(1, image.size.width), rect.height / max(1, image.size.height))
-        let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-        let fitted = NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-        image.withSymbolConfiguration(configuration)?.draw(in: fitted, from: .zero, operation: .sourceOver,
-                                                           fraction: 1, respectFlipped: true, hints: nil)
-    }
-
-    private func drawText(_ text: String, in rect: NSRect, color: NSColor, bold: Bool = false, centered: Bool = false, trailing: Double = 0) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
-        paragraph.alignment = centered ? .center : .left
-        (text as NSString).draw(in: NSRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - trailing), height: rect.height), withAttributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: bold ? .semibold : .regular), .foregroundColor: color, .paragraphStyle: paragraph,
-        ])
     }
 
     fileprivate func accessibilityButtons(parent: NSView) -> [TabbedAccessibilityButton] {
@@ -2743,8 +2807,87 @@ private final class TabbedAccessibilityButton: NSAccessibilityElement {
     override func accessibilityPerformDecrement() -> Bool { onAdjust?(-0.05); return onAdjust != nil }
 }
 
+private extension NSView {
+    func drawSymbol(_ name: String, in rect: NSRect, color: NSColor) {
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
+        let configuration = NSImage.SymbolConfiguration(paletteColors: [color])
+        let scale = min(rect.width / max(1, image.size.width), rect.height / max(1, image.size.height))
+        let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        let fitted = NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+        image.withSymbolConfiguration(configuration)?.draw(in: fitted, from: .zero, operation: .sourceOver,
+                                                           fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    func drawText(_ text: String, in rect: NSRect, color: NSColor, bold: Bool = false, centered: Bool = false, trailing: Double = 0) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.alignment = centered ? .center : .left
+        (text as NSString).draw(in: NSRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - trailing), height: rect.height), withAttributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: bold ? .semibold : .regular), .foregroundColor: color, .paragraphStyle: paragraph,
+        ])
+    }
+
+    /// The round highlight of the switcher's header buttons.
+    func drawControl(in rect: NSRect, hovered: Bool, pressed: Bool = false) {
+        guard hovered || pressed else { return }
+        let side = min(28, rect.width, rect.height - 2)
+        let circle = NSRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
+        drawCard(circle, radius: side / 2, hovered: hovered, pressed: pressed)
+    }
+}
+
+/// The strip's "+". It draws itself, so it looks the same whether or not its panel is key.
+@MainActor private final class TabbedAddButton: NSButton {
+    var onGlass = true { didSet { if onGlass != oldValue { needsDisplay = true } } }
+    private var hovered = false { didSet { if hovered != oldValue { fadeNextDrawing(); needsDisplay = true } } }
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+        wantsLayer = true
+        setButtonType(.momentaryPushIn)
+        setAccessibilityLabel("Add App")
+    }
+    required init?(coder: NSCoder) { nil }
+    override var isHighlighted: Bool { didSet { needsDisplay = true } }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self, userInfo: nil))
+    }
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill() }
+    override func draw(_ dirtyRect: NSRect) {
+        drawControl(in: bounds, hovered: hovered, pressed: isHighlighted)
+        drawSymbol("plus", in: NSRect(x: bounds.midX - 6, y: bounds.midY - 6, width: 12, height: 12), color: PopupGlass.labelColor(onGlass: onGlass))
+    }
+}
+
+/// The strip's menu mark on its own layer. The strip handles its events.
+@MainActor private final class TabbedMenuMark: NSView {
+    var hovered = false { didSet { if hovered != oldValue { fadeNextDrawing(); needsDisplay = true } } }
+    var hiddenCount = 0 { didSet { if hiddenCount != oldValue { needsDisplay = true } } }
+    var onGlass = true { didSet { if onGlass != oldValue { needsDisplay = true } } }
+    override var isFlipped: Bool { true }
+    override init(frame frameRect: NSRect) { super.init(frame: frameRect); wantsLayer = true; setAccessibilityElement(false) }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        drawControl(in: bounds, hovered: hovered)
+        if hiddenCount > 0 {
+            drawText("+\(hiddenCount)", in: bounds.insetBy(dx: 2, dy: (bounds.height - 18) / 2), color: PopupGlass.labelColor(onGlass: onGlass), bold: true, centered: true)
+        } else {
+            drawSymbol("ellipsis", in: NSRect(x: bounds.midX - 8, y: bounds.midY - 8, width: 16, height: 16), color: PopupGlass.labelColor(onGlass: onGlass))
+        }
+    }
+}
+
 /// A tab's native layer carries its spring. Pointer events stay with the strip.
-@MainActor private final class TabbedTabView: NSView {
+@MainActor final class TabbedTabView: NSView {
     var drawContent: ((NSRect) -> Void)?
     override var isFlipped: Bool { true }
     override init(frame frameRect: NSRect) { super.init(frame: frameRect); wantsLayer = true; setAccessibilityElement(false) }
@@ -2758,15 +2901,48 @@ private final class TabbedAccessibilityButton: NSAccessibilityElement {
         let oldFrame = frame
         layer?.removeAnimation(forKey: "tabPosition")
         frame = destination
-        guard animated, oldFrame != destination, let layer, let oldPosition else { return }
+        guard animated, oldFrame != destination, let oldPosition else { return }
+        spring(from: oldPosition)
+    }
+
+    func spring(from origin: CGPoint) {
+        guard let layer, origin != layer.position else { return }
+        layer.add(Self.reorderSpring(from: origin, to: layer.position), forKey: "tabPosition")
+    }
+
+    /// Critical damping is 2 · √(stiffness · mass). At or above it a tab
+    /// reaches its slot without passing it.
+    static func reorderSpring(from origin: CGPoint, to destination: CGPoint) -> CASpringAnimation {
         let spring = CASpringAnimation(keyPath: "position")
-        spring.fromValue = NSValue(point: oldPosition)
-        spring.toValue = NSValue(point: layer.position)
+        spring.fromValue = NSValue(point: origin)
+        spring.toValue = NSValue(point: destination)
         spring.mass = 1
-        spring.stiffness = 420
-        spring.damping = 27
+        spring.stiffness = 700
+        spring.damping = 53
         spring.duration = spring.settlingDuration
-        layer.add(spring, forKey: "tabPosition")
+        return spring
+    }
+
+    static func fade(from: Float, to: Float) -> CABasicAnimation {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = from
+        fade.toValue = to
+        fade.duration = FloatingPanelStyle.hoverDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        return fade
+    }
+
+    /// Keep the last drawing while it fades. The pane no longer owns this view.
+    func leave() {
+        drawContent = nil
+        layerContentsRedrawPolicy = .never
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.removeFromSuperview() } }
+        let fade = Self.fade(from: layer?.presentation()?.opacity ?? 1, to: 0)
+        fade.fillMode = .forwards
+        fade.isRemovedOnCompletion = false
+        layer?.add(fade, forKey: "tabFade")
+        CATransaction.commit()
     }
 }
 

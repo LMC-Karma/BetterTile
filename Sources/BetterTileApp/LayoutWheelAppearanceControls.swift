@@ -23,7 +23,7 @@ struct LayoutWheelAppearanceControls: View {
         SettingsGroup("Wheel appearance") {
             VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
                 HStack {
-                    Text("Style").font(SettingsFont.headline)
+                    SettingsSearchTitle("Style").font(SettingsFont.headline)
                     Spacer()
                     if appearance.liquid.isModified { SettingsPill("Modified") }
                 }
@@ -35,7 +35,7 @@ struct LayoutWheelAppearanceControls: View {
                             }.wheelControlBounds(.style(preset))
                     }
                 }
-            }.padding(SettingsSpacing.s3)
+            }.padding(SettingsSpacing.s3).settingsSearchRow("Style")
             SettingsRow("Appearance", caption: "Independent of Settings appearance.") {
                 Picker("Appearance", selection: Binding(
                     get: { appearance.liquid.appearance }, set: { appearance.selectAppearance($0) })) {
@@ -43,7 +43,7 @@ struct LayoutWheelAppearanceControls: View {
                 }.labelsHidden().pickerStyle(.segmented).fixedSize().wheelControlBounds(.appearance)
             }
             VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
-                Text("Size").font(SettingsFont.headline)
+                SettingsSearchTitle("Size").font(SettingsFont.headline)
                 HStack(spacing: SettingsSpacing.s3) {
                     ForEach(LayoutWheelSize.allCases, id: \.self) { size in
                         PictureChoice(size.title, isSelected: appearance.size == size, thumbnailHeight: 50,
@@ -53,19 +53,19 @@ struct LayoutWheelAppearanceControls: View {
                         }
                     }
                 }
-            }.padding(SettingsSpacing.s3)
+            }.padding(SettingsSpacing.s3).settingsSearchRow("Size")
             Button(action: openFineTuning) {
                 HStack(spacing: SettingsSpacing.s3) {
                     Image(systemName: "slider.horizontal.3").foregroundStyle(SettingsColor.purple)
                         .font(.system(size: 20)).frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: SettingsSpacing.s1) {
-                        Text("Fine-Tuning…").font(SettingsFont.headline)
+                        SettingsSearchTitle("Fine-Tuning…", title: "Fine-Tuning").font(SettingsFont.headline)
                         Text("Look, motion, feel and sub-menus").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").foregroundStyle(SettingsColor.text2)
                 }.padding(SettingsSpacing.s3).contentShape(Rectangle())
-            }.buttonStyle(.plain).wheelControlBounds(.fineTuning)
+            }.buttonStyle(.plain).wheelControlBounds(.fineTuning).settingsSearchRow("Fine-Tuning")
         } footer: {
             HStack(alignment: .top, spacing: SettingsSpacing.s3) {
                 HelpText("Style changes restore its fine-tuning defaults. Appearance and Size stay independent.")

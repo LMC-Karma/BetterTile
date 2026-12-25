@@ -16,6 +16,9 @@ struct LayoutWheelSettings: View {
     @State private var showingPicker = false
     @State private var confirmingReset = false
     @State private var showingFineTuning = false
+    /// The tab the sheet opens on. The search opens the tab of its result.
+    @State private var fineTuningTab = LayoutWheelFineTuningTab.look
+    @Environment(\.settingsSearch) private var search
     @State private var bodies = LayoutWheelEditorBody()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -34,13 +37,14 @@ struct LayoutWheelSettings: View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsSpacing.s6) {
                 ForEach(activationProblems, id: \.self) { problem in
-                    NoticeBanner(.problem, title: problem)
+                    NoticeBanner(.problem, title: problem).settingsSearchRecedes()
                 }
                 if !wheel.isEnabled {
                     NoticeBanner(.info, title: "The Layout Wheel is off",
                                  message: "You can still edit it. Changes apply when you turn it on.")
+                        .settingsSearchRecedes()
                 }
-                SettingsGroup {
+                SettingsGroup(searchTitle: "Wheel") {
                     SettingsRow("Layout Wheel", caption: "Hold your trigger, point to an action, then release to apply. Release in the center or press Escape to cancel.") {
                         Toggle("Layout Wheel", isOn: binding(\.isEnabled)).labelsHidden().toggleStyle(.switch)
                     }
@@ -52,11 +56,13 @@ struct LayoutWheelSettings: View {
                                         showingPicker: $showingPicker, select: select, update: update,
                                         addChild: addChild, resetGroup: resetGroup)
                         .frame(width: Self.inspectorWidth)
+                        .settingsSearchLoose("Edit wheel")
                 }
                 appearance
                 triggers
                 LayoutWheelSettingsPreview(configuration: wheel,
                     overlayAppearance: model.configuration.overlayAppearance, currentMode: model.activeLayoutMode)
+                    .settingsSearchRecedes()
                 SettingsSeparator()
                 HStack {
                     Text("Edits are reflected in the preview.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
@@ -64,6 +70,7 @@ struct LayoutWheelSettings: View {
                     Button("Reset Layout Wheel…") { confirmingReset = true }
                 }
                 .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+                .settingsSearchControl("Reset Layout Wheel")
             }
             .padding(SettingsSpacing.s6)
         }
@@ -71,6 +78,12 @@ struct LayoutWheelSettings: View {
         .background(LayoutWheelEditorBodyLifetime(bodies: bodies).frame(width: 0, height: 0))
         .onAppear { resetSelection() }
         .onDisappear { bodies.removeAll() }
+        .onChange(of: search?.sheet, initial: true) { _, sheet in
+            guard case let .fineTuning(tab) = sheet else { return }
+            fineTuningTab = tab
+            showingFineTuning = true
+            search?.sheetOpened()
+        }
         .onChange(of: wheel.style) { resetSelection() }
         .onChange(of: wheel.levelCount) { resetSelection() }
         .onChange(of: allFans) { expanded = visibleFans }
@@ -89,23 +102,30 @@ struct LayoutWheelSettings: View {
     private var contentControls: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             HStack(spacing: SettingsSpacing.s2) {
-                Text("Content").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
-                Picker("Content", selection: binding(\.style)) {
-                    Text("Custom").tag(LayoutWheelStyle.custom)
-                    Text("Grouped").tag(LayoutWheelStyle.grouped)
-                }.settingsSegmented()
+                HStack(spacing: SettingsSpacing.s2) {
+                    SettingsSearchTitle("Content").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                    Picker("Content", selection: binding(\.style)) {
+                        Text("Custom").tag(LayoutWheelStyle.custom)
+                        Text("Grouped").tag(LayoutWheelStyle.grouped)
+                    }.settingsSegmented()
+                }
+                .settingsSearchControl("Content")
                 Spacer(minLength: SettingsSpacing.s3)
-                Text("Levels").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
-                Picker("Levels", selection: binding(\.levelCount)) {
-                    Text("One Level").tag(LayoutWheelLevelCount.one)
-                    Text("Two Levels").tag(LayoutWheelLevelCount.two)
-                }.settingsSegmented()
+                HStack(spacing: SettingsSpacing.s2) {
+                    SettingsSearchTitle("Levels").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                    Picker("Levels", selection: binding(\.levelCount)) {
+                        Text("One Level").tag(LayoutWheelLevelCount.one)
+                        Text("Two Levels").tag(LayoutWheelLevelCount.two)
+                    }.settingsSegmented()
+                }
+                .settingsSearchControl("Levels")
             }
             .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             HelpText(wheel.style == .grouped
                 ? (wheel.levelCount == .one ? "Eight groups in one ring. Your Custom assignments stay saved."
                    : "Eight groups and a separate inner ring. Your Custom assignments stay saved.")
                 : "Assign any command to a slot. Grouped assignments stay saved.")
+                .settingsSearchRecedes()
         }
     }
 
@@ -115,7 +135,7 @@ struct LayoutWheelSettings: View {
     private var editWheel: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             HStack {
-                Text("Edit wheel").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                SettingsSearchTitle("Edit wheel").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if wheel.style == .grouped {
@@ -124,6 +144,7 @@ struct LayoutWheelSettings: View {
                         Text("One fan").tag(false)
                     }
                     .settingsSegmented()
+                    .settingsSearchControl("Visible fans")
                 }
             }
             .frame(minHeight: 22)
@@ -153,6 +174,7 @@ struct LayoutWheelSettings: View {
             .background { LayoutWheelDesk() }
             .clipShape(.settings(SettingsRadius.group))
             .overlay(RoundedRectangle.settings(SettingsRadius.group).strokeBorder(.black.opacity(0.1), lineWidth: 1))
+            .settingsSearchCard("Edit wheel", kind: .setting)
             // Reopening the window makes the cache active again, which reruns this and renders the body.
             .task(id: BodyLoad(key: bodyKey, active: bodies.isActive)) {
                 let key = bodyKey
@@ -170,10 +192,12 @@ struct LayoutWheelSettings: View {
                 if wheel.style == .custom {
                     Button("Swap Inner and Outer Rings") { update { $0.swapRings() } }
                         .controlSize(.small).buttonBorderShape(.capsule).fixedSize()
+                        .settingsSearchControl("Swap Inner and Outer Rings")
                 }
             }
         }
         .frame(maxWidth: .infinity)
+        .modifier(SettingsSearchAnchor(title: "Edit wheel"))
     }
 
     /// The wheel's own appearance, not the Settings appearance: System follows macOS.
@@ -219,17 +243,20 @@ struct LayoutWheelSettings: View {
     }
 
     private var appearance: some View {
-        LayoutWheelAppearanceControls(appearance: binding(\.appearance)) { showingFineTuning = true }
+        LayoutWheelAppearanceControls(appearance: binding(\.appearance)) {
+            fineTuningTab = .look
+            showingFineTuning = true
+        }
             .sheet(isPresented: $showingFineTuning) {
-                LayoutWheelFineTuningSheet(appearance: binding(\.appearance), configuration: wheel,
+                LayoutWheelFineTuningSheet(appearance: binding(\.appearance), initialTab: fineTuningTab, configuration: wheel,
                     overlayAppearance: model.configuration.overlayAppearance, currentMode: model.activeLayoutMode)
             }
     }
 
     private var triggers: some View {
-        SettingsGroup {
+        SettingsGroup(searchTitle: "Open the wheel") {
             HStack(alignment: .firstTextBaseline) {
-                Text("Open the wheel").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                SettingsSearchTitle("Open the wheel", kind: .group).font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Reset") { update { $0.triggers = .init() } }.buttonStyle(.link)

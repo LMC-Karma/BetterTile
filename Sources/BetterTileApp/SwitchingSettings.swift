@@ -369,6 +369,7 @@ struct SwitchingSettings: View {
             runtime.resetSwitcherSettings()
         }
         .settingsRowTestHook("reset")
+        .settingsSearchRecedes()
     }
 
     private func switcherPanel(_ size: SwitchingSize) -> WindowSwitcherLayout {
@@ -441,6 +442,7 @@ struct SwitchingSettings: View {
             runtime.resetPreviewSettings()
         }
         .settingsRowTestHook("reset")
+        .settingsSearchRecedes()
     }
 
     /// Both arrangements at Medium on one shared scale, drawn like the live preview.
@@ -469,7 +471,7 @@ struct SwitchingSettings: View {
     // MARK: Desktop Bar
 
     @ViewBuilder private var desktopBar: some View {
-        SettingsGroup {
+        SettingsGroup(searchTitle: "Bar") {
             SettingsRow("Show Desktop Bar", caption: Self.barCaption) {
                 Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: { runtime.setDesktopBarEnabled($0) }))
                     .labelsHidden().toggleStyle(.switch)
@@ -539,7 +541,7 @@ struct SwitchingSettings: View {
             }
         }
         if samplePage == page, options.style != .compact {
-            SettingsGroup {
+            SettingsGroup(searchTitle: "Sample") {
                 SettingsRow("Sample desktops", caption: "Try a crowded bar without changing your desktops.") {
                     Picker("Sample desktops", selection: $sampleDesktops) {
                         ForEach([3, 7, 18], id: \.self) { count in Text(String(count)).tag(count) }
@@ -581,6 +583,7 @@ struct SwitchingSettings: View {
             runtime.resetDesktopBarSettings()
         }
         .settingsRowTestHook("reset")
+        .settingsSearchRecedes()
     }
 
     static let barSampleCaption = "In the sample, point to a desktop to preview it, click to switch, or open the list or grid. "
@@ -643,7 +646,7 @@ struct SwitchingSettings: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
             .settingsRowTestHook(label)
-            SettingsRow(value.title, caption: note) {
+            SettingsRow(value.title, searchTitle: "Preview Size", caption: note) {
                 sampleButton(open: "Preview Size")
             }
             if samplePage == page {

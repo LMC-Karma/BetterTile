@@ -1091,6 +1091,20 @@ extension WorkspacePanelsTests {
         #expect(panel.contentView != nil)
     }
 
+    @Test func aPanelKeepsClicksOnItsClearGlass() {
+        final class Panel: WorkspacePanel {
+            static var choices: [Bool] = []
+            override var ignoresMouseEvents: Bool {
+                get { super.ignoresMouseEvents }
+                set { Self.choices.append(newValue); super.ignoresMouseEvents = newValue }
+            }
+        }
+        Panel.choices = []
+        let panel = Panel(keyboard: true)
+        defer { panel.close() }
+        #expect(Panel.choices == [false], "macOS sends clicks on clear pixels to the window below until this is set")
+    }
+
 }
 
 extension WorkspacePanelsTests {
@@ -1140,7 +1154,7 @@ extension WorkspacePanelsTests {
         for (index, point) in outside.enumerated() {
             panels.showDrawer(frame: base, content: content) { calls += 1 }
             let panel = try #require(fixture.presented.last)
-            #expect(!panel.hasShadow)
+            #expect(panel.hasShadow)
             #expect(panels.beginDrawerSearch())
             let view = try #require(panel.contentView)
             #expect(view.hitTest(panel.convertPoint(fromScreen: point)) == nil)
@@ -1244,6 +1258,10 @@ extension WorkspacePanelsTests {
 }
 
 extension WorkspacePanelsTests {
+}
+
+extension WorkspacePanelsTests {
+
 }
 
 extension WorkspacePanelsTests {

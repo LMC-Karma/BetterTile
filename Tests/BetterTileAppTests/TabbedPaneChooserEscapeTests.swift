@@ -25,6 +25,15 @@ import Testing
     }
 }
 
+@MainActor private final class EscapePickerPanel: WorkspacePanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        var offscreen = frameRect
+        if offscreen.minX < 40000 { offscreen.origin.x += 40000 }
+        super.setFrame(offscreen, display: flag)
+    }
+}
+
 // These tests require a real key window; run only while the Mac is unattended.
 // Add only reviewed real-key or activation cases; keep all other tests in default suites and update NativeLaneMembership.
 @Suite(.enabled(if: NativeFocusTestLane.isEnabled, "Requires an unattended Mac; set BETTERTILE_NATIVE_FOCUS_TESTS=1"), .nativeFocus, .appTestApplication, .serialized, .settingsUI) @MainActor struct NativeFocusTabbedPaneChooserEscapeTests {
@@ -96,11 +105,7 @@ import Testing
         var dismissals = 0
         model.paneApplicationPopoverFactory = { request, appearance in
             let picker = PaneApplicationPopover(request: request, recentApplications: RecentApplications(defaults: MemoryDefaults()),
-                appearance: appearance, presenterFactory: { content, size in
-                    let panel = EscapeChooserPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                                  backing: .buffered, defer: false)
-                    return TabbedChooserPresenter(content: content, size: size, appearance: appearance, panel: panel)
-                })
+                appearance: appearance, panel: EscapePickerPanel(keyboard: true))
             let dismiss = picker.presenter.onDismiss
             picker.presenter.onDismiss = { dismissals += 1; dismiss?() }
             return picker
@@ -117,9 +122,8 @@ import Testing
         try #require(picker.presenter.isPresented)
         try #require(!NSScreen.screens.contains { $0.frame.intersects(panel.frame) })
         panel.makeKey()
-        try await panelReady(picker.content) { panelViews(picker.content, NSSearchField.self).first?.currentEditor() != nil }
+        try await panelReady(picker.content) { panel.firstResponder is DetachedSearchHost }
         let field = try #require(panelViews(picker.content, NSSearchField.self).first)
-        let editor = try #require(field.currentEditor() as? NSTextView)
         func key(_ text: String, code: UInt16, flags: NSEvent.ModifierFlags = []) throws {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                 timestamp: 0, windowNumber: panel.windowNumber, context: nil,
@@ -130,6 +134,7 @@ import Testing
             try key(text, code: code, flags: text == "D" ? .shift : [])
         }
         try await panelReady(picker.content) { field.stringValue == "Dict" }
+        let editor = try #require(field.currentEditor() as? NSTextView)
         try #require(NSApp.keyWindow === panel && panel.firstResponder === editor, Comment(rawValue: keyWindowDiagnostics(panel)))
         if focus == "composition" {
             editor.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0),

@@ -151,7 +151,7 @@ struct AppGroupsSection: View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
             // The group title row: title, caption, and the file menu, on the group title inset.
             HStack(spacing: SettingsSpacing.s3) {
-                Text("App Groups").font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
+                SettingsSearchTitle("App Groups", kind: .group).font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("A layout pane can prefer a whole group").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
@@ -179,6 +179,7 @@ struct AppGroupsSection: View {
                     Button("New Group", systemImage: "plus") { model.newGroup() }.buttonBorderShape(.capsule)
                 }.frame(maxWidth: .infinity).padding(24).disabled(!model.store.canSave)
                     .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
+                    .settingsSearchCard("App Groups")
             } else {
                 HStack(spacing: 0) {
                     // The list column has the neutral tint behind its glass pill, as the sidebar and the
@@ -190,9 +191,11 @@ struct AppGroupsSection: View {
                 }.frame(height: 320).disabled(!model.store.canSave)
                     .clipShape(.settings(SettingsRadius.group))
                     .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
+                    .settingsSearchCard("App Groups")
             }
         }
         .font(SettingsFont.body)
+        .settingsSearchGroup("App Groups")
         .onAppear { title = model.selectedName ?? "" }
         .onChange(of: model.selectedName) { _, value in title = value ?? "" }
         .onChange(of: model.revision) { _, _ in if model.pendingRename == nil { title = model.selectedName ?? "" } }

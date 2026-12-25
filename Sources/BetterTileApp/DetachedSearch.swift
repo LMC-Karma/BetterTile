@@ -3,6 +3,8 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
+import Carbon.HIToolbox
 import SwiftUI
 
 /// The two pickers share presentation only. Each keeps its own query, matching,
@@ -22,7 +24,7 @@ import SwiftUI
 enum DetachedSearchGeometry {
     static let height: CGFloat = 40
     static let space: CGFloat = height + 10
-    static let radius: CGFloat = 22
+    static let radius = FloatingPanelStyle.panelRadius
 
     static func width(in panel: CGFloat) -> CGFloat { min(400, panel) }
 
@@ -35,6 +37,14 @@ enum DetachedSearchGeometry {
         let h = 28 + (height - 28) * t
         let x = max(0, width - 26 - initial / 2) * (1 - t) + (width - self.width(in: width)) / 2 * t
         return CGRect(x: x, y: height - h, width: size, height: h)
+    }
+
+    /// The pill as drawn. The window shadow outlines a faint pill as strongly as a
+    /// solid one, so in a panel it grows out of the magnifier where the sample fades in.
+    static func material(width: CGFloat, progress: CGFloat, reduceMotion: Bool, inPanel: Bool) -> CGRect {
+        let full = frame(width: width, progress: progress, reduceMotion: reduceMotion)
+        let scale = inPanel ? min(1, max(0, progress * 3)) : 1
+        return full.insetBy(dx: full.width * (1 - scale) / 2, dy: full.height * (1 - scale) / 2)
     }
 
     /// In AppKit window coordinates, with the content anchored at the bottom.
@@ -56,6 +66,15 @@ extension RoundedRectangle {
     /// rounded rectangle outside (macOS 27.0.1), which leaves dead spots for
     /// the pointer. `CGPath` answers correctly for the same outline.
     func covers(_ point: CGPoint, in rect: CGRect) -> Bool { path(in: rect).cgPath.contains(point) }
+}
+
+extension View {
+    /// While a panel has the keyboard, macOS draws a wide shadow around its glass.
+    /// The panel ends at the glass, so its square corners would cut that shadow off.
+    /// Keep the glass only. The window shadow follows its outline.
+    func clippedToPanel(radius: CGFloat = DetachedSearchGeometry.radius) -> some View {
+        clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
 }
 
 struct DetachedSearch<Editor: View>: ViewModifier {
@@ -102,6 +121,7 @@ struct DetachedSearch<Editor: View>: ViewModifier {
                               completionCriteria: .removed) {
                     progress = target
                 } completion: {
+                    presentation.panel?.invalidateShadow()
                     if !open && presentation.revision == revision { didCollapse() }
                 }
             }
@@ -139,12 +159,16 @@ struct DetachedSearchMaterial: View, Animatable {
     }
 
     var body: some View {
-        let frame = DetachedSearchGeometry.frame(width: width, progress: progress, reduceMotion: reduceMotion)
+        let inPanel = presentation?.panel != nil
+        let strength = min(1, max(0, progress * 3))
+        let frame = DetachedSearchGeometry.material(width: width, progress: progress, reduceMotion: reduceMotion, inPanel: inPanel)
         Color.clear
             .frame(width: frame.width, height: frame.height)
             .dockGlass(appearance, radius: frame.height / 2, finish: finish)
+            // The sample in Settings has no window of its own. It keeps the shadow of its glass.
+            .clipShape(RoundedRectangle(cornerRadius: frame.height / 2, style: .continuous).inset(by: inPanel ? 0 : -100))
             .position(x: frame.midX, y: frame.midY)
-            .opacity(min(1, progress * 3))
+            .opacity(inPanel ? (strength > 0 ? 1 : 0) : strength)
             .onChange(of: progress > 0 ? frame : .zero, initial: true) { _, band in
                 presentation?.panel?.updateSearchMaterial(band)
             }
@@ -169,5 +193,97 @@ struct DetachedSearchButton: View {
         .buttonStyle(DockButtonStyle(radius: 14))
         .focusable(false)
         .accessibilityLabel(label).help(label)
+    }
+}
+
+@MainActor final class DetachedSearchControl {
+    let presentation = DetachedSearchPresentation()
+    weak var host: DetachedSearchHost?
+
+    func toggle() {
+        if presentation.isOpen { host?.collapse() }
+        else { host?.focusSearch() }
+    }
+}
+
+/// The browsing responder owns the arrows until the user starts editing.
+/// Give the very first text event to AppKit so input methods and dead keys
+/// follow the same path as the rest of the query.
+@MainActor class DetachedSearchHost: NSView {
+    let field: PickerSearchField
+    var presentation = DetachedSearchPresentation()
+
+    init(field: PickerSearchField) {
+        self.field = field
+        super.init(frame: .zero)
+        field.requestsInitialFocus = false
+        field.onFocusChange = { [weak self] focused in
+            if focused { self?.reveal() }
+        }
+        field.frame = bounds
+        field.autoresizingMask = [.width, .height]
+        addSubview(field)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override var acceptsFirstResponder: Bool { true }
+
+    /// False once the panel has its answer.
+    var acceptsSearch: Bool { true }
+    func clearQuery() {}
+    /// Move the selection. Return false for a key that is not a direction.
+    func navigate(with event: NSEvent) -> Bool { false }
+    func choose() {}
+    func cancel() { window?.cancelOperation(self) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, window.initialFirstResponder !== self else { return }
+        window.initialFirstResponder = self
+        window.makeFirstResponder(self)
+    }
+
+    private func reveal() {
+        guard !presentation.isOpen, acceptsSearch else { return }
+        (window as? WorkspacePanel)?.setSearchExpanded(true, tracking: presentation)
+        presentation.isOpen = true
+    }
+
+    @discardableResult func focusSearch() -> Bool {
+        guard acceptsSearch, let window, field.currentEditor() != nil || window.makeFirstResponder(field) else {
+            return false
+        }
+        reveal()
+        return true
+    }
+
+    func collapse() {
+        guard let window, presentation.isOpen, acceptsSearch, window.makeFirstResponder(self) else { return }
+        presentation.isOpen = false
+        clearQuery()
+    }
+
+    func finishCollapse() {
+        guard !presentation.isOpen else { return }
+        (window as? WorkspacePanel)?.setSearchExpanded(false)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { super.keyDown(with: event); return }
+        if navigate(with: event) { return }
+        switch Int(event.keyCode) {
+        case kVK_Return, kVK_ANSI_KeypadEnter: choose()
+        case kVK_Escape: cancel()
+        default:
+            if !beginTyping(event) { super.keyDown(with: event) }
+        }
+    }
+
+    @discardableResult func beginTyping(_ event: NSEvent) -> Bool {
+        guard !event.modifierFlags.contains(.function), let characters = event.characters,
+              characters.isEmpty || characters.rangeOfCharacter(from: .controlCharacters) == nil,
+              focusSearch(), let editor = field.currentEditor() as? NSTextView else { return false }
+        editor.keyDown(with: event)
+        return true
     }
 }

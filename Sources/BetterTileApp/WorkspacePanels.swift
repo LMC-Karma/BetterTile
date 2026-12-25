@@ -3,6 +3,7 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
 import SwiftUI
 
 /// Hover never takes focus. An explicit search or keyboard request can
@@ -420,7 +421,7 @@ import SwiftUI
     }
 }
 
-@MainActor final class WorkspacePanel: NSPanel, NSWindowDelegate {
+@MainActor class WorkspacePanel: NSPanel, NSWindowDelegate, KeyboardPanel {
     var keyboard: Bool
     var onCancel: (() -> Void)?
     var onTakeover: (() -> Void)?
@@ -443,6 +444,8 @@ import SwiftUI
         backgroundColor = .clear
         animationBehavior = .none
         hasShadow = true
+        // Until someone sets this, macOS sends a click on clear glass to the window below.
+        ignoresMouseEvents = false
     }
 
     required init?(coder: NSCoder) { nil }
@@ -456,9 +459,6 @@ import SwiftUI
     private var pointerIsInside = false
 
     func update(frame: NSRect, content: AnyView, searchable: Bool) {
-        // A shadow calculated from the bounding rectangle of two glass
-        // surfaces can leave an outline over the gap as the field expands.
-        hasShadow = !searchable
         searchableBodySize = searchable ? frame.size : nil
         var bounds = frame
         if expanded { bounds.size.height += DetachedSearchGeometry.space }
@@ -487,6 +487,9 @@ import SwiftUI
     func updateSearchMaterial(_ frame: CGRect) {
         guard expanded, searchMaterial != frame else { return }
         searchMaterial = frame
+        // macOS keeps the last shadow until the window changes size. An old
+        // one would leave an outline over the gap while the field moves.
+        invalidateShadow()
         // A stationary pointer can become covered or uncovered without
         // a mouse move when the user opens or reverses search by keyboard.
         if !pointerMonitors.isEmpty { updatePointer(at: NSEvent.mouseLocation) }
@@ -632,7 +635,7 @@ import SwiftUI
     /// interpret a key as typing while the original switch modifier is down.
     private func handleHeldKey(_ event: NSEvent) -> Bool {
         guard !heldModifier.isEmpty, event.modifierFlags.contains(heldModifier),
-              let host = initialFirstResponder as? WindowSwitcherSearchHost,
+              let host = initialFirstResponder as? DetachedSearchHost,
               firstResponder === host || firstResponder === host.field.currentEditor() else { return false }
         let flags = event.modifierFlags.subtracting(heldModifier)
         guard flags.isDisjoint(with: [.control, .command, .option]) else { return false }
@@ -671,7 +674,7 @@ import SwiftUI
                 && (event.characters?.lowercased() == "f"
                     || event.characters(byApplyingModifiers: .command)?.lowercased() == "f")
             if FindShortcutCatcher.isFindShortcut(event) || optionHeld {
-                let host = initialFirstResponder as? WindowSwitcherSearchHost
+                let host = initialFirstResponder as? DetachedSearchHost
                 if let field = host?.field ?? (initialFirstResponder as? PickerSearchField),
                    (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
                     takeOverGesture()
@@ -851,84 +854,5 @@ import SwiftUI
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
         let visible = MainActor.assumeIsolated { (window as? WorkspacePanel)?.containsSurface(at: point) == true }
         return visible ? super.accessibilityHitTest(point) : nil
-    }
-}
-
-/// Animate only presentation. Selection, hit testing and dismissal are immediate.
-@MainActor enum WorkspacePanelMotion {
-    static func reveal(_ panel: NSPanel, edge: DockCompanionPlacement.Edge? = nil) {
-        guard panel.isVisible, let screen = panel.screen, let layer = panel.contentView?.layer else { return }
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        // Dock panels keep a short fade with Reduce Motion. The switcher
-        // answers a key press and appears at once.
-        guard !reduced || edge != nil else { return }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = reduced ? 0 : 0.58
-        fade.toValue = 1
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        fade.duration = panel.canBecomeKey ? 0.11 : 0.12
-        fade.preferredFrameRateRange = range(maximum: screen.maximumFramesPerSecond)
-        layer.add(fade, forKey: "BetterTileWorkspaceReveal")
-        guard !reduced else { return }
-        // Grow from the edge closest to the Dock. Animate the presentation
-        // layer only so a fast click still lands on the final target.
-        let entry = CABasicAnimation(keyPath: "transform")
-        let transform = entryTransform(bounds: layer.bounds, flipped: panel.contentView?.isFlipped == true, edge: edge)
-        entry.fromValue = transform
-        entry.toValue = CATransform3DIdentity
-        entry.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.84, 0.32, 1.0)
-        entry.duration = edge == nil ? 0.115 : 0.165
-        entry.preferredFrameRateRange = fade.preferredFrameRateRange
-        layer.add(entry, forKey: "BetterTileWorkspaceScale")
-    }
-
-    static let exitDuration = 0.14
-
-    /// The entrance in reverse. The window fades as a whole, including its
-    /// shadow. The panel is already out of use while this plays.
-    static func retire(_ panel: NSPanel, edge: DockCompanionPlacement.Edge?, finished: @escaping @MainActor () -> Void) {
-        if edge != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-           let layer = panel.contentView?.layer {
-            let exit = CABasicAnimation(keyPath: "transform")
-            exit.fromValue = layer.presentation()?.transform ?? CATransform3DIdentity
-            exit.toValue = entryTransform(bounds: layer.bounds, flipped: panel.contentView?.isFlipped == true, edge: edge)
-            exit.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            exit.duration = exitDuration
-            exit.fillMode = .forwards
-            exit.isRemovedOnCompletion = false
-            exit.preferredFrameRateRange = range(maximum: panel.screen?.maximumFramesPerSecond ?? 60)
-            layer.removeAnimation(forKey: "BetterTileWorkspaceScale")
-            layer.add(exit, forKey: "BetterTileWorkspaceExit")
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = exitDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
-        } completionHandler: {
-            MainActor.assumeIsolated { finished() }
-        }
-    }
-
-    static func entryTransform(bounds: CGRect, flipped: Bool, edge: DockCompanionPlacement.Edge?) -> CATransform3D {
-        var anchor = CGPoint(x: bounds.midX, y: bounds.midY)
-        var sx = 0.982, sy = 0.982
-        switch edge {
-        case .bottom:
-            anchor.y = flipped ? bounds.maxY : bounds.minY
-            sx = 0.978
-            sy = 0.86
-        case .left, .right:
-            anchor.x = edge == .left ? bounds.minX : bounds.maxX
-            sx = 0.86
-            sy = 0.978
-        case nil: break
-        }
-        let translation = CATransform3DMakeTranslation(anchor.x * (1 - sx), anchor.y * (1 - sy), 0)
-        return CATransform3DScale(translation, sx, sy, 1)
-    }
-
-    static func range(maximum: Int) -> CAFrameRateRange {
-        let rate = Float(maximum > 0 ? min(maximum, 120) : 60)
-        return .init(minimum: min(60, rate), maximum: rate, preferred: rate)
     }
 }

@@ -10,6 +10,45 @@ import Foundation
     static let defaultsKey = "recentApplicationBundleIdentifiers"
     static let limit = 8
 
+    typealias Lists = (installed: [ApplicationChoice], running: [ApplicationChoice],
+                       recent: [ApplicationChoice], captions: [String: String])
+
+    /// What the picker showed last. The next one starts with it instead of an empty list.
+    var lastLoaded: Lists = ([], [], [], [:])
+    private var hasPrepared = false
+
+    /// The remembered lists in today's Recent order. A Recent app that was removed
+    /// leaves them now; the other apps wait for the picker's own scan.
+    var startingLists: Lists {
+        var lists = lastLoaded
+        let choices = ApplicationPickerModel.recentChoices(
+            bundleIdentifiers, known: lists.running + lists.installed + lists.recent, lookup: { _ in nil })
+        lists.recent = choices.filter(ApplicationCatalog.exists)
+        let removed = Set(choices.map(\.id)).subtracting(lists.recent.map(\.id))
+        lists.installed.removeAll { removed.contains($0.id) }
+        lists.running.removeAll { removed.contains($0.id) }
+        return lists
+    }
+
+    /// Fills the lists for the first picker, once and off the main thread.
+    @discardableResult
+    func prepare(installed: @escaping @Sendable () async -> [ApplicationChoice] = { await InstalledApplicationCatalog.shared.applications() },
+                 running: @escaping @Sendable () -> [ApplicationChoice] = { ApplicationPicker.runningApplicationChoices() },
+                 resolve: @escaping @Sendable (String) -> ApplicationChoice? = { ApplicationPicker.installedApplication($0) }) -> Task<Void, Never>? {
+        guard !hasPrepared, lastLoaded.installed.isEmpty else { return nil }
+        hasPrepared = true
+        let identifiers = bundleIdentifiers
+        return Task.detached(priority: .utility) {
+            let installed = await installed(), running = running()
+            let recent = ApplicationPickerModel.recentChoices(identifiers, known: running + installed, lookup: resolve)
+            let captions = ApplicationPickerModel.folderCaptions(for: recent + running + installed)
+            await MainActor.run {
+                // A picker that opened meanwhile has newer lists.
+                if self.lastLoaded.installed.isEmpty { self.lastLoaded = (installed, running, recent, captions) }
+            }
+        }
+    }
+
     private let defaults: UserDefaults
     private let key: String
     private let limit: Int

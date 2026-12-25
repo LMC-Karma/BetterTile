@@ -3740,6 +3740,7 @@ import os
         previewAnchor = anchor
         panels.showDrawer(frame: CoordinateConverter.toAppKit(frame, mainScreenFrame: main),
                           content: AnyView(view.dockGlass(model.configuration.overlayAppearance, finish: switching.barFinish)
+                              .clippedToPanel()
                               .contentShape(RoundedRectangle(cornerRadius: DetachedSearchGeometry.radius, style: .continuous))),
                           edge: area.edge)
     }
@@ -3767,7 +3768,7 @@ import os
         }
         drawerFrame = frame
         panels.showDrawer(frame: CoordinateConverter.toAppKit(frame, mainScreenFrame: main),
-                          content: AnyView(card.dockGlass(model.configuration.overlayAppearance, finish: switching.barFinish)),
+                          content: AnyView(card.dockGlass(model.configuration.overlayAppearance, finish: switching.barFinish).clippedToPanel()),
                           edge: placement?.edge ?? .bottom)
     }
 

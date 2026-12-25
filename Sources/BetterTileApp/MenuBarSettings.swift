@@ -93,8 +93,10 @@ struct MenuBarSettings: View {
                 MenuBarIconsGroup(model: model)
                 HStack(alignment: .top, spacing: SettingsSpacing.s6) {
                     actionCatalog
+                        .settingsSearchGroup("Available actions")
                         .frame(maxWidth: .infinity, alignment: .top)
                     editablePreview
+                        .settingsSearchGroup("Your menu")
                         .frame(width: MenuPanelMetrics.width)
                 }
             }
@@ -107,7 +109,7 @@ struct MenuBarSettings: View {
     /// It matches a `SettingsGroup` title.
     private func columnHeader(_ title: String, pill: String? = nil, aside: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s2) {
-            Text(title)
+            SettingsSearchTitle(title, kind: .group)
                 .font(SettingsFont.headline)
                 .foregroundStyle(SettingsColor.text1)
                 .accessibilityAddTraits(.isHeader)
@@ -160,6 +162,7 @@ struct MenuBarSettings: View {
                 .padding(.trailing, SettingsSpacing.s1)
             }
             .frame(height: Self.catalogueHeight)
+            .settingsSearchCard("Available actions")
             // The shared footer layout: help on the left, small capsule buttons on the right. In the narrow
             // column at the minimum window width the help would wrap to a sliver, so it goes under the buttons.
             ViewThatFits(in: .horizontal) {
@@ -214,6 +217,7 @@ struct MenuBarSettings: View {
             .clipShape(shape)
             .overlay { SettingsRim(shape: shape) }
             .modifier(MenuReplicaShadow(shape: shape))
+            .settingsSearchCard("Your menu")
 
             HelpText("Window mode, drag snapping, Repair Layout, Settings, and Quit always stay in your menu. Move onto a neighboring tile to reorder. Hold Option and press an arrow key to move the focused tile.")
         }

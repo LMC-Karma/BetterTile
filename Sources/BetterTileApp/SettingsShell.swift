@@ -6,8 +6,7 @@ import BetterTileCore
 import BetterTileMacOS
 import SwiftUI
 
-/// Every page of the Settings window. The case order is the order the search uses when it has to
-/// pick a new page; the sidebar groups the pages differently (see `SettingsView`).
+/// Every page of the Settings window. The sidebar groups the pages (see `SettingsView`).
 enum SettingsDestination: String, CaseIterable, Identifiable {
     case general = "General"
     case windowLayout = "Window Layout"
@@ -81,57 +80,6 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         }
     }
 
-    /// True when the phrase is blank, or when its trimmed, lower-cased form occurs anywhere in the
-    /// page title or in the page's search terms. Inner whitespace is compared as typed.
-    func matchesSearch(_ phrase: String) -> Bool {
-        matches(normalized: Self.normalized(phrase))
-    }
-
-    /// Keep catalogue order for automatic selection, even when the sidebar orders pages differently.
-    static func matchingPages(for phrase: String) -> [Self] {
-        guard !phrase.isEmpty else { return allCases }
-        let needle = normalized(phrase)
-        return needle.isEmpty ? allCases : allCases.filter { $0.matches(normalized: needle) }
-    }
-
-    private static func normalized(_ phrase: String) -> String {
-        phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private func matches(normalized needle: String) -> Bool {
-        needle.isEmpty || rawValue.lowercased().contains(needle) || searchCorpus.contains(needle)
-    }
-
-    /// Lower-case words a person might type to find this page, as one space-separated string.
-    private var searchCorpus: String {
-        switch self {
-        case .general:
-            "permission accessibility screen recording dock icon classic ice blue appearance light dark system drag snapping application update automatic check macos tiling move resize edge advanced enhanced user interface chromium electron voiceover request access open accessibility settings check again open setup assistant bettertile drag snapping automatically check for updates version view update check for updates update available show dock icon app icon license third-party notices legal restore after moving leave disabled enhanced accessibility start & personalize enable window controls keep bettertile ready about bettertile bettertile at a glance default mode adaptive compatibility development details macos window tiling launch at login startup login items privacy what bettertile can see bettertile appearance bettertile updates keyboard show overlays in screen recordings screenshots snap previews drop cues capture screen capture layout previews result pills result pill notification message toast overlay layout applied only problems icon & widget style clear tinted"
-        case .windowLayout:
-            "default mode manual native bento adaptive tabbed tabs pane preset linked divider ghost resize preview appearance liquid glass transparency opaque transparent new window side automatic dock space hide auto-hide compact always visible tab bar presentation pane gap balance thin standard wide balanced starting layout single pane columns rows main grid show settings for window mode when a desktop has one window balance on new window apply starting layout restore pane size when switching tabs leave space for dock resize adjacent windows together window feedback window motion glide spring animation screen recording divider width use liquid glass swap delay instant short long keep desktop modes when displays change dock undock screen place windows all in one pane one per pane keep adaptive panes " + Self.tabbedPresetTerms
-        case .shortcuts:
-            "shortcut shortcuts keyboard hotkey hotkeys keybinding keybindings keys binding record recording duplicate conflict modified reset reset all shortcuts search actions command control option shift halves thirds quarters sixths position size move resize displays restore tabs left half right half top half bottom half left third center third right third left two thirds right two thirds top left quarter top right quarter bottom left quarter bottom right quarter top left sixth top center sixth top right sixth bottom left sixth bottom center sixth bottom right sixth maximize almost maximize center center resize move left move right move up move down grow width shrink width grow height shrink height previous display next display restore show tab bar next tab previous tab move tab left move tab right move tab to next pane move tab to previous pane halves thirds quarters sixths position & size move resize displays & restore tabs enable disable master toggle bettertile keyboard shortcuts"
-        case .snapZones:
-            "drag snap edge corner activation area width size reach extension title bar double click maximize bettertile drag snapping macos window tiling move resize native compatibility saved zones narrow standard wide custom window top double-click the top of a window to maximize or restore"
-        case .menuBar:
-            "menu bar actions order visibility reorder drag restore defaults menu bar icons icon style classic filled outline small framed show menu bar icon status item show repair layout icon repair layout update blue dot update mark arrow icon badge"
-        case .layoutWheel:
-            "wheel layout radial pie ring sector hub gesture middle click mouse button control option shift command modifier trigger shortcut hold activation one level two levels repair layout repair bento empty cancel tab next tab previous tab move tab pane keyboard modifiers style rings sectors wheel size custom grouped reset sector assignments appearance liquid glass strength light dark quick flick child children all fans one fan ice ember mist clear fade zoom bounce ripple frosted smoked smoke calm fan child open the wheel modifier keys hold delay mouse trigger option + middle click option middle click right control edit wheel visible fans all fans one fan click an icon to assign swap inner and outer rings reset layout wheel reset slot group contents add child remove child content levels wheel appearance size small medium large fine-tuning fine tuning look motion feel sub-menus sub menus submenus highlight color names action tint translucency opaque transparent opening closing pointer lean arrangement keep sub-menu open play opening play closing reset to style defaults reset appearance"
-        case .applicationRules:
-            "app application rule exclude ignore bento adaptive manage per-app exception skip leave alone enabled participation matching live windows"
-        case .savedLayouts:
-            "saved layout canvas desktop display app slot geometry pane group tab import export json file reload rename delete use as default"
-        case .workspaces:
-            "desktop workspaces save current setup restore setup restore on launch ask to restore restore last restore automatically without asking automatic restore offer to restore forget setup workspace continuity spaces mission control workspace name name this desktop default layout remember arrangement keep arrangement updated keep workspaces on this mac at sign-in sign in reconnect remind me do nothing login desktop number manual adaptive tabbed default window mode restore workspace reopen apps window positions"
-        case .windowSwitcher:
-            "switching & dock switch windows command-tab option-tab command tab option tab ⌘tab ⌥tab alt tab shortcut keyboard grid list view switcher size small medium large type to search include windows on other desktops hover close minimize show on pointer display active window’s display active window main display preview size"
-        case .windowPreviews:
-            "switching & dock pictures from other desktops thumbnails screen recording access enable window previews icons only dock hover side by side horizontal stacked vertical picture size small medium large labels regular compact preview size windows and pictures show windows on hover remote pictures"
-        case .desktopBar:
-            "switching & dock show desktop bar placement beside dock left edge right edge display pointer stay visible overflow pages scroll dock companion dock widget show chevron collapse expand fold hide bar auto-hide match dock size bar size small medium large desktop style miniatures thumbnails numbers buttons appearance clear regular solid liquid glass dock hover try desktop bar preview size"
-        }
-    }
-
     /// True when the page's content scrolls up to the shell's page header. Saved Layouts draws its
     /// own header and fade; Per-App Rules starts with a fixed list that must not fade.
     var scrollsUnderTheShellHeader: Bool {
@@ -140,9 +88,6 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         default: true
         }
     }
-
-    /// Window Layout is also found by the title of every Tabbed preset.
-    private static let tabbedPresetTerms = TabbedPreset.allCases.map { $0.title.lowercased() }.joined(separator: " ")
 }
 
 /// The pages a person moved through in the Settings window, for the back and forward buttons.
@@ -207,7 +152,7 @@ struct SettingsPageHistory: Equatable {
     }
 
     /// Shows `destination` without recording a visit, for moves the person did not choose, such
-    /// as the search picking the first matching page.
+    /// as the search picking the page of its best result.
     func replacePage(with destination: SettingsDestination) {
         move(to: destination)
     }
@@ -299,7 +244,7 @@ struct SettingsView: View {
 
     @State private var navigator: SettingsNavigator
     @State private var columns = NavigationSplitViewVisibility.all
-    @State private var lookupPhrase: String
+    @State private var search: SettingsSearchModel
     /// One editor for the whole life of the window, so an unsaved draft survives page changes.
     @State private var layoutEditor: SavedLayoutEditor
     @State private var workspaceEditor = WorkspaceSettingsEditor()
@@ -315,8 +260,9 @@ struct SettingsView: View {
     ) {
         self.model = model
         self.openSetup = openSetup
-        _navigator = State(initialValue: SettingsNavigator(page: selection))
-        _lookupPhrase = State(initialValue: search)
+        let navigator = SettingsNavigator(page: selection)
+        _navigator = State(initialValue: navigator)
+        _search = State(initialValue: SettingsSearchModel(navigator: navigator, phrase: search))
         _layoutEditor = State(initialValue: layoutEditor)
     }
 #else
@@ -335,8 +281,9 @@ struct SettingsView: View {
         _automaticallyChecksForUpdates = automaticallyChecksForUpdates
         self.checkForUpdates = checkForUpdates
         self.openSetup = openSetup
-        _navigator = State(initialValue: SettingsNavigator(page: selection))
-        _lookupPhrase = State(initialValue: search)
+        let navigator = SettingsNavigator(page: selection)
+        _navigator = State(initialValue: navigator)
+        _search = State(initialValue: SettingsSearchModel(navigator: navigator, phrase: search))
         _layoutEditor = State(initialValue: layoutEditor)
     }
 #endif
@@ -347,11 +294,10 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        let matches = SettingsDestination.matchingPages(for: lookupPhrase)
         NavigationSplitView(columnVisibility: $columns) {
-            sidebarColumn(matches: matches)
+            sidebarColumn
         } detail: {
-            detailColumn(nothingMatches: matches.isEmpty)
+            detailColumn
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of: columns) { _, shown in
@@ -367,16 +313,8 @@ struct SettingsView: View {
         .font(.system(size: 13))
         .controlSize(.regular)
         .background(FindShortcutCatcher { finderHasFocus = true })
-        .onChange(of: lookupPhrase) { _, _ in
-            // A move made by the search is not a visit, so Back skips it.
-            if !matches.contains(page), let first = matches.first {
-                navigator.replacePage(with: first)
-            }
-        }
-        .onChange(of: navigator.page) { _, shown in
-            // Back and forward can return to a page the current search hides.
-            if !shown.matchesSearch(lookupPhrase) { lookupPhrase = "" }
-        }
+        // Back, Forward and the sidebar can show a page that the current search does not find.
+        .onChange(of: navigator.page) { _, shown in search.pageChanged(to: shown) }
         .onChange(of: model.requestedSettingsDestination, initial: true) { _, request in
             guard let request else { return }
             if request == .workspaces, let draft = model.workspaceRuntime?.takeContinuityRequest() {
@@ -389,47 +327,55 @@ struct SettingsView: View {
 
     /// Empties the search and selects `destination` in the same update.
     private func show(_ destination: SettingsDestination) {
-        lookupPhrase = ""
+        search.phrase = ""
         page = destination
     }
 
     // MARK: Sidebar
 
-    private func sidebarColumn(matches: [SettingsDestination]) -> some View {
-        let shownGroups = matches.count == SettingsDestination.allCases.count
-            ? SidebarGroup.all : SidebarGroup.all.compactMap { $0.narrowed(to: matches) }
-        return VStack(spacing: 0) {
+    private var sidebarColumn: some View {
+        VStack(spacing: 0) {
             SettingsSidebarBrand()
-            SettingsFinderBox(focus: $finderHasFocus, phrase: $lookupPhrase)
-            List(selection: $navigator.page) {
-                ForEach(shownGroups) { group in
-                    Section {
-                        ForEach(group.members) { destination in
-                            sidebarRow(destination)
-                                .tag(destination)
-                                .listRowBackground(SidebarSelectionPill(destination: destination, navigator: navigator))
-                        }
-                    } header: {
-                        Text(group.heading)
-                            .font(SettingsFont.sidebarHeading)
-                            .foregroundStyle(SettingsColor.text2)
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .background(SidebarHighlightRemover())
-            .background(SidebarSplitLock())
-            .overlay {
-                if matches.isEmpty {
-                    ContentUnavailableView.search(text: lookupPhrase)
-                        .padding(.horizontal, 8)
-                }
-            }
+            SettingsFinderBox(focus: $finderHasFocus, search: search)
+            if search.showsResults { SettingsSearchResultsList(search: search) } else { pageList }
             SettingsVersionFooter()
         }
+        .background(SidebarSplitLock())
         .background { SidebarOpaqueBackground().ignoresSafeArea() }
         .navigationSplitViewColumnWidth(min: 198, ideal: 210, max: 240)
+    }
+
+    private var pageList: some View {
+        List(selection: pageSelection) {
+            ForEach(SidebarGroup.all) { group in
+                Section {
+                    ForEach(group.members) { destination in
+                        sidebarRow(destination)
+                            // While nothing matches, a click on the page shown before leaves the search too.
+                            .simultaneousGesture(TapGesture().onEnded { search.phrase = "" },
+                                                 including: search.showsEmptyState ? .all : .subviews)
+                            .tag(destination)
+                            .listRowBackground(SidebarSelectionPill(destination: destination, navigator: navigator))
+                    }
+                } header: {
+                    Text(group.heading)
+                        .font(SettingsFont.sidebarHeading)
+                        .foregroundStyle(SettingsColor.text2)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(SidebarHighlightRemover())
+    }
+
+    /// The list reports its own selection again when it comes back after the results, which is not a choice.
+    private var pageSelection: Binding<SettingsDestination?> {
+        Binding(get: { navigator.page }, set: { chosen in
+            guard let chosen, chosen != navigator.page else { return }
+            if search.nothingMatches { search.phrase = "" }
+            navigator.page = chosen
+        })
     }
 
     private func sidebarRow(_ destination: SettingsDestination) -> some View {
@@ -457,21 +403,14 @@ struct SettingsView: View {
 
     // MARK: Detail
 
-    @ViewBuilder private func detailColumn(nothingMatches: Bool) -> some View {
+    private var detailColumn: some View {
         Group {
-            if nothingMatches {
+            if search.showsEmptyState {
                 VStack(spacing: 0) {
-                    // The save warning stays in view while no page matches the search.
+                    // The save warning stays in view while nothing matches the search.
                     SaveBlockedStrip()
-                    ContentUnavailableView {
-                        Label("No Matching Settings", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("No settings page matches “\(lookupPhrase)”.")
-                    } actions: {
-                        Button("Clear Search") { lookupPhrase = "" }
-                    }
                     // Takes the rest of the column, so the strip stays at its top.
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    SettingsSearchEmptyState(search: search)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -505,6 +444,8 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.settingsNavigator, navigator)
+        .environment(\.settingsSearch, search)
+        .environment(\.settingsSearchPage, page)
         .environment(\.settingsSaveBlockedReason, model.configurationSaveBlockedReason)
     }
 
@@ -517,7 +458,6 @@ struct SettingsView: View {
             GeneralSettings(
                 model: model,
                 openSetup: openSetup,
-                search: lookupPhrase,
                 openShortcuts: generalLinks.openShortcuts,
                 openSnapZones: generalLinks.openSnapZones,
                 openWindowLayout: generalLinks.openWindowLayout
@@ -529,7 +469,6 @@ struct SettingsView: View {
                 automaticallyChecksForUpdates: $automaticallyChecksForUpdates,
                 checkForUpdates: checkForUpdates,
                 openSetup: openSetup,
-                search: lookupPhrase,
                 openShortcuts: generalLinks.openShortcuts,
                 openSnapZones: generalLinks.openSnapZones,
                 openWindowLayout: generalLinks.openWindowLayout
@@ -573,19 +512,12 @@ private struct SidebarGroup: Identifiable {
 
     var id: String { heading }
 
-    /// Keep the group order stable as the search narrows the sidebar.
     static let all: [SidebarGroup] = [
         SidebarGroup(heading: "Essentials", members: [.general]),
         SidebarGroup(heading: "Window Management", members: SettingsDestination.windowManagementDestinations),
         SidebarGroup(heading: "Switching & Dock", members: SettingsDestination.switchingDestinations),
         SidebarGroup(heading: "Advanced", members: [.applicationRules]),
     ]
-
-    /// Keep sidebar order and omit headings without rows.
-    func narrowed(to matches: [SettingsDestination]) -> SidebarGroup? {
-        let kept = members.filter(matches.contains)
-        return kept.isEmpty ? nil : SidebarGroup(heading: heading, members: kept)
-    }
 }
 
 /// The Settings window's title bar. The page header sits in the title-bar band, beside the window
@@ -852,27 +784,37 @@ struct SettingsSidebarBrand: View {
     }
 }
 
-/// The rounded find box at the top of the sidebar. It edits the phrase that filters the pages.
+/// The rounded find box at the top of the sidebar. It keeps the keyboard focus while Up and Down move through
+/// the results and Return opens one.
 private struct SettingsFinderBox: View {
     var focus: FocusState<Bool>.Binding
-    @Binding var phrase: String
+    @Bindable var search: SettingsSearchModel
 
     var body: some View {
         HStack(alignment: .center, spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Search settings", text: $phrase)
+            TextField("Search settings", text: $search.phrase)
                 .focused(focus)
                 .textFieldStyle(.plain)
                 .onExitCommand(perform: erase)
+                .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in move(1) }
+                .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in move(-1) }
+                .onSubmit { search.openSelection() }
                 .accessibilityLabel("Search settings")
-            PhraseEraser(isShown: !phrase.isEmpty, erase: erase)
+            PhraseEraser(isShown: !search.phrase.isEmpty, erase: erase)
         }
         .modifier(FinderBoxChrome())
     }
 
     private func erase() {
-        phrase = ""
+        search.phrase = ""
+    }
+
+    private func move(_ step: Int) -> KeyPress.Result {
+        guard !search.isBlank else { return .ignored }
+        search.moveSelection(step)
+        return .handled
     }
 }
 

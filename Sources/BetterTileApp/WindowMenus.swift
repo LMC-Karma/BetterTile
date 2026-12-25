@@ -3,6 +3,7 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileMacOS
 import SwiftUI
 
 /// What the user picked for one window in the switcher or a Dock preview.
@@ -94,10 +95,7 @@ enum WindowApplicationAction: Equatable, Sendable {
 
     /// A long document or page title must not stretch the menu.
     static func shortened(_ title: String, limit: Int = 38) -> String {
-        guard title.count > limit else { return title }
-        let half = (limit - 1) / 2
-        return title.prefix(half).trimmingCharacters(in: .whitespaces) + "…"
-            + title.suffix(half).trimmingCharacters(in: .whitespaces)
+        FloatingPanelStyle.menuTitle(title, limit: limit)
     }
 }
 

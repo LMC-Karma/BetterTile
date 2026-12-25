@@ -97,7 +97,7 @@ import Testing
     private func generalPage(_ model: BetterTileModel, openShortcuts: @escaping () -> Void = {},
                              openWindowLayout: @escaping () -> Void = {}) -> GeneralSettings {
         var page = SettingsTestFactory.makeGeneralSettingsPage(
-            model: model, openSetup: {}, search: "", openShortcuts: openShortcuts, openSnapZones: {},
+            model: model, openSetup: {}, openShortcuts: openShortcuts, openSnapZones: {},
             launchAtLogin: FakeLaunchAtLogin(.off)
         )
         page.openWindowLayout = openWindowLayout

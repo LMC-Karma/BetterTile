@@ -32,7 +32,6 @@ import Testing
     #expect(!picker.presenter.isPresented)
     #expect(picker.content.window?.styleMask.contains(.nonactivatingPanel) == true)
     #expect(picker.content.acceptsFirstMouse(for: nil) == true)
-    #expect(picker.content.frame.size == picker.content.fittingSize)
     #expect(picker.content.frame.size == NSSize(width: 320, height: 420))
 }
 
@@ -68,34 +67,30 @@ import Testing
                     workArea: BTRect(x: 0, y: 0, width: visible.width, height: visible.height))
                 let recent = RecentApplications(defaults: MemoryDefaults())
                 let picker = PaneApplicationPopover(request: request, recentApplications: recent)
-                let host = NSHostingController(rootView: PaneApplicationPicker(request: request,
+                picker.panel.update(frame: picker.panel.frame, content: AnyView(PaneApplicationPicker(request: request,
                     installedApplications: { [application] }, runningApplications: { [application] },
                     recentApplications: recent)
-                    .environment(\.accessibilityEnabled, true))
-                picker.content.removeFromSuperview()
-                let container = try #require(picker.presenter.panel.contentView)
-                host.view.frame = container.bounds
-                host.view.autoresizingMask = [.width, .height]
-                container.addSubview(host.view)
+                    .environment(\.accessibilityEnabled, true)), searchable: true)
+                let host = picker.content
                 var dismissals = 0
                 picker.onDismiss = { dismissals += 1 }
                 request.onCancel = { picker.close() }
                 defer { picker.close() }
                 // Check sizing before AppKit has a chance to show or constrain the window.
-                #expect(picker.content.frame.size == host.view.fittingSize)
+                #expect(host.frame.size == PaneApplicationPicker.size)
                 picker.show(relativeTo: rect, of: anchor)
                 for phase in ["catalog"] {
                     try await Task.sleep(for: .milliseconds(150)) // real-time: the opt-in native screen-bounds test waits for SwiftUI catalog layout
-                    host.view.layoutSubtreeIfNeeded()
-                    let window = try #require(host.view.window)
+                    host.layoutSubtreeIfNeeded()
+                    let window = try #require(host.window)
                     #expect(picker.presenter.isPresented)
                     #expect(window.level.rawValue > NSWindow.Level.floating.rawValue)
                     #expect(!window.hidesOnDeactivate)
                     #expect(window.collectionBehavior == [.transient, .ignoresCycle])
                     #expect(visible.contains(window.frame), "Actual chooser panel frame \(window.frame), visible \(visible)")
                     #expect(panel.frame == frameBefore)
-                    #expect(host.view.frame.size == NSSize(width: 320, height: 420))
-                    let elements = panePickerDescendants(host.view)
+                    #expect(host.frame.size == NSSize(width: 320, height: 420))
+                    let elements = panePickerDescendants(host)
                     let scrollViews = elements.compactMap { $0 as? NSScrollView }.filter {
                         $0.bounds.width > 200 && $0.bounds.height > 100
                     }
@@ -126,13 +121,13 @@ import Testing
                     }
                     print("PANE-BOUNDS screen=\(screenIndex) edge=\(edge) opening=\(opening) phase=\(phase) visible=\(visible) anchor=\(panel.convertToScreen(anchor.convert(rect, to: nil))) content=\(picker.content.frame.size) actual=\(window.frame)")
                     if let directory = ProcessInfo.processInfo.environment["BETTERTILE_PANE_POPOVER_RENDER_DIR"] {
-                        let bitmap = try #require(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
-                        host.view.cacheDisplay(in: host.view.bounds, to: bitmap)
+                        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                        host.cacheDisplay(in: host.bounds, to: bitmap)
                         let png = try #require(bitmap.representation(using: .png, properties: [:]))
                         try png.write(to: URL(filePath: directory).appending(path: "screen-\(screenIndex)-\(edge)-\(opening)-\(phase).png"))
                     }
                 }
-                let window = try #require(host.view.window)
+                let window = try #require(host.window)
                 let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                     timestamp: 0, windowNumber: window.windowNumber,
                     context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))

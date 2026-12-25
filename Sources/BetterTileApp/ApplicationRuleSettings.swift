@@ -128,6 +128,7 @@ struct ApplicationRuleSettings: View {
                     message: "Rules stay editable. Live matches and window controls are unavailable.",
                     action: .init(title: "Open Accessibility Settings", perform: model.openAccessibilitySettings)
                 )
+                .settingsSearchRecedes()
             }
             if !entries.isEmpty {
                 HStack(spacing: SettingsSpacing.s2) {
@@ -183,6 +184,7 @@ struct ApplicationRuleSettings: View {
         Button("Add Rule…", systemImage: "plus") { sheet = .add }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
+            .settingsSearchControl("Add Rule")
     }
 
     private var emptyState: some View {
@@ -382,7 +384,7 @@ struct ApplicationRuleSettings: View {
                              action: .init(title: "Choose App…") { sheet = .replace(id) })
                     .help(id)
             }
-            SettingsGroup {
+            SettingsGroup(searchTitle: "Rules") {
                 HStack(spacing: SettingsSpacing.s3) {
                     ApplicationChoiceIcon(url: applications[id]?.url, size: SettingsSpacing.s8)
                     Text(name(for: id))
@@ -443,7 +445,7 @@ struct ApplicationRuleSettings: View {
                     .padding(.vertical, SettingsSpacing.s3)
             } else {
                 ForEach(windows, id: \.id) { window in
-                    SettingsRow(window.title.isEmpty ? "Untitled Window" : window.title,
+                    SettingsRow(window.title.isEmpty ? "Untitled Window" : window.title, searchTitle: "",
                                 caption: "\(model.displayName(of: window)) · \(effect)") {
                         EmptyView()
                     }

@@ -4,6 +4,11 @@
 import AppKit
 import BetterTileCore
 
+/// A nonactivating panel that can give the keyboard back without closing first.
+@MainActor public protocol KeyboardPanel: NSPanel {
+    var keyboard: Bool { get set }
+}
+
 /// An independent, nonactivating chooser above Tabbed curtains and pane panels.
 /// The owner forwards shared left clicks; temporary AppKit monitors cover own-window
 /// clicks and global right clicks, which the shared left-button stream does not see.
@@ -15,6 +20,27 @@ import BetterTileCore
     private var presentedAt: TimeInterval = 0
     private let now: () -> TimeInterval
     private let contentSize: NSSize
+    /// Open from the button and return to it, like a window preview.
+    private let animates: Bool
+    /// The panel takes keys when it opens. BetterTile stays in the background.
+    private let takesKeyboard: Bool
+    /// Free space above the content for a part that opens later.
+    private let topReserve: CGFloat
+    /// Whether the visible surface covers a screen point. A click elsewhere closes the chooser.
+    private let covers: ((NSPoint) -> Bool)?
+    private var anchorFrame = NSRect.zero
+    private weak var previousKeyWindow: NSWindow?
+    private var finish: (() -> Void)?
+
+    /// Popups that only play their exit. They hold no role, focus or monitor.
+    private static var leaving: [TabbedChooserPresenter] = []
+    /// A Space change or a removed layout must not carry a fading popup along.
+    static func finishLeaving() {
+        for presenter in leaving { presenter.finishExit() }
+    }
+
+    private static let panelIdentifier = NSUserInterfaceItemIdentifier("BetterTileTabbedPopup")
+    static func owns(_ window: NSWindow?) -> Bool { window?.identifier == panelIdentifier }
     private var localMouseDownMonitor: Any?
     private var globalRightMouseDownMonitor: Any?
     var addGlobalRightMouseMonitor: (@escaping @MainActor (NSPoint, TimeInterval) -> Void) -> Any? = { handler in
@@ -32,10 +58,20 @@ import BetterTileCore
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false))
     }
 
-    init(content: NSView, size: NSSize, appearance: OverlayAppearance = OverlayAppearance(), panel: NSPanel, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    /// The panel already holds its content and surface. `size` is the body, without `topReserve`.
+    /// `finish` releases the panel's content after the exit.
+    public init(panel: NSPanel, size: NSSize, topReserve: CGFloat = 0, takesKeyboard: Bool = false, animates: Bool = true,
+                covers: ((NSPoint) -> Bool)? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                finish: (() -> Void)? = nil) {
         self.panel = panel
         self.now = now
+        self.animates = animates
+        self.takesKeyboard = takesKeyboard
+        self.topReserve = topReserve
+        self.covers = covers
+        self.finish = finish
         contentSize = size
+        panel.identifier = Self.panelIdentifier
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.transient, .ignoresCycle]
         panel.hidesOnDeactivate = false
@@ -45,8 +81,13 @@ import BetterTileCore
         panel.level = .modalPanel
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = true
         panel.animationBehavior = .none
+        (panel as? TabbedChooserPanel)?.onCancel = { [weak self] in self?.dismiss() }
+    }
+
+    convenience init(content: NSView, size: NSSize, appearance: OverlayAppearance = OverlayAppearance(), panel: NSPanel, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.init(panel: panel, size: size, animates: false, now: now)
+        panel.hasShadow = true
         let container = TabbedChooserContainer(frame: NSRect(origin: .zero, size: size))
         let radius = PopupGlass.panelRadius
         let backing = OverlayGlassView(frame: container.bounds)
@@ -63,7 +104,25 @@ import BetterTileCore
         backing.setPopupContent(content)
         panel.setContentSize(size)
         panel.contentView = container
-        (panel as? TabbedChooserPanel)?.onCancel = { [weak self] in self?.dismiss() }
+    }
+
+    /// `surface` is the material behind the content. Controls stay outside it, as in a preview.
+    convenience init(content: NSView, size: NSSize, surface: NSView, panel: NSPanel,
+                     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.init(panel: panel, size: size, now: now)
+        panel.hasShadow = true
+        // Until someone sets this, macOS sends a click on clear glass to the window
+        // below. That click would close the popup.
+        panel.ignoresMouseEvents = false
+        let container = TabbedChooserContainer(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
+        for view in [surface, content] {
+            view.frame = container.bounds
+            view.autoresizingMask = [.width, .height]
+            container.addSubview(view)
+        }
+        panel.setContentSize(size)
+        panel.contentView = container
     }
 
     isolated deinit {
@@ -82,8 +141,11 @@ import BetterTileCore
         guard !dismissed else { return }
         let proposed = NSRect(x: anchorFrame.midX - contentSize.width / 2,
                               y: anchorFrame.minY - contentSize.height - 6,
-                              width: contentSize.width, height: contentSize.height)
-        panel.setFrame(Self.clampedFrame(proposed, paneFrame: paneFrame, screenFrame: screenFrame), display: false)
+                              width: contentSize.width, height: contentSize.height + topReserve)
+        var frame = Self.clampedFrame(proposed, paneFrame: paneFrame, screenFrame: screenFrame)
+        frame.size.height = max(1, frame.height - topReserve)
+        panel.setFrame(frame, display: false)
+        self.anchorFrame = anchorFrame
         presentedAt = now()
         isPresented = true
         if localMouseDownMonitor == nil {
@@ -99,9 +161,21 @@ import BetterTileCore
                 self?.handleMouseDown(at: point, timestamp: timestamp)
             }
         }
-        // Showing preserves focus; an inside click takes key status without app activation.
-        panel.orderFrontRegardless()
+        // The same button opened a popup that is still leaving. Continue from what it shows.
+        let previous = Self.leaving.first { $0.anchorFrame == anchorFrame }
+        let pose = previous.map { WorkspacePanelMotion.Pose(of: $0.panel) }
+        if takesKeyboard {
+            previousKeyWindow = NSApp.keyWindow
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            // Showing preserves focus; an inside click takes key status without app activation.
+            panel.orderFrontRegardless()
+        }
+        if animates { WorkspacePanelMotion.reveal(panel, button: button, from: pose) }
+        previous?.finishExit()
     }
+
+    private var button: NSPoint { NSPoint(x: anchorFrame.midX, y: anchorFrame.midY) }
 
     public func handleMouseEvent(_ event: GlobalGestureEvent) {
         guard isPresented, event.kind == .leftMouseDown, event.button == 0 else { return }
@@ -116,10 +190,11 @@ import BetterTileCore
     }
 
     private func handleMouseDown(at point: NSPoint, timestamp: TimeInterval) {
-        guard isPresented else { return }
+        // A sheet such as Browse… is wider than its chooser and owns its clicks.
+        guard isPresented, panel.attachedSheet == nil else { return }
         // A delayed sample from the opening click must not dismiss a newly opened chooser.
         if timestamp > 0, timestamp < presentedAt { return }
-        if !panel.frame.contains(point) { dismiss() }
+        if !(covers?(point) ?? panel.frame.contains(point)) { dismiss() }
     }
 
     public func dismiss() {
@@ -130,10 +205,55 @@ import BetterTileCore
         if let globalRightMouseDownMonitor { removeMonitor(globalRightMouseDownMonitor) }
         localMouseDownMonitor = nil
         globalRightMouseDownMonitor = nil
-        panel.orderOut(nil)
+        // An open Browse… sheet holds the keyboard and closes with the panel's content,
+        // so the panel must not stay behind it for an exit.
+        let leaves = animates && panel.isVisible && panel.screen != nil && panel.attachedSheet == nil
+        returnKeyboard(keepingPanel: leaves)
+        if leaves {
+            panel.ignoresMouseEvents = true
+            Self.leaving.append(self)
+            // AppKit's fade of a whole window can jump to its end. The content fades evenly,
+            // but a window shadow would stay behind as an outline.
+            panel.hasShadow = false
+            WorkspacePanelMotion.retire(panel, edge: nil, button: button) { [weak self] in self?.finishExit() }
+        } else {
+            finishExit()
+        }
         let callback = onDismiss
         onDismiss = nil
         callback?()
+    }
+
+    private func finishExit() {
+        Self.leaving.removeAll { $0 === self }
+        panel.orderOut(nil)
+        let finish = finish
+        self.finish = nil
+        finish?()
+    }
+
+    /// Ordering a key panel out gives the keyboard back to the window that had it.
+    /// A panel that still plays its exit must stay on screen, so an invisible panel
+    /// takes the keyboard from it and is ordered out in its place.
+    private func returnKeyboard(keepingPanel: Bool) {
+        guard panel.isKeyWindow else { return }
+        if keepingPanel, let keys = panel as? any KeyboardPanel {
+            keys.keyboard = false
+            let handover = TabbedChooserPanel(contentRect: NSRect(origin: panel.frame.origin, size: NSSize(width: 1, height: 1)),
+                                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            handover.isReleasedWhenClosed = false
+            handover.alphaValue = 0
+            handover.ignoresMouseEvents = true
+            handover.animationBehavior = .none
+            handover.level = panel.level
+            handover.makeKeyAndOrderFront(nil)
+            handover.orderOut(nil)
+        } else {
+            panel.orderOut(nil)
+        }
+        // Among this application's own windows AppKit chooses the next one by
+        // itself. Return to the exact window instead.
+        if let previousKeyWindow, previousKeyWindow.isVisible { previousKeyWindow.makeKey() }
     }
 
     /// Prefer the full pane on each axis where the chooser fits; otherwise use the display.
@@ -152,9 +272,10 @@ import BetterTileCore
 }
 
 
-@MainActor class TabbedChooserPanel: NSPanel {
+@MainActor class TabbedChooserPanel: NSPanel, KeyboardPanel {
     var onCancel: (() -> Void)?
-    override var canBecomeKey: Bool { true }
+    var keyboard = true
+    override var canBecomeKey: Bool { keyboard }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
     override func sendEvent(_ event: NSEvent) {
