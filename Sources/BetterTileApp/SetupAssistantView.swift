@@ -88,11 +88,11 @@ struct SetupAssistantView: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32)
                 Text("BetterTile Setup").font(.headline)
                 Spacer()
-                if granted {
-                    Label("Accessibility on", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                } else if waiting {
+                if waiting && !granted {
                     ProgressView().controlSize(.small)
                     Text("Checking for access…")
+                } else {
+                    steps
                 }
             }
             .padding(.horizontal, 22)
@@ -369,6 +369,19 @@ struct SetupAssistantView: View {
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private var steps: some View {
+        let current = !granted ? 0 : page == .previews ? 2 : 1
+        return HStack(spacing: 16) {
+            ForEach(Array(["Access", "Starting mode", "Switching"].enumerated()), id: \.offset) { index, title in
+                Label(title, systemImage: index < current ? "checkmark.circle.fill"
+                    : index == current ? "\(index + 1).circle.fill" : "\(index + 1).circle")
+                    .fontWeight(index == current ? .semibold : .regular)
+                    .foregroundStyle(index < current ? AnyShapeStyle(.green)
+                        : index == current ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.6)))
+            }
         }
     }
 
