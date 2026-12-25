@@ -67,7 +67,7 @@ validate_appcast_release() {
     return 0
 }
 
-# Sparkle 2.10.1 infers this from the executable. Fail closed if generation or
+# Sparkle 2.11.1 infers this from the executable. Fail closed if generation or
 # reuse of an existing item ever loses the requirement for this exact build.
 validate_arm64_appcast() {
     local appcast="$1" build="$2" count
@@ -91,7 +91,7 @@ validate_arm64_appcast() {
 
 SPARKLE_NAMESPACE_TEST="(namespace-uri()='http://www.andymatuschak.org/xml-namespaces/sparkle' or namespace-uri()='https://sparkle-project.org/xml-namespaces/sparkle')"
 
-# Select the items for one build. Sparkle 2.10.1 writes the build as a child
+# Select the items for one build. Sparkle 2.11.1 writes the build as a child
 # element; older feeds put it on the enclosure as an attribute.
 appcast_build_item_xpath() {
     local ns="$SPARKLE_NAMESPACE_TEST"

@@ -455,7 +455,7 @@ observations have their own section too.
 | Target | Built as | Imports | Runtime dependency |
 | --- | --- | --- | --- |
 | `BetterTileCore` | Swift package library | Foundation | No third-party dependency |
-| `BetterTileApp` | Xcode app target, also a package executable target for tests | AppKit, SwiftUI, Observation, Foundation, Sparkle, ServiceManagement, AVFoundation, CryptoKit, OSLog, QuartzCore, IOSurface, CoreServices, Darwin, UniformTypeIdentifiers, Carbon.HIToolbox, `BetterTileMacOS`, `BetterTileCore` | Sparkle 2.10.1, pinned to the exact version in [Package.swift](../Package.swift) and [Package.resolved](../Package.resolved) |
+| `BetterTileApp` | Xcode app target, also a package executable target for tests | AppKit, SwiftUI, Observation, Foundation, Sparkle, ServiceManagement, AVFoundation, CryptoKit, OSLog, QuartzCore, IOSurface, CoreServices, Darwin, UniformTypeIdentifiers, Carbon.HIToolbox, `BetterTileMacOS`, `BetterTileCore` | Sparkle 2.11.1, pinned to the exact version in [Package.swift](../Package.swift) and [Package.resolved](../Package.resolved) |
 | `BetterTileDockTile` | `.docktileplugin` bundle in `Contents/PlugIns` | AppKit, Foundation | None. It compiles [AppIconStyle.swift](../Sources/BetterTileApp/AppIconStyle.swift), [DockTileRefresh.swift](../Sources/BetterTileApp/DockTileRefresh.swift) and [BetterTileDockTilePlugIn.swift](../Sources/BetterTileDockTile/BetterTileDockTilePlugIn.swift) and links no package library |
 
 Sparkle is the only third-party runtime dependency. [Third-party notices](../THIRD_PARTY_NOTICES.md)
