@@ -725,6 +725,14 @@ private struct SavedLayoutUndoStructure: Equatable {
         task?.cancel()
         message = Self.cancelled
     }
+    /// Stops a Saved Layout that is being applied. A workspace that is being
+    /// restored and an Undo use the same steps, and both go on.
+    func cancelSavedLayout() {
+        if isApplying, appliesSavedLayout { cancel() }
+    }
+    /// A workspace restore or an Undo that calls `didFinish` when it ends.
+    var isRestoring: Bool { (isRunning || startPending) && !appliesSavedLayout }
+    private var appliesSavedLayout = false
     func stop() { cancel(); removeMonitors(); discardDeferredAutomaticResults() }
 
     private func installMonitors() {
@@ -1073,6 +1081,7 @@ private struct SavedLayoutUndoStructure: Equatable {
                reviewed: SavedLayoutReview? = nil, validating: @escaping @MainActor () -> Bool = { true },
                onSuccess: (@MainActor () -> Void)? = nil) {
         guard !isApplying else { message = Self.applyingBusy; return }
+        appliesSavedLayout = reviewed?.workspaceIDs == nil
         isStarting = true
         startPending = true
         task = Task { [weak self] in
@@ -1105,6 +1114,7 @@ private struct SavedLayoutUndoStructure: Equatable {
         handingOffStart = false
         guard (!isStarting && !startPending) || handoff else { message = Self.applyingBusy; return .init() }
         guard let token = begin() else { return .init() }
+        appliesSavedLayout = reviewed?.workspaceIDs == nil
         positionContext = automatic ? nil : positions
         self.layoutFileID = layoutFileID ?? positions?.file
         timingRun = token
@@ -1521,6 +1531,7 @@ private struct SavedLayoutUndoStructure: Equatable {
         guard !isRunning else { return }
         let key = displayID ?? lastUndoDisplay ?? lastDesktop?.displayID
         guard let key, let undo = undos[key], let token = begin() else { return }
+        appliesSavedLayout = false
         var restoration = undo.committedSessions
         restoration[undo.desktop] = .init(undo.session)
         undoRestoration = (undo.id, restoration)

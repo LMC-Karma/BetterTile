@@ -187,6 +187,9 @@ extension SavedLayoutWatching { var hasUnwatchedFiles: Bool { false } }
     let files: SavedLayoutFiles
     private(set) var entries: [SavedLayoutActionEntry] = []
     private(set) var applicationNames: [String: String] = [:]
+    /// The switch of the Saved Layouts feature. While it is off, nothing reads the
+    /// library or watches it. The layouts and their settings stay in their files.
+    private(set) var isEnabled: Bool
     var message: String?
     @ObservationIgnored var didChange: () -> Void = {}
     @ObservationIgnored private let watcher: any SavedLayoutWatching
@@ -202,8 +205,10 @@ extension SavedLayoutWatching { var hasUnwatchedFiles: Bool { false } }
     private static let partialWatchFailure = "Some Saved Layout changes could not be watched. File additions and removals are still watched. Reload the library to retry."
     private static let watchFailure = "Saved Layout changes could not be watched. Reload the library in Saved Layouts, or restart BetterTile to watch it again."
 
-    init(files: SavedLayoutFiles, watcher: any SavedLayoutWatching = SavedLayoutFileWatcher(), clock: BetterTileClock = .live) {
+    init(files: SavedLayoutFiles, watcher: any SavedLayoutWatching = SavedLayoutFileWatcher(), clock: BetterTileClock = .live,
+         isEnabled: Bool = true) {
         self.clock = clock
+        self.isEnabled = isEnabled
         self.watcher = watcher
         self.files = files; store = .init(files: files)
         store.didChange = { [weak self] in self?.refresh() }
@@ -214,6 +219,41 @@ extension SavedLayoutWatching { var hasUnwatchedFiles: Bool { false } }
         if isObserving { watcher.stop() }
     }
     var names: [String: String] { Dictionary(uniqueKeysWithValues: entries.map { ($0.file, $0.name) }) }
+    /// What the layouts do now. The stored settings stay in `store`.
+    var activeSettings: [String: SavedLayoutActionSettings] { isEnabled ? store.values : [:] }
+
+    /// The name for a list that still shows a layout the user chose. While the
+    /// feature is off, this reads that one file, once.
+    func name(of file: String) -> String? {
+        if isEnabled { return entries.first { $0.file == file }?.name }
+        if let known = namesWhileOff[file] { return known }
+        let name = (try? load(file))?.name
+        namesWhileOff[file] = .some(name)
+        return name
+    }
+    @ObservationIgnored private var namesWhileOff: [String: String?] = [:]
+
+    /// Changes the switch. The caller starts the watcher when the app runs.
+    func setEnabled(_ enabled: Bool) {
+        guard enabled != isEnabled else { return }
+        namesWhileOff = [:]
+        message = nil
+        isEnabled = enabled
+        if enabled {
+            store.load()
+            refresh()
+            // An unreadable library ends `refresh` early.
+            didChange()
+        } else {
+            stop()
+            entries = []
+            applicationNames = [:]
+            signature = [:]
+            libraryIdentity = nil
+            actionsModification = nil
+            didChange()
+        }
+    }
     /// A readable listing includes invalid files. A temporarily missing folder
     /// does not prove that its layouts were deleted.
     var knownLibraryFiles: Set<String>? { libraryIdentity.map { _ in Set(signature.keys) } }
@@ -224,7 +264,7 @@ extension SavedLayoutWatching { var hasUnwatchedFiles: Bool { false } }
     var wheelEntries: [SavedLayoutActionEntry] { entries.filter { store.settings(for: $0.file).showInWheel } }
 
     func start() {
-        guard !isObserving else { return }
+        guard isEnabled, !isObserving else { return }
         isObserving = true
         do {
             try watcher.start(directory: files.directory, actionsURL: store.url) { [weak self] in
@@ -299,6 +339,7 @@ extension SavedLayoutWatching { var hasUnwatchedFiles: Bool { false } }
         checkForChanges()
     }
     func checkForChanges() {
+        guard isEnabled else { return }
         synchronizeWatcher()
         let urls = (try? files.entries()) ?? []
         let next = Dictionary(uniqueKeysWithValues: urls.map { ($0.lastPathComponent, SavedLayoutFileStamp($0)) })
@@ -309,6 +350,8 @@ extension SavedLayoutWatching { var hasUnwatchedFiles: Bool { false } }
         refresh()
     }
     func refresh() {
+        // A changed shortcut still reaches the app while the feature is off.
+        guard isEnabled else { didChange(); return }
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }

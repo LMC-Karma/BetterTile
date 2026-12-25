@@ -319,6 +319,8 @@ struct SwitchingSettings: View {
     }
 
     @ViewBuilder private var switcher: some View {
+        FeatureOffBanner(model: runtime.model, feature: .windowSwitcher,
+                         message: "Turn it on to use \(runtime.shortcutWhenTurnedOn.keyName), or choose another shortcut below.")
         SettingsGroup("Shortcut") {
             ViewThatFits(in: .horizontal) {
                 shortcutRow(compact: false).frame(minWidth: 560)
@@ -387,6 +389,8 @@ struct SwitchingSettings: View {
     // MARK: Window Previews
 
     @ViewBuilder private var previews: some View {
+        FeatureOffBanner(model: runtime.model, feature: .dockWindowPreviews,
+                         message: "Window pictures have their own switch below. Window Switcher uses them too.")
         SettingsGroup("Window pictures") {
             WindowPreviewControls(access: access, inSettings: true)
             SettingsRow("Pictures from other desktops", caption: options.remote
@@ -471,6 +475,7 @@ struct SwitchingSettings: View {
     // MARK: Desktop Bar
 
     @ViewBuilder private var desktopBar: some View {
+        FeatureOffBanner(model: runtime.model, feature: .desktopBar, message: "Your choices below stay saved.")
         SettingsGroup(searchTitle: "Bar") {
             SettingsRow("Show Desktop Bar", caption: Self.barCaption) {
                 Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: { runtime.setDesktopBarEnabled($0) }))

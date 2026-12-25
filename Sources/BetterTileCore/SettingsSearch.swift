@@ -8,15 +8,18 @@ public struct SearchEntry: Equatable, Sendable {
     public var title: String
     /// Plain words and short phrases a person might type instead of the title.
     public var keywords: [String]
+    /// Keywords that name this exact thing elsewhere. The whole name finds this entry before one with that title.
+    public var names: [String]
     public var group: String?
     public var page: String
     /// Added to the score of a match. A setting inside a sheet or a long list has a negative value, so a
     /// setting on the page itself wins a tie.
     public var priority: Double
 
-    public init(title: String, keywords: [String] = [], group: String? = nil, page: String, priority: Double = 0) {
+    public init(title: String, keywords: [String] = [], names: [String] = [], group: String? = nil, page: String, priority: Double = 0) {
         self.title = title
         self.keywords = keywords
+        self.names = names
         self.group = group
         self.page = page
         self.priority = priority
@@ -68,6 +71,7 @@ public struct SearchIndex: Sendable {
         var titleRanges: [Range<String.Index>]
         var titleTokens: [String]
         var keywords: [Field]
+        var names: [Field]
         var group: Field
         var page: Field
         var priority: Double
@@ -121,7 +125,8 @@ public struct SearchIndex: Sendable {
             let used = kept.isEmpty ? tokens : kept
             return Entry(
                 title: field(used.map(\.text)), titleRanges: used.map(\.range), titleTokens: tokens.map(\.text),
-                keywords: entry.keywords.map { field(SearchText.words($0)) },
+                keywords: (entry.keywords + entry.names).map { field(SearchText.words($0)) },
+                names: entry.names.map { field(SearchText.words($0)) },
                 group: field(SearchText.words(entry.group ?? "")), page: field(SearchText.words(entry.page)),
                 priority: entry.priority, text: entry.title)
         }
@@ -159,8 +164,17 @@ public struct SearchIndex: Sendable {
         let typed = SearchText.tokens(phrase).map(\.text)
         guard !typed.isEmpty else { return .blank }
         let kept = typed.filter { !SearchText.isSmall($0) }
-        // Small words alone are the start of a phrase, not a failed search. One can still start a longer word.
-        if kept.isEmpty, typed.count > 1 { return .blank }
+        // Small words alone are the start of a phrase, not a failed search. One can still start a longer word,
+        // and an entry can have a keyword of small words only, such as "turn off".
+        if kept.isEmpty, typed.count > 1 {
+            let hits = entries.indices.compactMap { index -> SearchHit? in
+                let isNamed = entries[index].keywords.contains { $0.words.count == typed.count
+                    && SearchText.starts($0.words.map { words[$0] }, with: typed) }
+                return isNamed ? SearchHit(entry: index, score: Weight.keyword + entries[index].priority, titleRanges: []) : nil
+            }
+            guard !hits.isEmpty else { return .blank }
+            return SearchResults(kind: .matches, hits: hits.sorted { $0.score == $1.score ? $0.entry < $1.entry : $0.score > $1.score })
+        }
         // Each word is compared with the whole vocabulary, so a page of pasted text must not count in full.
         let query = Array((kept.isEmpty ? typed : kept).prefix(12))
         let terms = terms(for: query)
@@ -292,7 +306,15 @@ public struct SearchIndex: Sendable {
         for keyword in entry.keywords where bonus < 34 && SearchText.starts(keyword.words.map { words[$0] }, with: query) {
             bonus = max(bonus, keyword.words.count == query.count ? 34 : 10)
         }
+        // More than a whole title gets, because a title word also scores higher than a keyword.
+        if entry.names.contains(where: { isName($0, query) }) { bonus = 110 }
         return bonus
+    }
+
+    /// The same words, where the last can still be unfinished. Another form of a word is another name.
+    private func isName(_ name: Field, _ query: [String]) -> Bool {
+        let name = name.words.map { words[$0] }
+        return name.count == query.count && name.dropLast() == query.dropLast() && name.last!.hasPrefix(query.last!)
     }
 
     // MARK: - Typed words

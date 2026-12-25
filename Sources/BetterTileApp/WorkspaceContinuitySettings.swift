@@ -490,6 +490,7 @@ struct WorkspaceSettingsPage: View {
                     }
                 }
                 WorkspaceIdentityRows(settings: draft, layouts: runtime.model.savedLayoutActions.entries,
+                                      layoutsAreOff: !runtime.model.savedLayoutsEnabled,
                                       appMode: runtime.model.configuration.defaultLayoutMode.availableMode)
             } footer: {
                 if draft.linkIsTemporary && !draft.hasChanges {
@@ -639,9 +640,12 @@ extension DesktopBarItem {
 private struct WorkspaceIdentityRows: View {
     @Bindable var settings: WorkspaceContinuitySettings
     let layouts: [SavedLayoutActionEntry]
+    /// The library is not read, so the row keeps the link and offers no choice.
+    let layoutsAreOff: Bool
     let appMode: LayoutMode
 
     private var layoutDetail: String {
+        if layoutsAreOff { return "Saved Layouts is off." + (settings.defaultFile == nil ? "" : " This desktop keeps its layout.") }
         guard let file = settings.defaultFile else { return "Optional preset for arranging open windows." }
         guard let layout = layouts.first(where: { $0.file == file }) else { return "This layout is unavailable. Choose another or select None." }
         return "Apply Layout uses \(layout.document.mode.title) mode. It leaves the saved setup unchanged."
@@ -670,13 +674,14 @@ private struct WorkspaceIdentityRows: View {
             Picker("Saved Layout", selection: $settings.defaultFile) {
                 Text("None").tag(String?.none)
                 if let file = settings.defaultFile, !layouts.contains(where: { $0.file == file }) {
-                    Text("Unavailable layout").tag(Optional(file))
+                    Text(layoutsAreOff ? "Linked layout" : "Unavailable layout").tag(Optional(file))
                 }
                 ForEach(layouts) { layout in
                     Text(layout.name).tag(Optional(layout.file))
                 }
             }
             .labelsHidden().frame(width: 224, alignment: .trailing)
+            .disabled(layoutsAreOff)
         }
     }
 }

@@ -1378,6 +1378,12 @@ The Saved Layouts page stores its expanded/collapsed display-binding section as
 expanded and contains only a Boolean. It is not exported or uploaded and does
 not enable Automatic Apply. Removing the key restores the default.
 
+Two more local UserDefaults values belong to the Features page.
+`BetterTileSavedLayoutsEnabled` is a Boolean. While it is false, BetterTile does
+not watch the layout library or read the list of installed apps for App Groups.
+`BetterTileLastSwitcherShortcut` is the name of the last Window Switcher
+shortcut choice. Neither is exported or uploaded, and neither adds a permission.
+
 The Saved Layouts editor lets users prepare and exchange a layout without
 capturing or controlling live windows. This is the user benefit for storing
 app assignments. The editor stores local declarative files;

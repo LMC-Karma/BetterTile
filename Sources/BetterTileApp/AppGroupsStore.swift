@@ -26,6 +26,7 @@ final class AppGroupsStore {
     let directory: URL
     let layouts: SavedLayoutFiles
     private let catalog: () async -> [ApplicationChoice]
+    private let releaseCatalog: () -> Void
     private let defaultBrowserURL: () -> URL?
     private var baseline: Data?
     private(set) var canSave = false
@@ -46,7 +47,8 @@ final class AppGroupsStore {
         return AppGroupsStore(directory: layouts.directory.deletingLastPathComponent())
     }
 
-    init(directory: URL, catalog: (@MainActor () async -> [ApplicationChoice])? = nil, preferences: (any AppGroupsPreferences)? = nil, defaultBrowserURL: @escaping @MainActor () -> URL? = {
+    init(directory: URL, catalog: (@MainActor () async -> [ApplicationChoice])? = nil,
+         releaseCatalog: (@MainActor () -> Void)? = nil, preferences: (any AppGroupsPreferences)? = nil, defaultBrowserURL: @escaping @MainActor () -> URL? = {
         let url = URL(string: "https://example.com")!
         return NSWorkspace.shared.urlForApplication(toOpen: url)
     }) {
@@ -55,6 +57,7 @@ final class AppGroupsStore {
         suggestionsKey = "AppGroups.suggestions." + directory.resolvingSymlinksInPath().path
         layouts = SavedLayoutFiles(directory: directory.appendingPathComponent("Saved Layouts"))
         self.catalog = catalog ?? { await InstalledApplicationCatalog.shared.applications() }
+        self.releaseCatalog = releaseCatalog ?? (catalog == nil ? { Self.releaseInstalledApplications() } : {})
         self.defaultBrowserURL = defaultBrowserURL
     }
 
@@ -83,6 +86,21 @@ final class AppGroupsStore {
     }
 
     func reload() async { await load() }
+
+    @discardableResult
+    static func releaseInstalledApplications(recent: RecentApplications = .shared,
+                                             catalog: InstalledApplicationCatalog = .shared) -> Task<Void, Never> {
+        recent.releaseLists()
+        return Task { await catalog.release() }
+    }
+
+    /// Lets go of the list of installed apps, also of the copies that the app
+    /// pickers share. The next `load` or picker reads it again.
+    func releaseApplications() {
+        applications = []
+        resolutions = [:]
+        releaseCatalog()
+    }
 
     func hasExternalChange() throws -> Bool { try readIfPresent() != baseline }
 

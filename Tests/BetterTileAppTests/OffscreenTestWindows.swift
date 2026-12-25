@@ -175,6 +175,9 @@ import Testing
     presentsTabbedChrome: Bool? = nil,
     displayTriggerStore: DisplayTriggerStore? = nil,
     appGroupsStore: AppGroupsStore? = nil,
+    featureDefaults: UserDefaults? = nil,
+    savedLayoutFiles: SavedLayoutFiles? = nil,
+    savedLayoutWatcher: (any SavedLayoutWatching)? = nil,
     shortcutMonitor: GlobalShortcutMonitor? = nil,
     gestureEvents: SharedGestureEventMonitor? = nil,
     prepareWorkspaces: @MainActor (BetterTileModel) -> Void = { _ in },
@@ -187,7 +190,8 @@ import Testing
     else { modelUptime = nil }
     let model = BetterTileModel(store: store, system: system, startRuntime: startRuntime,
                                presentsTabbedChrome: presentsTabbedChrome,
-                               displayTriggerStore: displayTriggerStore, appGroupsStore: appGroupsStore, shortcutMonitor: shortcutMonitor, gestureEvents: gestureEvents,
+                               displayTriggerStore: displayTriggerStore, savedLayoutFiles: savedLayoutFiles, appGroupsStore: appGroupsStore,
+                               featureDefaults: featureDefaults, savedLayoutWatcher: savedLayoutWatcher, shortcutMonitor: shortcutMonitor, gestureEvents: gestureEvents,
                                clock: fakeSystem?.clock ?? .live, uptime: modelUptime,
                                prepareWorkspaces: prepareWorkspaces, layoutWheelFactory: layoutWheelFactory)
     if let fakeSystem, fakeSystem.manualClock != nil { model.tabbedClock = fakeSystem.clock }

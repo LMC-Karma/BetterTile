@@ -1948,16 +1948,14 @@ final class TabInsertionIndicatorView: NSView {
     }
 }
 
+/// Where the dragged window lands: four corners over a tint. It can cover half a display.
 @MainActor
-private final class BentoLandingView: NSView {
+final class BentoLandingView: DragPreviewSurface {
     override var isOpaque: Bool { false }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-    }
+    override func detailFrames() -> [NSRect] { outlineRegions() }
 
-    required init?(coder: NSCoder) { nil }
+    override var interiorColor: NSColor? { NSColor.controlAccentColor.withAlphaComponent(0.2) }
 
     func startPulsing() {
         layer?.removeAnimation(forKey: "bentoLandingPulse")
@@ -1979,15 +1977,14 @@ private final class BentoLandingView: NSView {
         layer?.opacity = 1
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
+    override func drawPreview() {
         let innerInset = BentoPreviewMetrics.screenInset - BentoPreviewMetrics.motionPanelInset
         let rect = bounds.insetBy(dx: innerInset, dy: innerInset)
         let radius = min(
             BentoPreviewMetrics.cornerRadius,
             min(rect.width, rect.height) / 2
         )
-        NSColor.controlAccentColor.withAlphaComponent(0.2).setFill()
+        interiorColor?.setFill()
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
 
         let length = min(30, max(radius + 4, min(rect.width, rect.height) * 0.2))

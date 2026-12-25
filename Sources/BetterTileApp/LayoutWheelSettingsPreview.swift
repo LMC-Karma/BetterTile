@@ -178,7 +178,7 @@ struct LayoutWheelSettingsPreview: View {
     }
 
     /// The window that shows the preview. Escape pressed in any other window passes on. A new window,
-    /// or none, removes the monitor; so does this window closing (Settings keeps its closed window).
+    /// or none, removes the monitor; so does this window closing.
     weak var window: NSWindow? {
         didSet {
             guard window !== oldValue else { return }

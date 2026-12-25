@@ -699,6 +699,20 @@ public struct LayoutSessionStore: Sendable {
         storedSessions[displayID]?[id] = session
     }
 
+    /// No desktop follows a Saved Layout any more. Its panes and windows stay.
+    public mutating func endFollowing() {
+        for (display, sessions) in storedSessions {
+            for (id, session) in sessions where session.followed != nil {
+                storedSessions[display]?[id]?.endFollowing()
+                storedSessions[display]?[id]?.advanceRevision()
+            }
+        }
+        for index in retiredSessions.indices where retiredSessions[index].session.followed != nil {
+            retiredSessions[index].session.endFollowing()
+            retiredSessions[index].session.advanceRevision()
+        }
+    }
+
     /// Replaces the entire active session only when it was derived from the
     /// exact current revision. A stale proposal is discarded wholesale.
     @discardableResult

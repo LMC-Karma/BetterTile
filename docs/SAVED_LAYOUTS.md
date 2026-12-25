@@ -4,6 +4,23 @@ A Saved Layout describes where to put open windows. A pane can prefer an app
 or an App Group. If the preferred app is missing, another eligible window
 can fill that pane. Applying a layout never opens an app.
 
+## Turn Saved Layouts on or off
+
+Saved Layouts is on by default. To turn it off, open **Settings → Features**.
+BetterTile then stops watching the library, stops display bindings, and stops
+layout shortcuts. It stops a layout that is being applied and stops keeping a
+layout for new windows. Open windows stay where they are.
+
+Your layouts, App Groups, display bindings, shortcuts and wheel slots stay
+saved. They all work again when you turn Saved Layouts on. Until then, commands
+that need it are dimmed and say "Saved Layouts is off." The Saved Layouts
+section of the menu bar panel is hidden. Turning it on does not apply a layout
+to displays that are already connected. The last result in each binding card is
+held in memory, so it clears.
+
+Desktop Workspaces is a separate feature. **Save Current Setup** and
+**Restore Setup** still work, and a workspace keeps its link to a layout.
+
 ## Desktop Workspaces
 
 **Save Current Setup** and **Restore Setup** cover all displays.
@@ -70,6 +87,9 @@ desktops. **Forget Setup…** removes the whole setup.
 
 ### Switch windows and desktops
 
+Each of these has a switch in **Settings → Features** too. It is the same
+switch as on the feature's own page.
+
 Open **Settings**. Under **Switching & Dock**, choose **Window Previews**,
 **Window Switcher** or **Desktop Bar**. The menu bar shortcuts in
 **Desktop Workspaces → Switching & Dock** open the same pages. Changes
@@ -115,7 +135,8 @@ choices and workspaces.
   message and macOS handles Command-Tab until then. macOS also handles it
   while you hold a window by its title bar, and
   while a workspace dialog is open or a password field blocks the shortcut.
-  You can also open **Desktop Workspaces → Window Switcher…** directly.
+  You can also open **Desktop Workspaces → Window Switcher…** directly. After
+  you turn Window Switcher off, this item is dimmed and says "Window Switcher is off."
   **Switcher size** changes both Grid and List. The switcher always shows
   app names and icons. In Grid they sit below each picture.
 - **Desktop Bar**. Turn on **Show Desktop Bar**. You can start without

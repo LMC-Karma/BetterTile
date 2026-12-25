@@ -215,7 +215,7 @@ private func randomCase(_ rng: inout SplitMix64) -> FuzzCase {
     controller.previewHandler = { _, _ in .ready(placements: []) }
     var dispatched: [(LayoutWheelCommand, LayoutWheelTarget)] = []
     controller.commitHandler = { dispatched.append(($0, $1)) }
-    controller.unavailableHandler = { _, target in dispatched.append((.repairBento, target)) }
+    controller.unavailableHandler = { dispatched.append(($0, $2)) }
     controller.start()
     defer { controller.stop() }
 

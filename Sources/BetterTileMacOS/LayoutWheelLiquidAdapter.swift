@@ -179,6 +179,8 @@ enum LayoutWheelLiquidScene {
     var prepareHandler: ((LayoutWheelLiquidContent) -> Bool)?
     var openHandler: ((LayoutWheelLiquidContent, BTPoint, LayoutWheelLiquidState) -> Bool)?
     private var appearanceTask: Task<Void, Never>?
+    /// Keeps the shared pipeline ready for the first hold while the wheel is on.
+    private var pipeline = LayoutWheelLiquidPipeline.current
     private var currentContent: LayoutWheelLiquidContent?
     /// The last opened target. A hold starts before its target is captured,
     /// and the next target is usually the same desktop.
@@ -236,6 +238,7 @@ enum LayoutWheelLiquidScene {
         self.appearance = appearance
         guard configuration.isEnabled, configuration.triggers.keyboardEnabled || configuration.triggers.mouse != .off else {
             renderer.releaseResources()
+            pipeline = nil
             currentContent = nil
             prewarmedDark = nil; prewarmedNames = nil
             return
@@ -246,6 +249,7 @@ enum LayoutWheelLiquidScene {
             currentContent = nil
             prewarmedDark = nil; prewarmedNames = nil
             _ = pipelinePrepareHandler()
+            pipeline = .current
             return
         }
         let next = LayoutWheelLiquidDefaults.content(configuration: configuration)
@@ -290,6 +294,8 @@ enum LayoutWheelLiquidScene {
         fallback = nil
         fallbackHasOpened = false
     }
+
+    func releaseGraphics() { renderer.releaseLayer() }
 
     func discardPreparation() {
         renderer.close()

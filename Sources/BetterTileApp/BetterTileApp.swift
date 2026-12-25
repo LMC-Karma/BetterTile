@@ -774,7 +774,8 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         return runtime
     }
     private var modelStarted = false
-    private var menuPanel: MenuPanelController<BetterTileMenuPanel>?
+    private let menuPanelHolder = MenuPanelHolder<BetterTileMenuPanel>()
+    private var menuPanel: MenuPanelController<BetterTileMenuPanel>? { menuPanelHolder.panel }
     private lazy var menuPanelDesktops = MenuPanelDesktops(model: model)
     private var statusItem: NSStatusItem!
     private var repairStatusItem: NSStatusItem!
@@ -782,7 +783,8 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var renderedMenuBarIconStyle: MenuBarIconStyle?
     private var renderedMenuBarUpdateMark: MenuBarUpdateMark = .defaultMark
     private var menuBarIconStyleObserver: (any NSObjectProtocol)?
-    private var settingsWindow: NSWindow?
+    private let settings = SettingsWindowHolder()
+    private var settingsWindow: NSWindow? { settings.window }
     private var setupWindow: NSWindow?
     private var globalDismissMonitor: Any?
     private var localDismissMonitor: Any?
@@ -1063,6 +1065,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         if !visibility.main { closePopover() }
         statusItem?.isVisible = visibility.main
         repairStatusItem?.isVisible = visibility.repair
+        if !visibility.main { menuPanelHolder.releaseIfClosed() }
     }
 
     private func showPopover() {
@@ -1116,8 +1119,11 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             controller = MenuPanelController(rootView: panel, appearance: model.configuration.overlayAppearance,
                 onShow: { [weak button] in
                     if let button { MenuPanelStatusButton.setPanelShown(true, on: button) }
-                }, onShown: { [weak self] in self?.menuPanelDesktops.didOpen() }, onDismiss: closeCallbacks.onDismiss)
-            menuPanel = controller
+                }, onShown: { [weak self] in self?.menuPanelDesktops.didOpen() }, onDismiss: closeCallbacks.onDismiss,
+                onDidClose: { [weak self] _ in
+                    self?.menuPanelHolder.didClose(canOpenAgain: self?.statusItem?.isVisible == true)
+                })
+            menuPanelHolder.panel = controller
             Self.signposter.endInterval("createPopoverHost", creation)
         }
         model.menuPanelIsShown = { [weak self] in self?.menuPanel?.isShown == true }
@@ -1238,14 +1244,16 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let interval = Self.signposter.beginInterval("showSettings")
         defer { Self.signposter.endInterval("showSettings", interval) }
         closePopover(reason: .settings)
-        let created = settingsWindow == nil
-        if settingsWindow == nil {
+        settings.show { drafts in
             let creation = Self.signposter.beginInterval("createSettings")
+            defer { Self.signposter.endInterval("createSettings", creation) }
             _ = workspaces // A diagnostic launch may go straight to Settings.
 #if DEBUG
             let settingsView = SettingsView(
                 model: model,
-                openSetup: { [weak self] in self?.showSetupAssistant() }
+                openSetup: { [weak self] in self?.showSetupAssistant() },
+                layoutEditor: drafts.layout,
+                workspaceEditor: drafts.workspace
             )
 #else
             let settingsView = SettingsView(
@@ -1260,18 +1268,16 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                     }
                 ),
                 checkForUpdates: { [weak self] in self?.checkForUpdates(nil) },
-                openSetup: { [weak self] in self?.showSetupAssistant() }
+                openSetup: { [weak self] in self?.showSetupAssistant() },
+                layoutEditor: drafts.layout,
+                workspaceEditor: drafts.workspace
             )
 #endif
             let host = NSHostingController(rootView: settingsView)
             let window = SettingsWindowChrome.makeSettingsWindow(
                 host: host, title: "\(BetterTileVariant.displayName) Settings")
             window.delegate = self
-            settingsWindow = window
-            Self.signposter.endInterval("createSettings", creation)
-        }
-        if let settingsWindow {
-            SettingsWindowChrome.present(settingsWindow, created: created)
+            return window
         }
     }
 
@@ -1335,6 +1341,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         if window === settingsWindow { model.settingsForeground.clear() }
         let interval = Self.signposter.beginInterval("closeWindow")
         defer { Self.signposter.endInterval("closeWindow", interval) }
+        if window === settingsWindow { settings.windowWillClose() }
         model.flushConfiguration()
         // Read visibility after AppKit has finished closing the window.
         Task { @MainActor [weak self] in self?.model.ownWindowGeometryChanged() }
@@ -1866,6 +1873,26 @@ struct MenuPanelAnimation {
     static func transform(scale: CGFloat, pivot: NSPoint, origin: NSPoint) -> CATransform3D {
         CATransform3DMakeAffineTransform(CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
             tx: (pivot.x - origin.x) * (1 - scale), ty: (pivot.y - origin.y) * (1 - scale)))
+    }
+}
+
+/// Keeps the closed menu panel for a quick second look, then lets it go.
+@MainActor final class MenuPanelHolder<Content: View> {
+    var panel: MenuPanelController<Content>?
+    private let idle: IdleRelease
+
+    init(idle: IdleRelease = IdleRelease()) { self.idle = idle }
+
+    /// Without its menu bar icon the panel cannot open again, so it goes at once.
+    func didClose(canOpenAgain: Bool) {
+        if canOpenAgain { idle.start { [weak self] in self?.releaseIfClosed() } } else { releaseIfClosed() }
+    }
+
+    /// Does nothing while the panel is open or its closing animation runs.
+    func releaseIfClosed() {
+        guard panel?.phase == .hidden else { return }
+        idle.cancel()
+        panel = nil
     }
 }
 

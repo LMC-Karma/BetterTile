@@ -85,7 +85,15 @@ extension BetterTileModel {
             availableDisplays.map { runtime.desktopCommands(on: $0.id).count }.max() ?? 0
         } ?? 0
         let named = workspaceRuntime?.bindings.catalog.entries ?? []
-        return .init(layouts: savedLayoutActions.entries.map { ($0.file, $0.name) }, desktops: max(4, desktops),
+        var layouts = savedLayoutActions.entries.map { (file: $0.file, name: $0.name) }
+        if !savedLayoutsEnabled {
+            // The library is not read while the feature is off. The layouts in the slots stay listed.
+            let files = configuration.layoutWheel.names(commands.title).keys.compactMap { command in
+                if case let .savedLayout(file) = command { file } else { nil }
+            }
+            layouts = files.sorted().map { ($0, commands.title(.savedLayout(file: $0))) }
+        }
+        return .init(layouts: layouts, desktops: max(4, desktops),
                      workspaces: named.compactMap { entry in entry.customName.map { (entry.id.rawValue, $0) } })
     }
 }

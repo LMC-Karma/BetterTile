@@ -160,6 +160,13 @@ final class BetterTileModel {
     let savedLayoutTarget = SavedLayoutTarget()
     let appGroupsStore: AppGroupsStore
     private var appGroupsLoadTask: Task<Void, Never>?
+    /// The switch of Saved Layouts. No value means on, as before the switch.
+    static let savedLayoutsKey = "BetterTileSavedLayoutsEnabled"
+    static let savedLayoutsOff = "Saved Layouts is off."
+    static let layoutWheelOff = "Layout Wheel is off."
+    private let featureDefaults: UserDefaults?
+    /// The app watches the library. A test that supplies a watcher runs it too.
+    private let watchesSavedLayouts: Bool
     let savedLayoutActions: SavedLayoutActions
     let commandSettings: CommandSettingsStore
     @ObservationIgnored private(set) lazy var commands = CommandCenter(model: self)
@@ -300,6 +307,9 @@ final class BetterTileModel {
     @ObservationIgnored private(set) lazy var focusFrame: FocusFrameHookup = makeFocusFrameHookup()
     /// Automatic Apply shows one pill on each display, so two displays do not replace each other's.
     private var automaticResultPills: [DisplayID: ResultPillController] = [:]
+    /// The displays whose automatic pill has an Apply button. The button needs
+    /// the display bindings, so it goes when Saved Layouts goes off.
+    private var pillsThatApply: Set<DisplayID> = []
     private var sessionStore = LayoutSessionStore() {
         didSet {
             if let applier = savedLayoutApplier, applier.tracksUndoSessions {
@@ -880,6 +890,8 @@ final class BetterTileModel {
         savedLayoutFiles: SavedLayoutFiles? = nil,
         appGroupsStore: AppGroupsStore? = nil,
         motionDefaults: UserDefaults? = nil,
+        featureDefaults: UserDefaults? = nil,
+        savedLayoutWatcher: (any SavedLayoutWatching)? = nil,
         shortcutMonitor: GlobalShortcutMonitor? = nil,
         gestureEvents: SharedGestureEventMonitor? = nil,
         clock: BetterTileClock = .live,
@@ -903,8 +915,13 @@ final class BetterTileModel {
         }
         if startRuntime { savedLayoutInputCheckpoint = { await SavedLayoutInputTurn(clock: clock).wait() } }
         runsActionRegistration = startRuntime || shortcutMonitor != nil
+        watchesSavedLayouts = startRuntime || savedLayoutWatcher != nil
+        let switches = featureDefaults ?? (startRuntime && suppliedSystem == nil ? .standard : nil)
+        self.featureDefaults = switches
         savedLayoutActions = .init(files: savedLayoutFiles ?? (startRuntime ? .standard
-            : .init(directory: store.fileURL.deletingLastPathComponent().appendingPathComponent("Saved Layouts"))))
+            : .init(directory: store.fileURL.deletingLastPathComponent().appendingPathComponent("Saved Layouts"))),
+            watcher: savedLayoutWatcher ?? SavedLayoutFileWatcher(),
+            isEnabled: switches?.object(forKey: Self.savedLayoutsKey) == nil || switches?.bool(forKey: Self.savedLayoutsKey) == true)
         self.appGroupsStore = appGroupsStore ?? (startRuntime
             ? AppGroupsStore(directory: savedLayoutActions.files.directory.deletingLastPathComponent())
             : AppGroupsStore(directory: savedLayoutActions.files.directory.deletingLastPathComponent(), catalog: { [] }, defaultBrowserURL: { nil }))
@@ -1149,8 +1166,13 @@ final class BetterTileModel {
         layoutWheel.commitHandler = { [weak self] command, target in
             self?.performLayoutWheel(command, for: target)
         }
-        layoutWheel.unavailableHandler = { [weak self] reason, target in
-            self?.presentLayoutWheelUnavailable(reason, displayID: target.displayID)
+        layoutWheel.unavailableHandler = { [weak self] command, reason, target in
+            // These commands place no window, so "Couldn’t apply layout" would be wrong.
+            if case let .app(command) = command {
+                self?.commands.refuse(command, reason, .wheel(target))
+            } else {
+                self?.presentLayoutWheelUnavailable(reason, displayID: target.displayID)
+            }
         }
         layoutWheel.monitoringFailureHandler = { [weak self] failure in
             self?.layoutWheelMonitoringFailure = failure
@@ -1201,7 +1223,7 @@ final class BetterTileModel {
             self?.navigateSavedLayoutWheel(command, target: target)
         }
         refreshSavedLayoutActions()
-        if startRuntime { savedLayoutActions.start() }
+        if watchesSavedLayouts { savedLayoutActions.start() }
         if startRuntime {
             dragSnap.start()
             titleBarDoubleClick.start()
@@ -1557,6 +1579,7 @@ final class BetterTileModel {
         _ command: LayoutWheelCommand,
         for target: LayoutWheelTarget
     ) -> LayoutWheelPreviewOutcome {
+        if !savedLayoutsEnabled, command.needsSavedLayouts { return .unavailable(reason: Self.savedLayoutsOff) }
         switch command {
         case .savedLayouts, .moreSavedLayouts, .moreLayoutChoices: return .ready(placements: [])
         case let .savedLayout(file, _):
@@ -3579,11 +3602,13 @@ final class BetterTileModel {
         do {
             let validated = try candidate.validated()
             guard validated != configuration else { return true }
+            // A new choice must not take the keys of a stored layout shortcut,
+            // also while Saved Layouts is off.
             for (file, settings) in savedLayoutActions.store.values {
                 if let key = settings.shortcut,
                    let problem = SavedLayoutShortcutPolicy.conflict(key, configuration: validated, layouts: [:]),
                    SavedLayoutShortcutPolicy.conflict(key, configuration: configuration, layouts: [:]) == nil {
-                    let reason = "\(problem) Saved Layout: \(savedLayoutActions.names[file] ?? "Saved Layout")."
+                    let reason = "\(problem) Saved Layout: \(savedLayoutActions.name(of: file) ?? "Saved Layout")."
                     if validated.layoutWheel != configuration.layoutWheel { layoutWheelRefusal = reason }
                     statusMessage = reason; savedLayoutActions.message = reason; return false
                 }
@@ -12232,6 +12257,7 @@ extension BetterTileModel {
     }
 
     func savedLayoutProblem(_ file: String) -> String? {
+        guard savedLayoutsEnabled else { return Self.savedLayoutsOff }
         guard hasAccessibilityPermission else { return "Needs Accessibility access" }
         guard savedLayoutActions.entries.contains(where: { $0.file == file }) else {
             return "This Saved Layout is no longer in the library."
@@ -12244,8 +12270,10 @@ extension BetterTileModel {
         guard let applier = savedLayoutApplier, !applier.isBusy else {
             return "Another layout is applying. Try again when it finishes."
         }
-        if let displayID { return applier.canUndo(on: displayID) ? nil : "There is no Apply to undo on this display." }
-        return applier.canUndo ? nil : "There is no Apply to undo."
+        // An earlier Apply or a restored workspace can still be undone.
+        if displayID.map(applier.canUndo(on:)) ?? applier.canUndo { return nil }
+        guard savedLayoutsEnabled else { return Self.savedLayoutsOff }
+        return displayID == nil ? "There is no Apply to undo." : "There is no Apply to undo on this display."
     }
 
     func undoApply(on displayID: DisplayID?) { savedLayoutApplier?.startUndo(displayID: displayID) }
@@ -12256,6 +12284,7 @@ extension BetterTileModel {
     }
 
     func saveCurrentLayoutProblem(on displayID: DisplayID?, inUse: CommandTarget.DisplayInUse? = nil) -> String? {
+        guard savedLayoutsEnabled else { return Self.savedLayoutsOff }
         guard hasAccessibilityPermission else { return "Save Current Layout needs Accessibility access." }
         guard savedLayoutApplier?.isBusy == false else { return "Wait until Apply finishes." }
         return captureDisplayID(displayID, inUse) == nil ? "Focus an app window to save its layout." : nil
@@ -12291,9 +12320,11 @@ extension BetterTileModel {
     }
 
     /// Everything that wins over a command. An older version can store a clash.
-    private func commandConflict(_ command: AppCommand, _ key: BetterTileCore.KeyboardShortcut) -> String? {
+    /// `recording`: a new shortcut also leaves the keys of layouts that are off now.
+    private func commandConflict(_ command: AppCommand, _ key: BetterTileCore.KeyboardShortcut, recording: Bool = false) -> String? {
         if SavedLayoutShortcutPolicy.isDesktopNumber(key) { return "This shortcut is reserved by macOS. Choose another shortcut." }
-        return SavedLayoutShortcutPolicy.conflict(key, configuration: configuration, layouts: savedLayoutActions.store.values,
+        return SavedLayoutShortcutPolicy.conflict(key, configuration: configuration,
+            layouts: recording ? savedLayoutActions.store.values : savedLayoutActions.activeSettings,
             names: savedLayoutActions.names, commands: commandShortcuts.filter { $0.key != command },
             commandTitle: commands.title, switcher: switcherTrigger)
     }
@@ -12316,7 +12347,7 @@ extension BetterTileModel {
         if let problem = commandSettingsProblem { return problem }
         if let key {
             guard key.isUsable else { return "Use at least one of ⌘, ⌥, ⌃ or ⇧ with a key." }
-            if let conflict = commandConflict(command, key) { return conflict }
+            if let conflict = commandConflict(command, key, recording: true) { return conflict }
         }
         commandSettings.update { $0.shortcuts[command.id] = key }
         scheduleConfigurationSave()
@@ -12528,6 +12559,7 @@ extension BetterTileModel {
     @discardableResult func applySavedLayoutAction(_ file: String, display requested: DisplayID? = nil,
                                                 on expected: SavedLayoutDesktop? = nil, reviewed: SavedLayoutReview? = nil, selectedInSettings: Bool = false) -> Bool {
         invalidateMenuPanelFocusReplay()
+        guard savedLayoutsEnabled else { statusMessage = Self.savedLayoutsOff; return false }
         guard let applier = savedLayoutApplier, !applier.isBusy else {
             statusMessage = "Another layout is applying. Try again when it finishes."
             savedLayoutActions.message = statusMessage; return false
@@ -12591,7 +12623,7 @@ extension BetterTileModel {
         "macOS could not register this shortcut. It may be in use. Choose another shortcut."
 
     func savedLayoutShortcutProblem(_ file: String) -> String? {
-        guard let key = savedLayoutActions.store.settings(for: file).shortcut else { return nil }
+        guard savedLayoutsEnabled, let key = savedLayoutActions.store.settings(for: file).shortcut else { return nil }
         return SavedLayoutShortcutPolicy.conflict(key, configuration: configuration,
             layouts: savedLayoutActions.store.values, excluding: file, names: savedLayoutActions.names)
             ?? (savedLayoutShortcutFailures.contains(file) ? Self.shortcutNotRegistered : nil)
@@ -12611,7 +12643,7 @@ extension BetterTileModel {
     func refreshSavedLayoutActions() {
         workspaceShortcutChanged?()
         displayTriggerRuntime?.pruneRuns()
-        let values = savedLayoutActions.store.values
+        let values = savedLayoutActions.activeSettings
         let named = values.compactMapValues(\.shortcut).filter { file, key in
             savedLayoutActions.entries.contains { $0.file == file }
                 && SavedLayoutShortcutPolicy.conflict(key, configuration: configuration,
@@ -12640,6 +12672,10 @@ extension BetterTileModel {
     func settingsSavedLayoutApplyStarted() { savedLayoutActionFile = nil }
 
     func navigateSavedLayoutWheel(_ command: LayoutWheelCommand, target: LayoutWheelTarget) {
+        if !savedLayoutsEnabled, command.needsSavedLayouts {
+            commands.refuse(.action(.savedLayoutsMenu), Self.savedLayoutsOff, .wheel(target))
+            return
+        }
         switch command {
         case .moreSavedLayouts:
             savedLayoutActions.refresh()
@@ -12673,14 +12709,7 @@ extension BetterTileModel {
                   session.nativeSpaceID == desktop.spaceID else { return nil }
             return session.id
         }
-        let groups = appGroupsStore
-        applier.isLoadingAppGroups = true
-        let load = Task { @MainActor [weak applier] in
-            await groups.load()
-            applier?.appGroupsDidLoad()
-        }
-        appGroupsLoadTask = load
-        applier.prepareAppGroups = { await load.value }
+        applier.prepareAppGroups = { [weak self] in await self?.appGroupsLoadTask?.value }
         applier.placementSnapshot = { [weak self] in
             guard let self else { throw CancellationError() }
             return try self.savedLayoutApplySnapshot(refresh: false)
@@ -12697,9 +12726,64 @@ extension BetterTileModel {
             savedLayoutDisplayName(id, among: displays) { self?.savedLayoutScreenName($0) }
         }
         applier.reservesOtherOwnerWindow = { [weak self] window in self?.reservesPaneOwnerWindow(window) ?? true }
-        applier.didFinish = { [weak self] in self?.schedulePendingWindowEvents() }
+        applier.didFinish = { [weak self] in
+            guard let self else { return }
+            // Saved Layouts went off during a workspace restore or an Undo.
+            if !savedLayoutsEnabled { sessionStore.endFollowing() }
+            schedulePendingWindowEvents()
+        }
         savedLayoutApplier = applier
+        if savedLayoutsEnabled { startSavedLayouts(applier) }
+    }
+
+    /// App Groups need the list of installed apps, and the display bindings
+    /// follow the displays. Both run only while Saved Layouts is on.
+    private func startSavedLayouts(_ applier: SavedLayoutApplier) {
+        let groups = appGroupsStore
+        applier.isLoadingAppGroups = true
+        appGroupsLoadTask = Task { @MainActor [weak self, weak applier] in
+            await groups.load()
+            guard !Task.isCancelled else {
+                if self?.savedLayoutsEnabled != true { groups.releaseApplications() }
+                return
+            }
+            applier?.appGroupsDidLoad()
+        }
         configureDisplayTriggers(applier)
+    }
+
+    var savedLayoutsEnabled: Bool { savedLayoutActions.isEnabled }
+
+    /// Turns Saved Layouts on or off. Off stops the file watcher, the display
+    /// triggers, the app list, the shortcuts and the menus. It deletes nothing.
+    func setSavedLayoutsEnabled(_ enabled: Bool) {
+        guard enabled != savedLayoutsEnabled, !isShutDown else { return }
+        featureDefaults?.set(enabled, forKey: Self.savedLayoutsKey)
+        guard let applier = savedLayoutApplier else { savedLayoutActions.setEnabled(enabled); return }
+        if enabled {
+            savedLayoutActions.setEnabled(true)
+            // The current displays are the starting point, so no binding fires now.
+            startSavedLayouts(applier)
+            if watchesSavedLayouts { savedLayoutActions.start() }
+            return
+        }
+        displayTriggerRuntime?.stop()
+        // Its cancelled task still ends, and must not offer Apply after this.
+        displayTriggerRuntime?.notice = { _ in }
+        displayTriggerRuntime = nil
+        for display in pillsThatApply { automaticResultPills[display]?.hide() }
+        pillsThatApply = []
+        applier.cancelSavedLayout()
+        appGroupsLoadTask?.cancel()
+        appGroupsLoadTask = nil
+        applier.isLoadingAppGroups = false
+        appGroupsStore.releaseApplications()
+        // The windows stay where they are. New windows no longer join a layout.
+        // A workspace restore or an Undo commits only to the session it started
+        // from, so following ends when that run does.
+        if !applier.isRestoring { sessionStore.endFollowing() }
+        savedLayoutActionFile = nil
+        savedLayoutActions.setEnabled(false)
     }
 
     private func configureDisplayTriggers(_ applier: SavedLayoutApplier) {
@@ -12742,14 +12826,15 @@ extension BetterTileModel {
     private func presentAutomaticNotice(_ notice: DisplayTriggerNotice) {
         statusMessage = notice.detail
         showAutomaticPill(.layoutResult(title: notice.title, detail: notice.detail, kind: notice.kind, actions: notice.actions),
-                          displayID: notice.displayID)
+                          displayID: notice.displayID, applies: !notice.actions.isEmpty)
     }
 
-    private func showAutomaticPill(_ feedback: ResultPillFeedback, displayID: DisplayID?) {
+    private func showAutomaticPill(_ feedback: ResultPillFeedback, displayID: DisplayID?, applies: Bool = false) {
         lastActionFeedback = feedback
         let displays = system.displays()
         guard let display = displayID.flatMap({ id in displays.first { $0.id == id } })
                 ?? displays.first(where: \.isMain) ?? displays.first else { return }
+        if applies { pillsThatApply.insert(display.id) } else { pillsThatApply.remove(display.id) }
         // A suppressed pill still replaces the older one on its display.
         guard resultPillsShow(feedback.kind) else { automaticResultPills[display.id]?.hide(); return }
         let controller = automaticResultPills[display.id] ?? resultPillFactory()
@@ -13117,6 +13202,16 @@ extension BetterTileModel {
         }
         if !plan.isEmpty { refreshDividerBoundaries(windows: (try? observeVisibleWindows()) ?? snapshot.windows) }
         return true
+    }
+}
+
+private extension LayoutWheelCommand {
+    /// The wheel's own steps to a Saved Layout. The catalog commands answer in `CommandCenter`.
+    var needsSavedLayouts: Bool {
+        switch self {
+        case .savedLayouts, .moreSavedLayouts, .savedLayout: true
+        default: false
+        }
     }
 }
 

@@ -170,6 +170,17 @@ import Testing
         try #require(isOpen, "The app preview did not open")
     }
 
+    func openDesktopPreview() async throws {
+        if runtime.switching.barPlacement != .dock {
+            pointer = BTPoint(x: edge == .left ? 999 : 1, y: 400)
+            await run(60)
+        } else { await run(60) }
+        // The second desktop is not current, so its number is a plain target.
+        pointer = try #require(runtime.placement?.desktopCenter(at: 1))
+        await run(400)
+        try #require(isOpen, "The desktop preview did not open")
+    }
+
     func moveIntoPreview() async throws {
         pointer = try #require(runtime.drawerFrame).center
         await run(48)

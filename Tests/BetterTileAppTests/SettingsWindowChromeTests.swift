@@ -116,7 +116,7 @@ import Testing
         } else {
             window = SettingsWindowChrome.makeSettingsWindow(host: host, title: Self.title,
                                                              frameAutosaveName: Self.frameAutosaveName) {
-                OffscreenTestWindow(contentViewController: $0)
+                OffscreenTestWindow(contentRect: $0, styleMask: $1, backing: .buffered, defer: true)
             }
             window.setContentSize(size)
             window.orderFrontRegardless()

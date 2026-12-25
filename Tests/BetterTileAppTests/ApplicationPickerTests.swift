@@ -122,6 +122,46 @@ private struct CatalogFixture {
     #expect(scans.withLock { $0 } == 2)
 }
 
+private actor CatalogScanProbe {
+    private(set) var calls = 0
+    private var blocked = true
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    let started: AsyncStream<Void>.Continuation
+
+    init(started: AsyncStream<Void>.Continuation) { self.started = started }
+
+    func load() async -> [ApplicationChoice] {
+        calls += 1
+        let count = calls
+        started.yield(())
+        if blocked { await withCheckedContinuation { waiters.append($0) } }
+        return [appChoice("test.scan.\(count)", "Scan \(count)")]
+    }
+
+    func release() {
+        blocked = false
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}
+
+@Test(.appTestApplication) func aReleasedInstalledAppCatalogKeepsNothingAndReadsAgain() async {
+    let (started, scanStarted) = AsyncStream<Void>.makeStream()
+    let probe = CatalogScanProbe(started: scanStarted)
+    let catalog = InstalledApplicationCatalog(now: { Date(timeIntervalSince1970: 0) }, load: { await probe.load() })
+    let first = Task { await catalog.applications() }
+    var starts = started.makeAsyncIterator()
+    _ = await starts.next()
+    await catalog.release()
+    await probe.release()
+    #expect(await first.value.map(\.id) == ["test.scan.1"], "A caller that waits still gets its answer")
+    #expect(await catalog.applications().map(\.id) == ["test.scan.2"], "The released scan is not kept")
+    #expect(await catalog.applications().map(\.id) == ["test.scan.2"])
+    await catalog.release()
+    #expect(await catalog.cached == nil, "The memory of the list goes too")
+    #expect(await catalog.applications().map(\.id) == ["test.scan.3"])
+}
+
 // Native controls stay unordered. Events go only to this process's field editor.
 @MainActor private final class PickerPanelProbe: NSOpenPanel {
     var owner: NSWindow?
@@ -365,6 +405,23 @@ private struct CatalogFixture {
         #expect(harness.window.firstResponder === editor)
         #expect(harness.chosen?.id == (query == "AirPort" ? airport.id : textEdit.id))
         #expect(harness.choiceCount == 1)
+    }
+
+    /// Saved Layouts goes off. The next Tabbed picker must not open with an empty list.
+    @Test func releasedListsArePreparedAgain() async {
+        let recent = RecentApplications(defaults: MemoryDefaults())
+        let catalog = InstalledApplicationCatalog(load: { [appChoice("test.notes", "Notes")] }, isPresent: { _ in true })
+        func prepare() async {
+            await recent.prepare(installed: { await catalog.applications() }, running: { [] }, resolve: { _ in nil })?.value
+        }
+        await prepare()
+        #expect(recent.lastLoaded.installed.count == 1)
+        #expect(await catalog.cached?.count == 1)
+        await AppGroupsStore.releaseInstalledApplications(recent: recent, catalog: catalog).value
+        #expect(recent.lastLoaded.installed.isEmpty && recent.lastLoaded.captions.isEmpty)
+        #expect(await catalog.cached == nil)
+        await prepare()
+        #expect(recent.lastLoaded.installed.map(\.id) == ["test.notes"])
     }
 
     @Test func browseCancelCanReopenAndPickerRemovalCancelsPendingPanel() async throws {

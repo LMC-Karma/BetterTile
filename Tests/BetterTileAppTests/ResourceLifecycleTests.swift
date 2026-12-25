@@ -1,5 +1,6 @@
 import AppKit
 import BetterTileCore
+import BetterTileTestSupport
 import SwiftUI
 import Testing
 @testable import BetterTileApp
@@ -72,21 +73,62 @@ struct ResourceLifecycleTests {
         #expect(parent.contentView?.subviews.isEmpty == true)
     }
 
-    @Test func menuPanelReleasesControllersAfter100Presentations() async {
-        _ = NSApplication.shared
-        var controllers: [WeakResource<MenuPanelController<Text>>] = []
-        for _ in 0..<100 {
-            autoreleasepool {
-                let controller = MenuPanelController(rootView: Text("Resource lifecycle"), appearance: .init(),
-                    presentWindow: { _ in }, reduceMotion: { true }, animate: { _, finish in finish() })
-                controllers.append(WeakResource(controller))
-                controller.show(relativeTo: NSRect(x: 12500, y: 800, width: 24, height: 24),
-                                visibleFrame: NSRect(x: 12000, y: 0, width: 1200, height: 800))
-                controller.dismiss()
-            }
+    @Test func aMenuPanelInUseStaysWhenTheIdleWaitRunsOut() async {
+        let clock = ManualClock()
+        let holder = MenuPanelHolder<Text>(idle: IdleRelease(clock: clock.clock))
+        var finish: [@MainActor () -> Void] = []
+        func show() {
+            let controller = holder.panel ?? MenuPanelController(rootView: Text("Panel"), appearance: .init(),
+                presentWindow: { _ in }, onDidClose: { _ in holder.didClose(canOpenAgain: true) },
+                reduceMotion: { true }, animate: { finish.append($1) })
+            holder.panel = controller
+            controller.show(relativeTo: NSRect(x: 12500, y: 800, width: 24, height: 24),
+                            visibleFrame: NSRect(x: 12000, y: 0, width: 1200, height: 800))
         }
-        await Task.yield()
-        #expect(controllers.allSatisfy { $0.value == nil })
+        func animationEnds() { let ended = finish; finish = []; ended.forEach { $0() } }
+
+        show()
+        let first = holder.panel
+        holder.releaseIfClosed()
+        #expect(holder.panel?.phase == .opening)
+        animationEnds()
+        holder.releaseIfClosed()
+        #expect(holder.panel?.phase == .shown)
+        first?.dismiss()
+        holder.releaseIfClosed()
+        #expect(holder.panel?.phase == .closing)
+        animationEnds()
+        await clock.waitForSleepers(count: 1)
+
+        // Open again before the minute ends. The old wait runs out while the panel shows.
+        clock.advance(by: .seconds(59))
+        show()
+        animationEnds()
+        clock.advance(by: .seconds(2))
+        for _ in 0..<50 { await Task.yield() }
+        #expect(holder.panel === first && first?.phase == .shown)
+    }
+
+    @Test(arguments: [true, false]) func aClosedMenuPanelLetsGoOfItsWindow(canOpenAgain: Bool) async {
+        let clock = ManualClock()
+        let holder = MenuPanelHolder<Text>(idle: IdleRelease(clock: clock.clock))
+        weak var panel: NSPanel?
+        autoreleasepool {
+            let controller = MenuPanelController(rootView: Text("Panel"), appearance: .init(), presentWindow: { _ in },
+                onDidClose: { _ in holder.didClose(canOpenAgain: canOpenAgain) }, reduceMotion: { true }, animate: { $1() })
+            holder.panel = controller
+            panel = controller.panel
+            controller.show(relativeTo: NSRect(x: 12500, y: 800, width: 24, height: 24),
+                            visibleFrame: NSRect(x: 12000, y: 0, width: 1200, height: 800))
+            controller.dismiss()
+        }
+        #expect((holder.panel != nil) == canOpenAgain, "Without its icon the panel goes at once")
+        if canOpenAgain {
+            await clock.waitForSleepers(count: 1)
+            clock.advance(by: .seconds(60))
+        }
+        #expect(await waitFor { holder.panel == nil && panel == nil })
+        #expect(clock.pendingSleepCount == 0, "Nothing repeats at rest")
     }
 }
 

@@ -42,6 +42,8 @@ struct SettingsSearchEntry: Sendable {
     var key: SettingsSearchKey
     var group: String?
     var keywords: [String]
+    /// The name of the same setting on the Features page. It opens this one first.
+    var names: [String] = []
     var reveal: SettingsSearchReveal?
     /// Where to land, in order, while the setting is hidden: the switch that hides it, then its group.
     var parents: [SettingsSearchKey]
@@ -61,14 +63,14 @@ struct SettingsSearchEntry: Sendable {
 /// Keywords are words a person might type that the title does not hold. General synonyms, such as "monitor" for
 /// "display", are in `SearchConcepts` and need no entry here.
 @MainActor enum SettingsSearchIndex {
-    static let entries: [SettingsSearchEntry] = general + windowLayout + shortcuts + snapZones + menuBar + layoutWheel
+    static let entries: [SettingsSearchEntry] = general + features + windowLayout + shortcuts + snapZones + menuBar + layoutWheel
         + applicationRules + savedLayouts + workspaces + windowSwitcher + windowPreviews + desktopBar
 
     static let byKey: [SettingsSearchKey: SettingsSearchEntry] =
         Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
 
     static let index = SearchIndex(entries.map {
-        SearchEntry(title: $0.title, keywords: $0.keywords, group: $0.group, page: $0.page.rawValue, priority: $0.priority)
+        SearchEntry(title: $0.title, keywords: $0.keywords, names: $0.names, group: $0.group, page: $0.page.rawValue, priority: $0.priority)
     })
 
     // MARK: - Pages
@@ -120,6 +122,20 @@ struct SettingsSearchEntry: Sendable {
     ]
 #endif
 
+    /// Each switch is also on the feature's own page, which comes first for the feature's name.
+    private static let features: [SettingsSearchEntry] =
+        page(.features, "turn off, turn off features, turn features on or off, disable, disable features, enable features, switch off, memory, ram, memory use, less memory, lightweight, minimal, unused, modules")
+        + group(.features, "Features", "", [
+            row("Drag Snapping", "turn off snapping, disable snapping, turn off, disable", priority: -6),
+            row("Linked Resizing", "turn off linked resizing, disable linked resize, turn off, disable", priority: -6),
+            row("Layout Wheel", "turn off wheel, disable radial menu, turn off, disable", priority: -6),
+            row("Window Switcher", "turn off switcher, disable alt tab, turn off, disable", priority: -6),
+            row("Dock Window Previews", "turn off dock previews, disable dock hover, turn off, disable", priority: -6),
+            row("Desktop Bar", "turn off desktop bar, disable bar, turn off, disable", priority: -6),
+            row("Saved Layouts", "turn off saved layouts, disable layouts, turn off, disable", priority: -6),
+            row("Focus Effects", "turn off effects, disable focus effects, turn off, disable", priority: -6),
+        ])
+
     private static let adaptive = SettingsSearchReveal.mode(.bento)
     private static let tabbed = SettingsSearchReveal.mode(.tabbed)
 
@@ -132,7 +148,8 @@ struct SettingsSearchEntry: Sendable {
             row("Leave space for Dock", "dock area, reserve dock space, dock overlap, auto hide dock, autohide dock, windows behind dock, dock gap, bottom space"),
         ])
         + group(.windowLayout, "Mode settings", "show settings for, manual settings, adaptive settings, tabbed settings", [
-            row("Resize adjacent windows together", "linked resizing, linked resize, resize neighbors, resize both windows, shared edge, side by side resize, split view resize", reveal: .mode(.manual)),
+            row("Resize adjacent windows together", "linked resize, resize neighbors, resize both windows, shared edge, side by side resize, split view resize",
+                names: ["linked resizing"], reveal: .mode(.manual)),
             row("New window side", "where new windows open, new window position, insert side, open to the left, open to the right, spawn direction, split direction, new pane, second window", reveal: adaptive),
             row("Balance on new window", "equalize, equal sizes, even sizes, rebalance, distribute evenly, same size windows, reset pane sizes", reveal: adaptive),
             row("Pane gap", "gaps, spacing, inner gap, space between windows, margin between windows, window gap, distance between windows, breathing room", reveal: adaptive),
@@ -369,7 +386,8 @@ struct SettingsSearchEntry: Sendable {
             row("Pictures from other desktops", "thumbnails, thumbnails of other spaces, other desktops, remote pictures"),
         ])
         + group(.windowPreviews, "Dock hover", "dock, side by side, stacked, preview direction, preview layout, dock preview layout", [
-            row("Show windows on hover", "dock previews, hover dock icon, point to dock app, dock peek, preview on hover, windows from dock, taskbar previews"),
+            row("Show windows on hover", "dock previews, hover dock icon, point to dock app, dock peek, preview on hover, windows from dock, taskbar previews",
+                names: ["dock window previews"]),
             row("Style", "preview style, regular, compact, preview titles, hide titles", priority: -4),
         ])
         + group(.windowPreviews, "Picture size", "preview size, thumbnail size, bigger previews, small, medium, large, larger thumbnails", [
@@ -405,14 +423,15 @@ struct SettingsSearchEntry: Sendable {
     private struct Row {
         var title: String
         var keywords: String
+        var names: [String]
         var reveal: SettingsSearchReveal?
         var parents: [String]
         var priority: Double
     }
 
-    private static func row(_ title: String, _ keywords: String = "", reveal: SettingsSearchReveal? = nil,
+    private static func row(_ title: String, _ keywords: String = "", names: [String] = [], reveal: SettingsSearchReveal? = nil,
                             parents: [String] = [], priority: Double = 0) -> Row {
-        Row(title: title, keywords: keywords, reveal: reveal, parents: parents, priority: priority)
+        Row(title: title, keywords: keywords, names: names, reveal: reveal, parents: parents, priority: priority)
     }
 
     private static func tuning(_ tab: LayoutWheelFineTuningTab, _ rows: [Row]) -> [Row] {
@@ -436,6 +455,7 @@ struct SettingsSearchEntry: Sendable {
     /// never as a result.
     static let untitledGroups: Set<SettingsSearchKey> = [
         .init(page: .general, kind: .group, title: "Status"),
+        .init(page: .features, kind: .group, title: "Features"),
         .init(page: .snapZones, kind: .group, title: "Snapping"),
         .init(page: .layoutWheel, kind: .group, title: "Wheel"),
         .init(page: .applicationRules, kind: .group, title: "Rules"),
@@ -463,7 +483,7 @@ struct SettingsSearchEntry: Sendable {
                                  parents: keys(parents) + [.page(page)], priority: priority - 1))
         }
         return entries + rows.map { row in
-            .init(key: .init(page: page, kind: .setting, title: row.title), group: title, keywords: words(row.keywords),
+            .init(key: .init(page: page, kind: .setting, title: row.title), group: title, keywords: words(row.keywords), names: row.names,
                   reveal: row.reveal, parents: keys(row.parents) + [groupKey] + keys(parents) + [.page(page)],
                   priority: row.priority)
         }

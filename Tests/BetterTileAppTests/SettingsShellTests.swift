@@ -9,7 +9,7 @@ import Testing
 /// Each test drives the real window content through AppKit, as a person would.
 @MainActor @Suite(.appTestApplication, .serialized, .settingsUI) struct SettingsShellTests {
     // Sidebar rows with an empty query: section headers count as rows.
-    // General starts at 1. Window Management starts at 3. Switching & Dock starts at 11.
+    // General starts at 1. Window Management starts at 4. Switching & Dock starts at 12.
     private static let unfilteredRowCount = 4 + SettingsDestination.allCases.count
 
     /// Also when the page shown before has results of its own.
@@ -47,7 +47,7 @@ import Testing
         }
         try shell.type("")
         try await shell.waitFor("the Shortcuts page again") {
-            shell.switchCount == 1 && shell.sidebarRows == Self.unfilteredRowCount && shell.selectedSidebarRow == 6
+            shell.switchCount == 1 && shell.sidebarRows == Self.unfilteredRowCount && shell.selectedSidebarRow == 7
         }
     }
 
@@ -140,7 +140,7 @@ import Testing
             shell.findBox?.stringValue == "dock icon" && shell.sidebarRows == nil && shell.pageSubtitleIsShown(.general)
         }
         model.requestedSettingsDestination = destination
-        let row = destination == .shortcuts ? 6 : 7
+        let row = destination == .shortcuts ? 7 : 8
         try await shell.waitFor("the \(destination.rawValue) page with an empty search") {
             model.requestedSettingsDestination == nil && shell.findBox?.stringValue == ""
                 && shell.sidebarRows == Self.unfilteredRowCount && shell.selectedSidebarRow == row
@@ -164,7 +164,7 @@ import Testing
         for (index, page) in SettingsDestination.switchingDestinations.enumerated() {
             f.model.requestedSettingsDestination = page
             try await shell.waitFor("the \(page.rawValue) page") {
-                shell.pageSubtitleIsShown(page) && shell.selectedSidebarRow == 11 + index
+                shell.pageSubtitleIsShown(page) && shell.selectedSidebarRow == 12 + index
                     && f.model.requestedSettingsDestination == nil
             }
             #expect(shell.window === window)
