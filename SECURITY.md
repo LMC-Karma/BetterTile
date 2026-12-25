@@ -88,6 +88,9 @@ stops saving for that session. See
 
 ## Permissions
 
+Release 0.7.4 uses Accessibility only. Window Previews and Glide come with the
+next release.
+
 BetterTile needs Accessibility to move and resize windows. Two optional
 features share the macOS Screen Recording grant. Each has its own opt-in.
 

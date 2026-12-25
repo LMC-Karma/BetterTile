@@ -5,7 +5,8 @@ fastest way to get help.
 
 ## Get help
 
-1. Read the [FAQ in the README](README.md#faq). It covers first launch,
+1. Read [Troubleshooting in the README](README.md#troubleshooting). It lists
+   known problems and what to try. Then read the [FAQ](README.md#faq). It covers first launch,
    Accessibility permission, checking a download, uninstalling, and where
    BetterTile stores settings.
 2. Read the [website](https://lmc-karma.github.io/BetterTile/) for feature

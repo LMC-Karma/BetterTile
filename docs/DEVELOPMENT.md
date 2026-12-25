@@ -154,7 +154,7 @@ BetterTile Debug is intentionally separate from the public app:
   `~/Library/Application Support/BetterTile Debug/`
 - its `UserDefaults` and Accessibility grant are separate
 - Sparkle and all update controls are inactive
-- its icon carries a small **D** badge
+- its icon carries a black **DEBUG** badge at the bottom edge
 
 Run, Test, Analyze, and Profile use the Debug identity. Archive uses the public
 Release identity. If one variant is already running, the other asks to quit it
@@ -482,18 +482,20 @@ CI first runs `changes`, which decides whether the pull request can affect a
 build. For build-affecting pull requests, these jobs run in parallel:
 
 - `guards` (Ubuntu): the timing and quarantine guard, its self-test, the Metal
-  setup self-test, the runner recovery decision self-test, and six portable
+  setup self-test, the runner recovery decision self-test, and nine portable
   release shell tests. These cover test completion, release test completion,
-  source selection, appcast handling,
-  signing policy and bundled licenses. Appcast tests use `xmllint` from Ubuntu's
+  source selection, appcast handling, signing policy, notarization helpers,
+  bundled licenses, the app version reader and the Layout Wheel shader check. Appcast tests use `xmllint` from Ubuntu's
   `libxml2-utils` package; all build and signing commands in these tests are stubs.
-- `unit-tests` (macOS): builds all test targets once. Then `Tools/ci/run-tests.sh`
+- `unit-tests` (macOS, 30-minute limit): builds all test targets once. Then `Tools/ci/run-tests.sh`
   runs the Core, MacOS and App tests at the same time, each in its own process.
   The App tests run in two halves. Every process is one `Tools/test.sh --filter`
   call with that product's parallel width (see
   [Verify complete test runs](#verify-complete-test-runs)).
 - `app` (macOS, 60-minute limit): the Debug Xcode build, the Release Xcode build,
-  the release workspace cleanup and dry-run key tests, then `swift build -c release`.
+  the release workspace cleanup, dry-run key and Dock tile plug-in tests, then
+  `swift build -c release`. The Dock tile test also checks the plug-in from the
+  Release build.
   The workspace test checks the macOS release tool's fixed temporary directory;
   the key test uses Swift CryptoKit and BSD `stat`. The SwiftPM Release build
   remains a separate check of the package build, including test support, rather
@@ -948,14 +950,13 @@ git push -u origin feat/short-description
 gh pr create --base main
 ```
 
-This opens a ready pull request, which starts the automated review. Use
+This opens a ready pull request and starts CI. It does not start a review. Use
 `--draft` only when you want early feedback or the maintainer asks for a draft.
 When a draft is complete and locally validated, mark it **Ready for review**.
 
-Check automated review comments against the code, tests, and project rules.
-Resolve every review thread. Merge only after CI passes and the maintainer
-approves the final pushed version. If automated review cannot run, report the
-failure and wait for a retry or a maintainer decision.
+If the maintainer requests an AI review, check its comments against the code,
+tests, and project rules. Resolve every review thread. Merge only after CI
+passes and the maintainer approves the final pushed version.
 
 ---
 

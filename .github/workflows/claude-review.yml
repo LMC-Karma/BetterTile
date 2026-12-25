@@ -68,7 +68,9 @@ jobs:
             - Core uses top-left logical points. BetterTileMacOS converts AppKit's
               bottom-left coordinates at its boundary.
             - Every window mutation goes through the main-actor WindowCoordinator.
-            - Geometry, state transitions, migrations, and failure paths need tests.
+            - Every change needs proof. A permanent test is needed only when it
+              catches a realistic bug that no other test catches. See "Which
+              tests to keep" in AGENTS.md. Do not ask for more tests than that.
             - BetterTile accepts no SIP workaround or code injection.
             - Private Apple APIs require a written design discussion, maintainer
               approval, product fit, compatibility tests, safe fallback, and the

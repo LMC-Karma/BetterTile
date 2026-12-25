@@ -146,7 +146,7 @@ confirmed.
 ### T-22: Tabbed failures named no reason
 
 The result pill mapped every Tabbed reason to "Couldn't apply layout". It now
-shows "Window refused this size", "Use Repair Tabbed", "Desktop changed", or
+shows "Window refused this size", "Use Repair Layout", "Desktop changed", or
 "Window changed". The full reason stays in the status message.
 
 ### T-23: A failed focus read kept a refresh pending

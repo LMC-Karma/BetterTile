@@ -23,10 +23,16 @@
   · <a href="#everything-it-does">Features</a>
   · <a href="#default-shortcuts">Shortcuts</a>
   · <a href="#install">Install</a>
+  · <a href="#troubleshooting">Troubleshooting</a>
   · <a href="#faq">FAQ</a>
   · <a href="#private-by-default">Privacy</a>
   · <a href="https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml">Report a bug</a>
   · <a href="SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <strong>This page describes the next release.</strong> The latest download, 0.7.4, does not yet have Desktop
+  Workspaces,<br> Window Switcher, Desktop Bar, Window Previews, Glide, focus effects, Layout Wheel presets or the Features page.
 </p>
 
 <p align="center">
@@ -56,7 +62,7 @@
   Feature demonstrations. For videos with playback controls, <a href="https://lmc-karma.github.io/BetterTile/#features">visit the website</a>.
 </p>
 
-<!-- Rendered product demonstrations of 0.6.0 (the interface has not changed since), exported at 800 × 450 and 20 fps. The GIFs are hosted with the website on GitHub Pages. -->
+<!-- Rendered product demonstrations of 0.6.0 (the interface has changed since), exported at 800 × 450 and 20 fps. The GIFs are hosted with the website on GitHub Pages. -->
 
 <h3 align="center" id="resize-neighbours-together">Resize neighbours together</h3>
 
@@ -118,7 +124,7 @@
 <p align="center">
   Save a desktop's arrangement and bring it back with one click. <strong>Undo Apply</strong> puts the windows back.<br>
   Each pane can prefer apps or an <strong>App Group</strong>. Bind a layout to a set of displays to apply it when they connect.<br>
-  Apply never opens an app or takes a window from another desktop.<br>
+  Apply never opens an app or takes a window from a desktop that is not on screen.<br>
   <a href="docs/SAVED_LAYOUTS.md#desktop-workspaces">Desktop Workspaces</a> lets you name a Space, set its default and remember a different arrangement.
 </p>
 
@@ -144,7 +150,7 @@
 
 <p align="center">
   Configure the style, trigger, size, and actions on the Layout Wheel Settings page.<br>
-  The optional Middle Click trigger reserves unmodified middle-click system-wide while enabled.<br>
+  The optional Middle click trigger reserves unmodified middle-click system-wide while enabled.<br>
   Other apps receive that button again when you turn the option off.
 </p>
 
@@ -169,6 +175,25 @@
   <strong>Keyboard shortcuts and undo</strong><br>
   Place windows with <a href="#default-shortcuts">global shortcuts</a>, with duplicate checks for BetterTile actions.<br>
   Undo a placement to restore an earlier window frame.
+</p>
+
+<p align="center">
+  <strong>Window Switcher</strong><br>
+  Switch between single windows with Option-Tab or Command-Tab. It is off until you choose a shortcut.
+</p>
+
+<p align="center">
+  <strong>Desktop Bar and Dock window previews</strong><br>
+  Show your desktops beside the Dock or at a screen edge. Point to an app in the Dock to see its windows.
+</p>
+
+<p align="center">
+  <strong>Focus effects</strong><br>
+  A halo, a border or dimming shows which window has focus.
+</p>
+
+<p align="center">
+  Turn each part on or off in <strong>Settings → Features</strong>.
 </p>
 
 <p align="center">
@@ -205,7 +230,8 @@ height changes, have no default key. Assign them on the Shortcuts page.
 Drag snapping is also on by default. Drag a title bar to an edge or corner:
 left and right edges give halves, corners give quarters, and the top edge gives
 Almost Maximize. Hold Option while dragging to skip snapping. A double-click on
-a title bar maximizes the window.
+a title bar maximizes the window when the double-click action in **System
+Settings → Desktop & Dock** is **Do Nothing**.
 
 ---
 
@@ -219,7 +245,7 @@ a title bar maximizes the window.
   in **Settings → General**. Desktop Bar uses macOS desktop numbers
   without any setup. To name a desktop or give it a default Saved Layout,
   open **Settings → Workspaces**.
-- To build from source: Xcode 26 with the Swift 6.3 toolchain or later. The package declares Swift tools 6.2, and the app builds in Swift 6 language mode. See [Development setup](docs/DEVELOPMENT.md).
+- To build from source: Xcode 26.6 or later with its Metal Toolchain component. See [Development setup](docs/DEVELOPMENT.md).
 
 ## Install
 
@@ -278,25 +304,12 @@ Spaces, and Stage Manager behavior. Each observation is validated and has a
 public fallback. BetterTile uses no code injection or SIP workaround.
 
 The Dock uses a public macOS extension point to load BetterTile's Dock tile
-plug-in. Once the Dock attaches the plug-in to BetterTile's pinned Dock tile,
-the plug-in can show Classic or Ice Blue while BetterTile is closed or runs with
-Show Dock icon off. For Dark, the default, it leaves the tile to the Dock, so
-the pinned icon follows the macOS icon style, including Clear and Tinted. The
-plug-in shows a flat Dark image while `dark` is saved, or a value that a newer
-version saved. After you switch from Classic or Ice Blue to Dark, a picture
-cached in the Dock session can stay on the tile. So BetterTile keeps `dark`
-saved until the Dock restarts, for example at the next login, and BetterTile
-opens again. It also keeps `dark` while a custom Finder icon remains on the app,
-or while another copy of BetterTile keeps Classic or Ice Blue: remove the custom
-icon, or open or delete that copy. BetterTile does not check a copy in Desktop,
-Documents, Downloads, iCloud Drive, `~/Library/CloudStorage` or another volume,
-or one reached through a symbolic link. To tell Dock sessions apart, BetterTile
-reads the Dock's process start time. The plug-in reads your saved icon choice
-and loads the matching bundled image when needed. The plug-in sets no
-preferences, opens no network connection, and needs no permission. To turn it
-off, open System Settings → General → Login Items & Extensions. Under
-Extensions, select By App. Click the info button next to BetterTile, then turn
-off Dock Tile. See the [Dock tile plug-in
+plug-in. It can show Classic or Ice Blue on the pinned icon while BetterTile is
+closed. With Dark, the default, it leaves the icon to the Dock. It reads your
+saved icon choice, sets no preferences, opens no network connection and needs
+no permission. To turn it off, open System Settings → General → Login
+Items & Extensions, select By App under Extensions, click the info button next
+to BetterTile, then turn off Dock Tile. See the [Dock tile plug-in
 disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
 
 BetterTile observes limited pointer and keyboard input for snapping, resizing,
@@ -317,18 +330,98 @@ input scope, network disclosure, private observations, and fallback behavior.
 
 ## Known limits
 
-- **No cross-Space window movement.** BetterTile does not move windows between
-  macOS desktops.
-- **Stage Manager groups stay single-window.** A thumbnail drag selects one
-  validated frontmost member. BetterTile does not move or synchronize the other
-  windows in that Stage group.
-- **Tabbed needs Stage Manager off.** Pane assignments, followed Saved Layouts,
-  and placement undo history last for the current app session. Cross-display tab
-  dragging is unavailable.
-- **Some apps restrict window sizes.** Broader real-app stacking,
-  multi-display, and Space-switch behavior remains under validation. Read the
-  [latest release notes](https://github.com/LMC-Karma/BetterTile/releases/latest),
-  or browse [all release notes](docs/releases/).
+These come from macOS or from the design. There is no setting that changes them.
+
+- **Windows stay on their desktop.** BetterTile does not move windows between
+  macOS desktops. *Next release:* it can visit only a desktop with an open
+  window, not an empty one.
+- **Tabbed needs Stage Manager off.** With Stage Manager on, dragging a group
+  moves only its front window.
+- **Tab groups last until you quit.** Pane assignments, followed Saved Layouts
+  and undo history belong to the current app session. You cannot drag a tab to
+  another display.
+- **Apps decide their smallest size.** Some windows have a minimum or fixed size,
+  and BetterTile cannot make them smaller.
+
+## Troubleshooting
+
+Find what you see, then try the answer. Entries marked *Next release* are about
+features that 0.7.4 does not have.
+
+### Known problems, not fixed yet
+
+- **The pinned icon still shows the old style after I choose Dark.** The Dock
+  keeps the old picture until it restarts. Log out and in, then open BetterTile
+  once. If the icon stays, remove a custom icon that you set in Finder, and open
+  or delete other copies of BetterTile. Details are in the [Dock tile plug-in
+  disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
+- **A quick second click on the Desktop Bar does nothing.** *Next release.* While
+  macOS slides to the new desktop, the bar moves away with the old one. Click
+  again when the slide ends.
+- **The wrong window comes forward.** *Next release.* macOS chooses the window
+  when an app has windows on several desktops. BetterTile then says that it could
+  not verify the switch. Go to that desktop with macOS.
+- **A shortcut stops before the window moves.** *Next release.* With Glide on, the
+  action stops if the window changes size just as you press the shortcut. Press it
+  again.
+
+### Permission
+
+- **Windows do not move, but BetterTile is on in Accessibility.** In System
+  Settings → Privacy & Security → Accessibility (macOS 27: **Device Control and
+  Data Access**), remove BetterTile with **−**. Then open BetterTile, choose
+  **Request Access…** in Setup and turn it on again. This also helps after an
+  update from 0.6.3 or older.
+- **I see icons but no window pictures.** *Next release.* Pictures need Screen
+  Recording access and **Enable Window Previews…** in Settings → Window Previews.
+  If macOS asks you to reopen BetterTile, do that first.
+
+### Windows and layouts
+
+- **Two previews appear when I drag a window to an edge.** macOS has its own edge
+  tiling. Turn it off in System Settings → Desktop & Dock, or turn off **Drag
+  snapping** in BetterTile.
+- **A window leaves a gap or overlaps another one.** The app does not allow the
+  smaller size. Give that window a larger pane, or float it.
+- **A window does not join the layout.** Dialogs, file pickers and windows shown
+  on several desktops float on purpose. Adaptive also floats windows that cannot be
+  resized, and the seventh window on a desktop. Check Settings → Per-App Rules too.
+- **The layout looks wrong.** Choose **Repair Layout** in the menu bar panel. It
+  rebuilds the desktop from the windows you see.
+- **A double-click on a title bar does not maximize.** BetterTile does this only
+  when the double-click action in System Settings → Desktop & Dock is
+  **Do Nothing**. Otherwise macOS handles it.
+- **A glow appears around a window after I move it.** *Next release.* This is the
+  focus halo. Change it in Settings → Window Layout → Focus effects.
+- **My other displays turn dark.** *Next release.* Turn off **Dim other displays**
+  in the same place.
+- **Windows jump instead of gliding.** *Next release.* **Instant** is the default.
+  Glide needs Screen Recording access.
+
+### Shortcuts and mouse
+
+- **All BetterTile shortcuts stopped working.** They pause while a shortcut field
+  waits for keys. Open Settings → Shortcuts and press Escape. Then check that
+  BetterTile keyboard shortcuts are on.
+- **One shortcut does nothing.** macOS or another app uses the same keys.
+  BetterTile cannot see every other app's shortcuts. Choose different keys.
+- **Middle-click stopped working in other apps.** The **Middle click** trigger of
+  the Layout Wheel reserves that button. Turn the trigger off.
+- **⌘ Tab opens the macOS switcher.** *Next release.* macOS keeps the keys in a
+  password field, while you hold a window by its title bar, and while a desktop
+  takes more than two seconds to settle.
+
+### Desktops
+
+- **Restore Setup did not bring everything back.** *Next release.* Apps decide
+  which documents they reopen, and BetterTile cannot move a window to its old
+  desktop. It names the app. Move the window with macOS, then restore again.
+
+### Still stuck?
+
+Choose **Copy Diagnostics** in the BetterTile menu and paste the result into a
+[bug report](https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml).
+The report has no window titles, app names or file paths.
 
 ## How it compares
 
@@ -448,6 +541,8 @@ defaults delete com.lmckarma.BetterTile disablePrivateAPIs
 ### Where are my settings stored?
 
 - Configuration: `~/Library/Application Support/BetterTile/configuration.json`.
+- Layout Wheel presets, command shortcuts, and menu bar tiles:
+  `Command Settings.json` in the same folder.
 - Saved Layouts, App Groups, and display bindings: other files in
   `~/Library/Application Support/BetterTile/`.
 - **Save Current Setup** stores workspace names, desktop positions, apps,

@@ -22,6 +22,7 @@ Sections:
 
 - [Layers](#layers): The three layers and what each owns.
 - [Application-level integrations](#application-level-integrations): How the app delegate owns Sparkle and other application-level work.
+- [Feature switches](#feature-switches): The features that a user can turn off, and the setting behind each switch.
 - [Time source](#time-source): The clock that Core and the app use, and how tests control it.
 - [Coordinate model](#coordinate-model): Logical top-left points in Core, and conversion at the macOS boundary.
 - [Snap Zones](#snap-zones): Zone selection and activation areas for drag snapping.
@@ -35,8 +36,10 @@ Sections:
 - [Tabbed panels on native Spaces](#tabbed-panels-on-native-spaces): Tabbed panes and their overlays on native Spaces.
 - [Overlay appearance](#overlay-appearance): Overlay panels, including the pane application picker.
 - [Linked resizing](#linked-resizing): Shared boundaries and linked resize behavior.
+- [Window motion and focus](#window-motion-and-focus): Glide, the Focus halo, the Focus border and dimming.
 - [Configuration](#configuration): The configuration file, schema, and migrations.
 - [Saved Layouts](#saved-layouts): The Saved Layout document, its validation, and how a layout is applied.
+- [Desktop Workspaces](#desktop-workspaces): Workspaces, Save and Restore Setup, Settings search, Window Switcher, Desktop Bar and window previews.
 - [Security](#security): The security rules that affect the architecture.
 
 ## Layers
@@ -298,7 +301,7 @@ every release, including one over nothing or over invalid feedback, puts the
 dragged window in its slot of the current layout, for example after a shortcut
 moved it during the drag. Settlement retries that write if the application
 ignores it. A torn-off Tabbed tab returns to its pane if the pane remains;
-otherwise the pill asks for Repair Tabbed. Nothing is written on another Space
+otherwise the pill asks for Repair Layout. Nothing is written on another Space
 or after a mode change. A Bento or Tabbed window released or cancelled without a drop
 returns to its slot; a floating one stays where it is. Only a drop that the
 overlay showed adds a window to the layout. Only a drag
@@ -1583,7 +1586,7 @@ seventh floats where it is.
 
 A window restored without a reinsertion anchor, and a window dropped onto
 another window, also split their target along its longer side. Snaps can leave
-an empty slot on purpose. Repair Bento removes empty slots, and the panes
+an empty slot on purpose. Repair Layout removes empty slots, and the panes
 beside a slot take its space.
 
 After a placement writes the full Bento tree with multiple windows,
@@ -2055,7 +2058,7 @@ revision. These values exist only in memory and are never persisted.
   and the return on entry to Tabbed follow the same rule. Any other window stays an automatic float. This
   check is silent: a failure is logged and shows no pill. A
   window moved to another display leaves this layout and joins the other
-  display's layout as an arrival. Repair Tabbed adopts each automatic float again: it keeps a proven
+  display's layout as an arrival. Repair Layout adopts each automatic float again: it keeps a proven
   minimum, ignores the application's seed for that decision, and probes only
   a window that was never probed. A returned window becomes its pane's
   selected tab, or a hidden tab beside the focused window, as in the checks above. The pill counts the windows returned. User

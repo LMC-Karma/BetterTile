@@ -345,7 +345,8 @@ The operation that arranges eligible open windows using a Saved Layout on one
 display's current desktop. It never launches an app or requests a window.
 User-started Apply can reuse a preference-matching window from another visible
 display when it is unreserved and belongs to no pane there. Automatic Apply
-uses only the target display. Neither takes a window from another desktop.
+uses only the target display. Neither takes a window from a desktop
+that is not on screen.
 Escape cancels through the final input checkpoint before session commit,
 including input queued during frame writes. Once final validation and session
 commit begin, a later Escape does not cancel that Apply. Cancellation restores
@@ -359,8 +360,9 @@ Layout, and pane membership changes expire Undo. A repeat that reports “alread
 arranged” and changes nothing keeps the original Undo checkpoint. A later Apply
 that writes frames or changes a session replaces its previous checkpoint.
 
-Saved Layouts can also Apply from the menu bar panel, grouped Layout Wheel or a
-Mac-local per-layout shortcut. These use the focused managed window's screen,
+Saved Layouts can also Apply from the menu bar panel, the Layout Wheel, the
+Desktop Bar drawer or a Mac-local per-layout shortcut. The drawer uses the
+desktop of its own display. The other routes use the focused managed window's screen,
 else a display remembered from real focus or a user action in this app session.
 They refuse when no such target exists. Settings keeps its independent On:
 picker. The routes share Apply and Undo.

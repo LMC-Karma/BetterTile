@@ -84,7 +84,7 @@ windows look correct.
   that no pane can show floats. Applying a preset, removing a pane, or a larger
   work area returns it when a pane can show it: as that pane's selected tab,
   or as a hidden tab when the pane shows the focused window. Repair
-  Tabbed returns the windows Tabbed floated on its own and keeps the windows
+  Layout returns the windows Tabbed floated on its own and keeps the windows
   you floated.
 - For launch discovery, launch an application in Adaptive and in Tabbed whose
   first window the launch sweep omits; with `-BetterTileArrivalTrace YES` the
