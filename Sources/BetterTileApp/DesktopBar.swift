@@ -26,6 +26,9 @@ enum DesktopVacancy: Equatable {
         }
     }
 
+    /// A visit needs a window that is open on the desktop.
+    var hasNothingToVisit: Bool { self != .unreadable }
+
     var symbol: String {
         switch self {
         case .empty, .noneVisible: "macwindow"
@@ -59,12 +62,11 @@ struct DesktopBarSnapshot: Equatable {
     private(set) var items: [DesktopBarItem]
 
     /// The same bar with another number lit, to draw while a desktop change
-    /// is still under way. `navigation` keeps the last confirmed state. Nil
-    /// when nothing changes, or when a name needs another size of bar.
+    /// is still under way. `navigation` keeps the last confirmed state. The
+    /// cells keep their widths until then. Nil when nothing changes.
     func arriving(at space: NativeSpaceID) -> DesktopBarSnapshot? {
         guard let target = items.firstIndex(where: { $0.desktop.spaceID == space }),
-              let last = items.firstIndex(where: \.current), target != last,
-              items[target].name == nil, items[last].name == nil else { return nil }
+              let last = items.firstIndex(where: \.current), target != last else { return nil }
         var next = self
         next.items[last].current = false
         next.items[target].current = true
@@ -327,8 +329,14 @@ struct DesktopBarCell {
         max(12, min(metrics.wraps ? 15 : 19, (highlight.width * 0.61).rounded(), (highlight.height * 0.63).rounded()))
     }
 
+    /// Only the wide cell has room for a name. The current desktop can be in
+    /// another cell until its change is confirmed or the pointer leaves.
+    func name(of item: DesktopBarItem) -> String? {
+        item.current && metrics.showsName && length == metrics.cellLengths.max() ? item.name : nil
+    }
+
     func showsOnlyNumber(_ item: DesktopBarItem) -> Bool {
-        !miniature && !(item.current && metrics.showsName && item.name != nil)
+        !miniature && name(of: item) == nil
     }
 }
 
@@ -340,7 +348,6 @@ struct DesktopBarCellLabel: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let metrics = cell.metrics
         let miniature = cell.miniature
         let size = cell.highlight
         // A number alone means that this desktop was not seen yet.
@@ -376,12 +383,12 @@ struct DesktopBarCellLabel: View {
                     .shadow(color: scheme == .dark && contrast != .increased && !reduceTransparency
                         ? .black.opacity(0.4) : .clear, radius: 1, y: 0.8)
                     .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
-                if item.current && metrics.showsName, let name = item.name {
+                if let name = cell.name(of: item) {
                     Text(name).font(SettingsFont.control.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 }
             }
         }
-        .padding(.horizontal, miniature ? 2 : item.current && metrics.showsName ? 6 : 1)
+        .padding(.horizontal, miniature ? 2 : cell.name(of: item) != nil ? 6 : 1)
         .frame(width: size.width, height: size.height)
     }
 }
@@ -519,7 +526,7 @@ struct DesktopPreviewCard: View {
                 HStack {
                     if vacancy == nil { Text(ids.count == 1 ? "1 window" : "\(ids.count) windows") }
                     Spacer()
-                    Text(item.current ? "Current desktop" : "Click to switch")
+                    Text(item.current ? "Current desktop" : vacancy?.hasNothingToVisit == true ? "Switch with macOS" : "Click to switch")
                         .fontWeight(.medium)
                 }.font(.callout)
             }
@@ -528,7 +535,7 @@ struct DesktopPreviewCard: View {
             .contentShape(RoundedRectangle(cornerRadius: DetachedSearchGeometry.radius, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item.label + (vacancy.map { ", " + $0.title } ?? "") + (item.current ? ", current desktop" : ", switch to desktop"))
+        .accessibilityLabel(item.label + (vacancy.map { ", " + $0.title } ?? "") + (item.current ? ", current desktop" : vacancy?.hasNothingToVisit == true ? ", switch with macOS" : ", switch to desktop"))
         .onAppear { for id in ids { thumbnails?.show(id, visible: true) } }
         .onDisappear { for id in ids { thumbnails?.show(id, visible: false) } }
     }

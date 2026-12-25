@@ -1602,9 +1602,9 @@ struct StatusCard: View {
 struct LayoutWheelMark: Shape {
     /// Dot radius, ring radius, centre-ring radius, and centre-ring stroke, as fractions of the
     /// smaller side of the drawing rectangle.
-    static let dotRadius: CGFloat = 0.085
-    static let ringRadius: CGFloat = 0.39
-    static let hubRadius: CGFloat = 0.13
+    static let dotRadius: CGFloat = LayoutGlyph.wheelDotRadius
+    static let ringRadius: CGFloat = LayoutGlyph.wheelRingRadius
+    static let hubRadius: CGFloat = LayoutGlyph.wheelHubRadius
     static let hubStroke: CGFloat = 0.075
 
     func path(in rect: CGRect) -> Path {

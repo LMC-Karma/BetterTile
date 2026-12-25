@@ -260,11 +260,11 @@ func performNativeClick(_ button: NSButton, sourceLocation: SourceLocation = #_s
 /// test never makes, and holds the main thread and the UI lease. If the control did not take it, the queued
 /// mouse-up is sent after the mouse-down, as an ordinary click.
 @MainActor
-func performNativeMouseClick(at point: CGPoint, in window: NSWindow,
+func performNativeMouseClick(at point: CGPoint, in window: NSWindow, clickCount: Int = 1, timestamp: TimeInterval = 0,
                              sourceLocation: SourceLocation = #_sourceLocation) throws {
     func event(_ type: NSEvent.EventType) throws -> NSEvent {
-        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: timestamp,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: clickCount,
             pressure: type == .leftMouseDown ? 1 : 0), sourceLocation: sourceLocation)
     }
     let down = try event(.leftMouseDown), up = try event(.leftMouseUp)

@@ -464,6 +464,7 @@ enum CommandAvailability: Equatable {
             willPerform()
             self?.perform(command, target)
         }
+        item.showIcon(command.menuImage(panes: model.savedLayoutPanes(command)))
         let availability = availability(command, target)
         item.isEnabled = availability == .available
         item.state = isOn(command, target) == true ? .on : .off
@@ -488,12 +489,13 @@ enum CommandAvailability: Equatable {
         var layouts = items(shown.isEmpty ? others : shown)
         if !shown.isEmpty, !others.isEmpty {
             let more = NSMenuItem(title: "Other Saved Layouts", action: nil, keyEquivalent: "")
+            more.showIcon(AppCommand.action(.savedLayoutsMenu).menuImage())
             more.submenu = menu(more.title, items(others))
             layouts.append(more)
         }
         return menu("Saved Layouts", layouts + (layouts.isEmpty ? [] : [nil]) + [
             menuItem(.action(.saveCurrentLayout), target, showsReason: true),
-            WorkspaceMenuItem(title: "Open Saved Layouts Settings…") { [weak self] in self?.openSettings(.savedLayouts) },
+            WorkspaceMenuItem(title: "Open Saved Layouts Settings…", symbol: AppCommand.action(.openSettings).symbolName) { [weak self] in self?.openSettings(.savedLayouts) },
         ])
     }
 
@@ -538,6 +540,7 @@ enum CommandAvailability: Equatable {
                 refuse(.action(.nextPreset), model.statusMessage ?? "Try again.", target)
             }
             item.state = preset.id == settings.activePreset ? .on : .off
+            item.showIcon(LayoutWheelPicture(model.wheelContents(preset)).menuImage())
             return item
         })
     }

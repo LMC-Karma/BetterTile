@@ -23,13 +23,25 @@ enum WindowApplicationAction: Equatable, Sendable {
 
 @MainActor final class WorkspaceMenuItem: NSMenuItem {
     private let performAction: () -> Void
-    init(title: String, action: @escaping () -> Void) {
+    init(title: String, symbol: String? = nil, action: @escaping () -> Void) {
         performAction = action
         super.init(title: title, action: #selector(run), keyEquivalent: "")
         target = self
+        showIcon(symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) })
     }
     required init(coder: NSCoder) { fatalError("Workspace controls are created in code") }
     @objc private func run() { performAction() }
+}
+
+extension NSMenuItem {
+    /// For the menus of the panel and of the menu bar icon. macOS 27 hides the
+    /// images of menu items, unless an item asks for its image.
+    func showIcon(_ icon: NSImage?) {
+        image = icon
+        #if compiler(>=6.4)
+        if #available(macOS 27, *), icon != nil { preferredImageVisibility = .visible }
+        #endif
+    }
 }
 
 /// The menu of one window. The card's More button and a secondary click both open it.

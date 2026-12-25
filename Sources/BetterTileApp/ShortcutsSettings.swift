@@ -259,7 +259,7 @@ private struct ShortcutActionRow: View {
 
     private var name: some View {
         HStack(spacing: 10) {
-            CommandGlyph(command: action)
+            CommandGlyph(command: action, panes: model.savedLayoutPanes(action))
             Group { if searchTitle.isEmpty { Text(title) } else { SettingsSearchTitle(searchTitle) } }
                 .foregroundStyle(SettingsColor.text1)
                 .lineLimit(1)

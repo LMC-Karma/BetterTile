@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 LMC-Karma
 
+import AppKit
 import BetterTileCore
 import BetterTileMacOS
 import SwiftUI
@@ -119,25 +120,85 @@ extension BetterTileModel {
 /// The picture of a command in the panel, in its editor and in Shortcuts.
 struct CommandGlyph: View {
     let command: AppCommand
+    /// The panes of a Saved Layout. Without them it shows the symbol for any layout.
+    var panes: [NormalizedRect]?
 
     var body: some View {
-        switch command {
-        case let .window(action): WindowActionGlyph(action: action)
-        case let .mode(mode): layout(.mode(mode))
-        case let .preset(preset): layout(.layout(preset))
-        default:
-            Image(systemName: command.symbolName)
-                .font(.system(size: 15))
+        if case let .window(action) = command {
+            WindowActionGlyph(action: action)
+        } else {
+            // An image, as in the mode picker. A `Canvas` can stay empty for a
+            // moment the first time that a panel shows it.
+            (command.drawnImage(canvasSize: 20, weight: .semibold, panes: panes).map(Image.init(nsImage:)) ?? Image(systemName: command.symbolName))
+                // The weight of the window actions, which stand beside these.
+                .font(.system(size: 15, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
                 .frame(width: 30, height: 26)
                 .accessibilityHidden(true)
         }
     }
+}
 
-    /// An image, as in the mode picker. A `Canvas` can stay empty for a moment
-    /// the first time that a panel shows it.
-    private func layout(_ glyph: LayoutGlyph) -> some View {
-        Image(nsImage: glyph.templateImage(canvasSize: 20))
-            .frame(width: 30, height: 26)
-            .accessibilityHidden(true)
+@MainActor extension AppCommand {
+    /// The picture of a command that has one of its own. Everything else has a symbol.
+    func drawnImage(canvasSize: CGFloat, weight: LayoutGlyphWeight = .regular, panes: [NormalizedRect]?) -> NSImage? {
+        layoutGlyph?.templateImage(canvasSize: canvasSize, weight: weight)
+            ?? panes.map { SavedLayoutGlyph.image(of: $0, canvasSize: canvasSize, weight: weight) }
+    }
+
+    /// The same icon for a native menu, at the size of the symbols that a menu shows.
+    func menuImage(panes: [NormalizedRect]? = nil) -> NSImage? {
+        drawnImage(canvasSize: CGFloat(LayoutGlyph.canvasSize(besideSymbolSize: 13)), panes: panes)
+            ?? NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+    }
+}
+
+extension BetterTileModel {
+    /// The panes of the Saved Layout that a command applies. The library is already in memory.
+    func savedLayoutPanes(_ command: AppCommand) -> [NormalizedRect]? {
+        guard case let .savedLayout(file) = command, savedLayoutsEnabled else { return nil }
+        return savedLayoutActions.entries.first { $0.file == file }.map { SavedLayoutGlyph.panes(of: $0.document) }
+    }
+}
+
+/// A Saved Layout as an icon: a display with its panes, in the lines of
+/// `LayoutGlyph`. The panes are lightly filled, as in the picture of the
+/// layout, so that it does not look like a starting layout of Tabbed.
+@MainActor enum SavedLayoutGlyph {
+    /// A floating window can cover every pane of a layout, and an icon is too
+    /// small to show both. So the windows count only in a layout without panes.
+    static func panes(of document: SavedLayoutDocument) -> [NormalizedRect] {
+        if let layout = document.layout { return SavedLayoutCanvas.leaves(layout).map(\.rect) }
+        return SavedLayoutMenuThumbnailMetrics.frames(of: document).map(\.rect)
+    }
+
+    /// AppKit can draw the image on any thread.
+    nonisolated static func image(of panes: [NormalizedRect], canvasSize: CGFloat, weight: LayoutGlyphWeight) -> NSImage {
+        let unit = canvasSize / LayoutGlyph.canvasUnits, line = CGFloat(weight.strokeAtReferenceSize) * unit
+        let display = NSRect(x: 1.75 * unit, y: 4.25 * unit, width: 20.5 * unit, height: 15.5 * unit)
+        let image = NSImage(size: NSSize(width: canvasSize, height: canvasSize), flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let radius = CGFloat(LayoutGlyph.paneRadius) * unit
+            let outline = CGPath(roundedRect: display, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            context.setLineWidth(line)
+            context.setFillColor(gray: 0, alpha: 0.25)
+            context.saveGState()
+            context.addPath(outline)
+            context.clip()
+            for pane in panes {
+                let rect = CGRect(x: display.minX + pane.x * display.width, y: display.minY + pane.y * display.height,
+                                  width: pane.width * display.width, height: pane.height * display.height)
+                // A later window lies over the earlier ones.
+                context.clear(rect)
+                context.fill(rect)
+                context.stroke(rect)
+            }
+            context.restoreGState()
+            context.addPath(outline)
+            context.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 }

@@ -31,13 +31,17 @@ enum SavedLayoutMenuThumbnailMetrics {
         var preference: AppPreference
     }
 
-    /// Pane frames in a canvas of `size`. Same pane order and gap as the Settings picture.
-    static func panes(of document: SavedLayoutDocument, in size: CGSize) -> [Pane] {
+    /// Every pane and window as a part of the display, from back to front.
+    static func frames(of document: SavedLayoutDocument) -> [(rect: NormalizedRect, slot: String?)] {
         let leaves = document.layout.map { SavedLayoutCanvas.leaves($0) } ?? []
-        let rects = leaves.map { leaf in
+        return leaves.map { leaf in
             (leaf.rect, SavedLayoutCanvas.slotIDs(in: leaf.node, document: document).first)
         } + (document.windows + document.floats).map { ($0.rect, Optional($0.slot)) }
-        return rects.map { rect, slot in
+    }
+
+    /// Pane frames in a canvas of `size`. Same pane order and gap as the Settings picture.
+    static func panes(of document: SavedLayoutDocument, in size: CGSize) -> [Pane] {
+        frames(of: document).map { rect, slot in
             Pane(frame: CGRect(x: rect.x * size.width + paneInset, y: rect.y * size.height + paneInset,
                                width: max(1, rect.width * size.width - paneInset * 2),
                                height: max(1, rect.height * size.height - paneInset * 2)),
