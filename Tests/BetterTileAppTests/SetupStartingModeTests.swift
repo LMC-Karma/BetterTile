@@ -8,10 +8,26 @@ import Testing
 @Test(.appTestApplication) @MainActor
 func setupTakesPriorityOverReconnectingDesktopsAtLaunch() {
     let version = SetupAssistantView.currentVersion
-    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: true) == .welcome)
-    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: false) == .welcome)
+    for granted in [true, false] {
+        #expect(SetupPage.atLaunch(completionVersion: 0, granted: granted) == .welcome)
+    }
+    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: true) == .whatsNew)
+    #expect(SetupPage.atLaunch(completionVersion: version - 1, granted: false) == .accessibility)
     #expect(SetupPage.atLaunch(completionVersion: version, granted: false) == .accessibility)
     #expect(SetupPage.atLaunch(completionVersion: version, granted: true) == nil)
+}
+
+/// What’s New opens once for a user who updates. It never completes Setup for a new user.
+@Test(.appTestApplication) @MainActor
+func whatsNewOpensOnceAndLeavesAnUnfinishedSetupAlone() {
+    _ = NSApplication.shared
+    let model = makeModel(system: FakeAppWindowSystem())
+    defer { model.shutdown() }
+    SetupAssistantView.markWhatsNewSeen(model: model)
+    #expect(model.configuration.setupCompletionVersion == 0)
+    model.updateConfiguration { $0.setupCompletionVersion = 1 }
+    SetupAssistantView.markWhatsNewSeen(model: model)
+    #expect(SetupPage.atLaunch(completionVersion: model.configuration.setupCompletionVersion, granted: true) == nil)
 }
 
 /// The Setup Assistant's starting mode becomes the default and switches
@@ -64,8 +80,10 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
 }
 
 @Test func setupTourGoesBackTheWayItCame() {
-    #expect(SetupFeature.allCases.compactMap { $0.next?.previous } == SetupFeature.allCases.dropLast())
-    #expect(SetupFeature.snap.previous == nil)
+    for items in [SetupFeature.tour, SetupFeature.new] {
+        #expect(items.compactMap { $0.next(in: items)?.previous(in: items) } == items.dropLast())
+        #expect(items[0].previous(in: items) == nil)
+    }
 }
 
 @Test func setupPermissionChangesRespectFeaturePreviews() {

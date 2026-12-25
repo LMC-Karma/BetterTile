@@ -68,6 +68,18 @@ import Testing
         (.dockWindowPreviews, "Show windows on hover"), (.desktopBar, "Show Desktop Bar"), (.focusEffects, "Show focus effects"),
     ]
 
+    /// What’s New uses the same switch as the Features page.
+    @Test func whatsNewTurnsAFeatureOn() throws {
+        let stage = try FeatureStage()
+        defer { stage.close() }
+        let host = try SettingsSnapshotHost(SetupAssistantView(model: stage.model, initialPage: .whatsNew, close: {}),
+                                            dark: false, width: 760, height: 712, fitHeight: false)
+        defer { host.close() }
+        try #require(!stage.model.isOn(.windowSwitcher))
+        try #require(FeaturePages.switches(in: host).first).performClick(nil)
+        #expect(stage.model.isOn(.windowSwitcher))
+    }
+
     /// Two pages on the screen at once. A click on either switch moves both.
     @Test(arguments: ownSwitches) func bothPlacesAgreeAtOnce(_ row: (feature: AppFeature, title: String)) async throws {
         let stage = try FeatureStage()

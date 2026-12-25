@@ -1292,16 +1292,22 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         presentSetupAssistant(page: .welcome)
     }
 
+    @objc private func showWhatsNew() {
+        presentSetupAssistant(page: .whatsNew)
+    }
+
     private func presentSetupAssistant(page: SetupPage) {
+        if page == .whatsNew { SetupAssistantView.markWhatsNewSeen(model: model) }
         model.settingsForeground.clear()
         closePopover(reason: .command)
         let created = setupWindow == nil
         if setupWindow == nil {
             _ = workspaces // Diagnostic launches can go straight to Setup.
-            let window = SetupAssistantView(
+            let view = SetupAssistantView(
                 model: model, initialPage: page,
                 close: { [weak self] in self?.setupWindow?.performClose(nil) }
-            ).makeWindow(title: "\(BetterTileVariant.displayName) Setup")
+            )
+            let window = view.makeWindow(title: view.windowTitle)
             window.setFrameAutosaveName("BetterTileSetupWindow")
             window.delegate = self
             setupWindow = window
@@ -1518,6 +1524,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
 
         addItem("Setup Assistant…", symbol: "checklist", action: #selector(showSetupAssistant))
+        addItem("What’s New…", symbol: "sparkles", action: #selector(showWhatsNew))
         addItem(model.commands.menuTitle(.action(.openSettings)), symbol: AppCommand.action(.openSettings).symbolName, action: #selector(showSettings), keyEquivalent: ",")
         addItem(model.commands.menuTitle(.window(.showTabBar)), symbol: AppCommand.window(.showTabBar).symbolName, action: #selector(showTabBar))
         let workspaceItem = NSMenuItem(title: "Desktop Workspaces", action: nil, keyEquivalent: "")
