@@ -319,23 +319,30 @@ struct SetupAssistantView: View {
         VStack(spacing: 16) {
             Text("Make switching your own").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             SwitchingGuide(runtime: model?.workspaceRuntime, page: $switchingPage)
-            Text("All three are optional. Find each one under Switching & Dock in Settings.")
+            Text("All three are optional. Turn each part of BetterTile on or off later in Settings ▸ Features.")
                 .font(.callout).foregroundStyle(.primary.opacity(0.86))
         }
     }
 
     private var navigation: some View {
         HStack(spacing: 10) {
-            if page == .previews {
+            switch page {
+            case .previews:
                 Button("Back to Modes") { page = .mode }
-            } else if page == .features {
-                Button(granted ? "Back to Modes" : "Back") {
-                    page = granted ? .mode : .welcome
+            case .features:
+                if let previous = feature.previous {
+                    Button("Back") { feature = previous }
+                } else {
+                    Button(granted ? "Back to Modes" : "Back") { page = granted ? .mode : .welcome }
                 }
-                if let next = feature.next {
-                    Button("Next") { feature = next }
+                if feature.next != nil {
+                    if granted {
+                        Button("Skip Tour") { page = .previews }
+                    } else {
+                        accessButton
+                    }
                 }
-            } else {
+            case .welcome, .accessibility, .mode:
                 Button("Set Up Later", action: close).keyboardShortcut(.cancelAction)
                 Button(page == .mode ? "Take a Quick Tour" : "Preview Features") {
                     dismissGuide()
@@ -345,29 +352,16 @@ struct SetupAssistantView: View {
             }
             Spacer()
             Group {
-                if !granted {
-                    if let model {
-                        Button("Open Accessibility Settings") {
-                            page = .accessibility
-                            guideRequested = true
-                            model.openAccessibilitySettings()
-                            updateGuide()
-                        }
-                    }
-#if DEBUG
-                    if model == nil {
-                        Button(page == .accessibility ? "Simulate Grant" : "Preview Permission") {
-                            if page == .accessibility { preview = .granted }
-                            else { page = .accessibility }
-                        }
-                    }
-#endif
+                if page == .features, let next = feature.next {
+                    Button("Next") { feature = next }
+                } else if !granted {
+                    accessButton
                 } else if page == .welcome {
                     Button("Choose Starting Mode") { page = .mode }
                 } else if page != .previews {
-                    Button(page == .features && feature.next != nil ? "Skip Tour" : "Continue") { page = .previews }
+                    Button("Continue") { page = .previews }
                 } else {
-                    Button(model?.windowPreviews.requested == true ? "Start in \(startingMode.title)" : "Start Without Previews") {
+                    Button("Start in \(startingMode.title)") {
                         guard let model else { close(); return }
                         Self.finish(model: model, mode: startingMode, close: close)
                     }
@@ -376,6 +370,25 @@ struct SetupAssistantView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
         }
+    }
+
+    @ViewBuilder private var accessButton: some View {
+        if let model {
+            Button("Open Accessibility Settings") {
+                page = .accessibility
+                guideRequested = true
+                model.openAccessibilitySettings()
+                updateGuide()
+            }
+        }
+#if DEBUG
+        if model == nil {
+            Button(page == .accessibility ? "Simulate Grant" : "Preview Permission") {
+                if page == .accessibility { preview = .granted }
+                else { page = .accessibility }
+            }
+        }
+#endif
     }
 
     static func finish(model: BetterTileModel, mode: LayoutMode, close: () -> Void) {
@@ -593,6 +606,7 @@ enum SetupFeature: CaseIterable, Identifiable {
 
 extension SetupFeature {
     var next: Self? { Self.allCases.drop(while: { $0 != self }).dropFirst().first }
+    var previous: Self? { Self.allCases.prefix(while: { $0 != self }).last }
 }
 
 private extension LayoutMode {

@@ -173,8 +173,8 @@ Denied, or Granted. In Missing, drag the app row into the sample list.
 The preview accepts only its own app URL. Use Replay to repeat the three
 bounces. Reduce Motion suppresses them. The system setting also takes
 precedence. Choose Simulate Grant to test mode selection and the tour.
-Choose Continue to see the sample window previews. Start Without Previews
-exits the preview without requesting access, saving or moving windows.
+Choose Continue to see the Switching page. **Start in Manual** exits the
+preview without requesting access, saving or moving windows.
 
 This checks the guide and its drag data. Test the actual System Settings
 drop, confirmation and floating panel placement separately.

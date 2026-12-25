@@ -472,7 +472,7 @@ import Testing
             return finish != nil
         }
         let button = try #require(finish)
-        #expect(AXProbe.label(button) != "Start Without Previews")
+        #expect(AXProbe.label(button).hasPrefix("Start in "))
         #expect(AXProbe.press(button))
         #expect(closed)
         #expect(f.model.windowPreviews.requested && !f.model.windowPreviews.enabled)

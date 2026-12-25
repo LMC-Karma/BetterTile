@@ -63,6 +63,11 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
     #expect(model.activeMode(for: system.mainDisplay.id) == .tabbed)
 }
 
+@Test func setupTourGoesBackTheWayItCame() {
+    #expect(SetupFeature.allCases.compactMap { $0.next?.previous } == SetupFeature.allCases.dropLast())
+    #expect(SetupFeature.snap.previous == nil)
+}
+
 @Test func setupPermissionChangesRespectFeaturePreviews() {
     #expect(SetupPage.accessibility.afterPermissionChange(granted: true) == .mode)
     #expect(SetupPage.mode.afterPermissionChange(granted: false) == .accessibility)
