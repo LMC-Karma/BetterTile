@@ -1,0 +1,815 @@
+{
+  "activePreset" : "271C5C2F-78A7-495E-9757-3FF31BBF6BF9",
+  "mirror" : {
+    "panel" : [
+      "leftHalf",
+      "rightHalf",
+      "center"
+    ],
+    "wheel" : {
+      "appearance" : {
+        "liquid" : {
+          "appearance" : "system",
+          "feel" : {
+            "bulge" : 7,
+            "dropletResponse" : 0.34,
+            "magnetDamping" : 0.58,
+            "ringing" : 0.32,
+            "splash" : 1,
+            "stretch" : 30,
+            "tension" : 2.6
+          },
+          "look" : {
+            "actionTint" : false,
+            "highlightColour" : "iceBlue",
+            "material" : "automatic",
+            "names" : "centre"
+          },
+          "motion" : {
+            "closing" : "calm",
+            "leanAmount" : 6,
+            "opening" : "calm",
+            "pointerLean" : false
+          },
+          "preset" : "ice",
+          "styleRevision" : 2,
+          "submenus" : {
+            "arrangement" : "fan",
+            "keepOpen" : "keep"
+          },
+          "translucency" : {
+            "dark" : 0.3,
+            "light" : 0.3
+          }
+        },
+        "size" : "medium",
+        "surfacePreset" : "liquidGlass",
+        "surfaceStrengths" : {
+          "dark" : 0.55,
+          "light" : 0.55,
+          "liquidGlass" : 0.3
+        }
+      },
+      "groupOverrides" : {
+        "2" : {
+          "options" : [
+            {
+              "windowAction" : {
+                "_0" : "center"
+              }
+            },
+            null,
+            null,
+            {
+              "windowAction" : {
+                "_0" : "restore"
+              }
+            }
+          ]
+        }
+      },
+      "groupedInnerSlots" : [
+        {
+          "windowAction" : {
+            "_0" : "topHalf"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "topRightQuarter"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "rightHalf"
+          }
+        },
+        null,
+        {
+          "windowAction" : {
+            "_0" : "bottomHalf"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "bottomLeftQuarter"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "leftHalf"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "topLeftQuarter"
+          }
+        }
+      ],
+      "innerSlots" : [
+        null,
+        {
+          "windowAction" : {
+            "_0" : "topRightQuarter"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "rightHalf"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "bottomRightQuarter"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "bottomHalf"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "bottomLeftQuarter"
+          }
+        },
+        null,
+        {
+          "windowAction" : {
+            "_0" : "topLeftQuarter"
+          }
+        }
+      ],
+      "isEnabled" : true,
+      "keyboardModifiers" : 14,
+      "keyboardTriggerEnabled" : true,
+      "levelCount" : 2,
+      "middleClickTriggerEnabled" : false,
+      "outerSlots" : [
+        {
+          "windowAction" : {
+            "_0" : "maximize"
+          }
+        },
+        null,
+        {
+          "windowAction" : {
+            "_0" : "nextDisplay"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "centerResize"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "restore"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "center"
+          }
+        },
+        {
+          "windowAction" : {
+            "_0" : "previousDisplay"
+          }
+        },
+        {
+          "repairBento" : {
+
+          }
+        }
+      ],
+      "scale" : 1,
+      "slotDefaults" : 2,
+      "triggers" : {
+        "keyboard" : "modifiers",
+        "keyboardEnabled" : true,
+        "modifiers" : 14,
+        "mouse" : "off"
+      }
+    }
+  },
+  "panelItems" : [
+    "window.leftHalf",
+    "switcher.open",
+    "window.rightHalf",
+    "savedLayout.undo",
+    "window.center"
+  ],
+  "presets" : [
+    {
+      "contents" : {
+        "appearance" : {
+          "liquid" : {
+            "appearance" : "system",
+            "feel" : {
+              "bulge" : 7,
+              "dropletResponse" : 0.34,
+              "magnetDamping" : 0.58,
+              "ringing" : 0.32,
+              "splash" : 1,
+              "stretch" : 30,
+              "tension" : 2.6
+            },
+            "look" : {
+              "actionTint" : false,
+              "highlightColour" : "iceBlue",
+              "material" : "automatic",
+              "names" : "centre"
+            },
+            "motion" : {
+              "closing" : "calm",
+              "leanAmount" : 6,
+              "opening" : "calm",
+              "pointerLean" : false
+            },
+            "preset" : "ice",
+            "styleRevision" : 2,
+            "submenus" : {
+              "arrangement" : "fan",
+              "keepOpen" : "keep"
+            },
+            "translucency" : {
+              "dark" : 0.3,
+              "light" : 0.3
+            }
+          },
+          "size" : "medium",
+          "surfacePreset" : "liquidGlass",
+          "surfaceStrengths" : {
+            "dark" : 0.55,
+            "light" : 0.55,
+            "liquidGlass" : 0.3
+          }
+        },
+        "groupOverrides" : {
+          "2" : {
+            "options" : [
+              {
+                "windowAction" : {
+                  "_0" : "center"
+                }
+              },
+              {
+                "app" : {
+                  "_0" : "switch.halo"
+                }
+              },
+              null,
+              {
+                "windowAction" : {
+                  "_0" : "restore"
+                }
+              }
+            ],
+            "quickAction" : {
+              "app" : {
+                "_0" : "switcher.open"
+              }
+            }
+          }
+        },
+        "groupedInnerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "topHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topRightQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "rightHalf"
+            }
+          },
+          {
+            "app" : {
+              "_0" : "future.command:7"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomLeftQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "leftHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topLeftQuarter"
+            }
+          }
+        ],
+        "innerSlots" : [
+          {
+            "app" : {
+              "_0" : "desktop.next"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topRightQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "rightHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomRightQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomLeftQuarter"
+            }
+          },
+          null,
+          {
+            "windowAction" : {
+              "_0" : "topLeftQuarter"
+            }
+          }
+        ],
+        "isEnabled" : true,
+        "keyboardModifiers" : 14,
+        "keyboardTriggerEnabled" : true,
+        "levelCount" : 2,
+        "middleClickTriggerEnabled" : false,
+        "outerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "maximize"
+            }
+          },
+          {
+            "app" : {
+              "_0" : "savedLayout.apply:writing.json"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "nextDisplay"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "centerResize"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "restore"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "center"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "previousDisplay"
+            }
+          },
+          {
+            "repairBento" : {
+
+            }
+          }
+        ],
+        "scale" : 1,
+        "slotDefaults" : 2,
+        "triggers" : {
+          "keyboard" : "modifiers",
+          "keyboardEnabled" : true,
+          "modifiers" : 14,
+          "mouse" : "off"
+        }
+      },
+      "icon" : "circle.grid.3x3",
+      "id" : "271C5C2F-78A7-495E-9757-3FF31BBF6BF9",
+      "name" : "My Wheel"
+    },
+    {
+      "contents" : {
+        "appearance" : {
+          "liquid" : {
+            "appearance" : "system",
+            "feel" : {
+              "bulge" : 7,
+              "dropletResponse" : 0.34,
+              "magnetDamping" : 0.58,
+              "ringing" : 0.32,
+              "splash" : 1,
+              "stretch" : 30,
+              "tension" : 2.6
+            },
+            "look" : {
+              "actionTint" : false,
+              "highlightColour" : "iceBlue",
+              "material" : "automatic",
+              "names" : "centre"
+            },
+            "motion" : {
+              "closing" : "calm",
+              "leanAmount" : 6,
+              "opening" : "calm",
+              "pointerLean" : false
+            },
+            "preset" : "ice",
+            "styleRevision" : 2,
+            "submenus" : {
+              "arrangement" : "fan",
+              "keepOpen" : "keep"
+            },
+            "translucency" : {
+              "dark" : 0.3,
+              "light" : 0.3
+            }
+          },
+          "size" : "medium",
+          "surfacePreset" : "liquidGlass",
+          "surfaceStrengths" : {
+            "dark" : 0.55,
+            "light" : 0.55,
+            "liquidGlass" : 0.3
+          }
+        },
+        "groupOverrides" : {
+
+        },
+        "groupedInnerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "topHalf"
+            }
+          },
+          {
+            "app" : {
+              "_0" : "desktop.add"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "rightHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomRightQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomLeftQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "leftHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topLeftQuarter"
+            }
+          }
+        ],
+        "innerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "topHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topRightQuarter"
+            }
+          },
+          {
+            "app" : {
+              "_0" : "workspace.open:00000000-0000-4000-8000-000000000009"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomRightQuarter"
+            }
+          },
+          {
+            "repairBento" : {
+
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomLeftQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "leftHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topLeftQuarter"
+            }
+          }
+        ],
+        "isEnabled" : true,
+        "keyboardModifiers" : 14,
+        "keyboardTriggerEnabled" : true,
+        "levelCount" : 1,
+        "middleClickTriggerEnabled" : false,
+        "outerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "maximize"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "almostMaximize"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "nextDisplay"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "centerResize"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "restore"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "center"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "previousDisplay"
+            }
+          },
+          {
+            "repairBento" : {
+
+            }
+          }
+        ],
+        "scale" : 1,
+        "slotDefaults" : 2,
+        "style" : "grouped",
+        "triggers" : {
+          "keyboard" : "modifiers",
+          "keyboardEnabled" : true,
+          "modifiers" : 14,
+          "mouse" : "off"
+        }
+      },
+      "icon" : "macwindow.on.rectangle",
+      "id" : "00000000-0000-4000-8000-000000000002",
+      "name" : "Desktops"
+    },
+    {
+      "contents" : {
+        "appearance" : {
+          "liquid" : {
+            "appearance" : "system",
+            "feel" : {
+              "bulge" : 7,
+              "dropletResponse" : 0.34,
+              "magnetDamping" : 0.58,
+              "ringing" : 0.32,
+              "splash" : 1,
+              "stretch" : 30,
+              "tension" : 2.6
+            },
+            "look" : {
+              "actionTint" : false,
+              "highlightColour" : "iceBlue",
+              "material" : "automatic",
+              "names" : "centre"
+            },
+            "motion" : {
+              "closing" : "calm",
+              "leanAmount" : 6,
+              "opening" : "calm",
+              "pointerLean" : false
+            },
+            "preset" : "ice",
+            "styleRevision" : 2,
+            "submenus" : {
+              "arrangement" : "fan",
+              "keepOpen" : "keep"
+            },
+            "translucency" : {
+              "dark" : 0.3,
+              "light" : 0.3
+            }
+          },
+          "size" : "medium",
+          "surfacePreset" : "liquidGlass",
+          "surfaceStrengths" : {
+            "dark" : 0.55,
+            "light" : 0.55,
+            "liquidGlass" : 0.3
+          }
+        },
+        "groupOverrides" : {
+
+        },
+        "groupedInnerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "topHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topRightQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "rightHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomRightQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomLeftQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "leftHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topLeftQuarter"
+            }
+          }
+        ],
+        "innerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "topHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topRightQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "rightHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomRightQuarter"
+            }
+          },
+          {
+            "repairBento" : {
+
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "bottomLeftQuarter"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "leftHalf"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "topLeftQuarter"
+            }
+          }
+        ],
+        "isEnabled" : true,
+        "keyboardModifiers" : 14,
+        "keyboardTriggerEnabled" : true,
+        "levelCount" : 1,
+        "middleClickTriggerEnabled" : false,
+        "outerSlots" : [
+          {
+            "windowAction" : {
+              "_0" : "maximize"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "almostMaximize"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "nextDisplay"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "centerResize"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "restore"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "center"
+            }
+          },
+          {
+            "windowAction" : {
+              "_0" : "previousDisplay"
+            }
+          },
+          {
+            "repairBento" : {
+
+            }
+          }
+        ],
+        "scale" : 1,
+        "slotDefaults" : 2,
+        "triggers" : {
+          "keyboard" : "modifiers",
+          "keyboardEnabled" : true,
+          "modifiers" : 14,
+          "mouse" : "off"
+        }
+      },
+      "icon" : "circle",
+      "id" : "00000000-0000-4000-8000-000000000003",
+      "name" : "Plain"
+    }
+  ],
+  "shortcuts" : {
+    "desktop.next" : {
+      "keyCode" : 124,
+      "keyLabel" : "→",
+      "modifiers" : 6
+    },
+    "future.command:7" : {
+      "keyCode" : 0,
+      "keyLabel" : "A",
+      "modifiers" : 3
+    }
+  },
+  "version" : 1
+}

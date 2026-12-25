@@ -108,4 +108,11 @@ import Testing
     monitor.update(bindings: bindings)
     #expect(monitor.failedActions.isEmpty)
     #expect(reports.last == [])
+    // The keys can still be down, so the same bindings keep their hot keys.
+    let count = reports.count
+    monitor.update(bindings: bindings)
+    #expect(reports.count == count)
+    monitor.stop()
+    monitor.update(bindings: bindings)
+    #expect(reports.count == count + 1)
 }

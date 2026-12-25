@@ -10,6 +10,7 @@ to the public and private interfaces they use.
 ## Contents
 
 - [Configuration load failure](#configuration-load-failure)
+- [Command settings on this Mac](#command-settings-on-this-mac)
 - [Desktop Workspaces](#desktop-workspaces)
 - [Window motion and focus](#window-motion-and-focus)
 - [Debug arrival diagnostics](#debug-arrival-diagnostics)
@@ -30,8 +31,40 @@ If an existing configuration cannot be read, decoded, or validated, BetterTile
 preserves the file and blocks all configuration saves for that session. Settings
 explains the failure. Changes still apply for the session. To resume saving,
 restore a valid configuration file, then quit and reopen BetterTile. Only a
-confirmed missing file permits defaults with normal saving. BetterTile creates
-no recovery copy and does not automatically retry a failed load.
+confirmed missing file permits defaults with normal saving. The Layout Wheel and
+the menu bar panel then come back from `Command Settings.json`, if that file can
+be read. BetterTile creates no recovery copy and does not automatically retry a
+failed load.
+
+## Command settings on this Mac
+
+`Command Settings.json` sits beside `configuration.json`. BetterTile creates it
+at the first save. It holds the Layout Wheel presets (names, symbols and slots),
+the active preset, command shortcuts (virtual key code, modifiers and key label),
+the commands of the menu bar panel, and a copy of the wheel and panel parts of
+`configuration.json`. A slot can hold the file name of a Saved Layout, a desktop
+number or the random ID of a workspace. The file holds no window titles, apps,
+frames or display identity. Nothing is uploaded.
+
+The benefit is commands and presets that an older BetterTile cannot remove when
+it rewrites `configuration.json`. Older versions ignore the file.
+
+Reads reject links, nonregular files, files over 256 KiB, unsupported versions
+and invalid contents. BetterTile then keeps the file, explains the problem in
+Settings and writes nothing to it in that session. Every save of the settings
+compares the last-read bytes, and coordinated writes replace the file atomically.
+If the file changed outside BetterTile or cannot be written, BetterTile keeps it,
+explains the problem in Settings and saves the other settings. `configuration.json`
+then keeps the wheel and panel that it already holds, so that the next launch
+mixes no presets and loses no edit of an older version. BetterTile tries again at
+the next save and when it quits. If the file was deleted while BetterTile runs, the next
+save writes it again.
+
+A desktop command from the Layout Wheel or a shortcut waits until no key is down,
+also after its visit was interrupted. It reads only the current key and mouse
+button state through public AppKit and Quartz calls, for at most two seconds. It
+records no input and needs no new permission. Command shortcuts use the existing
+Carbon hot keys.
 
 ## Desktop Workspaces
 

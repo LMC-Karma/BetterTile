@@ -15,6 +15,23 @@ with child fans and supports a quick flick directly to a child.
 
 _Avoid_: Snap Wheel, radial menu, Layout Dial
 
+## Wheel preset
+
+A named set of Layout Wheel contents: the style, the levels and every slot. One
+preset is active. Changing it keeps the triggers, the size and the material.
+
+_Avoid_: wheel profile, wheel theme
+
+## Command
+
+One named action that the Layout Wheel, the menu bar panel, a shortcut and the
+Desktop Bar run and explain in the same way. Window actions, modes, Saved
+Layouts, desktops, workspaces, the saved setup and switches are commands. A
+command that cannot run always gives its reason. A command that a surface
+excludes also has a reason.
+
+_Avoid_: shortcut action, menu action
+
 ## Window mutation
 
 An operation that changes what the user sees on screen: moving or resizing one

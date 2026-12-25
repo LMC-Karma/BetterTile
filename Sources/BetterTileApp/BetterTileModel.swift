@@ -161,6 +161,8 @@ final class BetterTileModel {
     let appGroupsStore: AppGroupsStore
     private var appGroupsLoadTask: Task<Void, Never>?
     let savedLayoutActions: SavedLayoutActions
+    let commandSettings: CommandSettingsStore
+    @ObservationIgnored private(set) lazy var commands = CommandCenter(model: self)
     // Offscreen models must not claim system shortcuts. Shortcut tests
     // provide their own monitor with a fake registration function.
     private let runsActionRegistration: Bool
@@ -894,14 +896,20 @@ final class BetterTileModel {
         self.displayTriggerStore = displayTriggerStore ?? (startRuntime ? .standard()
             : DisplayTriggerStore(url: store.fileURL.deletingLastPathComponent().appendingPathComponent("Display Triggers.json")))
         self.presentsTabbedChrome = presentsTabbedChrome ?? startRuntime
-        let loaded: BetterTileConfiguration
+        var loaded = BetterTileConfiguration()
+        var loadState = (try? FileManager.default.attributesOfItem(atPath: store.fileURL.path)) == nil
+            ? CommandSettingsStore.Configuration.missing : .loaded
         do {
             loaded = try store.load()
             configurationLoadError = nil
         } catch {
-            loaded = BetterTileConfiguration()
             configurationLoadError = error
+            loadState = .unreadable
         }
+        var mirrorNeedsSave = false
+        commandSettings = CommandSettingsStore(
+            url: store.fileURL.deletingLastPathComponent().appendingPathComponent("Command Settings.json"),
+            configuration: &loaded, state: loadState, needsSave: &mirrorNeedsSave)
         let windowSystem: any BetterTileWindowSystem = suppliedSystem ?? AccessibilityWindowSystem()
         configuration = loaded
         let consent = motionDefaults ?? (startRuntime && suppliedSystem == nil ? .standard : nil)
@@ -1160,7 +1168,7 @@ final class BetterTileModel {
         shortcuts.update(bindings: loaded.shortcuts)
         configureSavedLayoutApply()
         savedLayoutActions.didChange = { [weak self] in self?.refreshSavedLayoutActions() }
-        shortcuts.namedHandler = { [weak self] in self?.handleSavedLayoutShortcut($0) }
+        shortcuts.namedHandler = { [weak self] in self?.handleNamedShortcut($0) }
         shortcuts.namedRegistrationChanged = { [weak self] in self?.savedLayoutShortcutFailures = $0 }
         showSavedLayoutChooser = { [weak self] entries in
             SavedLayoutActionMenu.show(entries.map { entry in
@@ -1185,6 +1193,7 @@ final class BetterTileModel {
         // the app-wide mode. Shortcut and Dock observers start separately.
         prepareWorkspaces(self)
         workspaceRuntime?.resumeBindings()
+        if mirrorNeedsSave { scheduleConfigurationSave() }
         if startRuntime {
             installWorkspaceTriggers()
             system.startDisplayReconfigurationMonitoring { [weak self] flags in
@@ -1266,6 +1275,12 @@ final class BetterTileModel {
                             feedback: copied ? .success(DiagnosticsReport.copiedMessage)
                                 : .failure(title: DiagnosticsReport.copyFailedMessage, detail: nil),
                             displayID: nil)
+    }
+
+    func setActiveMode(_ mode: LayoutMode, on displayID: DisplayID) {
+        let focused = try? system.focusedWindow()
+        focusHalo.actionBegan(.command, windowID: focused?.id)
+        setMode(mode, on: displayID, focusedWindowID: focused?.displayID == displayID ? focused?.id : nil)
     }
 
     func setActiveMode(_ mode: LayoutMode) {
@@ -1391,7 +1406,7 @@ final class BetterTileModel {
     private func performWindowAction(_ action: WindowAction, halo: FocusHaloReason, window: WindowSnapshot?) {
         invalidateMenuPanelFocusReplay()
         focusHalo.actionBegan(halo)
-        if action == .showTabBar { showTabBar(); return }
+        if action == .showTabBar { showTabBarReportingRefusal(on: nil); return }
         let originalDisplayID = window?.displayID ?? actionDisplayID()
         if let originalDisplayID { releaseDisplayChangeHoldForUserAction(on: originalDisplayID) }
         let restoringSession = originalDisplayID.flatMap { focusRestores[$0]?.session }
@@ -1531,6 +1546,8 @@ final class BetterTileModel {
             }
             // Hover uses the captured focus and cached library. Release resolves focus and readiness again.
             return .ready(placements: [])
+        case let .app(command):
+            return commands.availability(command, .wheel(target)).reason.map { .unavailable(reason: $0) } ?? .ready(placements: [])
         default: break
         }
         switch planLayoutWheel(command, for: target) {
@@ -1562,6 +1579,10 @@ final class BetterTileModel {
     ) {
         switch command {
         case let .savedLayout(file, _): applySavedLayoutReportingRefusal(file); return
+        case let .app(command):
+            rememberUserActionDisplay(target.displayID)
+            commands.perform(command, .wheel(target))
+            return
         case .savedLayouts, .moreSavedLayouts, .moreLayoutChoices: navigateSavedLayoutWheel(command, target: target); return
         default: rememberUserActionDisplay(target.displayID)
         }
@@ -1613,6 +1634,7 @@ final class BetterTileModel {
             switch command {
             case let .setMode(mode): setMode(mode, on: target.displayID, focusedWindowID: target.windowID)
             case let .chooseLayout(preset): handleTabbed(.preset(preset, grouping: .keepTabGroups), on: target.displayID)
+            case .windowAction(.showTabBar): showTabBarReportingRefusal(on: target.displayID)
             default: break
             }
         case let .ready(.repairBento(displayID, focusedWindowID)):
@@ -1654,6 +1676,14 @@ final class BetterTileModel {
                 displayID: proposal.display.id
             )
         }
+    }
+
+    /// A shortcut and the Layout Wheel have no page that shows a refusal.
+    private func showTabBarReportingRefusal(on displayID: DisplayID?) {
+        showTabBar(on: displayID)
+        guard let statusMessage else { return }
+        presentActionResult(succeeded: false, feedback: .failure(title: "Couldn’t show the tab bar", detail: statusMessage),
+                            displayID: displayID ?? actionDisplayID())
     }
 
     /// Capture once. Grouped also offers desktop commands without a window:
@@ -1739,6 +1769,10 @@ final class BetterTileModel {
         case .setMode where isStabilizingSpace, .chooseLayout where isStabilizingSpace:
             return .unavailable(reason: Self.tabbedSpaceSwitchPending, displayID: target.displayID)
         case .setMode: return .ready(.desktop(command))
+        case .windowAction(.showTabBar):
+            // It acts on the desktop's tab bar, not on the captured window.
+            if let problem = showTabBarProblem(on: target.displayID) { return .unavailable(reason: problem, displayID: target.displayID) }
+            return .ready(.desktop(command))
         case .chooseLayout:
             guard activeMode(for: target.displayID) == .tabbed else {
                 return .unavailable(reason: "Choose Layout needs a Tabbed desktop.", displayID: target.displayID)
@@ -1751,7 +1785,7 @@ final class BetterTileModel {
         }
         let sourceRule = rule(for: window)
         switch command {
-        case .setMode, .chooseLayout, .savedLayouts, .savedLayout, .moreSavedLayouts, .moreLayoutChoices:
+        case .setMode, .chooseLayout, .savedLayouts, .savedLayout, .moreSavedLayouts, .moreLayoutChoices, .app:
             return .ready(.desktop(command))
         case let .windowAction(action):
             if action.isTabCommand {
@@ -3473,21 +3507,31 @@ final class BetterTileModel {
         }
     }
 
-    func updateConfiguration(_ update: (inout BetterTileConfiguration) -> Void) {
+    /// Returns false when the change was refused. `statusMessage` has the reason.
+    @discardableResult func updateConfiguration(_ update: (inout BetterTileConfiguration) -> Void) -> Bool {
         var candidate = configuration
         update(&candidate)
         if layoutWheelRefusal != nil { layoutWheelRefusal = nil }
         do {
             let validated = try candidate.validated()
-            guard validated != configuration else { return }
+            guard validated != configuration else { return true }
             for (file, settings) in savedLayoutActions.store.values {
                 if let key = settings.shortcut,
                    let problem = SavedLayoutShortcutPolicy.conflict(key, configuration: validated, layouts: [:]),
                    SavedLayoutShortcutPolicy.conflict(key, configuration: configuration, layouts: [:]) == nil {
                     let reason = "\(problem) Saved Layout: \(savedLayoutActions.names[file] ?? "Saved Layout")."
                     if validated.layoutWheel != configuration.layoutWheel { layoutWheelRefusal = reason }
-                    statusMessage = reason; savedLayoutActions.message = reason; return
+                    statusMessage = reason; savedLayoutActions.message = reason; return false
                 }
+            }
+            // A new choice must not silently take the keys of a command.
+            for (command, key) in commandShortcuts {
+                guard SavedLayoutShortcutPolicy.conflict(key, configuration: validated, layouts: [:]) != nil,
+                      SavedLayoutShortcutPolicy.conflict(key, configuration: configuration, layouts: [:]) == nil else { continue }
+                let reason = "Conflicts with \(commands.title(command)). Choose another shortcut."
+                if validated.layoutWheel != configuration.layoutWheel { layoutWheelRefusal = reason }
+                statusMessage = reason
+                return false
             }
             let previous = configuration
             let changes = ConfigurationChangeSet.between(previous, validated)
@@ -3510,8 +3554,10 @@ final class BetterTileModel {
                 schedulePaneGapRelayout()
             }
             if presentationChanged { refreshActiveWindows(force: false) }
+            return true
         } catch {
             statusMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -3698,7 +3744,12 @@ final class BetterTileModel {
         let interval = Self.signposter.beginInterval("saveConfiguration")
         defer { Self.signposter.endInterval("saveConfiguration", interval) }
         do {
-            try store.save(configuration)
+            // Other settings are saved also when the presets cannot be. The
+            // wheel then waits for the next save, at the latest when BetterTile quits.
+            let begun = commandSettings.beginSave(configuration, over: store)
+            try store.save(begun.configuration)
+            guard begun.isComplete else { return }
+            commandSettings.finishSave()
             configurationNeedsSave = false
         } catch {
             statusMessage = error.localizedDescription
@@ -10832,16 +10883,21 @@ extension BetterTileModel {
         activeDisplayID.flatMap { sessionStore.session(for: $0)?.tabbedState }
     }
 
-    func showTabBar() {
-        guard !isShutDown, !isStabilizingSpace, let displayID = actionDisplayID(),
+    /// Why no tab bar can show, or nil. Without a display it is the one in use.
+    func showTabBarProblem(on requested: DisplayID? = nil) -> String? {
+        guard !isShutDown, !isStabilizingSpace, let displayID = requested ?? actionDisplayID(),
               sessionStore.session(for: displayID)?.mode == .tabbed else {
-            statusMessage = "Show Tab Bar is available on a Tabbed desktop."
+            return "Show Tab Bar is available on a Tabbed desktop."
+        }
+        return tabbedOverlays[displayID] == nil ? "The tab bar is not available right now." : nil
+    }
+
+    func showTabBar(on requested: DisplayID? = nil) {
+        if let problem = showTabBarProblem(on: requested) {
+            statusMessage = problem
             return
         }
-        guard let overlay = tabbedOverlays[displayID] else {
-            statusMessage = "The tab bar is not available right now."
-            return
-        }
+        guard let displayID = requested ?? actionDisplayID(), let overlay = tabbedOverlays[displayID] else { return }
         guard overlay.showTabBar() else {
             statusMessage = overlay.showTabBarFailureReason
             return
@@ -12073,6 +12129,162 @@ extension BetterTileModel {
     }
 }
 
+// MARK: - Commands: what `CommandCenter` needs from the model
+
+extension BetterTileModel {
+    /// Where a mode command acts when its surface names no display.
+    var modeCommandDisplayID: DisplayID? { actionDisplayID() }
+
+    var tabCommandProblem: String? {
+        actionDisplayID().flatMap(activeMode) == .tabbed ? nil : Self.tabCommandsUnavailable
+    }
+
+    /// Why no command can arrange a desktop now: the list of windows is not complete.
+    var arrangeProblem: String? {
+        isStabilizingSpace ? Self.tabbedSpaceSwitchPending : isWindowGestureActive ? WorkspaceRuntime.busy : nil
+    }
+
+    func chooseLayoutProblem(on displayID: DisplayID?) -> String? {
+        guard hasAccessibilityPermission else { return "Needs Accessibility access" }
+        guard !isStabilizingSpace else { return Self.tabbedSpaceSwitchPending }
+        return (displayID ?? activeDisplayID).flatMap(activeMode) == .tabbed ? nil : "Choose Layout needs a Tabbed desktop."
+    }
+
+    func showLayoutGallery(on displayID: DisplayID?) {
+        guard let id = displayID ?? activeDisplayID else { return }
+        if tabbedOverlays[id]?.showLayoutGallery() != true {
+            presentActionResult(succeeded: false, feedback: .failure(title: "Couldn’t open the Layout Gallery",
+                detail: "The tab bar is not available right now."), displayID: id)
+        }
+    }
+
+    func savedLayoutProblem(_ file: String) -> String? {
+        guard hasAccessibilityPermission else { return "Needs Accessibility access" }
+        guard savedLayoutActions.entries.contains(where: { $0.file == file }) else {
+            return "This Saved Layout is no longer in the library."
+        }
+        return savedLayoutApplier?.isBusy == false ? nil : "Another layout is applying. Try again when it finishes."
+    }
+
+    var undoApplyProblem: String? {
+        guard let applier = savedLayoutApplier, !applier.isBusy else {
+            return "Another layout is applying. Try again when it finishes."
+        }
+        return applier.canUndo ? nil : "There is no Apply to undo."
+    }
+
+    func undoApply() { savedLayoutApplier?.startUndo() }
+
+    private func captureDisplayID(_ requested: DisplayID?) -> DisplayID? {
+        requested ?? actionDisplayID(requiringUserAction: true)
+    }
+
+    func saveCurrentLayoutProblem(on displayID: DisplayID?) -> String? {
+        guard hasAccessibilityPermission else { return "Save Current Layout needs Accessibility access." }
+        guard savedLayoutApplier?.isBusy == false else { return "Wait until Apply finishes." }
+        return captureDisplayID(displayID) == nil ? "Focus an app window to save its layout." : nil
+    }
+
+    /// The capture of the Saved Layouts page, without the page.
+    func saveCurrentLayout(on displayID: DisplayID?) {
+        guard let display = captureDisplayID(displayID) else { return }
+        let editor = SavedLayoutEditor(files: savedLayoutActions.files)
+        let message = SavedLayoutQuickCapture.save(model: self, editor: editor, displayID: display)
+        savedLayoutActions.refresh()
+        let name = editor.url == nil ? nil : editor.document?.name
+        statusMessage = name == nil ? message : nil
+        presentActionResult(succeeded: name != nil, feedback: name.map { .success("Saved “\($0)”") }
+            ?? .failure(title: "Couldn’t save the layout", detail: message), displayID: display)
+    }
+
+    // MARK: Command shortcuts
+
+    private static let commandShortcutPrefix = "command:"
+    private var switcherTrigger: WorkspaceRuntime.Trigger { workspaceRuntime?.switching.shortcut ?? .off }
+
+    /// A command from a newer version keeps its shortcut in the file and does not use it.
+    private var commandShortcuts: [AppCommand: BetterTileCore.KeyboardShortcut] {
+        Dictionary(commandSettings.settings.shortcuts.compactMap { id, key in
+            let command = AppCommand(id: id)
+            return command.exclusion(on: .shortcut) == nil ? (command, key) : nil
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func commandHolding(_ keys: [BetterTileCore.KeyboardShortcut]) -> AppCommand? {
+        commandShortcuts.first { _, held in keys.contains { SavedLayoutShortcutPolicy.same($0, held) } }?.key
+    }
+
+    /// Everything that wins over a command. An older version can store a clash.
+    private func commandConflict(_ command: AppCommand, _ key: BetterTileCore.KeyboardShortcut) -> String? {
+        if SavedLayoutShortcutPolicy.isDesktopNumber(key) { return "This shortcut is reserved by macOS. Choose another shortcut." }
+        return SavedLayoutShortcutPolicy.conflict(key, configuration: configuration, layouts: savedLayoutActions.store.values,
+            names: savedLayoutActions.names, commands: commandShortcuts.filter { $0.key != command },
+            commandTitle: commands.title, switcher: switcherTrigger)
+    }
+
+    /// Why the command's stored shortcut does not work, or nil.
+    func commandShortcutProblem(_ command: AppCommand) -> String? {
+        guard let key = commandShortcuts[command] else { return nil }
+        return commandConflict(command, key)
+            ?? (savedLayoutShortcutFailures.contains(Self.commandShortcutPrefix + command.id) ? Self.shortcutNotRegistered : nil)
+    }
+
+    /// Returns the reason when nothing changed. A window action and a Saved
+    /// Layout keep their shortcuts in their own files, which older versions read.
+    @discardableResult func setCommandShortcut(_ command: AppCommand, _ key: BetterTileCore.KeyboardShortcut?) -> String? {
+        if let excluded = command.exclusion(on: .shortcut) { return excluded }
+        switch command {
+        case .window, .savedLayout: return "Set this shortcut on its own page."
+        default: break
+        }
+        if let problem = commandSettingsProblem { return problem }
+        if let key {
+            guard key.isUsable else { return "Use at least one of ⌘, ⌥, ⌃ or ⇧ with a key." }
+            if let conflict = commandConflict(command, key) { return conflict }
+        }
+        commandSettings.update { $0.shortcuts[command.id] = key }
+        scheduleConfigurationSave()
+        refreshSavedLayoutActions()
+        return nil
+    }
+
+    private func handleNamedShortcut(_ name: String) {
+        guard name.hasPrefix(Self.commandShortcutPrefix) else { return handleSavedLayoutShortcut(name) }
+        let command = AppCommand(id: String(name.dropFirst(Self.commandShortcutPrefix.count)))
+        guard configuration.keyboardShortcutsEnabled, commandShortcuts[command] != nil,
+              commandShortcutProblem(command) == nil else { return }
+        layoutWheel.cancel(reason: .shortcut)
+        commands.perform(command, .shortcut)
+    }
+
+    // MARK: Wheel presets
+
+    /// Why presets and command shortcuts cannot change in this session, or nil.
+    var commandSettingsProblem: String? {
+        commandSettings.canSave ? nil : commandSettings.loadProblem ?? configurationSaveBlockedReason
+    }
+
+    /// Makes another preset the wheel. Triggers, size and style stay. The
+    /// active preset changes only when the wheel did: the next save puts the
+    /// wheel into the active preset.
+    @discardableResult func activateWheelPreset(_ id: UUID) -> Bool {
+        guard commandSettings.canSave else { return false }
+        var next = commandSettings.settings
+        next.adopt(configuration)
+        guard let wheel = next.activate(id, current: configuration.layoutWheel),
+              updateConfiguration({ $0.layoutWheel = wheel }) else { return false }
+        commandSettings.update { $0 = next }
+        scheduleConfigurationSave()
+        return true
+    }
+
+    func activateNextWheelPreset() -> Bool {
+        let settings = commandSettings.settings
+        guard let index = settings.presets.firstIndex(where: { $0.id == settings.activePreset }) else { return false }
+        return activateWheelPreset(settings.presets[(index + 1) % settings.presets.count].id)
+    }
+}
+
 // MARK: - Saved Layouts: Apply and Undo on the current desktop
 
 extension BetterTileModel {
@@ -12192,7 +12404,7 @@ extension BetterTileModel {
     }
 
     /// A shortcut and the Layout Wheel have no page that shows a refusal.
-    private func applySavedLayoutReportingRefusal(_ file: String) {
+    func applySavedLayoutReportingRefusal(_ file: String) {
         guard !applySavedLayoutAction(file) else { return }
         presentActionResult(succeeded: false, error: statusMessage, displayID: actionDisplayID())
     }
@@ -12214,7 +12426,8 @@ extension BetterTileModel {
 
     @discardableResult func setSavedLayoutActions(_ file: String, _ value: SavedLayoutActionSettings) -> Bool {
         if let key = value.shortcut, let conflict = SavedLayoutShortcutPolicy.conflict(key,
-            configuration: configuration, layouts: savedLayoutActions.store.values, excluding: file, names: savedLayoutActions.names) {
+            configuration: configuration, layouts: savedLayoutActions.store.values, excluding: file, names: savedLayoutActions.names,
+            commands: commandShortcuts, commandTitle: commands.title, switcher: switcherTrigger), key != savedLayoutActions.store.settings(for: file).shortcut {
             savedLayoutActions.message = conflict; return false
         }
         let saved = savedLayoutActions.store.set(file, value)
@@ -12240,7 +12453,9 @@ extension BetterTileModel {
             return binding
         }
         shortcuts.isEnabled = runsActionRegistration && configuration.keyboardShortcutsEnabled
-        shortcuts.update(bindings: bindings, named: runsActionRegistration ? named : [:])
+        let commandKeys = commandShortcuts.filter { commandConflict($0.key, $0.value) == nil }
+            .map { (Self.commandShortcutPrefix + $0.key.id, $0.value) }
+        shortcuts.update(bindings: bindings, named: runsActionRegistration ? named.merging(commandKeys) { file, _ in file } : [:])
         savedLayoutShortcutFailures = shortcuts.failedNamedBindings
         layoutWheel.savedLayouts = savedLayoutActions.wheelEntries.map { .init(file: $0.file, name: $0.name) }
         if let conflict = values.keys.sorted().compactMap({ savedLayoutShortcutProblem($0) }).first {
@@ -12965,10 +13180,11 @@ extension BetterTileModel {
 
     /// A provisional row authorizes travel only. Never issue an AX window
     /// action until the same owner, number and desktop have been observed.
-    private func travelInventory(_ route: DesktopRoute, choice: WindowChoice?) -> WorkspaceObservation? {
+    private func travelInventory(_ route: DesktopRoute, choice: WindowChoice?,
+                                 in reading: WorkspaceObservation? = nil) -> WorkspaceObservation? {
         let expected = choice.flatMap { selection in selection.source.inventory.rows.first { $0.id == selection.id } }
         guard choice == nil || expected != nil, !coordinator.popupHasFocus(),
-              let fresh = observeWorkspace(app: expected?.bundleIdentifier),
+              let fresh = reading ?? observeWorkspace(app: expected?.bundleIdentifier),
               let observation = fresh.desktop, route.agrees(with: observation, at: route.origin.spaceID)
         else { return nil }
         if let expected, let choice {
@@ -12987,13 +13203,28 @@ extension BetterTileModel {
         return fresh
     }
 
+    /// Whether a visit can arrive. It runs the checks of
+    /// `requestDesktopActivation` and activates nothing.
+    /// One `reading` can answer for every desktop of a menu.
+    func desktopReach(from origin: SavedLayoutDesktop, to target: NativeSpaceID,
+                      in reading: WorkspaceObservation? = nil) -> DesktopReach {
+        guard origin.spaceID != target else { return .yes }
+        guard workspaceAvailable, let topology = workspaceTopology(),
+              let route = DesktopRoute(from: origin, to: target, observation: topology),
+              let fresh = travelInventory(route, choice: nil, in: reading), fresh.frontmostPID != nil
+        else { return .unknown }
+        if requestDesktopActivation(route, probing: fresh) { return .yes }
+        // An app that did not answer could still own a window there.
+        return fresh.unreadApplications.isEmpty && fresh.incompleteActivationProcesses.isEmpty ? .no("") : .unknown
+    }
+
     private enum VisitActivation { case sent, declined, stale }
 
     /// Process activation can expose a sibling. Validate the whole decision
     /// inside both activation attempts, after resolving the running copy.
     private func activateForVisit(_ row: WindowInventory.Row, in fresh: WorkspaceObservation,
                                   presented: WorkspaceObservation?, focusedWindow: WindowSnapshot? = nil,
-                                  allowed: () -> Bool) -> VisitActivation {
+                                  probing: Bool = false, allowed: () -> Bool) -> VisitActivation {
         let pid = row.processIdentifier
         let original = presented ?? fresh
         guard let bundle = row.bundleIdentifier, !bundle.isEmpty,
@@ -13019,8 +13250,7 @@ extension BetterTileModel {
         }) else { return .stale }
 
         var stale = false
-        WorkspaceVisitCheck.trace("RequestActivation")
-        let result = coordinator.activateApplication(bundleIdentifier: bundle, processIdentifier: pid) {
+        func isCurrent() -> Bool {
             guard !stale, !Task.isCancelled, allowed(), !coordinator.popupHasFocus(),
                   focusedWindow.map({ tabs.applicationFocus(of: $0) == .confirmed }) ?? true,
                   let live = system.desktopForActivation(of: pid, onScreen: onScreen, offScreen: offScreen),
@@ -13037,6 +13267,9 @@ extension BetterTileModel {
             else { stale = true; return false }
             return true
         }
+        if probing { return isCurrent() ? .sent : .stale }
+        WorkspaceVisitCheck.trace("RequestActivation")
+        let result = coordinator.activateApplication(bundleIdentifier: bundle, processIdentifier: pid) { isCurrent() }
         if stale { return .stale }
         WorkspaceVisitCheck.trace(result == .unavailable ? "ActivationDeclined" : "ActivationSent")
         return result == .unavailable ? .declined : .sent
@@ -13045,9 +13278,11 @@ extension BetterTileModel {
     /// Accept one known destination for the entire app or its exact
     /// focused window. Never try a speculative raise
     /// to change the app's preferred window on another desktop.
-    func requestDesktopActivation(_ route: DesktopRoute, choice: WindowChoice? = nil,
+    /// `reading` answers from windows that were just read, without the activation.
+    func requestDesktopActivation(_ route: DesktopRoute, choice: WindowChoice? = nil, probing reading: WorkspaceObservation? = nil,
                                   allowed: () -> Bool = { true }) -> Bool {
-        guard let fresh = travelInventory(route, choice: choice),
+        let probing = reading != nil
+        guard let fresh = travelInventory(route, choice: choice, in: reading),
               fresh.frontmostPID != nil, !Task.isCancelled, allowed() else { return false }
         let candidates = fresh.inventory.rows.filter { row in
             row.displayID == route.origin.displayID && row.spaces == [route.destination]
@@ -13055,8 +13290,8 @@ extension BetterTileModel {
                 && !row.isHiddenTab && (choice == nil || choice?.id == row.id)
         }
         if let candidate = candidates.first(where: { fresh.canActivate($0, forDesktopOnly: true) }) {
-            invalidateMenuPanelFocusReplay()
-            return activateForVisit(candidate, in: fresh, presented: choice?.source, allowed: allowed) == .sent
+            if !probing { invalidateMenuPanelFocusReplay() }
+            return activateForVisit(candidate, in: fresh, presented: choice?.source, probing: probing, allowed: allowed) == .sent
         }
         // With windows on several desktops, macOS picks one of them.
         guard let target = candidates.first(where: {
@@ -13070,9 +13305,9 @@ extension BetterTileModel {
             guard let (row, _, decision) = verifiedWorkspaceTarget(id, from: fresh, actionWindow: window),
                   case .visitAndRecheck(route.origin.displayID, route.destination) = decision,
                   row.canCloseOrMinimize else { return false }
-            invalidateMenuPanelFocusReplay()
+            if !probing { invalidateMenuPanelFocusReplay() }
             return activateForVisit(target, in: fresh, presented: choice?.source,
-                                    focusedWindow: window, allowed: allowed) == .sent
+                                    focusedWindow: window, probing: probing, allowed: allowed) == .sent
         }
     }
 

@@ -1169,6 +1169,12 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         gallery?.presenter.handleMouseEvent(event)
     }
 
+    /// Opens the gallery on the active pane. False when no tab bar can hold it.
+    public func showLayoutGallery() -> Bool {
+        showLayoutGallery(paneID: state.activePaneID)
+        return hasLayoutGallery
+    }
+
     func showLayoutGallery(paneID: UUID) {
         onDismissApplicationPicker?()
         guard acceptsTabDrags, !isInteracting, !isDropPending,

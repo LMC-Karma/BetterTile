@@ -853,6 +853,7 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
             case .restore: return .systemYellow
             default: return .systemMint
             }
+        case .app: return .systemMint
         case .repairBento: return .systemRed
         case .setMode: return .systemPink
         case .chooseLayout, .savedLayouts, .savedLayout, .moreSavedLayouts, .moreLayoutChoices: return .systemBrown

@@ -117,6 +117,8 @@ struct SavedLayoutActionSettings: Codable, Equatable {
 }
 
 /// Stored shortcut comparisons use physical key + modifiers, never the presentation label.
+/// The one conflict check of window actions, the wheel trigger, Saved Layouts,
+/// the Window Switcher and commands. A caller names only what wins over its key.
 enum SavedLayoutShortcutPolicy {
     static func same(_ lhs: KeyboardShortcut, _ rhs: KeyboardShortcut) -> Bool {
         lhs.keyCode == rhs.keyCode && lhs.modifiers == rhs.modifiers
@@ -124,7 +126,9 @@ enum SavedLayoutShortcutPolicy {
 
     static func conflict(_ key: KeyboardShortcut, configuration: BetterTileConfiguration,
                          layouts: [String: SavedLayoutActionSettings], excluding: String? = nil,
-                         names: [String: String] = [:]) -> String? {
+                         names: [String: String] = [:], commands: [AppCommand: KeyboardShortcut] = [:],
+                         commandTitle: (AppCommand) -> String = \.title,
+                         switcher: WorkspaceRuntime.Trigger = .off) -> String? {
         if let binding = configuration.shortcuts.first(where: { $0.shortcut.map { same($0, key) } == true }) {
             return "Conflicts with \(binding.action.title). Choose another shortcut."
         }
@@ -138,14 +142,26 @@ enum SavedLayoutShortcutPolicy {
         if let file = layouts.keys.sorted().first(where: { $0 != excluding && layouts[$0]?.shortcut.map { same($0, key) } == true }) {
             return "Conflicts with \(names[file] ?? "another Saved Layout"). Choose another shortcut."
         }
+        if let command = commands.filter({ same($0.value, key) }).keys.min(by: { $0.id < $1.id }) {
+            return "Conflicts with \(commandTitle(command)). Choose another shortcut."
+        }
+        if switcher.keys.contains(where: { same($0, key) }) {
+            return "Conflicts with Window Switcher. Choose another shortcut."
+        }
         // Common system combinations. Carbon registration is the final public-API check;
         // macOS offers no complete public inventory of user-defined system shortcuts.
         if key.modifiers.isEmpty || (key.modifiers == .command && [12, 48, 49].contains(key.keyCode))
             || (key.modifiers == [.command, .shift] && [20, 21, 23].contains(key.keyCode))
-            || (key.modifiers.contains(.control) && [123, 124, 125, 126].contains(key.keyCode)) {
+            || (key.modifiers == .control && [123, 124, 125, 126].contains(key.keyCode)) {
             return "This shortcut is reserved by macOS. Choose another shortcut."
         }
         return nil
+    }
+
+    /// Control and a number switch desktops, also for BetterTile. Saved
+    /// Layouts could use them before, so only a command refuses them.
+    static func isDesktopNumber(_ key: KeyboardShortcut) -> Bool {
+        key.modifiers == .control && [18, 19, 20, 21, 23, 22, 26, 28, 25, 29].contains(key.keyCode)
     }
 }
 

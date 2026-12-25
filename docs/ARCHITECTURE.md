@@ -3105,6 +3105,75 @@ Place windows.
 
 Settings use a versioned Codable envelope. Version-1 display-keyed Bento states are discarded during migration because their Accessibility IDs cannot survive relaunch; all other supported preferences migrate. Runtime display sessions are not persisted. Writes use Foundation's atomic file replacement.
 
+### Commands and wheel presets
+
+`AppCommand` in Core is the catalog. It gives each command one stored ID, a
+title, search words, a group, and the surfaces that can hold it. An ID that this
+version does not know decodes to `unknown`, is kept on save, and never runs.
+`CommandCenter` in the app runs a command from any surface, answers
+`availability` with a reason, and builds the matching items of the right-click
+menus. It forwards to the model and to `WorkspaceRuntime` and owns no placement.
+`reachability` answers whether a desktop command can arrive. It runs the checks
+of a visit without the activation, so call it after a surface is visible. Only a
+certain `no` dims a command. The Desktops menu reads the windows once after it
+opens and answers every desktop from that read.
+
+A wheel or shortcut press can arrive while its keys are down. Desktop steps wait
+until every key is up, add up to one visit, and give up after two seconds. A
+press during a visit stops it. The modifier keys of that press go down first and
+can end the visit. The visit is then over, so the Window Switcher and every
+other command work at once. A separate mark, `stopsNextPress`, stays for the
+desktop commands only: while it is set, the press stops the old move, starts no
+new one and shows no message. The mark ends when the keys and mouse buttons are
+up, when the desktop settles, or after two seconds. A scroll or a key press does
+not stop a move that macOS already began, so the desktop can arrive after the
+visit ended. It has 1.5 s from the start of the visit. If it is not visible
+then, a Result pill gives the advice. A visit that failed without new input
+reports without this wait. A new visit, the Window
+Switcher or a stop removes the mark and the wait without a message. A desktop
+on the way does not end the mark. A menu, the panel and the Desktop Bar
+do not read it, so a choice there starts a new visit.
+
+Saving or restoring the setup from the wheel or a shortcut asks first. Turning on
+Glide or Window Previews opens its Settings page, because each needs its
+explanation there. When Focus Effects is off, the command for the halo, the border
+or the dimming turns on that effect alone.
+
+`Command Settings.json` sits beside `configuration.json`. It holds the wheel
+presets, the active preset, command shortcuts, menu bar panel items, and a mirror
+of the wheel and panel parts of `configuration.json`. The schema of
+`configuration.json` does not change, and a slot with a newer command is written
+there as Empty. An older version can edit that file. At launch, BetterTile
+compares it with the mirror and merges each edit into the active preset; the
+other presets, the commands and the shortcuts stay. If that file holds the wheel
+of another preset, as an older version reads it, the older version was running
+during a preset change. BetterTile then makes that preset active and merges no slot.
+
+A save has three steps: this file with the new and the previous mirror, then
+`configuration.json`, then this file without the previous mirror. At launch
+`configuration.json` can match the new mirror, the previous mirror or neither, so
+a stop after any step loses nothing.
+
+The first step always compares this file on disk with the last known bytes, also
+when this session changed no preset, because a second copy of the app may have.
+If the file changed or cannot be written, `configuration.json` is still saved, but
+with the wheel slots, wheel layout and panel actions that it already holds. The
+next launch then compares the same two files again, so it finds the same match, or
+the same edit of an older version. If `configuration.json` is missing or cannot be
+read at that moment, it gets the last wheel and panel that this session knows to be
+stored. Settings says that the changes are not saved, and the save stays pending:
+the next change or quitting tries it again.
+
+A file that is damaged, too large or from a newer version at launch is never
+written; the session uses `configuration.json` alone.
+After a failed load of `configuration.json`, no preset changes.
+
+`SavedLayoutShortcutPolicy` is the one conflict check for window actions, the
+wheel trigger, Saved Layouts, the Window Switcher and commands. A command uses
+the named channel of `GlobalShortcutMonitor` with the prefix `command:`. Stored
+clashes do not make the configuration invalid: the command loses, shows the
+conflict and is not registered.
+
 `showsOverlaysInScreenRecordings` defaults to false, including when the key is
 missing. General Settings can enable capture of the Layout Wheel, snap previews,
 drop cues and their placement wireframes, and the Tabbed Layout Gallery hover
@@ -3521,7 +3590,8 @@ directory confirms removed files.
 
 The model validates shortcut conflicts against all window actions, the wheel
 trigger and other layouts before either Settings page can commit a conflicting
-edit. The one Carbon monitor uses named IDs after the
+edit. It also checks the Window Switcher and command shortcuts. The one Carbon
+monitor uses named IDs after the
 fixed window-action IDs; retired named IDs are not reused. Failed registrations
 are reported, and externally introduced conflicts disable both actions.
 
