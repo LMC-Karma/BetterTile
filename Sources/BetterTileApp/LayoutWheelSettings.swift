@@ -136,7 +136,7 @@ struct LayoutWheelSettings: View {
                 LayoutWheelEditorDiagram(wheel: wheel, currentMode: model.activeLayoutMode,
                     selection: editing, allFans: allFans, expanded: expanded,
                     picture: bodies.picture(for: bodyKey), wheelDark: wheelIsDark, opaque: wheelIsOpaque,
-                    translucency: bodyKey.translucency, select: select, toggleFan: toggleFan)
+                    blurTranslucency: bodyKey.blurTranslucency, select: select, toggleFan: toggleFan)
                     .padding(.vertical, SettingsSpacing.s1)
                 if wheel.style == .grouped {
                     HStack {
@@ -196,6 +196,7 @@ struct LayoutWheelSettings: View {
         let geometry = LayoutWheelEditorBodyGeometry(style: wheel.style, levelCount: wheel.levelCount)
         let radius = LayoutWheelEditorGeometry.rimRadius(wheel.levelCount)
         return .init(configuration: wheel, dark: wheelIsDark, opaque: wheelIsOpaque,
+                     appearance: model.configuration.overlayAppearance,
                      pixelsPerPoint: radius / geometry.outerRadius * displayScale,
                      dropletPixelsPerPoint: LayoutWheelEditorGeometry.childScale * displayScale)
     }

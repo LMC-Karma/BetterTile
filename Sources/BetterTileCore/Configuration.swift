@@ -101,11 +101,22 @@ public struct OverlayAppearance: Codable, Hashable, Sendable {
     public var useLiquidGlass: Bool
     public var strength: Double
 
-    /// Keep the persisted frosting value compatible with earlier versions.
+    /// The transparency that Settings shows for the default `strength` of 0.5.
+    public static let defaultTransparency = 0.75
+
+    /// What Settings shows: 0 (solid) to 1 (clear). The clear side of the default has much less room
+    /// before text is hard to read, so it takes a quarter of the travel and each quarter changes the
+    /// glass by a similar amount. The stored `strength` stays the same, but away from the default the glass looks different than before.
     public var transparency: Double {
-        get { 1 - strength }
-        set { strength = 1 - newValue }
+        get { level <= 0.5 ? 1 - level / 2 : (1 - level) * 1.5 }
+        set {
+            let value = newValue.isFinite ? min(1, max(0, newValue)) : Self.defaultTransparency
+            strength = value >= Self.defaultTransparency ? (1 - value) * 2 : 1 - value / 1.5
+        }
     }
+
+    /// `strength` for drawing: 0 (clear) to 1 (solid), and the default for a damaged stored number.
+    public var level: Double { strength.isFinite ? min(1, max(0, strength)) : 0.5 }
 
     public init(useLiquidGlass: Bool = true, strength: Double = 0.5) {
         self.useLiquidGlass = useLiquidGlass

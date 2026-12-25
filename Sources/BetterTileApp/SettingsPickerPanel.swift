@@ -197,7 +197,7 @@ private struct SettingsPickerAnchor: NSViewRepresentable {
                 return
             }
             let dismiss = onDismiss
-            let host = NSHostingView(rootView: content(dismiss))
+            let host = NSHostingView(rootView: AnyView(content(dismiss).popupInk(appearance)))
             let controller = SettingsPickerController(content: host, size: size, appearance: appearance) { [weak view] in
                 // Clear the content to cancel pending Browse and release picker state on every exit.
                 host.rootView = AnyView(EmptyView())
@@ -257,7 +257,10 @@ struct SettingsPickerCancelButton: NSViewRepresentable {
         CGSize(width: nsView.intrinsicContentSize.width, height: OverlayButtonMetrics.height)
     }
 
-    func updateNSView(_ button: OverlayButton, context: Context) { context.coordinator.action = action }
+    func updateNSView(_ button: OverlayButton, context: Context) {
+        context.coordinator.action = action
+        button.onGlass = context.environment.isOnDarkPopupGlass
+    }
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }
 
     final class Coordinator: NSObject {

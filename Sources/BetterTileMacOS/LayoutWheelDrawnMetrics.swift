@@ -106,18 +106,23 @@ struct LayoutWheelGlassTreatment: Equatable {
     let useGlass: Bool
     let increasedContrast: Bool
     static let strength = 0.30
+    /// The plate strength at a Glass transparency level: 0 at the clear end, 0.30 at the default and
+    /// 2 at the solid end, where the ring plate is 0.60 and the well plate 0.87.
+    static func plateStrength(for appearance: OverlayAppearance) -> Double {
+        let level = appearance.level
+        return level <= 0.5 ? 2 * strength * level : strength + (2 - strength) * (2 * level - 1)
+    }
     /// Window-background plate over native glass, as the glass popups use.
     /// The floor is the alpha at strength 0; strength adds 0.20 x strength.
     /// The ring floor is capped at 0.20. The centre well uses a darker plate
     /// (0.47) so Cancel and the hovered names stay readable over bright windows.
     ///
-    /// Both floors rise with strength (+0.20 x strength): at 100 percent the
-    /// well plate is 0.67. A strength control needs its own check.
+    /// Both floors rise with strength (+0.20 x strength).
     static let plateCap = 0.20
     static let plateFloor = 0.20
     static let wellPlateFloor = 0.47
     static func plateOpacity(strength: Double, floor: Double = plateFloor) -> Double {
-        floor + 0.20 * (strength.isFinite ? min(1, max(0, strength)) : 0)
+        floor + 0.20 * (strength.isFinite ? min(2, max(0, strength)) : 0)
     }
     static func wellPlateOpacity(strength: Double, floor: Double = wellPlateFloor) -> Double {
         plateOpacity(strength: strength, floor: floor)

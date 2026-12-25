@@ -26,6 +26,21 @@ import Testing
         }
     }
 
+    /// Without its blur, sharp text from a white page would run through the clear Light wheel.
+    @Test func theLightWheelKeepsItsBlurAtTheClearEnd() {
+        guard LayoutWheelLiquidPresenter.prepare() else { return }
+        let renderer = LayoutWheelLiquidPresenter(clock: WheelTestClock())
+        defer { renderer.close() }
+        var wheel = LayoutWheelConfiguration()
+        wheel.appearance.liquid.appearance = .light
+        LayoutWheelLiquidDefaults.apply(to: renderer, configuration: wheel, appearance: .init(strength: 0))
+        renderer.opaque = false
+        #expect(renderer.prepareToOpen(LayoutWheelLiquidDefaults.content(configuration: wheel)))
+        let own = LayoutWheelLiquidStyle.blurOpacity(translucency: wheel.appearance.liquid.translucency.light)
+        #expect(!renderer.blurIsHiddenForTesting)
+        #expect(abs(Double(renderer.blurAlphaForTesting) - own) < 1e-6)
+    }
+
     private func normalized(_ image: NSImage) throws -> NSBitmapImageRep {
         let result = NSImage(size: NSSize(width: 256, height: 256))
         result.lockFocus()

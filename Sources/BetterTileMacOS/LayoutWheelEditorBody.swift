@@ -65,6 +65,8 @@ public struct LayoutWheelEditorBodyPicture {
         public var dark: Bool
         public var opaque: Bool
         public var translucency: Double
+        /// The blur under the picture, which the editor draws itself.
+        public var blurTranslucency: Double
         public var highlight: LayoutWheelLiquidSettings.HighlightColour
         /// Device pixels for each renderer point of the body.
         public var pixelsPerPoint: Double
@@ -72,9 +74,11 @@ public struct LayoutWheelEditorBodyPicture {
         public var dropletPixelsPerPoint: Double
 
         /// - Parameters:
+        ///   - appearance: Glass transparency, which the overlay applies on top of the wheel's own value.
         ///   - pixelsPerPoint: Device pixels per renderer point at which the editor shows the body.
         ///   - dropletPixelsPerPoint: The same for a fan droplet, which the editor draws larger.
-        public init(configuration: LayoutWheelConfiguration, dark: Bool, opaque: Bool, pixelsPerPoint: Double,
+        public init(configuration: LayoutWheelConfiguration, dark: Bool, opaque: Bool,
+                    appearance: OverlayAppearance = .init(), pixelsPerPoint: Double,
                     dropletPixelsPerPoint: Double? = nil) {
             let liquid = configuration.appearance.liquid
             style = configuration.style
@@ -82,7 +86,8 @@ public struct LayoutWheelEditorBodyPicture {
             self.dark = dark
             self.opaque = opaque
             // The opaque body ignores translucency, so it never renders again for it.
-            translucency = opaque ? 0 : (dark ? liquid.translucency.dark : liquid.translucency.light)
+            translucency = opaque ? 0 : LayoutWheelLiquidDefaults.translucency(liquid, dark: dark, appearance: appearance)
+            blurTranslucency = opaque ? 0 : LayoutWheelLiquidDefaults.blurTranslucency(liquid, dark: dark, appearance: appearance)
             highlight = liquid.look.highlightColour
             // Quarter steps: a window moved between displays renders once, never per point of scale.
             self.pixelsPerPoint = Self.step(pixelsPerPoint)
@@ -188,8 +193,6 @@ public struct LayoutWheelEditorBodyPicture {
         configuration.appearance.size = .medium
         configuration.appearance.liquid = .init(appearance: key.dark ? .dark : .light)
         configuration.appearance.liquid.look.highlightColour = key.highlight
-        configuration.appearance.liquid.translucency.light = key.translucency
-        configuration.appearance.liquid.translucency.dark = key.translucency
         // A still at rest never stretches toward a pointer, so it needs no room for it.
         configuration.appearance.liquid.feel.stretch = 0
         configuration.appearance.liquid.motion.pointerLean = false
@@ -209,7 +212,7 @@ public struct LayoutWheelEditorBodyPicture {
         let configuration = bodyConfiguration(for: key)
         let content = LayoutWheelLiquidDefaults.content(configuration: configuration, currentMode: .manual)
         guard let body = renderSurface(configuration: configuration, dark: key.dark, state: .init(), opaque: key.opaque,
-                                       pixelsPerPoint: key.pixelsPerPoint) else { return nil }
+                                       translucency: key.translucency, pixelsPerPoint: key.pixelsPerPoint) else { return nil }
         let droplet = key.style == .grouped ? renderDroplet(key) : nil
         return .init(body: body, diameter: content.diameter, droplet: droplet)
     }
@@ -230,7 +233,8 @@ public struct LayoutWheelEditorBodyPicture {
         let viewport = CGRect(x: content.diameter / 2 + position.x - radius, y: content.diameter / 2 + position.y - radius,
                               width: 2 * radius, height: 2 * radius)
         return renderSurface(configuration: configuration, dark: key.dark, state: .init(openSector: sector),
-                             opaque: key.opaque, pixelsPerPoint: key.dropletPixelsPerPoint, viewport: viewport)
+                             opaque: key.opaque, translucency: key.translucency,
+                             pixelsPerPoint: key.dropletPixelsPerPoint, viewport: viewport)
     }
 
     /// Draws a resting, icon-free, label-free wheel straight into a new IOSurface.
@@ -238,11 +242,12 @@ public struct LayoutWheelEditorBodyPicture {
     /// - Parameter viewport: The part of the drawing square to draw, in points from its top-left corner.
     ///   Nil draws the whole square.
     static func renderSurface(configuration: LayoutWheelConfiguration, dark: Bool, state: LayoutWheelLiquidState,
-                              opaque: Bool, pixelsPerPoint: Double, viewport: CGRect? = nil) -> IOSurface? {
+                              opaque: Bool, translucency: Double, pixelsPerPoint: Double, viewport: CGRect? = nil) -> IOSurface? {
         guard let pipeline = LayoutWheelLiquidPipeline.prepare(), let encoder = LayoutWheelLiquidEncoder(pipeline: pipeline)
         else { return nil }
         let content = LayoutWheelLiquidDefaults.content(configuration: configuration, currentMode: .manual)
-        let style = LayoutWheelLiquidDefaults.snapshotStyle(configuration: configuration, dark: dark, opaque: opaque)
+        let style = LayoutWheelLiquidDefaults.snapshotStyle(configuration: configuration, dark: dark, opaque: opaque,
+                                                             translucency: translucency)
         var model = LayoutWheelLiquid(layout: content.layout,
             tuning: LayoutWheelLiquidDefaults.tuning(configuration: configuration), reduceMotion: true)
         model.open()

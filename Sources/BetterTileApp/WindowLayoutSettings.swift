@@ -461,14 +461,14 @@ struct WindowLayoutSettings: View {
 
     private var appearanceGroup: some View {
         SettingsGroup("Appearance", aside: "All modes") {
-            SettingsRow("Use Liquid Glass", caption: "Tab bars, dividers, the Layout Wheel, and the menu bar panel.") {
+            SettingsRow("Use Liquid Glass", caption: "Tab bars, dividers, popups, the window switcher, the Layout Wheel, and the menu bar panel.") {
                 Toggle("Use Liquid Glass", isOn: configurationBinding(\.overlayAppearance.useLiquidGlass))
                     .labelsHidden().toggleStyle(.switch)
             }
             glassTransparencyRow
         } footer: {
             GroupFooter(
-                help: "Adjust from Opaque to Transparent. The default transparency is 50%.",
+                help: "Adjust from Opaque to Transparent. The default transparency is \(Self.percentText(OverlayAppearance.defaultTransparency)).",
                 isAtDefault: model.configuration.overlayAppearance == defaults.overlayAppearance
             ) {
                 model.updateConfiguration { $0.overlayAppearance = defaults.overlayAppearance }
@@ -479,7 +479,7 @@ struct WindowLayoutSettings: View {
     /// Glass transparency: a continuous slider with its value at the right. Disabled while Liquid Glass is off.
     var glassTransparencyRow: some View {
         SettingsRow("Glass transparency",
-                    caption: "Transparent keeps the native glass effect. Popups and the menu bar panel keep a light frost so text stays readable. The Tabbed curtain always conceals hidden tabs. Accessibility display settings take priority.") {
+                    caption: "Changes all glass except the Desktop Bar. Text stays readable at both ends, and the Tabbed curtain always hides inactive tabs. Reduce Transparency and Increase Contrast turn glass off.") {
             SettingsSlider("Glass transparency", value: configurationBinding(\.overlayAppearance.transparency), in: 0 ... 1,
                            ends: ("Opaque", "Transparent"), valueText: Self.percentText)
         }
@@ -487,7 +487,7 @@ struct WindowLayoutSettings: View {
         .opacity(model.configuration.overlayAppearance.useLiquidGlass ? 1 : 0.5)
     }
 
-    /// The Glass transparency value: "50%".
+    /// The Glass transparency value: "75%".
     nonisolated static func percentText(_ value: Double) -> String {
         "\(Int((value * 100).rounded()))%"
     }

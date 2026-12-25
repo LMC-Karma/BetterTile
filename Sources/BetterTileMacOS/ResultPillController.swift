@@ -307,6 +307,10 @@ public final class ResultPillController {
             )
         }
         icon.contentTintColor = feedback.kind == .success ? .systemGreen : feedback.kind == .warning ? .systemOrange : .systemRed
+        // The system's secondary colour, and its Dark label colour, are too faint on glass.
+        let onGlass = (panel.contentView as? OverlayGlassView)?.showsGlass == true
+        label.textColor = PopupGlass.labelColor(onGlass: onGlass)
+        detailLabel.textColor = onGlass ? PopupGlass.labelColor(onGlass: true) : .secondaryLabelColor
         showActions(feedback.actions)
 
         let frame = ResultPillLayout.frame(for: feedback, in: workArea)

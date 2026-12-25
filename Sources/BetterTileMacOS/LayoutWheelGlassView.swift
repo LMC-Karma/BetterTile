@@ -64,7 +64,7 @@ struct LayoutWheelGlassView: View {
     var motion = LayoutWheelMotion()
     /// Tests can override strength without changing saved appearance.
     var strength: Double? = nil
-    private var effectiveStrength: Double { strength ?? 0.30 }
+    private var effectiveStrength: Double { strength ?? LayoutWheelGlassTreatment.plateStrength(for: input.appearance) }
     /// Plate opacity at strength 0, for the body and for the well. Tests sweep them.
     var plateFloor = LayoutWheelGlassTreatment.plateFloor
     var wellPlateFloor = LayoutWheelGlassTreatment.wellPlateFloor

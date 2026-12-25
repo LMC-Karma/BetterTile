@@ -58,8 +58,11 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         case centre, underIcons, hidden
     }
     public var material = Material.automatic
-    /// 0...1: thins the tints and the blur so more of the backdrop shows.
+    /// 0...1 thins the tints and the blur so more of the backdrop shows. Below zero, down to -1, the
+    /// tints thicken toward a nearly solid body.
     public var translucency = 0.0
+    /// The same for the blur alone; nil follows `translucency`.
+    var blurTranslucency: Double?
     /// The highlight colour; nil uses the system accent.
     public var accent: NSColor?
     public var names = Names.centre
@@ -257,7 +260,7 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         case .clear: SIMD4<Float>.zero
         }
         style = LayoutWheelLiquidStyle.make(dark: isDark, opaque: isOpaque, accent: accent ?? .controlAccentColor,
-                                            translucency: translucency, materialTone: tone, brightenHighlight: brightenHighlight, neutralUnderglow: neutralUnderglow)
+                                            translucency: translucency, blurTranslucency: blurTranslucency, materialTone: tone, brightenHighlight: brightenHighlight, neutralUnderglow: neutralUnderglow)
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
         let scale = (embedded ? root.window?.backingScaleFactor : nil) ?? screen?.backingScaleFactor ?? 2
@@ -270,14 +273,15 @@ public struct LayoutWheelLiquidState: Equatable, Sendable {
         if panel.frame.size != size { panel.setContentSize(size) }
         root.frame = CGRect(origin: .zero, size: size)
         installMetalLayer(size: size, scale: scale)
-        bodyBlur.isHidden = isOpaque || material == .clear || translucency >= 1
+        let blurTranslucency = blurTranslucency ?? translucency
+        bodyBlur.isHidden = isOpaque || material == .clear || blurTranslucency >= 1
         bodyBlur.material = switch material {
         case .frosted: .popover
         case .smoked: .hudWindow
         default: isDark ? .hudWindow : .popover
         }
         // A fixed alpha; it changes only with the setting, never per frame.
-        let blurAlpha = LayoutWheelLiquidStyle.blurOpacity(translucency: translucency)
+        let blurAlpha = LayoutWheelLiquidStyle.blurOpacity(translucency: blurTranslucency)
         if abs(bodyBlur.alphaValue - blurAlpha) > 0.001 { bodyBlur.alphaValue = blurAlpha }
         label.isHidden = names != .centre
         let atlasReady = prepareAtlas(content, style: style, scale: scale, device: pipeline.device)

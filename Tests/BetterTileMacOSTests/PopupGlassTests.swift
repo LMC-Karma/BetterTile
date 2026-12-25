@@ -13,30 +13,19 @@ import Testing
     return view
 }
 
-/// Popup frosting keeps its shared floor; ordinary Tabbed glass has no popup floor.
+/// Popups and the menu bar panel share one shade. No floor hides part of the slider's travel.
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func popupGlassUsesTheSharedFloorWithoutChangingTabbedGlass(dark: Bool) throws {
-    var plates: [Double] = []
-    for strength in [0.0, 0.25, 0.5, 0.75, 1.0] {
+func popupGlassUsesTheSharedShadeAtEveryLevel(dark: Bool) throws {
+    for strength in glassLevels {
         let appearance = OverlayAppearance(strength: strength)
         let view = popupGlass(dark: dark, appearance: appearance)
-        view.isLight = true // An empty pane's clear glass does not apply under a request panel.
         #expect(view.showsGlass)
         #expect(view.glass.style == .regular)
         // The drawn plate, not only the stored value.
         let drawn = try #require(view.subviews.first { $0 !== view.glass }?.layer?.backgroundColor?.alpha)
         #expect(abs(Double(drawn) - view.plateOpacity) < 0.001)
-        let tabbed = OverlayGlassView(frame: view.frame)
-        tabbed.displayOptions = { (false, false) }
-        tabbed.overlayAppearance = appearance
-        #expect(view.plateOpacity == max(dark ? 0.35 : 0.20, tabbed.plateOpacity))
-        #expect(tabbed.plateOpacity == appearance.glassBackingOpacity)
-        plates.append(view.plateOpacity)
+        #expect(view.plateOpacity == GlassShade.popup.opacity(appearance, dark: dark))
     }
-    #expect(plates.first == (dark ? 0.35 : 0.20)) // Every popup keeps the shared floor at Clear.
-    #expect(zip(plates, plates.dropFirst()).allSatisfy { $0 <= $1 })
-    #expect(plates.last == (dark ? 0.35 : 0.22))
-    #expect(plates.last! < 1) // The backdrop keeps showing through in either appearance.
 }
 
 enum PopupTextRole: String, CaseIterable, CustomTestStringConvertible {
@@ -44,8 +33,8 @@ enum PopupTextRole: String, CaseIterable, CustomTestStringConvertible {
     var testDescription: String { rawValue }
     var color: NSColor {
         switch self {
-        case .primary: .labelColor
-        case .secondary: PopupGlass.secondaryLabelColor
+        case .primary: PopupGlass.labelColor(onGlass: true)
+        case .secondary: PopupGlass.labelColor(onGlass: true)
         case .placeholder: PopupGlass.placeholderTextColor
         }
     }
@@ -69,7 +58,7 @@ struct PopupBackdrop: CustomTestStringConvertible, Sendable {
     let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
     var surface = 0.0, label = (value: 0.0, alpha: 0.0)
     appearance.performAsCurrentDrawingAppearance {
-        surface = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)!.redComponent
+        surface = (plate == 1 ? .windowBackgroundColor : GlassShade.color(dark: dark)).usingColorSpace(.sRGB)!.redComponent
         let text = role.color.usingColorSpace(.sRGB)!
         label = (text.redComponent, text.alphaComponent)
     }
@@ -97,6 +86,22 @@ func popupTextKeepsFourAndAHalfToOneOnTypicalBackdrops(role: PopupTextRole, dark
             #expect(ratio >= 4.5, "\(role) \(dark ? "dark" : "light") over \(backdrop.name), plate \(plate): \(ratio):1")
         }
     }
+}
+
+/// White text belongs to Dark glass only. The opaque surface keeps the system's label colour.
+@Test(.macOSTestApplication, arguments: [(false, false), (true, false), (false, true)], [false, true]) @MainActor
+func whiteTextIsForDarkGlassOnly(options: (Bool, Bool), glass: Bool) throws {
+    let appearance = OverlayAppearance(useLiquidGlass: glass), onGlass = glass && !options.0 && !options.1
+    #expect(PopupGlass.usesWhiteText(appearance, dark: true, options: options) == onGlass)
+    #expect(!PopupGlass.usesWhiteText(appearance, dark: false, options: options))
+    #expect(PopupGlass.showsGlass(appearance, options: options) == onGlass)
+    #expect(popupGlass(dark: true, options: options, appearance: appearance).showsGlass == onGlass)
+    let look = try #require(NSAppearance(named: .darkAqua))
+    var ink: (text: NSColor?, system: NSColor?)
+    look.performAsCurrentDrawingAppearance {
+        ink = (PopupGlass.labelColor(onGlass: onGlass).usingColorSpace(.sRGB), NSColor.labelColor.usingColorSpace(.sRGB))
+    }
+    #expect(onGlass ? ink.text?.alphaComponent == 1 && ink.text?.redComponent == 1 : ink.text == ink.system)
 }
 
 @Test(.macOSTestApplication) @MainActor func popupRequestHostPreservesHitRoutingAndFallback() async throws {
@@ -131,93 +136,3 @@ func popupTextKeepsFourAndAHalfToOneOnTypicalBackdrops(role: PopupTextRole, dark
     #expect(status.superview == nil && pane.glass.popupContent == nil)
 }
 
-@Test(.macOSTestApplication, arguments: [false, true])
-func popupPlateUsesCompiledAppearanceFloorAtClearDefaultAndFrosted(dark: Bool) throws {
-    #expect(PopupGlass.minimumPlateOpacity == 0.20)
-    #expect(PopupGlass.minimumDarkPlateOpacity == 0.35)
-    let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-    for (strength, plate) in [(0.0, 0.0), (0.5, 0.11), (1.0, 0.22)] {
-        #expect(PopupGlass.plateOpacity(OverlayAppearance(strength: strength),
-            appAppearance: appearance, arguments: []) == max(dark ? 0.35 : 0.20, plate))
-    }
-}
-
-@Test(.macOSTestApplication, arguments: [false, true])
-func popupDarkFloorUsesLaunchArgumentsAndAppAppearance(dark: Bool) throws {
-    let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-    #expect(PopupGlass.minimumDarkPlateOpacity == 0.35)
-    for (strength, slider) in [(0.0, 0.0), (0.5, 0.11), (1.0, 0.22)] {
-        for (value, floor) in [("0.20", 0.20), ("0.25", 0.25), ("0.30", 0.30),
-                               ("0.35", 0.35), ("0.40", 0.40), ("0.47", 0.47), ("0.60", 0.60)] {
-#if DEBUG
-            let expected = max(dark ? floor : 0.20, slider)
-#else
-            let expected = max(dark ? 0.35 : 0.20, slider)
-#endif
-            #expect(PopupGlass.plateOpacity(.init(strength: strength), appAppearance: appearance,
-                arguments: ["BetterTile", "-BetterTilePopupDarkPlateFloor", value]) == expected)
-        }
-    }
-}
-
-@Test(.macOSTestApplication) func popupDarkFloorClampsAndRejectsInvalidLaunchArguments() throws {
-    let dark = try #require(NSAppearance(named: .darkAqua))
-    for (arguments, floor): ([String], Double) in [
-        ([], 0.35), (["-BetterTilePopupDarkPlateFloor"], 0.35),
-        (["-BetterTilePopupDarkPlateFloor", "-0.1"], 0.20),
-        (["-BetterTilePopupDarkPlateFloor", "0.19"], 0.20),
-        (["-BetterTilePopupDarkPlateFloor", "0.61"], 0.60),
-        (["-BetterTilePopupDarkPlateFloor", "1"], 0.60),
-        (["-BetterTilePopupDarkPlateFloor", "nan"], 0.35),
-        (["-BetterTilePopupDarkPlateFloor", "inf"], 0.35),
-        (["-BetterTilePopupDarkPlateFloor", "0.4junk"], 0.35),
-        (["-BetterTilePopupDarkPlateFloor", ""], 0.35),
-        (["-BetterTileMenuPanelPlateFloor", "0.60"], 0.35),
-        (["-BetterTilePopupPlateFloor", "0.60"], 0.35)
-    ] {
-#if DEBUG
-        let expected = floor
-#else
-        let expected = 0.35
-#endif
-        #expect(PopupGlass.plateOpacity(.init(strength: 0), appAppearance: dark, arguments: arguments) == expected)
-    }
-}
-
-@Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func popupFloorFollowsInheritedAppAppearanceAndExcludesTabbedSurfaces(dark: Bool) throws {
-    _ = NSApplication.shared
-    let previous = NSApp.appearance
-    NSApp.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
-    defer { NSApp.appearance = previous }
-    let host = PopupGlassHost(content: NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 420)))
-    let appAppearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-    host.appearance = appAppearance
-    let view = host.backing
-    view.popupLaunchArguments = { ["BetterTile", "-BetterTilePopupDarkPlateFloor", "0.47"] }
-    view.displayOptions = { (false, false) }
-    view.overlayAppearance = .init(strength: 0)
-#if DEBUG
-    let expected = dark ? 0.47 : 0.20
-#else
-    let expected = dark ? 0.35 : 0.20
-#endif
-    #expect(view.plateOpacity == expected)
-    #expect(abs(Double(try #require(view.plate.layer?.backgroundColor?.alpha)) - expected) < 0.001)
-    // A Tabbed pane or bar uses the slider only, even with the same launch arguments.
-    view.isPopup = false
-    #expect(view.plateOpacity == 0)
-    view.isCurtain = true
-    #expect(view.plateOpacity == 0.14)
-    view.isCurtain = false
-    view.isPopup = true
-    #expect(view.plateOpacity == expected)
-    // The next effective appearance must also update the actual plate, without recreating the popup.
-    host.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
-    view.refreshAppearance()
-#if DEBUG
-    #expect(view.plateOpacity == (dark ? 0.20 : 0.47))
-#else
-    #expect(view.plateOpacity == (dark ? 0.20 : 0.35))
-#endif
-}

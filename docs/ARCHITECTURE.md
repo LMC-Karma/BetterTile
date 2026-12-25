@@ -2333,34 +2333,74 @@ Gallery cancellation clears its wireframe preview without a layout mutation.
 
 `OverlayAppearance` stores the shared Liquid Glass preference and frosting
 strength. Settings presents its inverse as **Glass transparency**, from
-Frosted to Clear. The persisted value keeps its existing meaning; no migration
-is needed. Invalid strength values fail configuration validation. Appearance
-changes update visible views without placing windows or cancelling a gesture.
+Opaque to Transparent. The default strength of 0.5 shows as 75 percent. The
+clear side of the default has little room before text is hard to read, so it
+takes one quarter of the slider and the solid side takes three. The persisted
+value keeps its existing meaning; no migration is needed. Invalid strength
+values fail configuration validation. Appearance changes update visible views
+without placing windows or cancelling a gesture.
 
-`OverlayGlassView` uses native AppKit glass with a light semantic-color plate.
-The slider changes only that plate, continuously from 22 percent to zero.
-Text-bearing surfaces retain regular glass. Empty panes use clear glass with
-half that added frosting. Disabling glass, Reduce
-Transparency, or Increase Contrast selects an opaque surface. Display-option
-changes apply while views are visible. Decorative glass never owns pointer
-events. The Tabbed curtain follows the same preference, with regular glass
-and an additional 14-percent frost floor even at Clear. Its plate ranges from
-14 to 36 percent, without an outline around the work area. It uses the same
-opaque fallback when glass is disabled or either display option is enabled.
+`OverlayGlassView` uses native AppKit regular glass under a plain shade: charcoal
+in Dark, white in Light. The slider changes only the shade. AppKit owns the
+blur, color and optics. `GlassShade` holds the shade's opacity for each surface
+at the clear end, the default and the solid end, and joins them with two
+straight lines:
 
-Popups use regular glass with the Glass transparency setting's 0-to-22-percent
-plate, a lit rim, and the 12/8/6-point radius family in `PopupGlass`. The plate
-is `max(floor, sliderPlate)`. The shared Light floor is
-`PopupGlass.minimumPlateOpacity`; Dark uses `PopupGlass.minimumDarkPlateOpacity`.
-Light compiles at 0.20. Dark popups use a 0.35 minimum plate so text stays readable over bright windows.
-The popup's effective app appearance selects the floor,
-including when BetterTile and macOS use opposite appearances. These floors do
-not apply to Tabbed bars or panes outside a request panel. The Appearance caption
-explains that popups and the menu bar panel keep a light frost for readable text.
-This covers the Tabbed "+" chooser, the Layout Gallery, and a pane while it
+| Surface | Dark | Light |
+| --- | --- | --- |
+| `popup`: popups, menu bar panel, empty panes, drop targets | 0.13, 0.24, 0.72 | 0, 0.18, 0.75 |
+| `small`: tab strips, result pills, dragged tabs, float target | 0.42, 0.50, 0.82 | 0, 0.18, 0.75 |
+| `curtain`: the Tabbed curtain | 0.14, 0.25, 0.72 | 0.14, 0.25, 0.72 |
+| `panel`: window switcher, drawers, guided windows | 0.38, 0.51, 0.85 | 0.12, 0.51, 0.85 |
+| `regularPanel`: a panel with the Regular finish | 0.48, 0.64, 0.90 | 0.25, 0.64, 0.90 |
+
+The clear end is chosen from window-server captures over a photo, a white page,
+dark code and saturated color, because offscreen bitmaps do not show native
+glass. Labels in the full text color measure at least 4.5:1 there in both
+appearances, except these:
+
+- 4.4:1 for a drop target's large label over saturated color in Dark.
+- 4.1:1 for a pressed tab that is not selected in Dark. It shows only while a
+  drop settles.
+- 2.7:1 where a separator crosses the wheel's icon ring over a white page in
+  Dark. The icons themselves keep 3:1.
+
+The window switcher draws some text fainter on purpose. At the clear end its
+window titles measure at least 4.4:1 and its window count 2.9:1. The title in the
+selected row measures 3.7:1 on the accent color at every level.
+
+The thin mark of a hidden tab bar keeps the default `popup` shade.
+
+In the same captures, a quarter of the slider moves popups, tab strips and panes
+by a CIEDE2000 difference of 3 to 7 over a photo or saturated color. A
+difference of 2 is easy to see. The step is only 1 to 2 where the shade is close
+to the backdrop: white pages in Light and dark code in Dark. The clear quarter of
+the Dark wheel moves by 1 to 4.
+
+macOS draws small Dark glass much lighter than a large popup, so `small` needs
+more shade to look the same. The curtain uses the window background color, has no
+outline around the work area, and hides the text of inactive tabs at every level.
+
+Disabling glass, Reduce Transparency, or Increase Contrast selects an opaque
+surface. Display-option changes apply while views are visible. Decorative glass
+never owns pointer events. The Desktop Bar has its own finish setting and does
+not follow the slider.
+
+Popups, tab strips and empty panes share a lit rim. Popups use the 12/8/6-point
+radius family in `PopupGlass`. The effective appearance of the view selects the
+shade, including when BetterTile and macOS use opposite appearances. Text on
+Dark popup glass is white, because the system's Dark label color is slightly
+gray. AppKit content uses `PopupGlass.labelColor(onGlass:)`. `popupInk(_:)` sets
+white as the inherited SwiftUI style, so it reaches only text with no style or
+with a hierarchical style such as `.primary`. Text that sets an explicit color,
+such as `Color(nsColor: .labelColor)`, keeps that color. Glass dims that color in
+Light too, so popup buttons and links use `.primary`. Under the same conditions,
+the menu bar panel's cards, the rows of a request panel and secondary buttons
+are darker wells, because the system's fill would lighten the glass behind text.
+Popup glass covers the Tabbed "+" chooser, the Layout Gallery, and a pane while it
 shows a request panel. Popup controls live inside the native
 `NSGlassEffectView.contentView`, so AppKit can adapt their foreground to the
-backdrop. The frost plate and rim stay behind the controls and pass through
+backdrop. The shade and rim stay behind the controls and pass through
 input. Popup content has no full-surface background. Text uses semantic label
 colours; size and weight carry hierarchy. The application picker and window switcher
 share a native search field. The switcher draws a light inset over regular
@@ -2464,15 +2504,8 @@ changing the mode; Space or Return selects. The picker is one Tab stop under
 Full Keyboard Access. Each segment has a label and selected value. Saved
 Layouts retains its native `LayoutModePicker`.
 
-The menu panel uses the same shared floor as every other popup. Debug builds
-accept `-BetterTilePopupDarkPlateFloor <value>` from process launch arguments
-only, clamped to 0.20 through 0.60. Missing, invalid or non-finite values keep
-the compiled Dark floor. Saved defaults are never read, Light is unaffected,
-and Release ignores the argument. For example, `-BetterTilePopupDarkPlateFloor
-0.40` tests a 40-percent minimum plate on all Dark popups. There is no separate
-panel floor or panel-only override. All opaque fallbacks still use alpha one.
-
-The Settings menu editor retains its frosting preview through `GlassBacking`.
+The menu panel uses the same shade as every other popup. There is no separate
+panel value. The Settings menu editor shows the same shade through `GlassBacking`.
 
 The non-Metal Layout Wheel fallback hosts `LayoutWheelGlassView` in its
 nonactivating AppKit panel. One native SwiftUI regular-glass annulus covers both rings. The well
@@ -2482,14 +2515,14 @@ shade and faint separators are drawn decoration. They add depth without
 sampling the screen or changing input regions. Native glass never flips its
 foreground, and measuring the backdrop would need Screen Recording. So the
 wheel follows the popup recipe: untinted regular glass under a
-`windowBackgroundColor` plate of 0.20 + 0.20 x strength (0.26 at the 30 percent
-default). The ring floor is capped at 0.20. The well has its own plate floor of
+`windowBackgroundColor` plate of 0.20 + 0.20 x strength. The Glass transparency
+setting moves that strength from 0 at the clear end through 0.30 at the default
+(a plate of 0.26) to 2 at the solid end. The ring floor is capped at 0.20. The well has its own plate floor of
 0.47, above the cap. The centre well uses a darker plate so Cancel and the
 hovered names stay readable over bright windows. Ink is white at 94
 percent in Dark and black at 86 percent in Light, with no halo or shadow. The
 panel takes the system appearance from the global `AppleInterfaceStyle`
-preference, not BetterTile's Settings override. Strength stays at 30 percent
-until the wheel surface settings arrive. The global glass switch, Reduce
+preference, not BetterTile's Settings override. The global glass switch, Reduce
 Transparency and Increase Contrast select opaque shapes. The renderer reads
 those options through an injectable provider so tests can drive them.
 
@@ -2574,6 +2607,14 @@ The controller and adapter cache content independently of pointer samples.
 sub-menu settings into the presenter and content. Prewarm keeps effective dark
 appearance and Names in its cache key. Tuning-only changes can reuse the atlas;
 a Light/Dark or system-theme change prepares matching ink before the next open.
+The wheel keeps its own Light and Dark translucency at the default Glass transparency.
+`LayoutWheelLiquidDefaults.translucency` moves the tint all the way to fully
+translucent at the clear end in Light, and 20 percent of the way in Dark, where
+white icons have almost no room over a white page. In Light the blur keeps the
+wheel's own value there, so text behind the wheel is no sharper than at the
+default. Both move down to -1 at the solid end, where the tints thicken past the
+wheel's own range. The configuration stores only 0 to 1, so the overlay and the
+Settings editor pass the effective values to the renderer.
 The global glass switch still selects the opaque fallback.
 `LayoutWheelLiquidPreview` embeds the same renderer in Settings without showing
 a panel or accepting a window-mutation callback.
@@ -3248,7 +3289,7 @@ stand-in, straight into an IOSurface; Grouped adds one fan droplet surface. The
 page shows each surface as layer contents over its own masked within-window
 blur, so the pixels exist once. SwiftUI overlays draw the glyphs, selection,
 hover, chevrons and fan children. The cache key holds the style, level count,
-appearance, Reduce Transparency (opaque body), translucency (zero when opaque),
+appearance, Reduce Transparency (opaque body), tint and blur translucency (zero when opaque),
 highlight colour, and pixel density in quarter steps. Size is not in the key:
 the editor always renders Medium and scales it. One picture is kept; a new key
 drops the old picture first. A tint-only change keeps the old picture on screen

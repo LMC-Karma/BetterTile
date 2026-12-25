@@ -1234,7 +1234,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             let title = NSTextField(labelWithString: source.titles.indices.contains(index) ? source.titles[index] : "Window")
             title.lineBreakMode = .byTruncatingTail
             title.font = .systemFont(ofSize: 12, weight: .semibold)
-            title.textColor = .labelColor
+            title.textColor = PopupGlass.labelColor(onGlass: surface.showsGlass)
             let tabWidth = source.strip.tabFrame(source.content.renderedIndex(of: id) ?? 0).width
             title.frame = NSRect(x: 30, y: 9, width: max(0, tabWidth - 42), height: 17)
             title.autoresizingMask = [.width]
@@ -1262,7 +1262,7 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
         let label = NSTextField(labelWithString: "Float window")
         label.alignment = .center
         label.font = .systemFont(ofSize: 15, weight: .semibold)
-        label.textColor = .labelColor
+        label.textColor = PopupGlass.labelColor(onGlass: view.showsGlass)
         label.frame = NSRect(x: 32, y: 13, width: 146, height: 22)
         view.addSubview(label)
         panel.contentView = view
@@ -1404,10 +1404,11 @@ public final class TabbedOverlayController: NSObject, NSMenuDelegate {
             panel.ignoresMouseEvents = true
             if preview == nil {
                 let surface = tabbedGlassSurface(cornerRadius: 8, tint: .controlAccentColor, appearance: overlayAppearance)
+                surface.coversPane = true
                 let label = NSTextField(labelWithString: "")
                 label.alignment = .center
                 label.font = .systemFont(ofSize: 15, weight: .semibold)
-                label.textColor = .labelColor
+                label.textColor = PopupGlass.labelColor(onGlass: surface.showsGlass)
                 surface.addSubview(label)
                 panel.contentView = surface
             }
@@ -1946,13 +1947,14 @@ struct TabbedAutoHideAnimation {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         glass.configureAppearance {
             glass.displayOptions = displayOptions
-            glass.isLight = pane.tabs.isEmpty
+            glass.coversPane = pane.tabs.isEmpty
             // A request panel covers the pane with text, so it uses the popup surface.
             glass.isPopup = content.requestStatusView != nil
             glass.setPopupContent(content.requestStatusView, fillsBounds: false)
             glass.cornerRadius = hidden ? 1.5 : (pane.tabs.isEmpty ? 16 : 7)
             glass.frame = hidden ? indicatorFrame : bounds
             glass.showsBorder = !hidden
+            glass.hasLitRim = true
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 let strength = (dark ? 0.35 : 0.25) + (active ? 0.05 : 0)
                 glass.solidColor = hidden ? NSColor.labelColor.withAlphaComponent(1).blended(
@@ -1961,6 +1963,8 @@ struct TabbedAutoHideAnimation {
             }
             glass.overlayAppearance = overlayAppearance
         }
+        (content.galleryButton as? OverlayButton)?.onGlass = glass.showsGlass
+        if let host = content.requestStatusView, host.rootView.appearance != overlayAppearance { host.rootView.appearance = overlayAppearance }
         let glassIndicator = hidden && glass.showsGlass
         glass.layer?.backgroundColor = glassIndicator && dark ? NSColor.white.withAlphaComponent(0.15).cgColor : NSColor.clear.cgColor
         glass.alphaValue = glassIndicator ? (active ? 0.75 : 0.60) : 1
@@ -2353,22 +2357,26 @@ struct TabbedAutoHideAnimation {
             PopupGlass.accentShadeColor.setFill()
             badge.fill()
         } else {
-            NSColor.labelColor.withAlphaComponent(0.06).setFill()
-            badge.fill()
+            // A light fill costs the digit its contrast on Dark glass.
+            if !(isDark && onGlass) {
+                NSColor.labelColor.withAlphaComponent(0.06).setFill()
+                badge.fill()
+            }
             NSColor.labelColor.withAlphaComponent(0.2).setStroke()
             badge.lineWidth = 1
             badge.stroke()
         }
-        drawText("\(number)", in: NSRect(x: 4, y: (barHeight - 16) / 2, width: 24, height: 18), color: active ? .white : .labelColor, bold: true, centered: true)
+        let ink = PopupGlass.labelColor(onGlass: onGlass)
+        drawText("\(number)", in: NSRect(x: 4, y: (barHeight - 16) / 2, width: 24, height: 18), color: active ? .white : ink, bold: true, centered: true)
         let strip = strip
         if hoverState.menu {
             NSColor.labelColor.withAlphaComponent(0.06).setFill()
             NSBezierPath(roundedRect: strip.menuFrame.insetBy(dx: 3, dy: 3), xRadius: 5, yRadius: 5).fill()
         }
         if strip.hiddenCount > 0 {
-            drawText("+\(strip.hiddenCount)", in: strip.menuFrame.insetBy(dx: 2, dy: (barHeight - 18) / 2), color: .labelColor, bold: true, centered: true)
+            drawText("+\(strip.hiddenCount)", in: strip.menuFrame.insetBy(dx: 2, dy: (barHeight - 18) / 2), color: ink, bold: true, centered: true)
         } else {
-            drawSymbol("ellipsis", in: NSRect(x: strip.menuFrame.midX - 8, y: (barHeight - 16) / 2, width: 16, height: 16), color: .labelColor)
+            drawSymbol("ellipsis", in: NSRect(x: strip.menuFrame.midX - 8, y: (barHeight - 16) / 2, width: 16, height: 16), color: ink)
         }
         if pane.tabs.isEmpty && requestStatus == nil {
             // SettingsRadius.panel. BetterTileMacOS cannot import the app layer's SettingsStyle, so these match its tokens by value.
@@ -2385,14 +2393,14 @@ struct TabbedAutoHideAnimation {
                                        canvasSize: size, color: NSColor.secondaryLabelColor.cgColor, flipped: isFlipped)
                 }
             }
-            drawText("Pane \(number) is empty", in: NSRect(x: 8, y: centerY - 32, width: max(0, bounds.width - 16), height: 20), color: .labelColor, bold: true, centered: true)
+            drawText("Pane \(number) is empty", in: NSRect(x: 8, y: centerY - 32, width: max(0, bounds.width - 16), height: 20), color: PopupGlass.labelColor(onGlass: onGlass), bold: true, centered: true)
             if bounds.width >= 240 && bounds.height >= 170 {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = .center
                 paragraph.lineBreakMode = .byWordWrapping
                 ("Open an app here, or change how this display is split." as NSString).draw(
                     in: NSRect(x: max(12, bounds.midX - 144), y: centerY - 4, width: min(288, bounds.width - 24), height: 32),
-                    withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: onGlass ? PopupGlass.labelColor(onGlass: true) : .secondaryLabelColor,
                                      .paragraphStyle: paragraph])
             }
         }
@@ -2473,11 +2481,14 @@ struct TabbedAutoHideAnimation {
         updateHover()
     }
 
+    /// Text on glass needs more contrast than text on the opaque fallback.
+    private var onGlass: Bool { (superview as? TabbedPaneView)?.showsGlass ?? false }
     private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
     /// Every tab is an outlined capsule, so tabs stay distinct on Liquid
-    /// Glass whatever the wallpaper tint. The selected tab is a raised plate
-    /// with an accent outline when its pane is active.
+    /// Glass whatever the wallpaper tint. The selected tab has a stronger
+    /// outline and, except on Dark glass, a raised plate. An accent bar
+    /// marks it when its pane is active.
     private func drawTab(_ id: WindowID, in tab: NSRect) {
         #if BETTERTILE_TEST_HOOKS
         tabDrawCounts[id, default: 0] += 1
@@ -2487,10 +2498,12 @@ struct TabbedAutoHideAnimation {
         let selected = displayedSelection == id
         let rect = tab.insetBy(dx: 2, dy: presentation == .compact ? 2 : 4)
         let capsule = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
+        // White fills cost title contrast on Dark glass, so there the outline marks the selection.
+        let darkGlass = isDark && onGlass
         if selected {
-            NSColor.white.withAlphaComponent(isDark ? 0.3 : 0.85).setFill()
+            NSColor.white.withAlphaComponent(isDark ? (onGlass ? 0.05 : 0.3) : 0.85).setFill()
             capsule.fill()
-            NSColor.labelColor.withAlphaComponent(active ? 0.55 : 0.38).setStroke()
+            NSColor.labelColor.withAlphaComponent((active ? 0.55 : 0.38) + (darkGlass ? 0.4 : 0)).setStroke()
             capsule.lineWidth = 1
             capsule.stroke()
             if active {
@@ -2500,7 +2513,7 @@ struct TabbedAutoHideAnimation {
                              xRadius: 1, yRadius: 1).fill()
             }
         } else {
-            NSColor.labelColor.withAlphaComponent(downTab == id ? 0.16 : (hovered ? 0.11 : 0.07)).setFill()
+            NSColor.labelColor.withAlphaComponent((downTab == id ? 0.16 : (hovered ? 0.11 : 0.07)) - (darkGlass ? 0.06 : 0)).setFill()
             capsule.fill()
             NSColor.labelColor.withAlphaComponent(hovered ? 0.38 : 0.28).setStroke()
             capsule.lineWidth = 1
@@ -2527,7 +2540,7 @@ struct TabbedAutoHideAnimation {
         if !compact {
             // The close button shows on the selected or hovered tab; other
             // tabs give its space to the title.
-            drawText(titles.indices.contains(index) ? titles[index] : "Window", in: titleFrame, color: .labelColor,
+            drawText(titles.indices.contains(index) ? titles[index] : "Window", in: titleFrame, color: PopupGlass.labelColor(onGlass: onGlass),
                      bold: selected, trailing: selected || hovered ? 18 : 0)
         }
         // The close button keeps its slot, so widths never change on hover.
@@ -2764,8 +2777,18 @@ private enum PaneStatusMetrics {
     static let rowRadius = PopupGlass.controlRadius
 }
 
+private struct PaneStatusRowPlate: View {
+    @Environment(\.isOnDarkPopupGlass) private var onDarkGlass
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: PaneStatusMetrics.rowRadius)
+            .fill(onDarkGlass ? AnyShapeStyle(Color(nsColor: OverlayButtonMetrics.darkGlassFill)) : AnyShapeStyle(.quaternary.opacity(0.3)))
+    }
+}
+
 struct PaneRequestStatusBody: View {
     let status: PaneRequestStatus
+    var appearance = OverlayAppearance()
     let action: (PaneRequestAction) -> Void
 
     var body: some View {
@@ -2781,6 +2804,7 @@ struct PaneRequestStatusBody: View {
             }
             // No fill: the pane's popup glass, or its opaque fallback, is the surface.
         }
+        .popupInk(appearance)
     }
 
     private func content(showsIcon: Bool) -> some View {
@@ -2850,7 +2874,7 @@ struct PaneRequestStatusBody: View {
                         .accessibilityLabel("Use \(window.title) here")
                 }
                 .font(.system(size: 11)).padding(.horizontal, 8).frame(height: PaneStatusMetrics.rowHeight)
-                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: PaneStatusMetrics.rowRadius))
+                .background(PaneStatusRowPlate())
                 .help(window.title)
             }
         }

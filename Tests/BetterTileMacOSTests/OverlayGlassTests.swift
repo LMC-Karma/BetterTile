@@ -4,6 +4,34 @@ import SwiftUI
 import Testing
 @testable import BetterTileMacOS
 
+/// The stored strength at each quarter of the Glass transparency slider, from clear to solid. The second is the default.
+let glassLevels = [1.0, 0.75, 0.5, 0.25, 0].map { transparency in
+    var appearance = OverlayAppearance()
+    appearance.transparency = transparency
+    return appearance.strength
+}
+
+/// CIE lightness (0...100) of an sRGB gray.
+private func lightness(_ gray: Double) -> Double {
+    let linear = gray <= 0.04045 ? gray / 12.92 : pow((gray + 0.055) / 1.055, 2.4)
+    return linear > 0.008856 ? 116 * cbrt(linear) - 16 : 903.3 * linear
+}
+
+/// The slider moves every surface by a visible step, in one direction, over its full travel. The model
+/// puts the shade over the mid gray that the system's glass shows; live captures give the real colors.
+@Test(arguments: GlassShade.allCases, [false, true])
+func glassTransparencyVisiblyChangesEveryShade(shade: GlassShade, dark: Bool) {
+    let color = dark ? 0.095 : 1.0
+    let levels = glassLevels.map { level in
+        let opacity = shade.opacity(.init(strength: level), dark: dark)
+        return lightness(color * opacity + 0.5 * (1 - opacity))
+    }
+    for (clear, solid) in zip(levels, levels.dropFirst()) {
+        #expect(dark ? clear - solid > 3 : solid - clear > 3, "\(shade), dark \(dark): \(levels)")
+    }
+    #expect(shade.opacity(.init(strength: .nan), dark: dark) == shade.opacity(.init(), dark: dark))
+}
+
 /// Opt in to WindowServer captures of this test's own opaque synthetic window.
 /// Off-screen bitmap caching cannot verify the native glass compositor.
 @Test(.macOSTestApplication, .enabled(if: ProcessInfo.processInfo.environment["BETTERTILE_NATIVE_GLASS_PREVIEW_DIR"] != nil,
@@ -74,16 +102,6 @@ import Testing
     }
 }
 
-@Test(.macOSTestApplication) @MainActor func sharedGlassKeepsNativeMaterialVisibleAcrossTheSlider() {
-    let view = OverlayGlassView()
-    view.displayOptions = { (false, false) }
-    for strength in [0.0, 0.34, 0.35, 0.5, 1.0] {
-        view.overlayAppearance.strength = strength
-        #expect(view.glass.style == .regular)
-        #expect(view.plateOpacity <= 0.22)
-    }
-}
-
 @Test(.macOSTestApplication, arguments: [false, true], [(false, false), (true, false), (false, true)]) @MainActor
 func sharedGlassHonorsToggleAndAccessibility(enabled: Bool, options: (Bool, Bool)) {
     let view = OverlayGlassView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
@@ -94,32 +112,15 @@ func sharedGlassHonorsToggleAndAccessibility(enabled: Bool, options: (Bool, Bool
     #expect(view.hitTest(NSPoint(x: 10, y: 10)) == nil)
 }
 
-@Test(.macOSTestApplication) @MainActor func glassStrengthKeepsEmptyPanesLight() {
-    let ordinary = OverlayGlassView()
-    let empty = OverlayGlassView()
-    empty.isLight = true
-    for view in [ordinary, empty] { view.displayOptions = { (false, false) } }
-    var previous = -1.0
-    for strength in [0.0, 0.5, 1.0] {
-        for view in [ordinary, empty] { view.overlayAppearance.strength = strength }
-        #expect(ordinary.plateOpacity > previous)
-        #expect(empty.plateOpacity <= ordinary.plateOpacity)
-        #expect(empty.glass.style == .clear)
-        previous = ordinary.plateOpacity
-    }
-}
-
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
-func curtainGlassHasHigherFrostFloorAndNoWorkAreaOutline(light: Bool) throws {
-    let ordinary = OverlayGlassView()
+func curtainGlassKeepsAShadeAtTheClearEndAndNoWorkAreaOutline(light: Bool) throws {
     let curtain = OverlayGlassView()
     curtain.isCurtain = true
-    curtain.isLight = light
-    for view in [ordinary, curtain] { view.displayOptions = { (false, false) } }
-    for strength in [0.0, 0.5, 1.0] {
-        for view in [ordinary, curtain] { view.overlayAppearance.strength = strength }
-        #expect(curtain.plateOpacity > ordinary.plateOpacity)
-        #expect(curtain.plateOpacity == 0.14 + ordinary.overlayAppearance.glassBackingOpacity)
+    curtain.coversPane = light
+    curtain.displayOptions = { (false, false) }
+    for strength in glassLevels {
+        curtain.overlayAppearance.strength = strength
+        #expect(curtain.plateOpacity >= 0.14) // The clear end still conceals inactive tabs.
         #expect(curtain.glass.style == .regular)
         let plate = try #require(curtain.subviews.last)
         #expect(plate.layer?.borderWidth == 0)

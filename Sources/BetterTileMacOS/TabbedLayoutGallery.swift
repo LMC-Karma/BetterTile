@@ -14,7 +14,8 @@ final class TabbedLayoutGallery: NSObject {
          onApply: @escaping (TabbedPreset, TabbedPresetGrouping) -> Void,
          appearance: OverlayAppearance = OverlayAppearance(),
          presenterFactory: ((NSView, NSSize) -> TabbedChooserPresenter)? = nil) {
-        content = TabbedLayoutGalleryView(current: Self.currentPreset(for: state))
+        content = TabbedLayoutGalleryView(current: Self.currentPreset(for: state),
+                                          onGlass: PopupGlass.showsGlass(appearance, options: PopupGlass.systemDisplayOptions()))
         presenter = presenterFactory?(content, content.frame.size)
             ?? TabbedChooserPresenter(content: content, size: content.frame.size, appearance: appearance)
         super.init()
@@ -78,7 +79,8 @@ final class TabbedLayoutGalleryView: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    init(current: TabbedPreset?) {
+    init(current: TabbedPreset?, onGlass: Bool = true) {
+        let ink = PopupGlass.labelColor(onGlass: onGlass)
         self.current = current
         selected = current
         super.init(frame: NSRect(x: 0, y: 0, width: 364, height: 364))
@@ -88,14 +90,14 @@ final class TabbedLayoutGalleryView: NSView {
         func label(_ text: String, y: CGFloat, bold: Bool = false) {
             let label = NSTextField(labelWithString: text)
             label.font = .systemFont(ofSize: bold ? 13 : 11, weight: bold ? .semibold : .regular)
-            label.textColor = bold ? .labelColor : PopupGlass.secondaryLabelColor
+            label.textColor = ink
             label.frame = NSRect(x: 12, y: y, width: 340, height: 20)
             addSubview(label)
         }
         label("Layout Gallery", y: 12, bold: true)
         let scope = NSTextField(labelWithString: "Applies to the whole display")
         scope.font = .systemFont(ofSize: 11)
-        scope.textColor = PopupGlass.secondaryLabelColor
+        scope.textColor = ink
         scope.frame = NSRect(x: 32, y: 36, width: 320, height: 16)
         addSubview(scope)
         let display = NSImageView(image: NSImage(systemSymbolName: "display", accessibilityDescription: nil)!)
@@ -103,6 +105,7 @@ final class TabbedLayoutGalleryView: NSView {
         addSubview(display)
         for (index, preset) in TabbedPreset.allCases.enumerated() {
             let button = TabbedLayoutChoiceButton(preset: preset, current: preset == current)
+            button.ink = ink
             button.frame = NSRect(x: 12 + (index % 3) * 116, y: 64 + (index / 3) * 96, width: 108, height: 88)
             button.target = self
             button.action = #selector(choose(_:))
@@ -125,11 +128,11 @@ final class TabbedLayoutGalleryView: NSView {
         addSubview(groupingControl)
         note.frame = NSRect(x: 12, y: 292, width: 340, height: 28)
         note.font = .systemFont(ofSize: 11)
-        note.textColor = PopupGlass.secondaryLabelColor
+        note.textColor = ink
         addSubview(note)
         let currentLabel = NSTextField(labelWithString: "✓ Current layout")
         currentLabel.font = .systemFont(ofSize: 11)
-        currentLabel.textColor = PopupGlass.secondaryLabelColor
+        currentLabel.textColor = ink
         currentLabel.frame = NSRect(x: 12, y: 336, width: 144, height: 16)
         addSubview(currentLabel)
         let height = OverlayButtonMetrics.height, gap = OverlayButtonMetrics.spacing
@@ -137,6 +140,7 @@ final class TabbedLayoutGalleryView: NSView {
         let applyX = bounds.width - 12 - applyWidth
         applyButton.frame = NSRect(x: applyX, y: 330, width: applyWidth, height: height)
         cancelButton.frame = NSRect(x: applyX - gap - cancelWidth, y: 330, width: cancelWidth, height: height)
+        (cancelButton as? OverlayButton)?.onGlass = onGlass
         cancelButton.target = self
         cancelButton.action = #selector(cancelAction)
         cancelButton.keyEquivalent = "\u{1b}"
@@ -196,6 +200,7 @@ final class TabbedLayoutChoiceButton: NSButton {
     let preset: TabbedPreset
     let current: Bool
     static var currentBadgeColor: NSColor { PopupGlass.accentShade(for: .systemGreen) }
+    var ink = PopupGlass.labelColor(onGlass: true)
     private(set) var hovering = false
     var onPreview: ((Bool) -> Void)?
     var onArrow: ((Int) -> Void)?
@@ -259,17 +264,17 @@ final class TabbedLayoutChoiceButton: NSButton {
         }
         // The layout icon, 66 points, Regular, centred in the thumbnail. Its ink is centred
         // on the canvas, so the canvas is centred and not shifted by ink mass.
-        let ink = (selected ? NSColor.controlAccentColor : NSColor.secondaryLabelColor).withAlphaComponent(0.65)
+        let glyph = (selected ? NSColor.controlAccentColor : NSColor.secondaryLabelColor).withAlphaComponent(0.65)
         if let context = NSGraphicsContext.current?.cgContext {
             LayoutGlyph.layout(preset).stroke(
                 in: context, origin: CGPoint(x: thumb.midX - 33, y: thumb.midY - 33), canvasSize: 66,
-                color: ink.cgColor, flipped: isFlipped)
+                color: glyph.cgColor, flipped: isFlipped)
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         (preset.title as NSString).draw(in: NSRect(x: 0, y: 72, width: 108, height: 16), withAttributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: selected ? .semibold : .regular),
-            .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph
+            .foregroundColor: ink, .paragraphStyle: paragraph
         ])
         if current {
             Self.currentBadgeColor.setFill()

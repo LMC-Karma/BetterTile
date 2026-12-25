@@ -164,7 +164,7 @@ struct SetupAssistantView: View {
     private var previewPage: some View {
         VStack(spacing: 16) {
             Text("Simulation only. Your Mac’s permissions won’t change.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.86))
             HStack {
                 if preview == .missing {
                     Text(dropTargeted ? "Release to add the app" : "Drop the Debug app here")
@@ -187,7 +187,7 @@ struct SetupAssistantView: View {
                 preview = .listed
                 return true
             } isTargeted: { dropTargeted = $0 && preview == .missing }
-            if dropRejected { Text("Use the BetterTile Debug row below.").foregroundStyle(.secondary) }
+            if dropRejected { Text("Use the BetterTile Debug row below.").foregroundStyle(.primary.opacity(0.86)) }
             if preview == .denied { Text("Access is still off. Turn on the switch to continue.") }
             AccessibilityGuide(suppressBounce: reduceMotion) { page = .welcome }
                 .id(replay)
@@ -213,7 +213,7 @@ struct SetupAssistantView: View {
 
     private var permissionExplanation: some View {
         Text("BetterTile needs Accessibility access to read window positions and move and resize windows. Your window information stays on this Mac.")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary.opacity(0.86))
     }
 
     private var accessibilityPage: some View {
@@ -231,7 +231,7 @@ struct SetupAssistantView: View {
                 Button("Request Access…") { model?.requestAccessibilityPermission() }
                 Button("Check Again") { model?.recheckAccessibilityPermission() }
             }
-            Text("When access is on, return to BetterTile to choose a starting mode.").foregroundStyle(.secondary)
+            Text("When access is on, return to BetterTile to choose a starting mode.").foregroundStyle(.primary.opacity(0.86))
         }
         .frame(maxWidth: 510, alignment: .leading)
     }
@@ -246,7 +246,7 @@ struct SetupAssistantView: View {
                     }
                 }
                 Text("New here? Try Manual. You can change modes later from the menu bar.")
-                    .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+                    .font(.callout).foregroundStyle(.primary.opacity(0.86)).padding(.top, 8)
             }
             .frame(width: 180)
             VStack(alignment: .leading, spacing: 10) {

@@ -90,16 +90,36 @@ public enum LayoutWheelLiquidDefaults {
         case .light: renderer.dark = false
         case .dark: renderer.dark = true
         }
-        renderer.translucency = (renderer.dark ?? systemDark) ? settings.translucency.dark : settings.translucency.light
+        let dark = renderer.dark ?? systemDark
+        renderer.translucency = translucency(settings, dark: dark, appearance: appearance)
+        renderer.blurTranslucency = blurTranslucency(settings, dark: dark, appearance: appearance)
         // System display options still take precedence; no saved value is rewritten.
         renderer.opaque = appearance.useLiquidGlass ? nil : true
     }
 
-    @MainActor static func snapshotStyle(configuration: LayoutWheelConfiguration, dark: Bool, opaque: Bool = false) -> LayoutWheelLiquidStyle {
+    /// The wheel keeps its own translucency at the default Glass transparency. The clear end keeps enough tint
+    /// for icons at about 3:1. White icons in Dark have almost no room over a white page; black icons in
+    /// Light have more. The solid end goes below zero, where the style thickens its tints.
+    static func translucency(_ settings: LayoutWheelLiquidSettings, dark: Bool, appearance: OverlayAppearance) -> Double {
+        let own = dark ? settings.translucency.dark : settings.translucency.light
+        let level = appearance.level
+        return level <= 0.5 ? own + (1 - own) * (dark ? 0.2 : 1) * (1 - 2 * level) : own - (1 + own) * (2 * level - 1)
+    }
+
+    /// In Light the clear half thins only the tint. A thinner blur lets sharp text from a white page run
+    /// through the icons and the centre label, and the body almost disappears.
+    static func blurTranslucency(_ settings: LayoutWheelLiquidSettings, dark: Bool, appearance: OverlayAppearance) -> Double {
+        let value = translucency(settings, dark: dark, appearance: appearance)
+        return dark ? value : min(value, settings.translucency.light)
+    }
+
+    /// `translucency` replaces the configuration's own value, for a caller that applies Glass transparency.
+    @MainActor static func snapshotStyle(configuration: LayoutWheelConfiguration, dark: Bool, opaque: Bool = false,
+                                         translucency: Double? = nil) -> LayoutWheelLiquidStyle {
         let settings = configuration.appearance.liquid
         return .make(dark: dark, opaque: opaque,
             accent: accent(settings.look.highlightColour) ?? .controlAccentColor,
-            translucency: dark ? settings.translucency.dark : settings.translucency.light,
+            translucency: translucency ?? (dark ? settings.translucency.dark : settings.translucency.light),
             brightenHighlight: settings.look.highlightColour == .noHighlight,
             neutralUnderglow: settings.look.highlightColour == .smokeGrey)
     }

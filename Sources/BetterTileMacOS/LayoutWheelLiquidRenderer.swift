@@ -40,9 +40,11 @@ struct LayoutWheelLiquidStyle: Equatable {
         return value <= 0.85 ? 1 - 0.7 * value : 0.405 * (1 - value) / 0.15
     }
 
-    /// `translucency` (0...1) thins the tints so more of the backdrop shows.
+    /// `translucency` (0...1) thins the tints so more of the backdrop shows. Below zero, down to -1,
+    /// the tints thicken past the wheel's own range toward a nearly solid body.
+    /// `blurTranslucency` is the blur's own value; nil follows `translucency`.
     /// `materialTone` is the blur material's own tint; nil follows `dark`.
-    static func make(dark: Bool, opaque: Bool, accent: NSColor = .controlAccentColor, translucency: Double = 0,
+    static func make(dark: Bool, opaque: Bool, accent: NSColor = .controlAccentColor, translucency: Double = 0, blurTranslucency: Double? = nil,
                      materialTone: SIMD4<Float>? = nil, brightenHighlight: Bool = false, neutralUnderglow: Bool = false) -> Self {
         let srgb = accent.usingColorSpace(.sRGB) ?? .systemBlue
         let rgb = SIMD3<Float>(Float(srgb.redComponent), Float(srgb.greenComponent), Float(srgb.blueComponent))
@@ -50,11 +52,15 @@ struct LayoutWheelLiquidStyle: Equatable {
         // In Light, a neutral shade keeps that cloud visible over white windows.
         let cloudAccent = neutralUnderglow && !dark ? SIMD3<Float>(repeating: 0.78) : rgb
         let thin = Float(opaque ? 0 : min(1, max(0, translucency)))
+        let thick = Float(opaque ? 0 : min(1, max(0, -translucency)))
+        func alpha(_ base: Float, _ loss: Float, _ solid: Float) -> Float {
+            opaque ? 1 : thick > 0 ? base + (solid - base) * thick : base * (1 - loss * thin)
+        }
         func tint(_ white: Float, _ alpha: Float) -> SIMD4<Float> { SIMD4(white * alpha, white * alpha, white * alpha, alpha) }
-        let body = dark ? tint(0.03, opaque ? 1 : 0.34 * (1 - 0.75 * thin)) : tint(0.97, opaque ? 1 : 0.24 * (1 - 0.75 * thin))
-        let well = dark ? tint(0.02, opaque ? 1 : 0.52 * (1 - 0.45 * thin)) : tint(0.99, opaque ? 1 : 0.50 * (1 - 0.45 * thin))
+        let body = dark ? tint(0.03, alpha(0.34, 0.75, 0.80)) : tint(0.97, alpha(0.24, 0.75, 0.80))
+        let well = dark ? tint(0.02, alpha(0.52, 0.45, 0.86)) : tint(0.99, alpha(0.50, 0.45, 0.86))
         let tone = materialTone ?? (dark ? smokedTone : frostedTone)
-        let material = opaque ? SIMD4<Float>.zero : tone * Float(blurOpacity(translucency: Double(thin)))
+        let material = opaque ? SIMD4<Float>.zero : tone * Float(blurOpacity(translucency: blurTranslucency ?? translucency))
         return Self(bodyTint: body, wellTint: well, materialStandIn: material,
                     accent: cloudAccent, iconAccent: !dark && (brightenHighlight || neutralUnderglow) ? .zero
                         : (brightenHighlight ? .init(repeating: 1) : cloudAccent),

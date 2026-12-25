@@ -32,9 +32,10 @@ private struct WorkspaceGlass: ViewModifier {
         } else {
             // Titles and search results need a neutral base even against
             // detailed wallpaper. Keep the foreground outside the material.
-            let tint = scheme == .dark ? Color(red: 0.09, green: 0.095, blue: 0.11) : .white
-            let opacity = (bar == .regular ? 0.53 : 0.40) + appearance.glassBackingOpacity
-            content.background {
+            let dark = scheme == .dark
+            let tint = Color(nsColor: GlassShade.color(dark: dark))
+            let opacity = (bar == .regular ? GlassShade.regularPanel : .panel).opacity(appearance, dark: dark)
+            content.popupInk(appearance).background {
                 shape.fill(tint.opacity(opacity))
                     .glassEffect(.regular, in: shape)
                     .allowsHitTesting(false)
@@ -49,7 +50,8 @@ private struct WorkspaceGlass: ViewModifier {
         let dark = scheme == .dark
         let clear = bar == .clear
         let base = dark ? Color.black : Color.white
-        let backing = appearance.glassBackingOpacity * (clear ? (dark ? 0.8 : 1.3) : 1)
+        // The Desktop Bar has its own finish setting. Glass transparency does not change it.
+        let backing = 0.11 * (clear ? (dark ? 0.8 : 1.3) : 1)
         return content.clipShape(shape)
             .background {
                 ZStack {

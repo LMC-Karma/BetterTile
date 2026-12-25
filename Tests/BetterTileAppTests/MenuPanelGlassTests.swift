@@ -32,50 +32,6 @@ import Testing
 @Suite(.appTestApplication, .serialized, .settingsUI) @MainActor struct MenuPanelGlassTests {
 
     @Test(arguments: [false, true])
-    func menuAndSettingsPopupsShareTheAppAppearanceFloor(dark: Bool) throws {
-        _ = NSApplication.shared
-        let previous = NSApp.appearance
-        // Simulate the opposite system appearance, then apply the app appearance to each window.
-        NSApp.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
-        let menu = MenuPanelController(rootView: Color.clear.frame(width: 332, height: 100),
-                                       appearance: .init(), presentWindow: { _ in })
-        let settings = SettingsPickerController(content: NSView(), size: NSSize(width: 430, height: 520),
-                                                appearance: .init(), onDismiss: {})
-        defer {
-            menu.dismiss(); menu.panel.close(); settings.panel.close()
-            NSApp.appearance = previous
-        }
-        let appAppearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-        for window in [menu.panel, settings.panel] {
-            window.appearance = appAppearance
-        }
-        for host in [menu.glass, settings.glass] {
-            let backing = host.backing
-            backing.popupLaunchArguments = { ["BetterTile", "-BetterTilePopupDarkPlateFloor", "0.47"] }
-            backing.displayOptions = { (false, false) }
-            for (strength, slider) in [(0.0, 0.0), (0.5, 0.11), (1.0, 0.22)] {
-                host.overlayAppearance = .init(strength: strength)
-#if DEBUG
-                let expected = max(dark ? 0.47 : 0.20, slider)
-#else
-                let expected = max(dark ? 0.35 : 0.20, slider)
-#endif
-                #expect(backing.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == (dark ? .darkAqua : .aqua))
-                #expect(backing.plateOpacity == expected)
-                #expect(abs(Double(try #require(backing.plate.layer?.backgroundColor?.alpha)) - expected) < 0.001)
-            }
-            for options in [(true, false), (false, true)] {
-                backing.displayOptions = { options }
-                backing.refreshAppearance()
-                #expect(backing.plateOpacity == 1 && !backing.showsGlass)
-            }
-            backing.displayOptions = { (false, false) }
-            host.overlayAppearance = .init(useLiquidGlass: false)
-            #expect(backing.plateOpacity == 1)
-        }
-    }
-
-    @Test(arguments: [false, true])
     func appAppearanceOverridesTheOppositeSystemAppearance(appDark: Bool) throws {
         _ = NSApplication.shared
         let original = NSApp.appearance
@@ -105,11 +61,8 @@ import Testing
         let probe = try #require(menuGlassViews(controls, of: NSTextField.self).first { $0.identifier?.rawValue == "appearance-probe" })
         #expect(probe.stringValue == (appDark ? "dark" : "light"))
         #expect(probe.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == expected)
-        var expectedPlate: CGColor?
-        app.performAsCurrentDrawingAppearance {
-            expectedPlate = NSColor.windowBackgroundColor.withAlphaComponent(appDark ? 0.35 : 0.20).cgColor
-        }
-        #expect(backing.plate.layer?.backgroundColor == expectedPlate)
+        let expectedPlate = GlassShade.color(dark: appDark).withAlphaComponent(GlassShade.popup.opacity(.init(), dark: appDark))
+        #expect(backing.plate.layer?.backgroundColor == expectedPlate.cgColor)
         #expect(!controller.panel.isVisible && !controller.panel.isKeyWindow, Comment(rawValue: keyWindowDiagnostics(controller.panel)))
     }
 
