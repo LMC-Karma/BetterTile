@@ -74,9 +74,9 @@ if [[ "$(appcast_builds "$current_format")" == "6" ]] \
     && [[ "$(appcast_versions "$current_format")" == "0.4.1" ]] \
     && appcast_contains_build "$current_format" 6 \
     && appcast_contains_version "$current_format" 0.4.1; then
-    pass "reads the format emitted by Sparkle 2.10.1"
+    pass "reads the format emitted by Sparkle 2.11.1"
 else
-    fail "reads the format emitted by Sparkle 2.10.1"
+    fail "reads the format emitted by Sparkle 2.11.1"
 fi
 
 legacy_format="$scratch/legacy-format.xml"
@@ -454,7 +454,7 @@ fi
 # Identical item text under a root that binds the prefix to another namespace
 # would make Sparkle ignore the signature and requirements.
 {
-    # The selector accepts this URI, but Sparkle 2.10.1 recognises only the
+    # The selector accepts this URI, but Sparkle 2.11.1 recognises only the
     # andymatuschak.org one, so only the namespace comparison can catch it.
     echo '<rss xmlns:sparkle="https://sparkle-project.org/xml-namespaces/sparkle"><channel>'
     printf '%s\n' "$(feed_item 17 v17)" "$(feed_item 16 v16)" "$(feed_item 15 v15-universal)" "$(feed_item 14 v14)"

@@ -16,7 +16,7 @@ let package = Package(
         .library(name: "BetterTileMacOS", targets: ["BetterTileMacOS"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1"),
     ],
     targets: [
         .target(name: "BetterTileCore"),
