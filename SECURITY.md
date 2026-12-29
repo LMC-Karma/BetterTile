@@ -88,11 +88,9 @@ stops saving for that session. See
 
 ## Permissions
 
-Release 0.7.4 uses Accessibility only. Window Previews and Glide come with the
-next release.
-
 BetterTile needs Accessibility to move and resize windows. Two optional
-features share the macOS Screen Recording grant. Each has its own opt-in.
+features introduced in 0.7.5 share the macOS Screen Recording grant. Each
+has its own opt-in.
 
 - **Enable Window Previews…** can request access for pictures of individual
   windows. See [Desktop Workspaces](docs/SECURITY_DISCLOSURES.md#desktop-workspaces).
