@@ -114,7 +114,8 @@ const playLabels = [...html.matchAll(/<button class="play"[^>]*>/g)].map(([tag])
 assert.equal(playLabels.length,23,'One Play/Pause button per video');
 for (const [play,pause] of playLabels) assert(play && pause && pause === play.replace(/^Play/,'Pause'),`Play/Pause labels: ${play} / ${pause}`);
 assert.equal(new Set(playLabels.map(([play]) => play)).size,23,'Play buttons have distinct names');
-// The silent tour has a real text description.
+assert.equal((html.match(/<button class="sound"/g)||[]).length,1,'One sound button, for the overview');
+// The tour starts silent and has a real text description.
 const tourDescription = html.match(/aria-describedby="([\w-]+)"/)?.[1];
 assert(tourDescription && new RegExp(`<p[^>]*id="${tourDescription}"[^>]*>[^<]{200,}</p>`).test(html),'The tour has a text description');
 // The privacy notice is linked from the home page and the acknowledgements.

@@ -108,6 +108,7 @@
     else{chosen=null;v.pause()}
   }
   function viewport(){
+    hush()
     if(document.hidden){videos.forEach(v=>v.pause());return}
     if(chosen&&(chosen.ended||!visible(chosen))){chosen.pause();chosen=null}
     if(chosen){if(chosen.paused)start(chosen);return}
@@ -137,6 +138,23 @@
     sync(v)
   })
   toolbar.addEventListener('click',()=>toggle(active))
+  // Only the overview has sound. It starts muted, and a press on this button is the only way to turn
+  // sound on. Leaving the overview, the page or the tab mutes it again, so scrolling back stays silent.
+  const tour=$('#tour video'), sound=$('.sound')
+  const syncSound=()=>{
+    sound.dataset.state=tour.muted?'off':'on'
+    sound.setAttribute('aria-label',tour.muted?'Turn sound on':'Turn sound off')
+  }
+  const hush=()=>{if(!tour.muted&&(document.hidden||tour!==active||!visible(tour)))tour.muted=true}
+  sound.addEventListener('click',()=>{
+    tour.muted=!tour.muted
+    if(!tour.muted&&tour.paused)toggle(tour)
+    syncSound() // loading the film drops a waiting volumechange event
+  })
+  tour.addEventListener('volumechange',syncSound)
+  tour.addEventListener('pause',hush)
+  document.addEventListener('visibilitychange',hush)
+  sound.hidden=false;syncSound()
   function indicator(){
     const selected=$('.picker [aria-pressed=true]'),slider=$('.picker i')
     slider.hidden=!selected
@@ -160,7 +178,7 @@
     if(!block)return
     const next=$('video',block), changed=next!==active
     if(changed){active.pause();chosen=null}
-    active=next
+    active=next;hush()
     for(const panel of panels)panel.inert=panel!==block
     for(const b of choices)b.setAttribute('aria-pressed',String(b.dataset.pick===key))
     indicator();sync(next)
