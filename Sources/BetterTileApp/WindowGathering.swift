@@ -642,6 +642,13 @@ import BetterTileMacOS
         }
     }
 
+    /// Menu discovery and its final check can suspend. Keep their answer on
+    /// the same actor as the caller that decides whether a retry is safe.
+    @MainActor private final class NewWindowCheck {
+        var arrived = false
+        var missedRead = false
+    }
+
     /// - Parameter pending: The previous start, if any. Set on return if another app can run first.
     /// - Returns: Whether to count the windows again before choosing the next step.
     private func open(_ app: ApplicationChoice, for target: SavedLayoutDesktop, in before: WorkspaceObservation,
@@ -702,7 +709,7 @@ import BetterTileMacOS
             return process.map { instance.sameLaunch(as: $0) } ?? true
         }
         var sentNewWindow = false
-        func askForWindow(in state: WorkspaceObservation, confirmedEmpty: Bool = false) async throws -> Bool {
+        @MainActor func askForWindow(in state: WorkspaceObservation, confirmedEmpty: Bool = false) async throws -> Bool {
             // With no desktop information the app's first window can be anywhere.
             guard !tour.knowsNoPlaces else { refusal = .unknownDesktop; return false }
             let running = launcher.runningInstances(of: app)
@@ -718,9 +725,9 @@ import BetterTileMacOS
             guard confirmedEmpty || hasWindow || opening == nil && !opensByItself && model.keepsClosedWorkspaceWindow(instance)
             else { return false }
             if opensByItself { tour.say("Opening \(app.name)…") }
-            var arrived = false, missedRead = false
+            let check = NewWindowCheck()
             let authorize: @MainActor @Sendable () -> Bool = { [self] in
-                missedRead = false
+                check.missedRead = false
                 guard tour.isCurrent, !tour.knowsNoPlaces, model.workspaceAvailable, model.workspaceGeneration == state.generation,
                       model.configuration.applicationRules.rule(for: app.id).allowsBentoParticipation,
                       launcher.isAlive(instance, of: app)
@@ -728,7 +735,7 @@ import BetterTileMacOS
                 // Menu discovery and the final menu read both suspend. A
                 // chosen window can close or a window can arrive meanwhile.
                 guard let now = model.observeWorkspace(app: reserved.isEmpty && expectation == nil ? app.id : nil),
-                      let desktop = now.desktop else { missedRead = true; return false }
+                      let desktop = now.desktop else { check.missedRead = true; return false }
                 guard desktop.currentSpace(on: target.displayID) == target.spaceID,
                       keepsChoices(from: state, in: now), canAsk(instance, in: now) else { return false }
                 let supply = supply(in: now, countingLate: true)
@@ -737,7 +744,7 @@ import BetterTileMacOS
                 // A window that cannot come from its place is still a window, as in `fill`.
                 if reconsider || shortageToOpen(key, on: target, in: supply) == nil || supply.source(of: key, for: target) != nil
                     || now.windows.contains(where: { $0.bundleIdentifier?.lowercased() == key && now.isFullScreen($0) }) {
-                    arrived = true
+                    check.arrived = true
                     return false
                 }
                 guard let running = instance.undatedApplication else { return true }
@@ -748,7 +755,7 @@ import BetterTileMacOS
             var sent = await actions.newWindow(app, instance, authorize)
             // Only a failed observation that vetoed the press can retry.
             // A menu error or an unanswered press may already have opened a window.
-            if !sent, !arrived, missedRead {
+            if !sent, !check.arrived, check.missedRead {
                 try await actions.wait(WindowEventRetryBackoff.initialDelay)
                 try tour.check()
                 sent = await actions.newWindow(app, instance, authorize)
@@ -756,7 +763,7 @@ import BetterTileMacOS
             if !sent, !model.configuration.applicationRules.rule(for: app.id).allowsBentoParticipation { refusal = .off }
             sentNewWindow = sent
             if sent { requested[key] = instance }
-            return sent || arrived
+            return sent || check.arrived
         }
         func reopen(_ instance: PaneApplicationInstance) async throws {
             process = instance
