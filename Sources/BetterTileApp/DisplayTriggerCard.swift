@@ -85,7 +85,7 @@ struct DisplayTriggerCard: View {
     // MARK: Card
 
     private var card: some View {
-        SettingsGroup(searchTitle: "Display binding & automatic apply") {
+        SettingsGroup(searchTitle: "Automatic Apply") {
             VStack(alignment: .leading, spacing: 12) {
                 if let error = store.loadError {
                     padded {
@@ -487,7 +487,7 @@ struct DisplayTriggerLastRun: View {
                 statusPill
                 Button("Apply", action: apply).disabled(!canApply || applier?.isRunning == true)
                     .accessibilityLabel("Apply \(run.layoutName) now")
-                    .help("Place the apps of this layout now. It does not open apps.")
+                    .help("Place the apps of this layout now. Closed apps open.")
             }
             .frame(minHeight: SettingsMetrics.controlHeight + SettingsSpacing.s2)
             // The reason is the point of a run that did not start, so it is not left in the collapsed Details.

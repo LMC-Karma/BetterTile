@@ -87,6 +87,24 @@ import Testing
         #expect(bindings.catalog.entries.map(\.id) == [a, b])
     }
 
+    @Test func aDesktopThatIsGoneGivesUpItsName() throws {
+        var bindings = WorkspaceBindings()
+        let a = try bindings.requireAssignment("Play", to: current, observation: observation)
+        bindings.releaseName(of: a)
+        #expect(bindings.catalog.entries.map(\.name) == ["Play"], "It is still here")
+        for name in ["Play (earlier)", "Play (earlier 2)"] {
+            bindings.reconcile(nil)
+            bindings.releaseName(of: try #require(bindings.catalog.entries.first { $0.hasName("play") }).id)
+            #expect(bindings.catalog.entries.last?.name == name)
+            _ = try bindings.requireAssignment("Play", to: current, observation: observation)
+        }
+        #expect(bindings.catalog.entries.first?.id == a)
+        // The longest name that a file can hold.
+        var long = WorkspaceBindings(entries: [.init(name: String(repeating: "é", count: 128))])
+        long.releaseName(of: long.catalog.entries[0].id)
+        #expect(long.catalog.entries[0].name.utf8.count <= 256 && long.catalog.entries[0].name.hasSuffix("é (earlier)"))
+    }
+
     @Test func lossOfEvidenceInvalidatesOnlyAffectedBindings() throws {
         var original = WorkspaceBindings()
         let a = try original.requireAssignment("A", to: current, observation: observation)

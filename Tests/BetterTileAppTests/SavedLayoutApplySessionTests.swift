@@ -32,16 +32,23 @@ import Testing
         return .init(slot: .init(id: id, bundleID: app.0), appName: app.1, status: status)
     }
     init() {
-        session = SavedLayoutApplySession(preview: { [unowned self] doc, target, _ in .init(document: doc, displayID: target ?? self.display, rows: self.rows, problem: self.problem) },
-            start: { [unowned self] in
-                self.starts.append(($0, $1, $2))
-                self.runtime.isStarting = true
+        // A snapshot host can refresh the page after its test has released this fixture.
+        session = SavedLayoutApplySession(
+            preview: { [weak self] doc, target, _ in
+                guard let self else { throw SavedLayoutFileError(message: "Preview closed.") }
+                return .init(document: doc, displayID: target ?? display, rows: rows, problem: problem)
+            },
+            start: { [weak self] in
+                guard let self else { return }
+                starts.append(($0, $1, $2))
+                runtime.isStarting = true
                 Task { @MainActor [weak self] in
                     await Task.yield()
                     self?.runtime.isStarting = false
                 }
             },
-            runtime: { [unowned self] in self.runtime }, undo: { [unowned self] in self.undone = true })
+            runtime: { [weak self] in self?.runtime ?? .init() },
+            undo: { [weak self] in self?.undone = true })
     }
     func review() {
         rows = [row("ready", .matched(window("one"))), row("choose", .severalWindows([window("two"), window("three", title: "") ])),
@@ -60,6 +67,26 @@ import Testing
 }
 
 @Suite(.appTestApplication) @MainActor struct SavedLayoutApplySessionTests {
+
+    @Test func aCreationPageCanRefreshAfterItsFixtureCloses() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = SavedLayoutEditor(files: .init(directory: folder))
+        weak var owner: ApplySessionFixture?
+        func detachedPage() -> SavedLayoutSettings {
+            let fixture = ApplySessionFixture()
+            owner = fixture
+            let desktop = SavedLayoutDesktop(displayID: fixture.display, spaceID: .init(rawValue: 1))
+            return SavedLayoutSettings(editor: editor, suppliedSession: fixture.session, targetOverride: desktop)
+        }
+        let page = detachedPage()
+        try #require(owner == nil)
+        page.refreshPagePlan()
+        let session = try #require(page.suppliedSession)
+        #expect(!session.isStarting && !session.canUndo)
+        session.apply(document: .init(name: "Writing", mode: .bento, layout: .empty))
+        #expect(session.problem == "Preview closed.")
+    }
 
     @Test func previewProblemsAndErrorsNeverStart() {
         let f = ApplySessionFixture()

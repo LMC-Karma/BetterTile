@@ -26,7 +26,7 @@ enum DesktopVacancy: Equatable {
         }
     }
 
-    /// A visit needs a window that is open on the desktop.
+    /// Without a desktop shortcut, a visit needs a window that is open there.
     var hasNothingToVisit: Bool { self != .unreadable }
 
     var symbol: String {
@@ -52,6 +52,8 @@ struct DesktopBarItem: Identifiable, Equatable {
     /// Set only when it is known. The bar knows an empty desktop from the
     /// last look at it, a preview from a fresh read.
     var vacancy: DesktopVacancy? = nil
+    /// The windows of `frames`, in the same order.
+    var windows: [WindowID] = []
 
     var title: String { name ?? "Desktop \(number)" }
     var label: String { name.map { "Desktop \(number), \($0)" } ?? title }
@@ -86,21 +88,22 @@ struct DesktopBarSnapshot: Equatable {
             let desktop = SavedLayoutDesktop(displayID: display.id, spaceID: space)
             let matches = sessions.filter { $0.displayID == display.id && $0.nativeSpaceID == space }
             let session = matches.count == 1 ? matches.first : nil
-            var frames: [BTRect] = []
+            var places: [(window: WindowID, frame: BTRect)] = []
             if thumbnails, let session {
                 let hidden = session.tabbedState?.hiddenWindowIDs ?? []
                 // A miniature is a diagram of the last observed arrangement. It
                 // cannot supply the target of a click or of a capture request.
-                frames = session.lastObservedFrames.compactMap { id, frame in
+                places = session.lastObservedFrames.compactMap { id, frame in
                     guard !hidden.contains(id), session.windowIDs.contains(id) else { return nil }
-                    return frame.intersection(display.frame)
-                }.sorted { ($0.minY, $0.minX, $0.area) < ($1.minY, $1.minX, $1.area) }
+                    return frame.intersection(display.frame).map { (id, $0) }
+                }.sorted { ($0.frame.minY, $0.frame.minX, $0.frame.area) < ($1.frame.minY, $1.frame.minX, $1.frame.area) }
             }
             let entry = bindings.entry(for: desktop)
             return DesktopBarItem(desktop: desktop, number: index + 1, name: entry?.customName,
                                   current: space == navigation.current, mode: session?.mode ?? entry?.defaultMode?.mode,
-                                  screen: display.frame, frames: frames,
-                                  vacancy: thumbnails && frames.isEmpty && emptyDesktops.contains(desktop) ? .empty : nil)
+                                  screen: display.frame, frames: places.map(\.frame),
+                                  vacancy: thumbnails && places.isEmpty && emptyDesktops.contains(desktop) ? .empty : nil,
+                                  windows: places.map(\.window))
         }
     }
 }
@@ -506,10 +509,13 @@ struct DesktopPreviewCard: View {
     let ids: [WindowID]
     let icons: [NSImage?]
     let thumbnails: WindowThumbnails?
+    /// With the macOS desktop shortcuts, a visit needs no window.
+    var usesShortcuts = true
     let visit: () -> Void
     static let height: CGFloat = 222
 
     private var vacancy: DesktopVacancy? { ids.isEmpty ? item.vacancy ?? .unreadable : nil }
+    private var needsMacOS: Bool { !usesShortcuts && vacancy?.hasNothingToVisit == true }
 
     var body: some View {
         Button(action: visit) {
@@ -526,7 +532,7 @@ struct DesktopPreviewCard: View {
                 HStack {
                     if vacancy == nil { Text(ids.count == 1 ? "1 window" : "\(ids.count) windows") }
                     Spacer()
-                    Text(item.current ? "Current desktop" : vacancy?.hasNothingToVisit == true ? "Switch with macOS" : "Click to switch")
+                    Text(item.current ? "Current desktop" : needsMacOS ? "Switch with macOS" : "Click to switch")
                         .fontWeight(.medium)
                 }.font(.callout)
             }
@@ -535,7 +541,7 @@ struct DesktopPreviewCard: View {
             .contentShape(RoundedRectangle(cornerRadius: DetachedSearchGeometry.radius, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item.label + (vacancy.map { ", " + $0.title } ?? "") + (item.current ? ", current desktop" : vacancy?.hasNothingToVisit == true ? ", switch with macOS" : ", switch to desktop"))
+        .accessibilityLabel(item.label + (vacancy.map { ", " + $0.title } ?? "") + (item.current ? ", current desktop" : needsMacOS ? ", switch with macOS" : ", switch to desktop"))
         .onAppear { for id in ids { thumbnails?.show(id, visible: true) } }
         .onDisappear { for id in ids { thumbnails?.show(id, visible: false) } }
     }
@@ -564,6 +570,7 @@ struct DesktopPreviewContent {
             members.append(row)
         }
         item.frames = frames
+        item.windows = members.map(\.id)
         item.vacancy = members.isEmpty
             ? Self.vacancy(of: item, desktop: observation, source: source, hiddenApps: hiddenApps) : nil
         self.item = item
@@ -705,85 +712,300 @@ extension SavedLayoutPreview {
         return ids.isEmpty ? result : nil
     }
 
-    /// A missing tab shares its pane with the other tabs. Only mark a pane
-    /// empty when every position in that pane is vacant.
-    var vacantFrames: [BTRect] {
+    /// The places without a window, and the apps that Apply brings to each one.
+    /// A missing tab shares its pane with the other tabs, so a pane counts only
+    /// when all its positions are empty.
+    var openPlaces: [(frame: BTRect, coming: [SavedLayoutPreviewRow.Coming])] {
         guard let workArea, let plan = review?.plan, !plan.emptySlots.isEmpty else { return [] }
         let empty = Set(plan.emptySlots)
-        var frames = (document.windows + document.floats).compactMap {
-            empty.contains($0.slot) ? $0.rect.frame(in: workArea) : nil
+        func apps(_ slots: Set<String>) -> [SavedLayoutPreviewRow.Coming] {
+            rows.filter { slots.contains($0.id) }.compactMap(\.coming)
         }
+        var places = (document.windows + document.floats).filter { empty.contains($0.slot) }
+            .map { (frame: $0.rect.frame(in: workArea), coming: apps([$0.slot])) }
         // The actual fit includes each app's minimum size and this display's
         // pane gaps. The editor canvas uses a different reference resolution.
         let fitted: BentoLayoutState
         switch plan.targetSession {
-        case .manual: return frames
+        case .manual: return places
         case .bento(let layout): fitted = layout
         case .tabbed(let tabs): fitted = tabs.layout
         }
-        frames.append(contentsOf: fitted.vacantFrames(in: workArea).values.sorted {
-            ($0.minY, $0.minX) < ($1.minY, $1.minX)
+        places += fitted.vacantFrames(in: workArea).sorted {
+            ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX)
+        }.map { pane, frame in
+            (frame: frame, coming: apps(empty.filter { plan.panes[$0] == pane }))
+        }
+        return places
+    }
+
+    /// The panes that get another app than now, because Apply brings windows.
+    var coming: [SavedLayoutPreviewRow.Coming] { rows.compactMap(\.coming) }
+
+    /// The apps of windows that are here and change panes, and the other apps of a pane.
+    private var otherApps: [(bundleID: String, name: String)] {
+        var seen = Set(coming.filter { !$0.isHere }.map(\.name))
+        return (coming.filter(\.isHere).map { ($0.bundleID, $0.name) }
+            + coming.flatMap(\.alternatives).map { ($0.bundleID, $0.name) })
+            .filter { seen.insert($0.1).inserted }
+    }
+
+    /// The apps that the confirmation opens, because a pane has no window of theirs.
+    private var openingApps: Set<String> {
+        Set(coming.filter { !$0.isHere && !$0.isOpen }.map { $0.bundleID.lowercased() })
+    }
+
+    /// The apps that only get a request for one more window. The confirmation keeps or brings their windows,
+    /// and another pane can use them. Unless all of those windows are here, Apply asks the app for nothing.
+    /// Moving a window to another pane or tab still counts it once.
+    private var appsThatNeedTheirWindows: [PromisedWindows] {
+        let opens = openingApps, others = Set(otherApps.map { $0.bundleID.lowercased() })
+        return promisedWindows.filter {
+            let id = $0.bundleID.lowercased()
+            return !opens.contains(id) && ($0.canFillAnotherPane || others.contains(id))
+        }
+    }
+
+    /// Apply may open only the apps that the confirmation says it opens or may ask. An app that it
+    /// only keeps or brings stays closed when its window goes away.
+    func reviewForApply(endingFocus: Bool) -> SavedLayoutReview? {
+        guard var review else { return nil }
+        if !coming.isEmpty || endingFocus {
+            let conditional = appsThatNeedTheirWindows
+            let opens = openingApps.union((otherApps.map(\.bundleID) + conditional.map(\.bundleID)).map { $0.lowercased() })
+            review.gatheringApps = opens
+            // A newly available window of a named app can save a request.
+            // An unmentioned alternative must stay on its desktop or in the Dock.
+            review.bringingApps = opens.union(movingApps).union(possibleMoves.map(\.bundleID))
+                .union(reassignedTransfers.map(\.bundle)).union(coming.map { $0.bundleID.lowercased() })
+            for app in conditional { review.requiredOpenWindows[app.bundleID.lowercased()] = app.count }
+        }
+        return review
+    }
+
+    /// What Apply does before it arranges, in words.
+    var steps: [String] { steps { _ in nil } }
+
+    /// The apps with a planned window on another display, whose pane keeps that window.
+    private var movingApps: Set<String> {
+        Set(rows.compactMap { row in
+            guard row.coming == nil, row.sourceDisplayID != nil, case let .matched(window) = row.status else { return nil }
+            return window.bundleIdentifier?.lowercased()
         })
-        return frames
     }
 
-    var slotsToOpen: [SavedLayoutSlot] {
+    /// A window in the original plan can change panes as other windows arrive.
+    private var reassignedTransfers: [(app: SavedLayoutPreviewRow.Coming, name: String, bundle: String, source: DisplayID)] {
         guard let review else { return [] }
-        let empty = Set(review.plan.emptySlots)
-        return rows.compactMap {
-            guard empty.contains($0.id), case .empty = $0.status else { return nil }
-            return $0.slot
+        return rows.compactMap { row in
+            guard let app = row.coming, let id = review.plan.assignments[row.id], let source = review.transfers[id]?.source,
+                  let name = windowNames[id], let bundle = windows.first(where: { $0.id == id })?.bundleIdentifier else { return nil }
+            return (app, name, bundle.lowercased(), source.displayID)
         }
     }
 
-    /// Resolve each icon once before drawing. The diagram and the disclosure
-    /// below it use the same proposed windows that Apply will revalidate.
-    @MainActor func confirmation(screenName: (DisplayID) -> String? = { _ in nil }, canOpenApps: Bool = false) -> WorkspacePrompt? {
-        guard let review, let workArea, let arranged = reviewedWindows else { return nil }
-        let screen = screenName(review.desktop.displayID) ?? "this display"
-        let verb = arranged.count == 1 ? "Arrange 1 window" : "Arrange \(arranged.count) windows"
-        var detail = arranged.isEmpty ? "No windows match on \(screen)." : "\(verb) on the current desktop of \(screen)."
-        if !review.plan.emptySlots.isEmpty {
-            let n = review.plan.emptySlots.count
-            detail += n == 1 ? " One position will stay empty." : " \(n) positions will stay empty."
+    func steps(screenName: (DisplayID) -> String?, endingFocus: Bool = false) -> [String] {
+        let parts = stepParts(screenName: screenName, endingFocus: endingFocus)
+        return parts.certain + parts.conditional
+    }
+
+    /// What Apply does, and what it does only if it has to.
+    private func stepParts(screenName: (DisplayID) -> String?, endingFocus: Bool) -> (certain: [String], conditional: [String]) {
+        let expected = coming.filter { !$0.isHere }
+        // A window of an unidentified app is not proof that we can bring
+        // one. Describe all the positions for that app in one step.
+        let uncertain = Set(expected.filter { $0.source == .unconfirmed }.map { $0.bundleID.lowercased() })
+        let confirmed = expected.filter { !uncertain.contains($0.bundleID.lowercased()) }
+        // A window of these apps comes too, so one that the app opens is another window.
+        let arriving = movingApps.union(expected.filter(\.isOpen).map { $0.bundleID.lowercased() })
+        let sources = Dictionary(grouping: reassignedTransfers, by: \.bundle)
+        var broughtFrom: [String] = [], explained = Set<String>()
+        var steps: [String] = [(true, "Brings %@ to this desktop."), (false, "Opens %@.")].compactMap { isOpen, text in
+            let apps = confirmed.filter { $0.isOpen == isOpen }
+            let counts = Dictionary(grouping: apps) { $0.bundleID.lowercased() }.mapValues(\.count)
+            var included = Set<String>()
+            let names = apps.compactMap { app -> String? in
+                let id = app.bundleID.lowercased()
+                guard included.insert(id).inserted, let count = counts[id] else { return nil }
+                if isOpen, count == 1, let moves = sources[id], moves.count == 1, let move = moves.first, move.name == app.name {
+                    broughtFrom.append("Brings \(app.name) to this desktop, possibly from \(screenName(move.source) ?? "another display").")
+                    explained.insert(id)
+                    return nil
+                }
+                if !isOpen, arriving.contains(id) {
+                    return count == 1 ? "another \(app.name) window" : "\(count) more \(app.name) windows"
+                }
+                return count == 1 ? app.name : "\(count) \(app.name) windows"
+            }
+            return names.isEmpty ? nil : String(format: text, ListFormatter.localizedString(byJoining: names))
         }
-        let prompt = WorkspacePrompt("Apply “\(document.name)” here?", detail: detail,
-            icon: "rectangle.split.2x1", action: "Apply Here")
-        if canOpenApps { prompt.alternative = "Open Apps…" }
-        prompt.canSubmit = !arranged.isEmpty || !review.plan.isEmpty || document.keepForNewWindows
-        let labels = arranged.map { windowNames[$0.id] ?? "Window" }
-        var byApp: [String: NSImage?] = [:]
-        let icons = arranged.map { window -> NSImage? in
-            guard let bundle = window.bundleIdentifier else { return nil }
-            if let cached = byApp[bundle] { return cached }
-            let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
-                .map { NSWorkspace.shared.icon(forFile: $0.path) }
-            byApp[bundle] = .some(icon)
-            return icon
+        steps.insert(contentsOf: broughtFrom, at: 0)
+        var remaining = uncertain
+        for app in expected where remaining.remove(app.bundleID.lowercased()) != nil {
+            let count = expected.count { $0.bundleID.caseInsensitiveCompare(app.bundleID) == .orderedSame }
+            steps.append(count == 1 ? "Brings a window from \(app.name) or opens one if needed."
+                : "Looks for \(count) \(app.name) windows and opens any that are missing.")
         }
-        var details = arranged.compactMap { window -> String? in
-            guard let source = review.transfers[window.id]?.source else { return nil }
-            return "\(windowNames[window.id] ?? "A window") will move from \(screenName(source.displayID) ?? "another display")."
+        let more = appsThatNeedTheirWindows
+        let others = otherApps.filter { app in !more.contains { $0.bundleID.caseInsensitiveCompare(app.bundleID) == .orderedSame } }
+        let (reassigned, alternatives) = endingFocus || !coming.isEmpty
+            ? conditionalMoves(screenName: screenName, except: explained) : ([], [])
+        // A fallback can either move here or open a window. Describe both choices in one line.
+        let moving = Set(alternatives.map(\.bundleID))
+        let ask = others.filter { !moving.contains($0.bundleID.lowercased()) }.map(\.name)
+        let extra = more.map(\.name)
+        var requests: [String] = []
+        if !ask.isEmpty { requests.append(ListFormatter.localizedString(byJoining: ask) + " for a window") }
+        if !extra.isEmpty { requests.append(ListFormatter.localizedString(byJoining: extra) + " for another window") }
+        var conditional = requests.isEmpty ? [] : ["If needed, BetterTile may ask \(requests.joined(separator: " and "))."]
+        conditional += reassigned
+        let alternativesToAsk = Set(others.map { $0.bundleID.lowercased() })
+        for move in alternatives {
+            let canOpen = alternativesToAsk.contains(move.bundleID)
+            let source = move.source.flatMap(screenName) ?? "another display"
+            conditional.append("If needed, \(move.name) may move from \(source)\(canOpen ? " or open a window" : "").")
         }
-        if case let .tabbed(state) = review.plan.targetSession {
-            for pane in state.panes where pane.tabs.count > 1 {
-                let apps = pane.tabs.map { windowNames[$0] ?? "Window" }
-                details.append("Tabs in one pane · " + apps.joined(separator: ", "))
+        return (steps, conditional)
+    }
+
+    /// Another app gets the pane of a window from another display. Apply can still need that window, and then
+    /// moves it. These words permit nothing: `reviewForApply` decides which apps can open.
+    private func conditionalMoves(screenName: (DisplayID) -> String?, except explained: Set<String>) -> ([String], [PossibleMove]) {
+        guard review != nil else { return ([], []) }
+        var result: [String] = []
+        /// The apps that already have a line about a window from another display.
+        var named = movingApps.union(explained)
+        for (app, name, bundle, source) in reassignedTransfers where !explained.contains(bundle) {
+            named.insert(bundle)
+            func isSame(_ other: String) -> Bool { other.caseInsensitiveCompare(bundle) == .orderedSame }
+            var line = "\(name) may move from \(screenName(source) ?? "another display")."
+            // When the dialog brings this app to another pane, no other app has to fail first.
+            if !coming.contains(where: { !$0.isHere && isSame($0.bundleID) }) {
+                let another = app.isHere || coming.contains { $0.alternatives.contains { isSame($0.bundleID) } }
+                line = "If \(another ? "an app" : app.name) can’t provide a window, " + line
+            }
+            if !result.contains(line) { result.append(line) }
+        }
+        // The plan has no window of these apps, but Apply can take one instead of asking the app.
+        let brought = Set(coming.filter { !$0.isHere && $0.isOpen }.map { $0.bundleID.lowercased() })
+        let alternatives = possibleMoves.filter { !brought.contains($0.bundleID) && named.insert($0.bundleID).inserted }
+        return (result, alternatives)
+    }
+
+    struct ConfirmationDiagram {
+        let count: Int
+        var panes: [(frame: BTRect, bundleID: String?, names: [String])] = []
+        var gaps: [BTRect] = []
+        var moves: [(name: String, source: DisplayID)] = []
+    }
+
+    /// Draw each pane once. A tab that still needs a window shares its
+    /// label with all the windows that the pane already has.
+    var confirmationDiagram: ConfirmationDiagram? {
+        guard let review, let arranged = reviewedWindows else { return nil }
+        let plan = review.plan
+        let pending = Dictionary(rows.compactMap { row in row.coming.map { (row.id, $0) } }) { first, _ in first }
+        let replaced = Dictionary(pending.compactMap { slot, app in plan.assignments[slot].map { ($0, app) } }) { first, _ in first }
+        func name(_ id: WindowID) -> String { replaced[id]?.name ?? windowNames[id] ?? "Window" }
+        var diagram = ConfirmationDiagram(count: arranged.count - replaced.count + pending.count)
+        var tabNames: [WindowID: [String]] = [:], covered = Set<WindowID>()
+        if case let .tabbed(state) = plan.targetSession {
+            let slots = Dictionary(grouping: document.groups.flatMap(\.slots)) { plan.panes[$0] }
+            for pane in state.panes {
+                guard let front = pane.selected ?? pane.tabs.first else { continue }
+                var extra = Set(pane.tabs)
+                let names = slots[pane.id, default: []].compactMap { slot -> String? in
+                    if let id = plan.assignments[slot], extra.remove(id) != nil { return name(id) }
+                    return pending[slot]?.name
+                }
+                tabNames[front] = names + pane.tabs.filter(extra.contains).map(name)
+                covered.formUnion(pane.tabs.filter { $0 != front })
             }
         }
+        for window in arranged {
+            let id = window.id
+            if replaced[id] == nil, let source = review.transfers[id]?.source {
+                diagram.moves.append((name(id), source.displayID))
+            }
+            if !covered.contains(id) {
+                diagram.panes.append((window.frame, replaced[id]?.bundleID ?? window.bundleIdentifier, tabNames[id] ?? [name(id)]))
+            }
+        }
+        for place in openPlaces {
+            if let first = place.coming.first { diagram.panes.append((place.frame, first.bundleID, place.coming.map(\.name))) }
+            else { diagram.gaps.append(place.frame) }
+        }
+        return diagram
+    }
+
+    /// The lines below the diagram of the confirmation.
+    func confirmationDetails(screenName: (DisplayID) -> String? = { _ in nil }, endingFocus: Bool = false) -> [String] {
+        guard let review, let diagram = confirmationDiagram else { return [] }
+        let parts = stepParts(screenName: screenName, endingFocus: endingFocus)
+        // Only three lines show without scrolling, so every certain move comes before the conditional ones.
+        var details = parts.certain
+        for move in diagram.moves {
+            details.append("\(move.name) will move from \(screenName(move.source) ?? "another display").")
+        }
+        details += parts.conditional
+        for pane in diagram.panes where pane.names.count > 1 {
+            details.append("Tabs in one pane · " + pane.names.joined(separator: ", "))
+        }
         let empty = Set(review.plan.emptySlots)
-        for row in rows where empty.contains(row.id) {
+        for row in rows where empty.contains(row.id) && row.coming == nil {
             switch row.status {
+            case .tooLarge: details.append("\(row.appName) will float because it won’t fit its pane.")
             case .onAnotherDesktop: details.append("\(row.appName) is on another desktop.")
             case .notInstalled: details.append("A preferred app is not installed.")
             case .empty: details.append("\(row.appName) · No matching window")
             case .matched, .severalWindows: break
             }
         }
-        let messages = details
-        let gaps = vacantFrames
+        return details
+    }
+
+    /// Resolve each icon once before drawing. The diagram and the disclosure
+    /// below it use the same proposed windows that Apply will revalidate.
+    @MainActor func confirmation(screenName: (DisplayID) -> String? = { _ in nil }, endingFocus: Bool = false) -> WorkspacePrompt? {
+        guard let review, let workArea, let diagram = confirmationDiagram else { return nil }
+        let screen = screenName(review.desktop.displayID) ?? "this display"
+        let count = diagram.count
+        let verb = count == 1 ? "Arrange 1 window" : "Arrange \(count) windows"
+        var detail: String
+        if count > 0 {
+            detail = "\(verb) on the current desktop of \(screen)."
+        } else if !review.plan.oversized.isEmpty {
+            detail = review.plan.oversized.count == 1
+                ? "The window won’t fit its pane and will float on \(screen)."
+                : "The windows won’t fit their panes and will float on \(screen)."
+        } else if document.requestsFollowing {
+            detail = "Keep empty panes for new windows on the current desktop of \(screen)."
+        } else {
+            detail = "No windows match on \(screen)."
+        }
+        let staysEmpty = Set(review.plan.emptySlots).subtracting(rows.lazy.filter { $0.coming != nil }.map(\.id)).count
+        if count > 0, staysEmpty > 0 {
+            let n = staysEmpty
+            detail += n == 1 ? " One position will stay empty." : " \(n) positions will stay empty."
+        }
+        if endingFocus { detail += " Focus mode will end on this desktop." }
+        let prompt = WorkspacePrompt("Apply “\(document.name)” here?", detail: detail,
+            icon: "rectangle.split.2x1", action: "Apply Here")
+        prompt.canSubmit = count > 0 || review.plan.hasWindowsToApply || document.requestsFollowing
+        let labels = diagram.panes.map { $0.names.joined(separator: ", ") }
+        var byApp: [String: NSImage?] = [:]
+        let icons = diagram.panes.map { pane -> NSImage? in
+            guard let bundle = pane.bundleID else { return nil }
+            if let cached = byApp[bundle] { return cached }
+            let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+            byApp[bundle] = .some(icon)
+            return icon
+        }
+        let messages = confirmationDetails(screenName: screenName, endingFocus: endingFocus)
+        let frames = diagram.panes.map(\.frame)
         prompt.accessory = AnyView(VStack(alignment: .leading, spacing: 10) {
-            DesktopDiagram(screen: workArea, frames: arranged.map(\.frame), icons: icons, labels: labels, vacancies: gaps)
+            DesktopDiagram(screen: workArea, frames: frames, icons: icons, labels: labels, vacancies: diagram.gaps)
                 .frame(maxWidth: .infinity).frame(height: 180)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(labels.joined(separator: ", "))

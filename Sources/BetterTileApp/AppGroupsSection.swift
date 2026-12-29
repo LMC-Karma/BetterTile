@@ -173,11 +173,10 @@ struct AppGroupsSection: View {
                     .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
             if model.store.document.groups.isEmpty {
-                VStack(spacing: 8) {
-                    Text(model.store.fileExists ? "No App Groups" : "No suggested groups").font(SettingsFont.headline)
-                    Text("Add a group and choose apps to use in your layouts.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                SettingsRow(model.store.fileExists ? "No App Groups" : "No suggested groups", searchTitle: "",
+                            caption: "Put apps that do the same job in one group, such as your browsers.") {
                     Button("New Group", systemImage: "plus") { model.newGroup() }.buttonBorderShape(.capsule)
-                }.frame(maxWidth: .infinity).padding(24).disabled(!model.store.canSave)
+                }.disabled(!model.store.canSave)
                     .settingsGroupSurface(RoundedRectangle.settings(SettingsRadius.group))
                     .settingsSearchCard("App Groups")
             } else {

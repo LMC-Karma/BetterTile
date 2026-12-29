@@ -25,21 +25,21 @@ public enum SavedLayoutCaptureSelection {
     public static func input(session: SavedLayoutSession, windows: [SavedLayoutEligibleWindow],
                              checked: Set<WindowID>, workArea: BTRect) throws -> SavedLayoutCaptureInput {
         // A member with no known app (no bundle ID, or not eligible) cannot be saved. Leave it out.
-        let unnamed = Self.members(of: session).subtracting(windows.map(\.id))
-        var session = session
-        switch session {
-        case .manual: break
-        case var .bento(state): unnamed.forEach { state.remove($0) }; session = .bento(state)
-        case var .tabbed(state): unnamed.forEach { state.removeClosedWindow($0) }; session = .tabbed(state)
-        }
+        let session = session.keeping(Set(windows.map(\.id)))
         let members = Self.members(of: session)
         let included = windows.filter { checked.contains($0.id) || members.contains($0.id) }
         var frames: [WindowID: BTRect] = [:]
         for window in included {
-            guard let clipped = window.frame.intersection(workArea) else {
-                throw savedLayoutError("$.frames", "A checked window is outside this display. Capture was not saved.")
+            guard window.frame.intersection(workArea) != nil else {
+                throw savedLayoutError("$.frames", "A window is outside this display. Move it back, then save again.")
             }
-            frames[window.id] = clipped
+            // A window over an edge comes inside with its size. The format has no place outside the display.
+            var inside = window.frame
+            inside.size.width = min(inside.size.width, workArea.size.width)
+            inside.size.height = min(inside.size.height, workArea.size.height)
+            inside.origin.x = max(workArea.minX, min(inside.minX, workArea.maxX - inside.size.width))
+            inside.origin.y = max(workArea.minY, min(inside.minY, workArea.maxY - inside.size.height))
+            frames[window.id] = inside
         }
         let floats: Set<WindowID>
         let target: SavedLayoutSession
@@ -63,7 +63,15 @@ public enum SavedLayoutCaptureSelection {
 
     public static func capture(name: String, session: SavedLayoutSession, windows: [SavedLayoutEligibleWindow],
                                checked: Set<WindowID>, workArea: BTRect) throws -> SavedLayoutDocument {
-        try SavedLayoutCapture.capture(name: name, input: input(session: session, windows: windows,
-                                                                checked: checked, workArea: workArea))
+        try captureWithWindows(name: name, session: session, windows: windows, checked: checked, workArea: workArea).document
+    }
+
+    /// The document, and the open window of each slot. Only the document may leave the process.
+    public static func captureWithWindows(name: String, session: SavedLayoutSession, windows: [SavedLayoutEligibleWindow],
+                                          checked: Set<WindowID>, workArea: BTRect) throws
+        -> (document: SavedLayoutDocument, windows: [String: WindowID]) {
+        let result = try SavedLayoutCapture.captureWithIdentities(name: name, input: input(session: session, windows: windows,
+                                                                                           checked: checked, workArea: workArea))
+        return (result.document, Dictionary(uniqueKeysWithValues: result.slots.map { ($0.value, $0.key) }))
     }
 }

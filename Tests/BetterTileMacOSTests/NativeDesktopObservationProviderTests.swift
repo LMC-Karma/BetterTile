@@ -12,6 +12,10 @@ private let nativeSecondDisplay = DisplayID(rawValue: "2")
 
     #expect(!provider.isAvailable)
     #expect(provider.observation(displays: [], exactWindowIDs: [:]) == nil)
+    let space = NativeSpaceID(rawValue: 11)
+    let topology = NativeDesktopObservation(currentSpaceByDisplay: [nativeMainDisplay: space],
+        knownSpacesByDisplay: [nativeMainDisplay: [space]], windowMembership: [:])
+    #expect(provider.desktops(of: 42, in: topology) == nil)
 }
 
 @Test(.macOSTestApplication) func nativeDesktopParserAcceptsCompleteValidatedTopology() throws {

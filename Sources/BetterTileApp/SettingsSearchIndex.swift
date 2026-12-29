@@ -86,7 +86,7 @@ struct SettingsSearchEntry: Sendable {
             row("Show Dock icon", "hide dock icon, dock icon, app in dock, cmd tab icon"),
             row("App icon", "change icon, icon color, dock icon style, dark icon, classic icon, tinted icon, clear icon, ice blue, alternate icon, logo"),
             row("Show overlays in screen recordings", "screenshots, screen sharing, record overlays, hide overlays, streaming, presentation, capture previews, snap previews, drop cues, zoom call, obs"),
-            row("Result pills", "notifications, messages, toast, alerts, confirmation, feedback, banner, popup message, pill, only problems, errors only, always, never"),
+            row("Result pills", "notifications, messages, toast, alerts, confirmation, feedback, banner, popup message, pill, only problems, errors only, faults, only faults, failures, warnings, success messages, always, never"),
         ])
         + group(.general, "Appearance", "", [
             row("BetterTile appearance", "dark mode, light mode, theme, night mode, system appearance, dark theme, color scheme"),
@@ -312,7 +312,7 @@ struct SettingsSearchEntry: Sendable {
     private static let savedLayouts: [SettingsSearchEntry] =
         page(.savedLayouts, "save layout, restore windows, layouts, window arrangement, saved arrangement, layout presets, save window positions, restore layout, reopen apps, snapshot, project setup, scenes")
         + group(.savedLayouts, "Create your first layout", "new layout, save current layout, import layout, import json, create layout, make layout", [], parents: ["Layouts"], priority: -4)
-        + group(.savedLayouts, "Layouts", "find a layout, my layouts, layout list, open layout, new layout, save current layout, export layout, delete layout, rename layout, duplicate layout, edit layout, layout canvas, apply layout", [
+        + group(.savedLayouts, "Layouts", "find a layout, my layouts, layout list, open layout, new layout, save current layout, export layout, delete layout, rename layout, duplicate layout, edit layout, layout canvas, apply layout, link to workspace, connect layout to desktop, layout for this desktop", [
             row("Add extra windows as panes", "extra windows, more windows than panes, other windows, leftover windows", parents: noLayout),
             row("Keep this layout for new windows", "lock layout, stick to layout, new windows join, layout stays", parents: noLayout),
             row("Pane gap", "layout gap, layout spacing", parents: ["Layouts"] + noLayout, priority: -12),
@@ -328,16 +328,13 @@ struct SettingsSearchEntry: Sendable {
             row("Show in the menu bar panel", "layout in menu, layout menu item", parents: noLayout, priority: -4),
             row("Show in the Layout Wheel", "layout in wheel, layout in radial menu", parents: noLayout, priority: -4),
         ], parents: noLayout)
-        + group(.savedLayouts, "Display binding & automatic apply", "bind layout to display, display trigger, monitor trigger, automatic layout, auto apply, apply on connect", [
-            row("Use current displays", "bind to monitors, bind displays, display set", reveal: .displayBinding, parents: ["Display binding & automatic apply"] + noLayout),
-            row("Apply when these displays connect", "when monitor is connected, plug in monitor, docking, auto apply layout, dock laptop, automatic apply", reveal: .displayBinding, parents: ["Display binding & automatic apply"] + noLayout),
-            row("Also after wake", "after sleep, wake from sleep, wake up", reveal: .displayBinding, parents: ["Display binding & automatic apply"] + noLayout),
-            row("Last run", "last automatic apply, trigger history", reveal: .displayBinding, parents: ["Display binding & automatic apply"] + noLayout, priority: -8),
+        + group(.savedLayouts, "Automatic Apply", "display binding, bind layout to display, display trigger, monitor trigger, automatic layout, auto apply, apply on connect", [
+            row("Use current displays", "bind to monitors, bind displays, display set", reveal: .displayBinding, parents: ["Automatic Apply"] + noLayout),
+            row("Apply when these displays connect", "when monitor is connected, plug in monitor, docking, auto apply layout, dock laptop, automatic apply", reveal: .displayBinding, parents: ["Automatic Apply"] + noLayout),
+            row("Also after wake", "after sleep, wake from sleep, wake up", reveal: .displayBinding, parents: ["Automatic Apply"] + noLayout),
+            row("Last run", "last automatic apply, trigger history", reveal: .displayBinding, parents: ["Automatic Apply"] + noLayout, priority: -8),
         ], parents: noLayout)
-        + group(.savedLayouts, "Display bindings without a layout", "missing layout, orphaned binding", [], reveal: .displayBinding, parents: ["Display binding & automatic apply"] + noLayout, priority: -12)
-        + group(.savedLayouts, "Workspaces", "", [
-            row("Current desktop", "link to workspace, connect layout to desktop, layout for this desktop", priority: -6),
-        ], priority: -6)
+        + group(.savedLayouts, "Display bindings without a layout", "missing layout, orphaned binding", [], reveal: .displayBinding, parents: ["Automatic Apply"] + noLayout, priority: -12)
         + group(.savedLayouts, "App Groups", "group of apps, app group, browser group, apps that share a slot, app aliases", [], priority: -2)
         + group(.savedLayouts, "File and privacy details", "layout file, where layouts are saved, layout json, file location, layout privacy", [], reveal: .layoutFileDetails, priority: -4)
 
@@ -345,24 +342,17 @@ struct SettingsSearchEntry: Sendable {
         page(.workspaces, "desktops, spaces, mission control, virtual desktops, save desktops, restore session, reopen windows after restart, session")
         + group(.workspaces, "Setup", "", [
             row("Your setup", "save current setup, restore setup, save session, restore session, save all windows, save desktops, bring back my windows, window positions, keep arrangement updated, update setup"),
-            row("Restore on Launch", "restore windows, restore automatically, reopen windows, restore after restart, restore last session, ask to restore, after reboot, remember windows, restore at login, restore at sign in"),
+            row("Choose a desktop", "desktop map, select desktop, edit desktop, go to desktop, current desktop, spaces, which monitor, choose monitor, in your saved setup, saved apps, saved windows", parents: ["Your setup"], priority: -4),
+            row("Ask to Restore on Launch", "restore windows, restore prompt, reopen windows, restore after restart, restore last session, after reboot, remember windows, restore at login, restore at sign in"),
         ])
-        + group(.workspaces, "Desktops", "desktop map, choose desktop, spaces, go to desktop", [
-            row("Display", "which monitor, choose monitor", parents: ["@Desktops"], priority: -8),
-            row("Choose a desktop", "select desktop, edit desktop, go to desktop, current desktop", parents: ["@Desktops"], priority: -4),
+        + group(.workspaces, "Desktop", "", [
+            row("Saved workspace", "connect workspace, reconnect workspace, link workspace", parents: ["Choose a desktop"], priority: -6),
+            row("Desktop name", "workspace name, rename desktop, name desktop, name a space, rename space, label desktop, desktop title", parents: ["Choose a desktop"]),
+            row("Default window mode", "tiling, tiling for this desktop, desktop mode, auto tile this desktop, mode per desktop, adaptive desktop, per desktop tiling, use mode now, current mode", parents: ["Choose a desktop"]),
+            row("Saved Layout", "layout for desktop, default layout, desktop layout, layout per desktop, arrange windows now, preview linked layout, apply linked layout, apply layout", parents: ["Choose a desktop"], priority: -4),
         ])
-        + group(.workspaces, "Workspace", "", [
-            row("Saved workspace", "connect workspace, reconnect workspace, link workspace", parents: ["@Desktops"], priority: -6),
-            row("Workspace name", "rename desktop, name desktop, name a space, label desktop, desktop title", parents: ["@Desktops"]),
-            row("Default window mode", "tiling, tiling for this desktop, desktop mode, auto tile this desktop, mode per desktop, adaptive desktop, per desktop tiling", parents: ["@Desktops"]),
-            row("Saved Layout", "layout for desktop, default layout, desktop layout, layout per desktop", parents: ["@Desktops"], priority: -4),
-        ], parents: ["@Desktops"])
-        + group(.workspaces, "On this desktop", "", [
-            row("Window mode", "use mode now, current mode", parents: ["Default window mode", "@Desktops"], priority: -10),
-            row("Apply Layout", "arrange windows now, apply linked layout", parents: ["Saved Layout", "@Desktops"], priority: -10),
-        ], parents: ["@Workspace", "@Desktops"], priority: -8)
         + group(.workspaces, "Storage", "", [
-            row("Stored on this Mac", "forget setup, delete setup, erase workspaces, clear saved data, delete saved desktops, reset workspaces", parents: ["Your setup"], priority: -2),
+            row("Saved data", "forget setup, delete setup, erase workspaces, clear saved data, delete saved desktops, reset workspaces, stored on this mac", parents: ["Your setup"], priority: -2),
         ])
 
     private static let windowSwitcher: [SettingsSearchEntry] =
@@ -373,10 +363,19 @@ struct SettingsSearchEntry: Sendable {
             row("Show on", "switcher display, which monitor, second monitor, switcher monitor, active display, pointer display, main display, switcher position"),
             row("Include windows on other desktops", "all desktops, windows from other spaces, other spaces, current desktop only, all windows, hidden windows"),
         ])
+        + switchDesktops(.windowSwitcher)
         + group(.windowSwitcher, "View", "list, grid, switcher layout, switcher style, list view, grid view, cards, switcher look", [])
         + group(.windowSwitcher, "Switcher size", "small, medium, large, bigger switcher, thumbnail size, switcher scale", [
             row("Preview Size", "try switcher, sample switcher", priority: -8),
         ])
+
+    private static func switchDesktops(_ destination: SettingsDestination) -> [SettingsSearchEntry] {
+        group(destination, "Switch desktops", "empty desktop, desktop does not switch, change space", [
+            row("Use desktop shortcuts", "switch desktop, switch space, control number, desktop hotkeys, jump to desktop, change desktop"),
+            row("Missing desktop shortcuts", "desktop skips, passes desktops, slow desktop switch, keyboard settings, mission control shortcuts, "
+                + "move left a space, control arrow, control 8", parents: ["Use desktop shortcuts"], priority: -8),
+        ])
+    }
 
     private static let windowPreviews: [SettingsSearchEntry] =
         page(.windowPreviews, "thumbnails, window pictures, live previews, dock previews, window thumbnails, hover previews")
@@ -402,6 +401,7 @@ struct SettingsSearchEntry: Sendable {
             row("Display", "bar display, bar monitor, which monitor, second monitor, main display, pointer display", parents: ["Placement"]),
             row("Stay visible", "always visible, auto hide bar, autohide bar, hide bar, reveal bar", parents: ["Placement"]),
         ])
+        + switchDesktops(.desktopBar)
         + group(.desktopBar, "Desktop style", "numbers, miniatures, thumbnails, buttons, bar style, bar look, desktop thumbnails", [
             row("Overflow", "too many desktops, scroll, pages, many desktops, paging", parents: ["@Desktop style"]),
             row("Appearance", "bar appearance, clear, regular, solid, bar background, bar glass, bar transparency", priority: -3),
@@ -460,6 +460,7 @@ struct SettingsSearchEntry: Sendable {
         .init(page: .layoutWheel, kind: .group, title: "Wheel"),
         .init(page: .applicationRules, kind: .group, title: "Rules"),
         .init(page: .workspaces, kind: .group, title: "Setup"),
+        .init(page: .workspaces, kind: .group, title: "Desktop"),
         .init(page: .workspaces, kind: .group, title: "Storage"),
         .init(page: .desktopBar, kind: .group, title: "Bar"),
         .init(page: .desktopBar, kind: .group, title: "Sample"),

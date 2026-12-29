@@ -10,20 +10,56 @@ struct PaneApplicationInstance: Equatable {
     let launchDate: Date?
     var isActive = false
     var isFrontmost = false
+    // Some apps, including Finder, can have no launch date. Only AppKit
+    // can tell whether a later lookup at that PID still names this launch.
+    var undatedApplication: NSRunningApplication?
+
+    func sameLaunch(as other: Self) -> Bool {
+        guard processIdentifier == other.processIdentifier, launchDate == other.launchDate else { return false }
+        if launchDate != nil { return true }
+        guard let app = undatedApplication, let current = other.undatedApplication,
+              !app.isTerminated, !current.isTerminated, app.bundleIdentifier != nil,
+              app.bundleIdentifier == current.bundleIdentifier else { return false }
+        return app.isEqual(current)
+    }
 }
 
-/// A running process may receive one inactive reopen request only when
-/// both the process and its empty window inventory were verified.
+extension PaneApplicationInstance {
+    init(_ running: NSRunningApplication, isActive: Bool = false, isFrontmost: Bool = false) {
+        let date = running.launchDate
+        self.init(processIdentifier: running.processIdentifier, launchDate: date, isActive: isActive,
+                  isFrontmost: isFrontmost, undatedApplication: date == nil ? running : nil)
+    }
+}
+
+/// Both running cases require a verified process and an empty window inventory.
 enum SetupAppOpening: Equatable {
     case start
     case reopen(PaneApplicationInstance)
+    /// A process with no launch date can receive its own menu command only.
+    case newWindow(PaneApplicationInstance)
+
+    var windowless: PaneApplicationInstance? {
+        switch self {
+        case .start: nil
+        case .reopen(let instance), .newWindow(let instance): instance
+        }
+    }
 }
 
 @MainActor protocol PaneApplicationLaunching {
     func setupOpening(for application: ApplicationChoice) -> SetupAppOpening?
+    /// Whether the app runs with Hide on, so that nobody can see its windows.
+    func isHidden(_ application: ApplicationChoice) -> Bool
+    /// Whether the app did not finish its start yet.
+    func isStarting(_ application: ApplicationChoice) -> Bool
+    /// Whether this launch may still bring back windows without a request.
+    func mayRestoreWindows(_ application: ApplicationChoice, hasWindow: Bool) -> Bool
+    /// Whether the app is too new to try a reopen even after repeated empty reads.
+    func isNew(_ application: ApplicationChoice) -> Bool
     func runningApplicationBundleIdentifiers() -> Set<String>
     func runningInstances(of application: ApplicationChoice) -> [PaneApplicationInstance]
-    /// Whether this exact process (PID and launch date) still runs, whatever its activation policy.
+    /// Whether this process still runs, whatever its activation policy.
     /// `contains` asks a narrower question: whether it is a selectable regular instance.
     func isAlive(_ instance: PaneApplicationInstance, of application: ApplicationChoice) -> Bool
     func launch(_ application: ApplicationChoice) async throws -> PaneApplicationInstance
@@ -31,6 +67,10 @@ enum SetupAppOpening: Equatable {
 }
 
 extension PaneApplicationLaunching {
+    func isHidden(_ application: ApplicationChoice) -> Bool { false }
+    func isStarting(_ application: ApplicationChoice) -> Bool { false }
+    func mayRestoreWindows(_ application: ApplicationChoice, hasWindow: Bool) -> Bool { isNew(application) }
+    func isNew(_ application: ApplicationChoice) -> Bool { false }
     func setupOpening(for application: ApplicationChoice) -> SetupAppOpening? {
         guard !runningApplicationBundleIdentifiers().contains(where: {
             $0.caseInsensitiveCompare(application.id) == .orderedSame
@@ -46,7 +86,8 @@ extension PaneApplicationLaunching {
     }
     func contains(_ instance: PaneApplicationInstance, of application: ApplicationChoice) -> Bool {
         runningInstances(of: application).contains {
-            $0.processIdentifier == instance.processIdentifier && $0.launchDate == instance.launchDate
+            if instance.undatedApplication != nil || $0.undatedApplication != nil { return $0.sameLaunch(as: instance) }
+            return $0.processIdentifier == instance.processIdentifier && $0.launchDate == instance.launchDate
         }
     }
     func reopen(_ application: ApplicationChoice, instance: PaneApplicationInstance, activating: Bool, timeout: TimeInterval) async throws {
@@ -55,22 +96,66 @@ extension PaneApplicationLaunching {
 }
 
 @MainActor struct WorkspacePaneApplicationLauncher: PaneApplicationLaunching {
+    /// The pane picker waits for the one app the user chose. A setup continues with the other apps.
+    var launchTimeout: TimeInterval = 60
+    /// Windows that an app keeps but that nobody can see. They do not stop a reopen.
+    var unreachable: @MainActor () -> Set<CGWindowID> = { [] }
+    var hasShownWindow: @MainActor (Int32, Date) -> Bool = { _, _ in false }
+
     func setupOpening(for application: ApplicationChoice) -> SetupAppOpening? {
         let matches = NSRunningApplication.runningApplications(withBundleIdentifier: application.id)
             .filter { !$0.isTerminated }
         let listed = NSWorkspace.shared.runningApplications.filter {
             !$0.isTerminated && $0.bundleIdentifier?.caseInsensitiveCompare(application.id) == .orderedSame
         }
+        return Self.setupOpening(for: application, matches: matches, listed: listed) {
+            AccessibilityWindowSystem.confirmsWindowlessProcess($0, verifiedBundleIdentifier: application.id, unreachable: unreachable())
+        }
+    }
+
+    static func setupOpening(for application: ApplicationChoice, matches: [NSRunningApplication],
+                             listed: [NSRunningApplication], windowless: (pid_t) -> Bool) -> SetupAppOpening? {
         if matches.isEmpty && listed.isEmpty { return .start }
-        guard matches.count == 1, listed.count == 1, let running = matches.first,
-              let date = running.launchDate, running.processIdentifier == listed.first?.processIdentifier,
-              date == listed.first?.launchDate, running.activationPolicy == .regular,
-              running.isFinishedLaunching, !running.isHidden,
-              let url = running.bundleURL, url.standardizedFileURL.resolvingSymlinksInPath()
-                == application.url.standardizedFileURL.resolvingSymlinksInPath(),
-              AccessibilityWindowSystem.confirmsWindowlessProcess(running.processIdentifier)
+        guard matches.count == 1, listed.count == 1, let running = matches.first, let other = listed.first,
+              other.bundleIdentifier == application.id, !other.isTerminated, ready(running, for: application)
         else { return nil }
-        return .reopen(.init(processIdentifier: running.processIdentifier, launchDate: date))
+        let instance = PaneApplicationInstance(running)
+        guard instance.sameLaunch(as: .init(other)), windowless(instance.processIdentifier) else { return nil }
+        return instance.launchDate == nil ? .newWindow(instance) : .reopen(instance)
+    }
+
+    static func ready(_ running: NSRunningApplication, for application: ApplicationChoice) -> Bool {
+        guard !running.isTerminated, running.bundleIdentifier == application.id, running.activationPolicy != .prohibited,
+              running.isFinishedLaunching, !running.isHidden, let url = running.bundleURL else { return false }
+        return url.standardizedFileURL.resolvingSymlinksInPath() == application.url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    func isHidden(_ application: ApplicationChoice) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: application.id).contains { !$0.isTerminated && $0.isHidden }
+    }
+
+    func isStarting(_ application: ApplicationChoice) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: application.id).contains { !$0.isTerminated && !$0.isFinishedLaunching }
+    }
+
+    /// A recent launch may still be restoring several windows. If the app
+    /// already showed a window and now has none, it can reopen immediately.
+    /// This interval does not set how long the command waits.
+    static let recentLaunch: TimeInterval = 20
+    func mayRestoreWindows(_ application: ApplicationChoice, hasWindow: Bool) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: application.id).contains { app in
+            guard !app.isTerminated, let date = app.launchDate, date.timeIntervalSinceNow > -Self.recentLaunch else { return false }
+            return hasWindow || !hasShownWindow(app.processIdentifier, date)
+        }
+    }
+
+    /// When both window lists have stayed empty, this is the earliest age
+    /// at which to try a reopen. An unfinished launch gets its own check.
+    static let firstWindowGrace: TimeInterval = 4
+    func isNew(_ application: ApplicationChoice) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: application.id).contains {
+            !$0.isTerminated && $0.launchDate.map { $0.timeIntervalSinceNow > -Self.firstWindowGrace } == true
+        }
     }
 
     func runningApplicationBundleIdentifiers() -> Set<String> {
@@ -91,8 +176,7 @@ extension PaneApplicationLaunching {
             if $0.isActive != $1.isActive { return $0.isActive }
             return (orderedPIDs.firstIndex(of: $0.processIdentifier) ?? Int.max)
                 < (orderedPIDs.firstIndex(of: $1.processIdentifier) ?? Int.max)
-        }.map { PaneApplicationInstance(processIdentifier: $0.processIdentifier, launchDate: $0.launchDate, isActive: $0.isActive,
-            isFrontmost: $0.processIdentifier == frontmostPID) }
+        }.map { PaneApplicationInstance($0, isActive: $0.isActive, isFrontmost: $0.processIdentifier == frontmostPID) }
     }
 
     func isAlive(_ instance: PaneApplicationInstance, of application: ApplicationChoice) -> Bool {
@@ -108,17 +192,22 @@ extension PaneApplicationLaunching {
     static func isAlive(_ instance: PaneApplicationInstance, of application: ApplicationChoice,
                         listed: () -> [NSRunningApplication], lookUp: (pid_t) -> NSRunningApplication?) -> Bool {
         func matches(_ running: NSRunningApplication) -> Bool {
-            !running.isTerminated && running.processIdentifier == instance.processIdentifier
-                && running.launchDate == instance.launchDate
+            guard !running.isTerminated, running.bundleIdentifier == application.id else { return false }
+            // A legacy guard with no launch evidence must keep blocking a
+            // second request. This is never enough to authorize an action.
+            if instance.launchDate == nil && instance.undatedApplication == nil {
+                return running.processIdentifier == instance.processIdentifier && running.launchDate == nil
+            }
+            return instance.sameLaunch(as: .init(running))
         }
         if listed().contains(where: matches) { return true }
-        return lookUp(instance.processIdentifier).map { $0.bundleIdentifier == application.id && matches($0) } == true
+        return lookUp(instance.processIdentifier).map(matches) == true
     }
 
     func reopen(_ application: ApplicationChoice, instance: PaneApplicationInstance, activating: Bool, timeout: TimeInterval) async throws {
         guard timeout > 0, !Task.isCancelled else { throw CocoaError(.userCancelled) }
         guard let running = RunningApplicationLookup.application(processIdentifier: instance.processIdentifier),
-              running.bundleIdentifier == application.id, running.launchDate == instance.launchDate,
+              running.bundleIdentifier == application.id, instance.sameLaunch(as: .init(running)),
               !running.isTerminated else {
             throw CocoaError(.executableNotLoadable)
         }
@@ -134,7 +223,7 @@ extension PaneApplicationLaunching {
                 Task { @MainActor in reply(application, error) }
             }
         }
-        guard reopened.processIdentifier == instance.processIdentifier, !reopened.isTerminated else {
+        guard instance.sameLaunch(as: .init(reopened)), !reopened.isTerminated else {
             throw CocoaError(.executableNotLoadable)
         }
     }
@@ -156,15 +245,21 @@ extension PaneApplicationLaunching {
         configuration.addsToRecentItems = false
         configuration.allowsRunningApplicationSubstitution = false
         configuration.promptsUserIfNeeded = false
-        let running = try await NSWorkspace.shared.openApplication(at: application.url, configuration: configuration)
+        let running = try await ApplicationReopenCompletion.open(timeout: launchTimeout) { reply in
+            NSWorkspace.shared.openApplication(at: application.url, configuration: configuration) { application, error in
+                Task { @MainActor in reply(application, error) }
+            }
+        }
         guard !running.isTerminated, running.bundleIdentifier == application.id else {
             throw CocoaError(.executableNotLoadable)
         }
-        return PaneApplicationInstance(processIdentifier: running.processIdentifier, launchDate: running.launchDate)
+        return PaneApplicationInstance(running)
     }
 }
 
 @MainActor final class ApplicationReopenCompletion {
+    /// macOS can still finish a request after the caller stops waiting.
+    struct NoReply: Error {}
     private var continuation: CheckedContinuation<NSRunningApplication, any Error>?
     var timeout: Task<Void, Never>?
     static func open(timeout seconds: TimeInterval,
@@ -180,7 +275,7 @@ extension PaneApplicationLaunching {
                 }
                 completion.timeout = Task { @MainActor in
                     try? await wait(seconds)
-                    completion.finish(nil, error: CocoaError(.userCancelled))
+                    completion.finish(nil, error: NoReply())
                 }
                 dispatch { application, error in completion.finish(application, error: error) }
             }
@@ -650,6 +745,8 @@ struct PanePreferenceApplicationPicker: View {
     @State private var highlight: String?
     @FocusState private var searchFocused: Bool
 
+    /// The picker stays open while it adds, so the pane can fill up under it.
+    private var isFull: Bool { SavedLayoutPreferenceLimit.isReached(by: selected) }
     private var sections: [ApplicationPickerModel.Section] {
         Self.appSections(installed: installed, running: running, recent: recent, selected: selected, search: search)
     }
@@ -660,6 +757,7 @@ struct PanePreferenceApplicationPicker: View {
         })
         return ApplicationPickerModel.sections(installed: installed, running: running, recent: recent,
             excluding: excluded, search: search)
+            .filter { !$0.rows.isEmpty }
     }
     private var visibleGroups: [AppGroup] {
         groups.groups.filter { group in
@@ -702,7 +800,7 @@ struct PanePreferenceApplicationPicker: View {
                 .onChange(of: highlight) { if let highlight { proxy.scrollTo(highlight, anchor: .center) } }
             }
             HStack {
-                Text("Choose preferences in order.").font(SettingsFont.caption).foregroundStyle(.secondary)
+                Text(isFull ? SavedLayoutPreferenceLimit.notice : "Choose preferences in order.").font(SettingsFont.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Done", action: onDone)
             }
@@ -727,6 +825,7 @@ struct PanePreferenceApplicationPicker: View {
         if let choice = choices.first(where: { $0.id == highlight }) { add(choice.preference) }
     }
     private func add(_ preference: AppPreference) {
+        guard !isFull else { return }
         if case let .app(id) = preference { recentApplications.record(id) }
         onAdd(preference)
     }
@@ -741,8 +840,8 @@ struct PanePreferenceApplicationPicker: View {
                 Spacer()
             }
             .padding(.horizontal, 6).frame(minHeight: 36).contentShape(Rectangle())
-            .background(highlight == id ? Color.accentColor.opacity(0.15) : .clear,
+            .background(highlight == id && !isFull ? Color.accentColor.opacity(0.15) : .clear,
                 in: RoundedRectangle.settings(SettingsRadius.control))
-        }.buttonStyle(.plain).id(id)
+        }.buttonStyle(.plain).disabled(isFull).id(id)
     }
 }

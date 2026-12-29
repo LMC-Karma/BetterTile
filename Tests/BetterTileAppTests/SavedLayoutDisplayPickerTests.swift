@@ -29,7 +29,8 @@ import Testing
     var document: SavedLayoutDocument { editor.document! }
     var target: SavedLayoutTarget { model.savedLayoutTarget }
     var page: SavedLayoutSettings {
-        SavedLayoutSettings(editor: editor, model: model, suppliedSession: session, readTargetDisplays: { [unowned self] in live })
+        SavedLayoutSettings(editor: editor, model: model, suppliedSession: session,
+                            readTargetDisplays: { [weak self] in self?.live ?? [] })
     }
     init() {
         model = BetterTileModel(store: .init(fileURL: directory.appending(path: "config.json")), system: system, startRuntime: false)
@@ -40,12 +41,18 @@ import Testing
         editor.newLayout()
         editor.edit { $0 = .init(name: "Writing", mode: .bento, layout: .slot("editor"),
             slots: [.init(id: "editor", bundleID: "com.apple.Safari")]) }
-        model.savedLayoutApplier?.currentDisplayID = { [unowned self] in focusReads += 1; return current }
-        session = SavedLayoutApplySession(preview: { [unowned self] document, id, _ in
+        // A hosting view may still ask for a plan after its fixture has gone.
+        model.savedLayoutApplier?.currentDisplayID = { [weak self] in
+            self?.focusReads += 1
+            return self?.current
+        }
+        session = SavedLayoutApplySession(preview: { [weak self] document, id, _ in
+            guard let self else { throw SavedLayoutFileError(message: "Preview closed.") }
             previewReads += 1
             guard let id else { throw SavedLayoutFileError(message: "No target") }
             return .init(document: document, displayID: id, rows: [], problem: nil)
-        }, start: { [unowned self] document, id, _ in
+        }, start: { [weak self] document, id, _ in
+            guard let self else { return }
             guard let id, let space = system.desktopObservation?.currentSpace(on: id) else { Issue.record("Missing desktop"); return }
             starts.append(id)
             runtime.isRunning = true
@@ -55,7 +62,7 @@ import Testing
                 result: .init(placed: 0, unplaced: 1, issues: [.init(.couldNotFit, "Try again", slotID: "editor")]))
             runtime.canUndo = true
             runtime.slotStatuses = ["editor": .failed(reason: "Try again")]
-        }, runtime: { [unowned self] in runtime })
+        }, runtime: { [weak self] in self?.runtime ?? .init() })
     }
     func sync() {
         system.availableDisplays = live.enumerated().map { index, display in
@@ -74,6 +81,23 @@ import Testing
 
 @Suite(.appTestApplication) @MainActor struct SavedLayoutDisplayPickerTests {
     typealias F = SavedLayoutDisplayPickerFixture
+    /// SwiftUI can finish a refresh after the snapshot host and its test
+    /// have closed. Keep only the page, just as a queued refresh would.
+    @Test func aDetachedPickerCanFinishItsLastRefresh() throws {
+        weak var owner: F?
+        func detachedPage() -> SavedLayoutSettings {
+            let fixture = F()
+            owner = fixture
+            defer { fixture.close() }
+            return fixture.page
+        }
+        let page = detachedPage()
+        try #require(owner == nil)
+        page.refreshTarget()
+        #expect(page.readTargetDisplays().isEmpty)
+        #expect(page.suppliedSession?.isStarting == false)
+    }
+
     @Test func defaultFollowsResolverAndPickSurvivesFocusAndPageReopen() {
         let f = F(); defer { f.close() }
         f.refresh()

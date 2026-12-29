@@ -188,6 +188,23 @@ import Testing
         #expect(!editor.hasInvalidSource)
     }
 
+    /// The card of another layout opens a file that broke or went away. The open layout can still be edited and saved.
+    @Test(arguments: [true, false]) func aBrokenFileOfAnotherCardLeavesTheOpenLayout(_ exists: Bool) throws {
+        let files = temporaryFiles(); defer { try? FileManager.default.removeItem(at: files.directory) }
+        let editor = SavedLayoutEditor(files: files)
+        var other = writing(); other.name = "Evening"
+        let broken = try files.create(SavedLayoutValidator.encode(other))
+        seed(editor, writing()); #expect(editor.save(as: "Initial"))
+        let url = try #require(editor.url), document = editor.document
+        editor.refreshLibrary()
+        if exists { try Data("{\"version\":2, broken".utf8).write(to: broken) } else { try FileManager.default.removeItem(at: broken) }
+        #expect(!editor.load(broken))
+        #expect(editor.url == url && editor.document == document && !editor.hasInvalidSource && !editor.isDirty && editor.rejectedURL == nil)
+        #expect(editor.message?.contains("“Evening”") == true, "\(editor.message ?? "-")")
+        #expect(editor.entryDocuments[broken] == nil && editor.entries.contains(broken) == exists)
+        #expect(editor.edit { $0.name = "Next" } && editor.save())
+    }
+
     @Test func oversizedAndSymlinkInputsAreRejectedWithoutReplacement() throws {
         let files = temporaryFiles(); defer { try? FileManager.default.removeItem(at: files.directory) }
         try FileManager.default.createDirectory(at: files.directory, withIntermediateDirectories: true)

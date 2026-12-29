@@ -8,6 +8,38 @@ import Testing
 }
 
 extension SavedLayoutPageBehaviorTests {
+    @Test func layoutCardsCountWindowsInManualAndPanesForTabs() {
+        let fixture = SavedLayoutDisplayPickerFixture()
+        defer { fixture.close() }
+        let page = fixture.page
+        var manual = DesktopWorld.halves("Mail", "Notes")
+        #expect(page.cardSummary(manual, unsaved: false) == "Manual · 2 windows")
+        manual.windows.removeLast()
+        manual.slots.removeLast()
+        #expect(page.cardSummary(manual, unsaved: false) == "Manual · 1 window")
+        var panes = DesktopWorld.panes(["Mail", "Notes"], ["Calendar"])
+        #expect(page.cardSummary(panes, unsaved: false) == "Tabbed · 2 panes")
+        panes.floats = [.init(slot: "chat", rect: .init(x: 0.1, y: 0.1, width: 0.4, height: 0.4))]
+        panes.slots.append(.init(id: "chat", prefer: [.app("com.example.Chat")]))
+        #expect(page.cardSummary(panes, unsaved: false) == "Tabbed · 4 windows")
+        #expect(page.cardSummary(DesktopWorld.columns("Mail", "Notes"), unsaved: false) == "Adaptive · 2 panes")
+    }
+
+    @Test func aMissingDesktopDoesNotShowReadyUntilThePreviewRecovers() throws {
+        let fixture = SavedLayoutDisplayPickerFixture()
+        defer { fixture.close() }
+        let page = fixture.page
+        fixture.system.desktopObservation = nil
+        page.refreshTarget()
+        try #require(page.pagePlan.problem != nil)
+        #expect(page.pageStatus(fixture.document, states: [:]) == "Preview unavailable")
+
+        fixture.sync()
+        page.refreshTarget()
+        try #require(page.pagePlan.problem == nil)
+        #expect(page.pageStatus(fixture.document, states: [:]) == "Ready to apply")
+    }
+
     @Test func planReadsOnlyOnEventsAndDisconnectedPickKeepsItsOwnWorkArea() throws {
         let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
         f.refresh(); f.page.pickDisplay(SavedLayoutDisplayPickerFixture.b.id)
@@ -88,6 +120,43 @@ extension SavedLayoutPageBehaviorTests {
         #expect(store.frames(for: file) == newer)
         #expect(f.editor.delete())
         #expect(store.frames(for: file).isEmpty)
+    }
+}
+
+extension SavedLayoutPageBehaviorTests {
+    /// Manual loses the pane of an app that is not here. Tabbed keeps the lists of its panes.
+    @Test(arguments: [LayoutMode.manual, .tabbed]) func updateNamesTheAppsThatItLeavesOut(_ mode: LayoutMode) throws {
+        let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
+        func layout(_ apps: String...) -> SavedLayoutDocument {
+            var value = SavedLayoutDocument(name: "Work", mode: mode, slots: apps.map { .init(id: $0, prefer: [.app("com.example." + $0)]) })
+            if mode == .manual {
+                value.windows = apps.enumerated().map { .init(slot: $1, rect: .init(x: Double($0) / 3, y: 0, width: 1.0 / 3, height: 1)) }
+            } else {
+                value.layout = .group("tabs")
+                value.groups = [.init(id: "tabs", slots: apps, selected: apps.first)]
+            }
+            return value
+        }
+        #expect(f.editor.edit { $0 = layout("Mail", "Notes", "Zoom") })
+        #expect(f.editor.save(as: "Work"))
+        #expect(f.editor.updateFromCurrentDesktop(mode == .manual ? layout("Mail", "Notes") : layout("Mail", "Notes", "Zoom", "Chat"),
+                                                    appName: { String($0.dropFirst(12)) }))
+        #expect(f.editor.message == "Updated from the current desktop. " + (mode == .manual ? "Zoom isn’t open here, so its pane is gone."
+            : "Chat was not added, because each pane keeps its apps."))
+    }
+
+    @Test func aLayoutThatOpensDuringItsUpdateShowsTheUpdate() throws {
+        let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
+        #expect(f.editor.save(as: "First")); let first = try #require(f.editor.url)
+        #expect(f.editor.save(as: "Second"))
+        let capture = SavedLayoutDocument(name: "Capture", mode: .manual, slots: [.init(id: "a", prefer: [.app("com.apple.Notes")])],
+                                          windows: [.init(slot: "a", rect: .init(x: 0, y: 0, width: 0.5, height: 1))])
+        let chosen = f.editor.moment(updating: first)
+        #expect(f.editor.load(first))
+        #expect(f.editor.updateFromCurrentDesktop(capture, chosen: chosen))
+        #expect(f.editor.url == first && !f.editor.isDirty)
+        #expect(f.editor.document?.mode == .manual && f.editor.document?.name == "First")
+        #expect(f.editor.message == "Updated from the current desktop.")
     }
 }
 
@@ -205,4 +274,87 @@ extension SavedLayoutPageBehaviorTests {
 }
 
 extension SavedLayoutPageBehaviorTests {
+
+    /// The desktop has one pane now, on the side of Mail. Notes is open, so the page does not call it closed.
+    @Test func updateDoesNotCallAnOpenAppClosed() throws {
+        let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
+        var now = DesktopWorld.halves("Notes", "Mail")
+        now.slots.removeLast(); now.windows.removeLast()
+        #expect(f.editor.edit { $0 = DesktopWorld.halves("Mail", "Notes") })
+        #expect(f.editor.save(as: "Work"))
+        #expect(f.editor.updateFromCurrentDesktop(now, appName: { String($0.dropFirst(12)) }))
+        #expect(f.editor.message == "Updated from the current desktop. Notes has no pane any more, because this desktop has fewer panes.")
+    }
+
+    /// A group hides only the note about its own apps.
+    @Test(arguments: [true, false]) func updateNamesAnAppBesideAGroup(_ isInGroup: Bool) throws {
+        var old = DesktopWorld.columns("Safari", "Mail")
+        old.slots[0].prefer = [.group("Browsers")]
+        let captured = DesktopWorld.columns("Safari", "Music")
+        let changes = SavedLayoutUpdateMapping.changes(from: old, captured, to: try SavedLayoutUpdateMapping.updating(old, from: captured),
+            groups: { $0.contains(.group("Browsers")) ? ["com.example.safari"] + (isInGroup ? ["com.example.music"] : []) : [] })
+        #expect(changes.ignored == (isInGroup ? [] : ["com.example.Music"]))
+    }
+}
+
+extension SavedLayoutPageBehaviorTests {
+    enum Panes: CaseIterable { case manual, adaptive, adaptiveEmpty, tabbed, tabbedEmpty }
+
+    /// Only a layout with a pane for a new window can keep new windows. The page and the editor offer that switch
+    /// for no other layout, and the stored choice stays as it is.
+    @Test(arguments: Panes.allCases, [false, true]) func keepForNewWindowsNeedsAPane(_ panes: Panes, editing: Bool) throws {
+        let f = SavedLayoutDisplayPickerFixture(); defer { f.close() }
+        var document = SavedLayoutDocument(name: "Work", mode: .bento, layout: .slot("a"),
+            slots: [.init(id: "a", prefer: [.app("com.apple.Notes")])], keepForNewWindows: true)
+        switch panes {
+        case .manual:
+            document.mode = .manual; document.layout = nil
+            document.windows = [.init(slot: "a", rect: .init(x: 0, y: 0, width: 0.5, height: 1))]
+        case .adaptive: break
+        case .adaptiveEmpty:
+            document.layout = .empty; document.slots = []
+        case .tabbed, .tabbedEmpty:
+            let apps = panes == .tabbed ? ["a"] : []
+            document.mode = .tabbed; document.layout = .group("tabs")
+            document.groups = [.init(id: "tabs", slots: apps, selected: apps.first)]
+            if apps.isEmpty { document.slots = [] }
+        }
+        if editing { try #require(f.editor.creation.begin(.init(), editor: f.editor)) }
+        try #require(f.editor.edit { $0 = document })
+        let rows = SettingsRowProbe()
+        let host = try SettingsSnapshotHost(f.page.environment(\.settingsRowProbe, rows),
+                                            dark: false, width: 760, height: 1300, fitHeight: false)
+        defer { host.close() }
+        host.settle()
+        #expect(rows.titles.contains("Keep this layout for new windows") == (panes == .adaptive || panes == .tabbed),
+                "\(rows.titles.sorted())")
+        #expect(rows.titles.contains("Add extra windows as panes") == (panes == .adaptive || panes == .adaptiveEmpty))
+        #expect(f.editor.document?.keepForNewWindows == true)
+    }
+}
+
+extension SavedLayoutPageBehaviorTests {
+    @Test func narrowEditorShowsTheWholeSaveLayoutButton() throws {
+        let fixture = SavedLayoutDisplayPickerFixture(); defer { fixture.close() }
+        try #require(fixture.editor.creation.begin(.init(), editor: fixture.editor))
+        try #require(fixture.editor.edit {
+            $0 = DesktopWorld.columns("Notes", "Mail", "Calendar")
+            $0.name = "Writing and research for the quarterly financial report"
+        })
+        func saveWidth(at width: CGFloat) throws -> CGFloat {
+            let probe = SettingsFrameProbe()
+            let host = try SettingsSnapshotHost(fixture.page.environment(\.settingsFrameProbe, probe),
+                                                dark: false, width: width, height: 1300, fitHeight: false)
+            defer { host.close() }
+            host.settle()
+            let save = try #require(probe.frames["draft-save-layout"])
+            let menu = try #require(probe.frames["editor-file-menu"])
+            #expect(menu.maxX <= width)
+            #expect(save.maxX <= menu.minX)
+            return save.width
+        }
+        let reference = try saveWidth(at: 1100)
+        let narrow = try saveWidth(at: 740)
+        #expect(narrow >= reference - 1)
+    }
 }

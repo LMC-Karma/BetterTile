@@ -863,9 +863,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             DispatchQueue.main.async { [weak self] in self?.presentSetupAssistant(page: page) }
         } else {
             let launch = NSAppleEventManager.shared().currentAppleEvent
-            let review = workspaces.reviewLaunch(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
+            workspaces.reviewLaunch(launchedAtLogin: launch?.eventID == kAEOpenApplication &&
                 launch?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)
-            if page == .whatsNew { Task { [weak self] in await self?.showWhatsNewOnce(after: review) } }
+            if page == .whatsNew { Task { [weak self] in await self?.showWhatsNewOnce() } }
         }
     }
 
@@ -875,9 +875,8 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     /// What’s New waits for a workspace restore or its offer to end.
-    private func showWhatsNewOnce(after review: Task<Void, Never>?) async {
-        await review?.value
-        while workspaces.setup.busy { try? await Task.sleep(for: .milliseconds(500)) }
+    private func showWhatsNewOnce() async {
+        while workspaces.launchPanel != nil || workspaces.setup.busy { try? await Task.sleep(for: .milliseconds(500)) }
         guard setupWindow == nil, setupPageAtLaunch == .whatsNew else { return }
         presentSetupAssistant(page: .whatsNew)
     }
@@ -1084,7 +1083,6 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     private func showPopover() {
-        workspaces.cancelLaunchOffer()
         let interval = Self.signposter.beginInterval("showPopover")
         defer { Self.signposter.endInterval("showPopover", interval) }
         guard let button = statusItem.button,
@@ -1262,7 +1260,6 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     @objc private func showSettings() {
-        workspaces.cancelLaunchOffer()
         let interval = Self.signposter.beginInterval("showSettings")
         defer { Self.signposter.endInterval("showSettings", interval) }
         closePopover(reason: .settings)

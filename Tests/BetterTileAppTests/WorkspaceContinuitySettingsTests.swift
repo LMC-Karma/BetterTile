@@ -55,6 +55,19 @@ struct WorkspaceContinuitySettingsTests {
         #expect(f.system.frameWriteCounts.isEmpty && f.system.raiseRequests.isEmpty)
     }
 
+    /// A command can refuse to start. The page names that command and offers it again.
+    @Test func aRefusedCommandNamesItselfUntilTheNextResult() {
+        let editor = WorkspaceSettingsEditor()
+        editor.saveSetup(revision: 1) { _, _ in "Finish arranging windows." }
+        #expect(editor.error == "Finish arranging windows." && editor.refused == .save)
+        editor.restoreSetup(revision: 1) { _ in "Finish arranging windows." }
+        #expect(editor.refused == .restore)
+        editor.error = "Another problem"
+        #expect(editor.refused == nil)
+        editor.restoreSetup(revision: 1) { _ in nil }
+        #expect(editor.error == nil && editor.refused == nil)
+    }
+
     @Test func editRemoteWorkspaceWithoutSwitchingOrCapturingTheVisibleDesktop() throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
@@ -209,7 +222,7 @@ struct WorkspaceContinuitySettingsTests {
         case "permission": f.model.hasAccessibilityPermission = false
         default: break
         }
-        let result = runtime.saveContinuity(draft, name: failure == "name" ? "  " : "Code",
+        let result = runtime.saveContinuity(draft, name: failure == "name" ? "Bad\nName" : "Code",
                                             defaultFile: failure == "unknownFile" ? "absent.json" : nil)
         #expect(result != nil)
         #expect(runtime.bindings.catalog.entries.isEmpty)

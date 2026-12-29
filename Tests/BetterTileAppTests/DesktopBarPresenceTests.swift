@@ -154,6 +154,39 @@ import Testing
         await dock.run(100)
     }
 
+    /// The trip to 5 stops at 4, which has a shortcut. The bar lights 5 from
+    /// the click on and never the stop.
+    @Test(arguments: [SimulatedDock.Bar.rail, .besideDock])
+    func aStopOnTheWayNeverLightsItsNumber(_ kind: SimulatedDock.Bar) async throws {
+        let dock = try SimulatedDock(edge: .bottom, bar: kind), runtime = dock.runtime
+        let system = dock.fixture.system, main = system.mainDisplay.id
+        defer { dock.close() }
+        addDesktops(5, to: dock)
+        var stops: [UInt64] = []
+        runtime.visitInputIsQuiet = { _ in true }
+        runtime.makeDesktopTravel = { _ in
+            .init(status: { _, since in .confirmed(since: since) }, step: { route, current, _, _ in
+                stops.append(current.rawValue)
+                let next = current.rawValue == 1 ? NativeSpaceID(rawValue: 4) : route.destination
+                system.desktopObservation?.currentSpaceByDisplay[main] = next
+                dock.fixture.model.beginActiveSpaceStabilization()
+                return .posted(next, .init(before: .init(down: 0, up: 0, modifiers: 0)))
+            })
+        }
+        if kind == .rail {
+            runtime.switching.stayVisible = true
+            await dock.run(700)
+        } else { try await holdBar(dock) }
+        runtime.chooseDesktop(.init(rawValue: 5), from: try #require(runtime.bar))
+        for _ in 0..<400 where stops.count < 2 || !runtime.barHasActions {
+            #expect(runtime.bar?.items.filter(\.current).map(\.number) == [5])
+            await dock.run(16)
+        }
+        await dock.run(100)
+        #expect(stops == [1, 4] && runtime.bar?.navigation.current == .init(rawValue: 5))
+        #expect(runtime.bar?.items.filter(\.current).map(\.number) == [5])
+    }
+
     /// Everything else that a resting Dock would have read.
     @Test(arguments: ["added", "removed", "swipe", "full screen", "no answer"])
     func aHeldBarFollowsTheDesktops(_ change: String) async throws {

@@ -614,6 +614,13 @@ public struct LayoutSessionStore: Sendable {
         guard matches.count <= 1 else { return false }
         var session: LayoutSession
         if let existing = matches.first {
+            if existing.mode.availableMode == mode.availableMode, !existing.automaticWritesSuspended {
+                // Nothing to change. A hidden or minimized window, or one that
+                // no layout takes, can stay on an empty desktop.
+                awaitingFirstObservation.remove(existing.id)
+                restorationPending.remove(existing.id)
+                return true
+            }
             session = existing
         } else if desktop.spaceID == current, let active {
             session = active
@@ -748,6 +755,20 @@ public struct LayoutSessionStore: Sendable {
         return commit(proposed.mergingTabbedReturns(from: current, since: baseline), replacing: current.revision)
     }
 
+    /// A peer can return while another desktop shows. Its next minimize belongs to the user.
+    public mutating func forgetRestoredFocusPeer(_ window: WindowID, includingActive: Bool) {
+        for (display, sessions) in storedSessions {
+            for (id, session) in sessions where (includingActive || activeSessionIDs[display] != id)
+                && session.excludedFocusWindowIDs.contains(window) {
+                storedSessions[display]?[id]?.excludedFocusWindowIDs.remove(window)
+                storedSessions[display]?[id]?.advanceRevision()
+            }
+        }
+        for index in retiredSessions.indices where retiredSessions[index].session.excludedFocusWindowIDs.remove(window) != nil {
+            retiredSessions[index].session.advanceRevision()
+        }
+    }
+
     /// Closure evidence updates retained Tabbed sessions without moving any
     /// inactive desktop's windows. Incomplete sweeps never use this operation.
     public mutating func removeClosedTabbedWindow(_ windowID: WindowID) {
@@ -780,6 +801,13 @@ public struct LayoutSessionStore: Sendable {
                 if !closed { session.endFollowing() }
                 if closed { session.tabbedBaselineFrames.removeValue(forKey: windowID) }
                 session.windowIDs.remove(windowID)
+                // Adaptive only remembers the last tabs. Its own reducer removes
+                // the window, so an empty Tabbed pane never enters its layout.
+                if previous.mode == .bento {
+                    session.bentoState = previous.bentoState
+                    session.windowIDs = previous.windowIDs
+                    session.followed = previous.followed
+                }
             }
             guard session != previous else { return false }
             session.advanceRevision()
@@ -811,7 +839,7 @@ public struct LayoutSessionStore: Sendable {
             _ = update(&retiredSessions[index].session, removeAdaptiveEvidence: false)
             if closed {
                 retiredSessions[index].windowIDs.remove(windowID)
-                if retiredSessions[index].session.tabbedState == nil {
+                if retiredSessions[index].session.tabbedState == nil || retiredSessions[index].session.mode == .bento {
                     retiredSessions[index].session.windowIDs.remove(windowID)
                     retiredSessions[index].session.bentoState.remove(windowID)
                 }

@@ -22,11 +22,13 @@ import Foundation
         /// can differ from a later change to the desktop's default.
         var setupMode: WorkspaceDefaultMode? = nil
         var usesDesktopNumber: Bool? = nil
+        /// The slots of `checkpoint.floats` that had no room in a pane. The user floated the others.
+        var automaticFloats: [String]? = nil
 
         // Old records omit defaultMode. A mode never authorizes linking a
         // desktop, opening apps or applying an arrangement.
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case id, name, defaultLayoutFile, checkpoint, reservation, followsChanges, defaultMode, setupMode, usesDesktopNumber
+            case id, name, defaultLayoutFile, checkpoint, reservation, followsChanges, defaultMode, setupMode, usesDesktopNumber, automaticFloats
             case remindAtSignIn = "prepareAtLogin"
         }
     }
@@ -149,6 +151,10 @@ import Foundation
             if let mode = record.setupMode {
                 guard record.reservation != nil, record.followsChanges != true, !record.remindAtSignIn,
                       record.checkpoint.map({ $0.mode == mode.mode }) ?? true else { throw invalid }
+            }
+            if let floats = record.automaticFloats {
+                guard Set(floats).count == floats.count,
+                      Set(floats).isSubset(of: record.checkpoint?.floats.map(\.slot) ?? []) else { throw invalid }
             }
             guard let capture = record.checkpoint else { continue }
             // A capture has generated role IDs and one app per role. Edited layouts

@@ -10,6 +10,14 @@ public struct NativeSpaceID: RawRepresentable, Hashable, Sendable, Comparable {
     }
 }
 
+/// What the windows on screen say while macOS still names the desktop that the user leaves.
+public enum NativeDesktopMotion: Hashable, Sendable {
+    /// A window of the incoming desktop is visible, or the windows of the departing desktop have left the screen.
+    case sliding
+    /// No window of the desktop is on screen. It is empty, or an empty desktop takes its place.
+    case unclear
+}
+
 /// Validated, all-or-nothing native desktop topology for one observation.
 public struct NativeDesktopObservation: Hashable, Sendable {
     public var currentSpaceByDisplay: [DisplayID: NativeSpaceID]
@@ -43,6 +51,30 @@ public struct NativeDesktopObservation: Hashable, Sendable {
 
     public func allowsAutomaticLayout(on displayID: DisplayID) -> Bool {
         !isFullscreenSpace(on: displayID)
+    }
+
+    /// macOS names the next desktop only when it stands still, about half a second after the keys or the swipe.
+    /// The windows on screen change at once. A display that is missing here shows the desktop that macOS names.
+    /// - Parameter windows: The desktops of each window on screen.
+    public func motion(ofWindowsOnScreen windows: [Set<NativeSpaceID>]) -> [DisplayID: NativeDesktopMotion] {
+        let shown = Set(currentSpaceByDisplay.values)
+        let coming = windows.filter { $0.isDisjoint(with: shown) }.reduce(into: Set<NativeSpaceID>()) { $0.formUnion($1) }
+        return currentSpaceByDisplay.reduce(into: [:]) { motion, item in
+            if knownSpacesByDisplay[item.key]?.isDisjoint(with: coming) == false { motion[item.key] = .sliding }
+            // A window on every desktop says nothing about this one.
+            else if !windows.contains([item.value]) { motion[item.key] = .unclear }
+        }
+    }
+
+    /// A switch to an empty desktop has no incoming windows. Only a window that should still be on
+    /// screen can show that the previous desktop is leaving. A sticky window cannot identify it.
+    public func checkingForDepartures(_ motion: [DisplayID: NativeDesktopMotion],
+                                      isMissing: (WindowID) -> Bool) -> [DisplayID: NativeDesktopMotion] {
+        var result = motion
+        for (display, state) in motion where state == .unclear {
+            if exclusiveWindowIDs(on: display).contains(where: isMissing) { result[display] = .sliding }
+        }
+        return result
     }
 
     /// Live members of this desktop. Sticky and unknown memberships cannot

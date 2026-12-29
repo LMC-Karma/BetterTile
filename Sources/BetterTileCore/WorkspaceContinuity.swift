@@ -5,6 +5,9 @@
 /// role, including each hidden tab. Slot IDs are local to this capture.
 public struct WorkspaceContinuityRecovery: Sendable {
     public let capture: SavedLayoutDocument
+    /// The floating windows that had no room in a pane at the save. The user floated the others. Nil when an
+    /// earlier version saved, which did not note it.
+    public let automaticFloats: Set<String>?
     private var apps: [String: String] = [:]
     private var original: [WindowID: String] = [:]
     private var bindings: [String: WindowID] = [:]
@@ -17,9 +20,10 @@ public struct WorkspaceContinuityRecovery: Sendable {
     }
 
     /// A persisted checkpoint has no authority to re-use a previous process or native desktop.
-    public init(restoring capture: SavedLayoutDocument) throws {
+    public init(restoring capture: SavedLayoutDocument, automaticFloats: Set<String>? = nil) throws {
         try SavedLayoutValidator.requireValid(capture)
         self.capture = capture
+        self.automaticFloats = automaticFloats
         guard !capture.slots.isEmpty else {
             throw savedLayoutError("$.slots", "An empty observation cannot replace a workspace arrangement.")
         }
@@ -95,8 +99,8 @@ public struct WorkspaceContinuityRecovery: Sendable {
             }
         }
 
-        // Apply normally fills free slots with extras and orders tabs by
-        // front rank. Pass only pinned matches and let capture order break ties.
+        // Apply normally fills free slots with extras. Pass only pinned matches,
+        // and without a front rank the saved tab stays selected.
         var present: [String: WindowID] = [:]
         var matched: [SavedLayoutEligibleWindow] = []
         for slot in capture.slots {

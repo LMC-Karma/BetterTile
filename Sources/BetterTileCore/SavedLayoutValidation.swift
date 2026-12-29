@@ -20,6 +20,14 @@ public enum SavedLayoutValidator {
 
     public static let maximumPreferences = 16
 
+    /// Whether a layout can name this app. A file with only “Safari” gets a message. Some apps, such as
+    /// Image Capture from Apple, have an underscore in their ID.
+    public static func isBundleIdentifier(_ id: String) -> Bool {
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count >= 2 && parts.allSatisfy { !$0.isEmpty }
+            && id.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || ".-_".unicodeScalars.contains($0) }
+    }
+
     /// Replace line comments with spaces. Keep newlines and string bytes unchanged.
     /// Keep Foundation's existing trailing-comma support; do not enable its JSON5 parser.
     static func removingLineComments(_ data: Data) throws -> Data {
@@ -287,12 +295,7 @@ public enum SavedLayoutValidator {
                 if !seen.insert(identity).inserted { issue(path, "Use each preference only once in a slot.") }
                 switch item {
                 case let .app(bundleID):
-                    let parts = bundleID.split(separator: ".", omittingEmptySubsequences: false)
-                    if parts.count < 2 || parts.contains(where: { $0.isEmpty }) ||
-                        !bundleID.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-" }) {
-                        issue(path + ".app",
-                              "Use an app bundle ID such as com.apple.Safari.")
-                    }
+                    if !isBundleIdentifier(bundleID) { issue(path + ".app", "Use an app bundle ID such as com.apple.Safari.") }
                 case let .group(name):
                     if !nonempty(name) { issue(path + ".group", "Give this App Group a nonempty name.") }
                 }

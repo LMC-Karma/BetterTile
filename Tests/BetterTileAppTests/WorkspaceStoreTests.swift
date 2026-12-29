@@ -134,6 +134,28 @@ import Testing
         }
     }
 
+    /// The file tells which floating windows had no room in a pane. An earlier version did not write that.
+    @Test func automaticFloatsNameFloatsOfTheCheckpoint() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = WorkspaceStore(url: url)
+        var workspace = record
+        var checkpoint = try capture(.bento(.init(root: .leaf(window))))
+        let slot = "slot-2"
+        checkpoint.slots.append(.init(id: slot, prefer: checkpoint.slots[0].prefer))
+        checkpoint.floats = [.init(slot: slot, rect: .init(x: 0.1, y: 0.1, width: 0.4, height: 0.4))]
+        workspace.checkpoint = checkpoint
+        for floats in [nil, [], [slot]] as [[String]?] {
+            workspace.automaticFloats = floats
+            try #require(store.save([workspace]))
+            #expect(try String(contentsOf: url, encoding: .utf8).contains("automaticFloats") == (floats != nil))
+            #expect(WorkspaceStore(url: url).load() == [workspace])
+        }
+        for floats in [["other"], [slot, slot]] {
+            workspace.automaticFloats = floats
+            #expect(!store.save([workspace]))
+        }
+    }
+
     @Test func corruptFutureAndUnknownFieldsBlockSavesUntilSuccessfulReload() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = WorkspaceStore(url: url)

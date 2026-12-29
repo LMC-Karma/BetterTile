@@ -65,13 +65,13 @@ struct SavedLayoutApplyRuntime {
     convenience init(applier: SavedLayoutApplier, positions: @escaping () -> SavedLayoutPositionContext? = { nil }) {
         self.init(preview: { try applier.preview($0, displayID: $1, choices: $2, positions: positions()) },
                   start: { applier.start($0, displayID: $1, choices: $2, positions: positions()) },
-                  runtime: { .init(isStarting: applier.isStarting, isRunning: applier.isBusy, lastRun: applier.lastRun,
+                  runtime: { .init(isStarting: applier.isStarting, isRunning: applier.isBusy || applier.waitingRequest == .apply, lastRun: applier.lastRun,
                                    canUndo: applier.lastRun.map { applier.canUndo($0) } == true,
                                    earlierUndoAvailable: applier.lastRun.map { !$0.offersUndo && applier.canUndo($0) } == true,
                                    undoUnavailableReason: applier.lastRun.flatMap { applier.undoUnavailableReason($0) },
                                    message: applier.message, slotStatuses: applier.slotStatuses,
                                    owner: applier.lastDocument.flatMap { document in applier.lastDesktop.map { .init(document: document, desktop: $0, fileURL: applier.lastLayoutURL) } }) },
-                  undo: { applier.startUndo() })
+                  undo: { applier.startUndo(displayID: applier.lastRun?.displayID) })
     }
     init(preview: @escaping (SavedLayoutDocument, DisplayID?, [String: WindowID]) throws -> SavedLayoutPreview,
          start: @escaping (SavedLayoutDocument, DisplayID?, [String: WindowID]) -> Void,
@@ -115,13 +115,10 @@ struct SavedLayoutApplyRuntime {
         do {
             let value = try makePreview(document, displayID, pending)
             preview = value; previewProblem = value.problem
-            guard value.problem == nil else { reviewing = true; return }
-            guard value.plan != nil || !value.rows.isEmpty || pending.isEmpty else {
-                previewProblem = SavedLayoutApplier.desktopNotReady
-                reviewing = true
-                return
-            }
-            guard pending.allSatisfy({ slot, id in value.rows.first { $0.id == slot }?.choiceWindows.contains { $0.id == id } == true }) else {
+            guard value.problem == nil || value.isSettling else { reviewing = true; return }
+            previewProblem = nil
+            // Without a plan yet, Apply waits for one and checks the choices itself.
+            guard value.plan == nil && value.rows.isEmpty || pending.allSatisfy({ slot, id in value.rows.first { $0.id == slot }?.choiceWindows.contains { $0.id == id } == true }) else {
                 previewProblem = Self.unavailableChoice
                 choices = pending.filter { slot, id in
                     value.rows.first { $0.id == slot }?.choiceWindows.contains { $0.id == id } == true

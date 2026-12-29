@@ -221,7 +221,7 @@ struct DisplayTriggerNotice {
                 noteLockScreen()
                 return
             }
-            if isInteracting() || applier.isRunning {
+            if isInteracting() || applier.mustWait {
                 send(.settled(token: token, live: fingerprints(), busy: true))
                 watchForInteractionEnd()
                 return
@@ -263,7 +263,7 @@ struct DisplayTriggerNotice {
     private func watchForInteractionEnd() {
         watchTask?.cancel()
         watchTask = Task { [weak self] in
-            while let self, !Task.isCancelled, self.isInteracting() || self.applier.isRunning {
+            while let self, !Task.isCancelled, self.isInteracting() || self.applier.mustWait {
                 await self.sleep(.milliseconds(250))
             }
             guard let self, !Task.isCancelled else { return }
@@ -386,15 +386,24 @@ struct DisplayTriggerNotice {
         }
     }
 
-    /// The Apply button of the Last run row and of the pills. It runs the same policy as the automatic Apply,
-    /// but the user asked for it, so input does not cancel it and moving windows are not skipped.
+    /// The user chose Apply, so it can bring windows too.
     func applyNow(_ file: String) {
-        guard !applier.isRunning, let document = try? loadLayout(file),
-              let display = runs[file]?.displayID, liveDisplays().contains(where: { $0.id == display }) else { return }
-        Task { [weak self] in
+        guard let display = runs[file]?.displayID else { return }
+        let place = applier.place(on: display), hasToWait = applier.mustWait || !place.isKnown
+        guard !place.isKnown || !hasToWait || applier.canWait(for: place.value, on: display) else { return applier.refuseToWait(on: display) }
+        let chosen = try? loadLayout(file)
+        applier.whenIdle(.apply, named: runs[file].map { "“\($0.layoutName)”" } ?? "The layout", after: place.answer {}) { [weak self] arrived in
+            guard let self else { return }
+            guard arrived else { return applier.refuse(SavedLayoutApplier.unconfirmedDesktop, on: display) }
+            let owner = place.value
+            guard !hasToWait || applier.canWait(for: owner, on: display) else { return applier.refuseToWait(on: display) }
+            guard liveDisplays().contains(where: { $0.id == display }) else { return applier.refuse(SavedLayoutApplier.displayIsAway, on: display) }
+            guard let document = try? loadLayout(file) else { return applier.refuse("This Saved Layout could not be opened.", on: display) }
+            guard document == chosen else { return applier.refuse(SavedLayoutApplier.fileChanged, on: display) }
             let begin = Date()
-            let result = await self?.applier.apply(document, displayID: display, layoutFileID: file)
-            if let self, let result { self.record(file, document, display, since: begin, result: result) }
+            applier.start(document, displayID: display, requiring: owner, layoutFileID: file, finished: { [weak self] result in
+                self?.record(file, document, display, since: begin, result: result)
+            })
         }
     }
 

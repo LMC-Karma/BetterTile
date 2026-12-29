@@ -51,6 +51,7 @@ import Testing
                 return true
             })
         applier.observesKeyboard = false
+        applier.pause = { _ in await Task.yield() }
 
         applier.uptime = { [unowned self] in self.elapsed }
         applier.application = { id in .init(bundleIdentifier: id, name: id == "com.apple.Safari" ? "Safari" : id,
@@ -118,17 +119,6 @@ func savedLayoutModelCommitsAndUndoesThroughCoordinator(mode: LayoutMode) async 
     #expect(h.system.windows[0].frame == baseline)
 }
 
-@Test(.appTestApplication) @MainActor func savedLayoutFitFailureWritesNothing() async {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    h.system.windows[0].constraints.minimumSize = .init(width: 2000, height: 1000)
-    let result = await h.applier.apply(h.document())
-    #expect(result.placed == 0)
-    #expect(result.issues.first?.message.contains("cannot fit") == true)
-    #expect(h.system.requestedFrames.isEmpty)
-}
-
 @Test(.appTestApplication) @MainActor func savedLayoutUnknownMembershipUsesPublicVisibleWindowsAndRejectsStickyWindows() async {
     let h = ApplyHarness()
     defer { h.close() }
@@ -147,7 +137,7 @@ func savedLayoutModelCommitsAndUndoesThroughCoordinator(mode: LayoutMode) async 
     #expect(sticky.placed == 0)
 }
 
-@Test(.appTestApplication) @MainActor func savedLayoutModelRollsBackRejectedPlacement() async throws {
+@Test(.appTestApplication) @MainActor func savedLayoutModelTriesAgainAfterOneFailedWrite() async throws {
     let h = ApplyHarness()
     defer { h.close() }
     h.addWindow()
@@ -159,7 +149,9 @@ func savedLayoutModelCommitsAndUndoesThroughCoordinator(mode: LayoutMode) async 
     let applier = try #require(model.savedLayoutApplier)
     applier.observesKeyboard = false
     let result = await applier.apply(h.document())
-    #expect(!result.issues.isEmpty)
+    #expect(result.placed == 1 && result.issues.isEmpty)
+    #expect(model.activeMode(for: h.system.mainDisplay.id) == .bento)
+    await applier.undoLastApply()
     #expect(h.system.windows[0].frame == baseline)
     #expect(model.activeMode(for: h.system.mainDisplay.id) == .manual)
 }
@@ -209,6 +201,7 @@ func savedLayoutParticipantChangesRejectApplyAndUndo(change: String, undo: Bool)
     defer { model.shutdown() }
     let applier = try #require(model.savedLayoutApplier)
     applier.observesKeyboard = false
+    applier.pause = { _ in throw CancellationError() } // One try only.
     if undo { _ = await applier.apply(h.document()) }
     let id = h.system.windows[0].id
     let writes = h.system.frameWriteCounts
@@ -340,6 +333,378 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     #expect(h.system.windows[0].frame == offDesktopFrame)
 }
 
+/// Mail already fills its pane, so Apply writes only Notes. Another app changes Mail during that write or before the
+/// first check. BetterTile never wrote Mail, so no retry can explain the change.
+///
+/// - Parameter late: Notes answers after the first check, and Mail starts one point off, which Apply accepts.
+@Test(.appTestApplication, arguments: ["moved", "narrower", "unchanged"],
+      [("with the write", false), ("with the write", true), ("before the check", false), ("before the check", true), ("before Escape", false), ("before Escape", true)])
+@MainActor func savedLayoutSettlementLeavesAChangedPaneThatItDidNotWrite(change: String, when: (moment: String, late: Bool)) async throws {
+    let moment = when.moment
+    let world = try DesktopWorld(mode: .manual), system = world.system
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    let applier = try #require(world.model.savedLayoutApplier)
+    world.identifyAllWindows(for: applier)
+    let fitted = when.late ? BTRect(x: 0, y: 1, width: 499, height: 799) : .init(x: 0, y: 0, width: 500, height: 800)
+    let mail = world.add("Mail", on: 1, fitted), notes = world.add("Notes", on: 1)
+    await world.tour()
+    let before = world.frames, right = BTRect(x: 500, y: 0, width: 500, height: 800)
+    if when.late { system.frameApplicationDelays[notes] = .milliseconds(150) }
+    func changeMail() {
+        if change == "moved" { world.edit(mail) { $0.frame.origin.y += 40 } }
+        if change == "narrower" { world.edit(mail) { $0.frame.size.width -= 16 } }
+    }
+    system.onFrameWrite = { id, _ in
+        guard moment == "with the write", id == notes, system.frameWriteCounts[notes] == 1 else { return }
+        changeMail()
+    }
+    var escape: (@MainActor (UInt16) -> Void)?
+    applier.observesKeyboard = true
+    applier.observeKeyDown = { handler in escape = handler; return { escape = nil } }
+    applier.start(DesktopWorld.columns("Mail", "Notes"), displayID: world.screen.id)
+    try #require(await system.waitFor { system.frameWriteCounts[notes] == 1 })
+    try #require(applier.isBusy)
+    if moment != "with the write" { changeMail() }
+    let chosen = world.frame(mail)
+    if moment == "before Escape" { escape?(53) }
+    await world.finishCommand()
+    await world.settle()
+
+    #expect(world.frame(mail) == chosen && system.frameWriteCounts[mail, default: 0] == 0)
+    let result = try #require(applier.lastRun?.result)
+    if change != "unchanged" {
+        #expect(result.placed == 0 && applier.canUndo)
+        #expect(system.frameWriteCounts[notes] == 1 && world.frame(notes) == right)
+    } else if moment == "before Escape" {
+        #expect(result.issues.first?.kind == .stopped && world.frames == before && !applier.canUndo)
+    } else {
+        #expect(result.placed == 2 && result.issues.isEmpty && world.frame(notes) == right)
+    }
+}
+
+/// Notes needs more room, so the second try gives Mail its old frame. Mail still shows that frame and gets no write, but it
+/// has not answered the first try yet. That answer is no change by the user.
+@Test(.appTestApplication) @MainActor func savedLayoutSettlementWaitsForAPaneThatAnEarlierTryWrote() async throws {
+    let world = try DesktopWorld(mode: .manual), system = world.system
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    world.identifyAllWindows(for: try #require(world.model.savedLayoutApplier))
+    let mail = world.add("Mail", on: 1, .init(x: 0, y: 0, width: 400, height: 800)), notes = world.add("Notes", on: 1)
+    system.enforcedMinimumWidths[notes] = 600
+    system.frameApplicationDelays[mail] = .milliseconds(525)
+    await world.tour()
+    let run = try await world.apply(DesktopWorld.columns("Mail", "Notes"))
+    await world.settle()
+    #expect(system.requestedFrames[mail]?.first?.size.width == 500 && run.result.placed == 2, "\(run.presentation.message)")
+    #expect(world.frame(mail)?.size.width == 400 && world.frame(notes) == .init(x: 400, y: 0, width: 600, height: 800))
+}
+
+/// The first try asks Mail for 500 points. Notes needs more space, so on the second
+/// try Mail already fits at 400. Only an answer to the 500-point request can explain
+/// a new frame before the first check. A separate edit must survive.
+@Test(.appTestApplication, arguments: ["moved", "narrower", "wider", "rounded reply", "unchanged"])
+@MainActor func savedLayoutSettlementChecksTheEarlierRequestBeforeRetrying(_ change: String) async throws {
+    let world = try DesktopWorld(mode: .manual), system = world.system
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    world.identifyAllWindows(for: try #require(world.model.savedLayoutApplier))
+    let left = BTRect(x: 0, y: 0, width: 400, height: 800), right = BTRect(x: 400, y: 0, width: 600, height: 800)
+    let mail = world.add("Mail", on: 1, left), notes = world.add("Notes", on: 1)
+    system.enforcedMinimumWidths[notes] = 600
+    system.ignoredFrameWriteWindowIDs.insert(mail)
+    await world.tour()
+    var writes: Int?, chosen = left
+    system.onFrameWrite = { [unowned world] id, frame in
+        guard id == notes, frame == right else { return }
+        world.system.onFrameWrite = nil
+        writes = world.system.frameWriteCounts[mail]
+        world.system.ignoredFrameWriteWindowIDs.remove(mail)
+        switch change {
+        case "moved": chosen.origin.y += 40
+        case "narrower": chosen.size.width -= 16
+        case "wider": chosen.size.width += 15
+        case "rounded reply": chosen.size.width = 486
+        default: break
+        }
+        world.edit(mail) { $0.frame = chosen }
+    }
+    let run = try await world.apply(DesktopWorld.columns("Mail", "Notes"))
+    await world.settle()
+    try #require(writes != nil && system.requestedFrames[mail]?.first?.size.width == 500)
+    if change == "rounded reply" || change == "unchanged" {
+        #expect(world.frame(mail) == left && world.frame(notes) == right && run.result.placed == 2)
+    } else {
+        #expect(world.frame(mail) == chosen && system.frameWriteCounts[mail] == writes)
+        #expect(run.result.placed != 2)
+    }
+}
+
+/// The layout names only Mail. Notes is an extra window that already fills its added pane, so Apply writes only Mail.
+/// A window that needs no placement can move before the first write to another one.
+/// A retry would treat that move as the starting position and write over it.
+@Test(.appTestApplication, arguments: ["slot", "extra", "needs placement"], ["move", "resize", "rounding"])
+@MainActor func savedLayoutProtectsAFittedPaneBeforeTheFirstWrite(pane: String, change: String) async throws {
+    let world = try DesktopWorld(mode: .manual)
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    let applier = try #require(world.model.savedLayoutApplier)
+    world.identifyAllWindows(for: applier)
+    let mail = world.add("Mail", on: 1)
+    let right = BTRect(x: 500, y: 1, width: 500, height: 799)
+    let notes = world.add("Notes", on: 1, pane == "needs placement" ? nil : right)
+    await world.tour()
+    let commit = applier.commit
+    defer { applier.commit = commit }
+    var attempts = 0, moved: BTRect?
+    applier.commit = { [unowned world] plan, desktop, state, valid in
+        attempts += 1
+        if attempts == 1 {
+            #expect(plan.placements.contains { $0.windowID == notes } == (pane == "needs placement"))
+            world.edit(notes) {
+                switch change {
+                case "move": $0.frame.origin.y += 44
+                case "resize": $0.frame.size.width -= 16
+                default: $0.frame.origin.x += 1
+                }
+            }
+            moved = world.frame(notes)
+        }
+        return await commit(plan, desktop, state, valid)
+    }
+    var document = SavedLayoutDocument(name: "Work", mode: .bento)
+    document.slots = [.init(id: "mail", prefer: [.app("com.example.Mail")])]
+    document.layout = .slot("mail")
+    document.extraWindows = .addAsPanes
+    if pane == "slot" {
+        document.slots.append(.init(id: "notes", prefer: [.app("com.example.Notes")]))
+        document.layout = .split(axis: .vertical, ratios: [0.5, 0.5], children: [.slot("mail"), .slot("notes")])
+    }
+    let run = try await world.apply(document)
+    await world.settle()
+
+    if pane == "needs placement" || change == "rounding" {
+        #expect(attempts == (change == "rounding" ? 1 : 2))
+        #expect(run.result.placed > 0 && world.session(1)?.mode == .bento)
+    } else {
+        #expect(attempts == 1 && run.result.placed == 0 && world.frame(notes) == moved)
+        #expect(world.system.frameWriteCounts[mail, default: 0] == 0 && world.system.frameWriteCounts[notes, default: 0] == 0)
+        #expect(world.session(1)?.mode == .manual && world.session(1)?.automaticWritesSuspended == false)
+        #expect(!applier.canUndo)
+    }
+}
+
+/// An already fitted pane does not get a write. If another app's write fails,
+/// Apply must not take a change to the fitted pane as the starting point for a retry.
+@Test(.appTestApplication, arguments: ["added", "slot", "floating"], ["failed write", "retry", "resize", "rounding", "unchanged"])
+@MainActor func savedLayoutPreservesAFittedPaneAcrossAFailedWrite(pane: String, change: String) async throws {
+    let world = try DesktopWorld(mode: .manual), system = world.system
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    let applier = try #require(world.model.savedLayoutApplier)
+    world.identifyAllWindows(for: applier)
+    let mail = world.add("Mail", on: 1), notes = world.add("Notes", on: 1, .init(x: 500, y: 0, width: 500, height: 800))
+    await world.tour()
+    system.failedFrameWriteNumbers[mail] = [1]
+    var chosen: BTRect?
+    func moveNotes() {
+        guard chosen == nil else { return }
+        world.edit(notes) {
+            switch change {
+            case "rounding": $0.frame.origin.x += 1
+            case "resize": $0.frame.size.width -= 16
+            case "unchanged": break
+            default: $0.frame.origin.y += 40
+            }
+        }
+        chosen = world.frame(notes)
+    }
+    system.onFrameWrite = { [unowned system] id, _ in
+        if change != "retry", id == mail, system.frameWriteCounts[mail] == 1 { moveNotes() }
+    }
+    let pause = applier.pause
+    applier.pause = { duration in
+        try await pause(duration)
+        if change == "retry", duration == .milliseconds(150) { moveNotes() }
+    }
+    defer { system.onFrameWrite = nil; applier.pause = pause }
+    var document = SavedLayoutDocument(name: "Work", mode: .bento)
+    document.slots = [.init(id: "mail", prefer: [.app("com.example.Mail")])]
+    document.layout = .slot("mail")
+    document.extraWindows = pane == "floating" ? .float : .addAsPanes
+    if pane == "slot" { document = DesktopWorld.columns("Mail", "Notes") }
+    let run = try await world.apply(document)
+    await world.settle()
+    try #require(chosen != nil)
+    #expect(world.frame(notes) == chosen)
+    #expect(system.frameWriteCounts[notes, default: 0] == 0)
+    if pane == "floating" || change == "unchanged" || change == "rounding" {
+        #expect(run.result.placed > 0 && world.session(1)?.mode == .bento)
+    } else {
+        #expect(run.result.placed == 0 && world.session(1)?.mode == .manual)
+        #expect(!run.offersUndo && !applier.canUndo)
+        // Choosing Apply again gives permission to use the new frames.
+        let next = try await world.apply(document)
+        #expect(next.result.placed > 0 && world.session(1)?.mode == .bento)
+    }
+}
+
+/// The user moves Notes, which already fits, while Apply places Mail. If Mail refuses, Apply changed nothing, and the
+/// Undo of the Apply before it stays. If Mail can still answer, or nobody can read where it is, Apply keeps its own Undo.
+/// That one returns Mail and leaves Notes alone.
+@Test(.appTestApplication, arguments: ["slot", "added"], ["refused", "late", "unread"])
+@MainActor func savedLayoutUndoLeavesAPaneThatApplyDidNotPlace(pane: String, reply: String) async throws {
+    let world = try DesktopWorld(mode: .manual), system = world.system
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    let applier = try #require(world.model.savedLayoutApplier)
+    world.identifyAllWindows(for: applier)
+    let mail = world.add("Mail", on: 1), notes = world.add("Notes", on: 1)
+    await world.tour()
+    let original = world.frames
+    try #require(try await world.apply(DesktopWorld.halves("Mail", "Notes")).result.placed == 2)
+    await world.settle()
+    // Notes stays in its half, so the next layout writes only Mail.
+    world.edit(mail) { $0.frame = .init(x: 40, y: 60, width: 400, height: 300) }
+    let start = world.frame(mail), notesWrites = system.frameWriteCounts[notes], next = system.frameWriteCounts[mail, default: 0] + 1
+    if reply == "late" { system.frameApplicationDelays[mail] = .milliseconds(400) } else { system.failedFrameWriteNumbers[mail] = [next] }
+    var chosen: BTRect?, unread = reply == "unread"
+    system.onFrameWrite = { [unowned system] id, _ in
+        guard chosen == nil, id == mail, system.frameWriteCounts[mail] == next else { return }
+        world.edit(notes) { $0.frame.origin.y += 40 }
+        chosen = world.frame(notes)
+    }
+    let read = applier.snapshot
+    applier.snapshot = {
+        if unread, chosen != nil { unread = false; throw CancellationError() }
+        return try read()
+    }
+    defer { system.onFrameWrite = nil; applier.snapshot = read }
+    var document = DesktopWorld.columns("Mail", "Notes")
+    if pane == "added" {
+        document = SavedLayoutDocument(name: "Work", mode: .bento)
+        document.slots = [.init(id: "mail", prefer: [.app("com.example.Mail")])]
+        document.layout = .slot("mail")
+        document.extraWindows = .addAsPanes
+    }
+    let run = try await world.apply(document)
+    await world.settle()
+    try #require(chosen != nil && run.result.placed == 0 && world.session(1)?.mode == .manual)
+    #expect(world.frame(notes) == chosen && system.frameWriteCounts[notes] == notesWrites)
+    #expect(run.offersUndo == (reply != "refused"))
+    // The late reply comes after Apply has stopped.
+    #expect((world.frame(mail) == start) == (reply != "late"))
+    try #require(applier.canUndo)
+    applier.startUndo(displayID: world.screen.id)
+    await world.finishCommand()
+    await world.settle()
+    if reply == "refused" {
+        #expect(world.frames == original)
+    } else {
+        #expect(world.frame(mail) == start && world.frame(notes) == chosen)
+        #expect(system.frameWriteCounts[notes] == notesWrites)
+    }
+}
+
+/// Notes is in the new tree, so a change to it stops Apply. A floating extra window is not, so it can move.
+@Test(.appTestApplication, arguments: ["moved", "narrower", "unchanged", "floating"], ["with the write", "before the check", "while Mail settles", "before the commit"])
+@MainActor func savedLayoutLeavesAChangedAddedPaneAlone(change: String, moment: String) async throws {
+    let world = try DesktopWorld(mode: .manual), system = world.system
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    let applier = try #require(world.model.savedLayoutApplier)
+    world.identifyAllWindows(for: applier)
+    // One point off its pane, which Apply accepts.
+    let mail = world.add("Mail", on: 1), notes = world.add("Notes", on: 1, .init(x: 500, y: 1, width: 500, height: 799))
+    await world.tour()
+    let before = world.frames
+    var mailWrites: Int?, chosen: BTRect?
+    func changeNotes() {
+        guard mailWrites == nil else { return }
+        mailWrites = system.frameWriteCounts[mail]
+        world.edit(notes) { if change == "narrower" { $0.frame.size.width -= 16 } else if change != "unchanged" { $0.frame.origin.y += 40 } }
+        chosen = world.frame(notes)
+    }
+    if moment == "while Mail settles" { system.frameApplicationDelays[mail] = .milliseconds(150) }
+    system.onFrameWrite = { [unowned system] id, _ in
+        guard moment == "with the write", id == mail, system.frameWriteCounts[mail] == 1 else { return }
+        changeNotes()
+    }
+    world.model.savedLayoutInputCheckpoint = { if moment == "before the commit" { changeNotes() }; return true }
+    var document = SavedLayoutDocument(name: "Work", mode: .bento)
+    document.slots = [.init(id: "mail", prefer: [.app("com.example.Mail")])]
+    document.layout = .slot("mail")
+    document.extraWindows = change == "floating" ? .float : .addAsPanes
+    applier.start(document, displayID: world.screen.id)
+    try #require(await system.waitFor { system.frameWriteCounts[mail] == 1 })
+    if moment == "before the check" { changeNotes() }
+    if moment == "while Mail settles" {
+        await system.advance(by: .milliseconds(110))
+        try #require(applier.isBusy)
+        changeNotes()
+    }
+    await world.finishCommand()
+    await world.settle()
+
+    let result = try #require(applier.lastRun?.result), root = world.session(1)?.bentoState.root
+    #expect(applier.lastPlan?.extras == [notes: change == "floating" ? .floating : .addedAsPane])
+    #expect(system.frameWriteCounts[notes, default: 0] == 0)
+    if change == "moved" || change == "narrower" {
+        #expect(world.frame(notes) != before[notes] && result.placed == 0)
+        #expect(world.session(1)?.mode == .manual && root == nil && system.frameWriteCounts[mail] == mailWrites)
+        // Undo returns only the window that Apply placed.
+        try #require(applier.canUndo)
+        applier.startUndo(displayID: world.screen.id)
+        await world.finishCommand()
+        #expect(world.frame(mail) == before[mail] && world.frame(notes) == chosen)
+    } else {
+        #expect(result.placed == 1 && result.issues.allSatisfy { $0.kind != .other } && world.session(1)?.mode == .bento)
+        #expect(root?.contains(windowID: notes) == (change == "unchanged"))
+    }
+}
+
+/// Both windows already fill their panes, so Apply changes only the mode. It writes no window, so a change to one of them
+/// keeps the earlier mode and the Undo of the Apply before it. BetterTile does not plan again over the change.
+@Test(.appTestApplication, arguments: ["Notes", "Mail", "neither"])
+@MainActor func savedLayoutWithoutWritesLeavesAChangedPaneAlone(changed: String) async throws {
+    let world = try DesktopWorld(mode: .manual), system = world.system
+    defer { world.close() }
+    world.model.configuration.resultPills = .never
+    let applier = try #require(world.model.savedLayoutApplier)
+    world.identifyAllWindows(for: applier)
+    let mail = world.add("Mail", on: 1), notes = world.add("Notes", on: 1)
+    await world.tour()
+    let before = world.frames
+    try #require(try await world.apply(DesktopWorld.halves("Mail", "Notes")).result.placed == 2)
+    await world.settle()
+    try #require(applier.canUndo)
+    let writes = system.frameWriteCounts, chosen = changed == "Mail" ? mail : notes
+    var checks = 0
+    world.model.savedLayoutInputCheckpoint = {
+        checks += 1
+        if checks == 1, changed != "neither" { world.edit(chosen) { $0.frame.origin.y += 40 } }
+        return true
+    }
+    var document = SavedLayoutDocument(name: "Work", mode: .bento)
+    document.slots = [.init(id: "mail", prefer: [.app("com.example.Mail")])]
+    document.layout = .slot("mail")
+    document.extraWindows = .addAsPanes
+    let run = try await world.apply(document)
+    await world.settle()
+
+    #expect(applier.lastPlan?.extras == [notes: .addedAsPane] && applier.lastPlan?.placements.isEmpty == true)
+    #expect(checks == 1 && system.frameWriteCounts == writes && world.session(1)?.automaticWritesSuspended == false)
+    if changed == "neither" {
+        #expect(run.result.placed == 1 && world.session(1)?.mode == .bento)
+    } else {
+        #expect(world.frame(chosen)?.minY == 40 && run.result.placed == 0 && world.session(1)?.mode == .manual)
+        #expect(!run.presentation.message.contains("Undo"), "\(run.presentation.message)")
+        applier.startUndo(displayID: world.screen.id)
+        await world.finishCommand()
+        #expect(world.frames == before)
+    }
+}
+
 @Test(.appTestApplication) @MainActor func savedLayoutUndoSettlementMustNotWriteAnUnvalidatedRestoredTile() async throws {
     let h = ApplyHarness()
     defer { h.close() }
@@ -393,7 +758,7 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     await h.applier.undoLastApply()
     #expect(h.system.frameWriteCounts == writes)
     #expect(h.applier.canUndo)
-    #expect(h.applier.message == "Go to the desktop of the last Apply before choosing Undo.")
+    #expect(h.applier.message == "The desktop of the last Apply doesn’t show, so nothing was moved.")
 }
 
 @Test(.appTestApplication) @MainActor func savedLayoutResultPillOffersUndoAndDetailsThroughTheModel() async throws {
@@ -458,34 +823,6 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     #expect(result.issues.first?.message.contains("cannot be laid out now") == true)
     #expect(h.system.requestedFrames.isEmpty)
     #expect(!h.applier.hasUndo)
-}
-
-// MARK: - Rollback and repair
-
-/// The model must report a session that waits for Repair Layout, so a second Apply refuses to run.
-@Test(.appTestApplication) @MainActor func savedLayoutModelRefusesAnApplyWhileTheSessionWaitsForRepairLayout() async throws {
-    let h = ApplyHarness()
-    defer { h.close() }
-    h.addWindow()
-    let model = h.model()
-    defer { model.shutdown() }
-    model.primaryButtonIsPressed = { false }
-    let applier = try #require(model.savedLayoutApplier)
-    applier.observesKeyboard = false
-    let id = h.system.windows[0].id
-    h.system.onFrameWrite = { _, _ in
-        h.system.onFrameWrite = nil
-        Task { @MainActor in applier.cancel(); h.system.failedFrameWriteNumbers[id] = [2] }
-    }
-    _ = await applier.apply(h.document())
-    let store = try #require(Mirror(reflecting: model).children.first { $0.label?.hasSuffix("sessionStore") == true }?.value as? LayoutSessionStore)
-    try #require(store.allSessions(for: h.system.mainDisplay.id).contains { $0.automaticWritesSuspended })
-    h.system.failedFrameWriteNumbers = [:]
-    let writes = h.system.frameWriteCounts
-    let result = await applier.apply(h.document())
-    #expect(result.placed == 0)
-    #expect(result.issues.first?.message.contains("Repair Layout") == true)
-    #expect(h.system.frameWriteCounts == writes)
 }
 
 // MARK: - Cancellation and capture
@@ -579,16 +916,15 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
         let result = await h.applier.apply(h.document())
         let message = result.issues.first?.message ?? ""
         #expect(message.contains("Nothing was moved.") == restored)
-        #expect(message.contains("could not be restored. Use Undo or Repair Layout.") == !restored)
+        #expect(message.contains("Some windows stayed where the layout put them. Undo puts them back.") == !restored)
         #expect(h.applier.hasUndo == !restored)
     }
 }
 
-// MARK: - Minimum-size failures
+// MARK: - Minimum sizes
 
-/// Live: Font Book (minimum height 532 in a 484 pane) rolled back with the generic message. The window
-/// accepts the write but keeps its larger size, so settlement fails and the rollback hides the refusal.
-@Test(.appTestApplication) @MainActor func savedLayoutAWindowThatKeepsALargerSizeIsNamedAfterTheRollback() async throws {
+/// The window accepts the write but keeps a size that is larger than the display. It floats.
+@Test(.appTestApplication) @MainActor func savedLayoutAWindowThatKeepsALargerSizeIsNamedAndFloats() async throws {
     let h = ApplyHarness()
     defer { h.close() }
     h.addWindow()
@@ -603,11 +939,40 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     applier.application = h.applier.application
     var received: [SavedLayoutFeedback] = []
     applier.feedback = { received.append($0) }
+    // The offscreen model may not have a session until the first Apply.
+    let previousMode = model.activeMode(for: h.system.mainDisplay.id) ?? model.configuration.defaultLayoutMode
+    try #require(previousMode == .manual)
+    let previousFrame = h.system.windows[0].frame
     let result = await applier.apply(h.document())
-    let expected = "com.example.Editor needs 900 pt of height; pane is 800."
+    let expected = "com.example.Editor is larger than its pane, so it floats."
     #expect(result.placed == 0)
-    #expect(result.issues.first?.message.contains(expected) == true)
+    #expect(result.issues.map(\.message) == [expected])
+    #expect(model.activeMode(for: h.system.mainDisplay.id) == .bento)
     #expect(received.first?.detail?.contains(expected) == true)
+    #expect(received.first?.kind == .warning && received.first?.offersUndo == true)
+    #expect(applier.lastRun?.status == .applied)
+    #expect(applier.lastRun?.presentation.summary == "1 window floating")
+    await applier.undoLastApply()
+    #expect(!applier.hasUndo)
+    #expect(model.activeMode(for: h.system.mainDisplay.id) == previousMode)
+    #expect(h.system.windows[0].frame == previousFrame)
+}
+
+@Test(.appTestApplication) @MainActor func savedLayoutCaptureNeedsTheSessionOfTheVisibleDesktop() throws {
+    let h = ApplyHarness()
+    defer { h.close() }
+    h.addWindow()
+    let display = h.system.mainDisplay.id
+    var state = h.snapshot()
+    var session = LayoutSession(displayID: display, mode: .manual)
+    session.nativeSpaceID = h.space(2)
+    state.sessionOwners = [display: session]
+    #expect(throws: SavedLayoutFileError.self) {
+        try h.applier.captureSetup(displayID: display, from: state)
+    }
+    session.nativeSpaceID = h.space(1)
+    state.sessionOwners = [display: session]
+    #expect(try h.applier.captureSetup(displayID: display, from: state).windows.count == 1)
 }
 
 @Test(.appTestApplication) @MainActor func savedLayoutQuickCaptureIncludesAllEligibleWindows() throws {
@@ -631,6 +996,67 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     #expect(manualDocument.name == "This app")
 }
 
+/// An Adaptive or Tabbed desktop has no pane before its first window, and it can
+/// show windows that have no pane.
+@Test(.appTestApplication, arguments: [LayoutMode.manual, .bento, .tabbed], [true, false])
+@MainActor func saveCurrentLayoutSavesWhatIsThereOrSaysWhatToDo(mode: LayoutMode, hasWindows: Bool) throws {
+    let h = ApplyHarness()
+    defer { h.close() }
+    if hasWindows {
+        h.addWindow(id: "first")
+        h.addWindow("com.apple.Safari", id: "second")
+    }
+    h.sessions[h.system.mainDisplay.id] = switch mode {
+    case .tabbed: .tabbed(TabbedLayoutState())
+    case .bento: .bento(BentoLayoutState())
+    default: .manual
+    }
+    let editor = SavedLayoutEditor(files: .init(directory: h.directory))
+    let message = SavedLayoutQuickCapture.save(applier: h.applier, editor: editor, displayID: h.system.mainDisplay.id)
+    let files = try editor.files.entries()
+    if hasWindows {
+        let saved = try SavedLayoutValidator.decode(editor.files.read(try #require(files.first)))
+        #expect(files.count == 1 && saved.slots.count == 2)
+        // Tabbed always has a pane, so its loose windows stay floating windows.
+        #expect(mode == .tabbed ? saved.mode == .tabbed && saved.floats.count == 2
+            : saved.mode == .manual && saved.windows.count == 2)
+    } else {
+        #expect(files.isEmpty && message.hasPrefix("There are no windows to save on this desktop."))
+    }
+    #expect(!message.contains("$"), "A path in a file that does not exist helps nobody")
+    // An update replaces a layout that has panes. It never falls back to Manual.
+    let setup = try h.applier.captureSetup(displayID: h.system.mainDisplay.id)
+    let update = { try SavedLayoutQuickCapture.document(from: setup, existingNames: [], updating: true) }
+    if hasWindows, mode != .bento {
+        #expect(try update().mode == mode)
+    } else {
+        let error = #expect(throws: SavedLayoutQuickCapture.NothingToSave.self) { try update() }
+        #expect(error?.errorDescription?.contains("Save Current Layout") == false)
+    }
+}
+
+/// Adaptive fills the display with a window that is alone and makes no pane for it.
+@Test(.appTestApplication, arguments: [true, false])
+@MainActor func aLoneAdaptiveWindowIsSavedAsTheOnePaneThatTheUserSees(fills: Bool) throws {
+    let h = ApplyHarness()
+    defer { h.close() }
+    h.addWindow(id: "alone")
+    h.sessions[h.system.mainDisplay.id] = .bento(BentoLayoutState())
+    let area = try h.applier.captureSetup(displayID: h.system.mainDisplay.id).workArea
+    let one = BentoLayoutState(root: .leaf(.init(rawValue: "alone"))).placements(in: area, constraints: [:])
+    h.system.windows[0].frame = try fills ? #require(one.first).frame
+        : BTRect(x: area.minX + 40, y: area.minY + 40, width: 300, height: 200)
+    let editor = SavedLayoutEditor(files: .init(directory: h.directory))
+    let message = SavedLayoutQuickCapture.save(applier: h.applier, editor: editor, displayID: h.system.mainDisplay.id)
+    let saved = try #require(editor.document)
+    #expect(saved.slots.count == 1)
+    #expect(saved.mode == (fills ? .bento : .manual))
+    #expect(message.contains("as a Manual layout") == !fills)
+    let setup = try h.applier.captureSetup(displayID: h.system.mainDisplay.id)
+    let update = try? SavedLayoutQuickCapture.document(from: setup, existingNames: [], updating: true)
+    #expect(update?.mode == (fills ? .bento : nil))
+}
+
 @Test(.appTestApplication) @MainActor func savedLayoutQuickCaptureSavesLoadsAndKeepsDirtyDraft() throws {
     let h = ApplyHarness()
     defer { h.close() }
@@ -638,7 +1064,7 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     h.sessions[h.system.mainDisplay.id] = .bento(BentoLayoutState(root: .leaf(.init(rawValue: "window"))))
     let editor = SavedLayoutEditor(files: .init(directory: h.directory))
     let message = SavedLayoutQuickCapture.save(applier: h.applier, editor: editor, displayID: h.system.mainDisplay.id)
-    #expect(message == "Saved “This app”. Its panes are shown below. Remove an app with × on its pane; Undo restores it.")
+    #expect(message == "Saved “This app”. Choose Apply to bring these windows back.")
     #expect(editor.document?.name == "This app")
     #expect(!editor.isDirty)
     #expect(editor.edit { $0.name = "My draft" })
@@ -688,7 +1114,7 @@ func savedLayoutCancelledSettlementRetainsRecoveryWhenRestoreIsUnsafe(switchDesk
     editor.newLayout()
     let source = editor.draft.source
     let message = SavedLayoutQuickCapture.save(applier: h.applier, editor: editor, displayID: h.system.mainDisplay.id)
-    #expect(message.hasPrefix("Couldn’t save:") && message.hasSuffix("Nothing was saved."))
+    #expect(message.contains("outside this display"))
     #expect(editor.draft.source == source)
     #expect(editor.entries.isEmpty)
 }
@@ -1155,9 +1581,9 @@ func savedLayoutVisibleExistingWindowMovesAndUndoRestoresItsExactSource(mode: La
     #expect(session.run == nil)
     var other = document; other.name = "Other"
     session.apply(document: other)
-    #expect(session.problem == "Applying… Wait before applying or resetting the layout.")
+    #expect(session.problem == SavedLayoutApplier.applyingBusy)
     session.reset()
-    #expect(session.problem == "Applying… Wait before applying or resetting the layout.")
+    #expect(session.problem == SavedLayoutApplier.applyingBusy)
     #expect(session.preview?.document == document)
     try await waitForSavedLayoutState("The real Apply did not finish startup and publish its result.") {
         !h.applier.isBusy && session.run != nil
@@ -1235,4 +1661,295 @@ func savedLayoutV2ExtraMembershipSurvivesModelCommit(mode: LayoutMode) async thr
     await applier.undoLastApply()
     #expect(h.system.windows.map(\.frame) == before)
     #expect(h.system.newWindowRequests.isEmpty)
+}
+
+@Test(.appTestApplication, arguments: [LayoutMode.bento, .tabbed]) @MainActor
+func savedLayoutApplyHereExplainsWhyTheOnlyWindowWillFloat(mode: LayoutMode) async throws {
+    let h = ApplyHarness()
+    defer { h.close() }
+    h.addWindow()
+    h.system.windows[0].constraints.minimumSize = BTSize(width: 300, height: 900)
+    let target = SavedLayoutDesktop(displayID: h.system.mainDisplay.id, spaceID: h.space(1))
+    let layout = h.document(mode: mode)
+    let preview = try h.applier.preview(layout, displayID: target.displayID, reviewing: target)
+    let prompt = try #require(preview.confirmation())
+    #expect(prompt.canSubmit && prompt.detail.contains("float"))
+    let row = try #require(preview.rows.first)
+    #expect(row.outcome(screenName: { _ in "Display" }).contains("float"))
+    let result = await h.applier.apply(layout, displayID: target.displayID, requiring: target, reviewed: preview.review)
+    #expect(result.placed == 0 && result.issues.contains { $0.message.contains("floats") })
+    #expect(h.sessions[target.displayID]?.mode == mode)
+}
+
+/// A waiting capture can visit its original desktop. Escape brings the user back unless they went on again.
+@Test(.appTestApplication, arguments: [false, true]) @MainActor
+func savedLayoutCancelledVisitReturnsOnlyWhileTheChosenDesktopShows(theUserMovedOn: Bool) async throws {
+    let h = ApplyHarness()
+    defer { h.close() }
+    let display = h.system.mainDisplay.id
+    let target = SavedLayoutDesktop(displayID: display, spaceID: h.space(2))
+    var key: ((UInt16) -> Void)?
+    var captured = false, cancelled = false, endedFocus = false
+    var returns: [NativeSpaceID] = []
+    h.applier.observesKeyboard = true
+    h.applier.observeKeyDown = { key = $0; return { key = nil } }
+    h.applier.goTo = { [unowned h] owner, _ in
+        #expect(owner == target)
+        h.arrive(2)
+        key?(53)
+        if theUserMovedOn { h.arrive(3) }
+    }
+    h.applier.goBack = { [unowned h] owner in
+        returns.append(owner.spaceID)
+        h.arrive(1)
+    }
+    h.applier.endFocusMode = { _ in endedFocus = true }
+    h.applier.captureAfterFocus(on: display, at: target, comesBack: true, refused: {
+        cancelled = $0 is CancellationError
+    }) { captured = true }
+    try await waitForSavedLayoutState("A cancelled visit did not finish.") { !h.applier.isBusy }
+    #expect(cancelled && !captured && !endedFocus && key == nil)
+    #expect(returns == (theUserMovedOn ? [] : [h.space(1)]))
+    #expect(h.current == (theUserMovedOn ? 3 : 1))
+}
+
+extension SavedLayoutGatheringTests {
+    /// The Desktop Bar only proposed opening Notes. Mail closes or the layout
+    /// changes after the preview. Neither change permits launching another app.
+    /// Changing tabs still needs the original window before Apply can ask for an extra one.
+    @Test(arguments: ["closed during Apply", "changed file", "expected fallback", "moved tab closed during Apply"])
+    func applyHereKeepsTheConfirmedApps(_ change: String) async throws {
+        let w = try DesktopWorld(mode: .manual)
+        defer { w.close() }
+        let mail = w.add("Mail", on: 1)
+        await w.tour()
+        w.launcher.quit = ["com.example.Notes", "com.example.Pages"]
+        w.launcher.opens = { [unowned w] app in
+            if app == "com.example.Notes" {
+                w.launcher.quit.insert(app)
+                if change == "moved tab closed during Apply" {
+                    w.remove(mail)
+                    w.launcher.quit.insert("com.example.Mail")
+                    w.open("Notes")
+                } else if change == "closed during Apply" {
+                    w.remove(mail)
+                    w.launcher.quit.insert("com.example.Mail")
+                }
+            } else { w.open(String(app.split(separator: ".").last!)) }
+        }
+        w.runtime.applyActions = { [unowned w] in w.actions }
+        w.runtime.applyLauncher = { [unowned w] in w.launcher }
+        var doc = DesktopWorld.columns("Mail|Pages", change == "expected fallback" ? "Notes|Mail" : "Notes")
+        if change == "moved tab closed during Apply" {
+            // Two tabs of one pane. The first prefers Mail then Notes, so the only Mail window goes to the second.
+            doc = DesktopWorld.panes(["Mail", "Notes"])
+            doc.slots[0].prefer.append(.app("com.example.Notes"))
+            doc.slots[1].prefer = [.app("com.example.Mail")]
+        }
+        let files = w.model.savedLayoutActions.files, data = try SavedLayoutValidator.encode(doc)
+        let file = try files.create(data)
+        w.model.savedLayoutActions.refresh()
+        let target = try #require(w.model.shownDesktop(on: w.screen.id))
+        let applier = try #require(w.model.savedLayoutApplier)
+        await applier.prepareAppGroups()
+        let preview = try applier.preview(doc, displayID: w.screen.id, reviewing: target)
+        try #require(preview.confirmation() != nil && preview.steps.joined().contains("Notes"))
+        if change == "moved tab closed during Apply" {
+            #expect(preview.steps.joined().contains("Mail for another window"))
+            #expect(preview.reviewForApply(endingFocus: false)?.requiredOpenWindows["com.example.mail"] == 1)
+        }
+        #expect(preview.steps.joined().contains("Pages") == (change == "expected fallback"))
+        if change == "changed file" {
+            try files.save(SavedLayoutValidator.encode(DesktopWorld.columns("Mail", "Pages")), to: file, expected: data)
+        }
+        let accepted = w.model.applySavedLayoutAction(file.lastPathComponent, on: target, reviewed: preview.reviewForApply(endingFocus: false))
+        await w.finishCommand()
+        #expect(accepted == (change != "changed file"))
+        let expected = change == "expected fallback" ? ["Notes", "Pages"] : change == "changed file" ? [] : ["Notes"]
+        #expect(w.launcher.launches == expected.map { "com.example." + $0 })
+        #expect(expected.allSatisfy(preview.steps.joined().contains), "\(preview.steps)")
+        #expect(w.newWindows.isEmpty)
+    }
+
+    /// Notes quits without a window. A pane that already has a window can then give it up and open another of its
+    /// apps, or its window on another display can fail to move. The confirmation names those apps too, and no app
+    /// that cannot take part.
+    @Test(arguments: [
+        (panes: ["Mail|Pages", "Notes|Mail"], away: false, launches: ["Notes", "Pages"], named: ["Mail", "Notes", "Pages"]),
+        (panes: ["Mail|Music", "Music|Film|Pages", "Notes|Mail"], away: false, launches: ["Notes", "Pages"],
+         named: ["Mail", "Music", "Notes", "Pages"]),
+        (panes: ["Mail|Pages", "Notes"], away: false, launches: ["Notes"], named: ["Notes"]),
+        (panes: ["Mail|Pages", "Notes"], away: true, launches: ["Notes", "Pages"], named: ["Notes", "Pages"])
+    ])
+    func theConfirmationNamesEveryAppThatCanOpen(panes: [String], away: Bool, launches: [String],
+                                                 named: [String]) async throws {
+        let w = try DesktopWorld(mode: .manual, twoDisplays: away)
+        defer { w.close() }
+        let mail = w.add("Mail", on: away ? 5 : 1)
+        if panes.count == 3 { w.add("Music", on: 1) }
+        await w.tour()
+        w.model.configuration.applicationRules.set(.ignoreEverywhere, for: "com.example.Film")
+        w.launcher.quit = ["com.example.Notes", "com.example.Pages", "com.example.Film"]
+        w.launcher.opens = { [unowned w] app in
+            if app == "com.example.Notes" { w.launcher.quit.insert(app) }
+            else { w.open(String(app.split(separator: ".").last!)) }
+        }
+        w.runtime.applyLauncher = { [unowned w] in w.launcher }
+        let applier = try #require(w.model.savedLayoutApplier)
+        await applier.prepareAppGroups()
+        let document = panes.count == 3 ? DesktopWorld.columns(panes[0], panes[1], panes[2]) : DesktopWorld.columns(panes[0], panes[1])
+        let preview = try applier.preview(document, displayID: w.screen.id, reviewing: w.model.shownDesktop(on: w.screen.id))
+        try #require(preview.confirmation() != nil && w.launcher.launches.isEmpty)
+        // The window on the other display does not move when Apply asks.
+        if away { w.system.ignoredFrameWriteWindowIDs = [mail] }
+        let text = preview.steps.joined(separator: " ")
+        #expect(["Film", "Mail", "Music", "Notes", "Pages"].filter(text.contains) == named, "\(preview.steps)")
+        _ = try await w.apply(document, named: true)
+        #expect(w.launcher.launches == launches.map { "com.example." + $0 })
+    }
+}
+
+extension SavedLayoutGatheringTests {
+    /// Mail is on the other display, and Pages is preferred for its pane. The dialog says that Mail may still move,
+    /// and when it does, Apply only moves the window. It does not open Mail for that pane.
+    @Test(arguments: [
+        (second: "Notes", refuses: "Pages", says: "If Pages ", mailEnds: UInt64(1)),
+        (second: "Notes", refuses: nil, says: "If Pages ", mailEnds: 5),
+        // Either of two apps can leave Mail needed.
+        (second: "Writer|Mail", refuses: "Writer", says: "If an app ", mailEnds: 1),
+        // The dialog already brings Mail to the other pane.
+        (second: "Notes|Mail", refuses: nil, says: "Brings Mail to this desktop, possibly from ", mailEnds: 1)
+    ] as [(String, String?, String, UInt64)])
+    func theConfirmationSaysWhenAWindowMayMove(second: String, refuses: String?, says: String, mailEnds: UInt64) async throws {
+        let w = try DesktopWorld(mode: .manual, twoDisplays: true)
+        defer { w.close() }
+        let mail = w.add("Mail", on: 5), pages = w.add("Pages", on: 2), writer = w.add("Writer", on: 3)
+        await w.tour()
+        w.launcher.quit = ["com.example.Notes"]
+        w.runtime.applyLauncher = { [unowned w] in w.launcher }
+        w.runtime.applyActions = { [unowned w] in w.actions }
+        let applier = try #require(w.model.savedLayoutApplier)
+        let read = applier.snapshot
+        applier.snapshot = { [unowned w] in var state = try read(); state.knownWindows = w.system.windows; return state }
+        await applier.prepareAppGroups()
+        let document = DesktopWorld.columns("Pages|Mail", second)
+        let desktop = try #require(w.model.shownDesktop(on: w.screen.id))
+        let preview = try applier.preview(document, displayID: w.screen.id, reviewing: desktop)
+        let approval = try #require(preview.reviewForApply(endingFocus: false))
+        try #require(approval.transfers[mail] != nil && preview.confirmationDiagram?.moves.isEmpty == true)
+        // The first pane names Mail too. When the only Mail window goes to the second pane, or that pane
+        // can ask Mail itself, the dialog says that Mail may be asked for a window.
+        #expect(approval.gatheringApps?.contains("com.example.mail") == second.contains("Mail"))
+        let moves = preview.steps.filter { $0.contains("may move") || $0.contains("possibly from") }
+        #expect(moves.count == 1 && moves.allSatisfy { $0.hasPrefix(says) && $0.contains("Mail") }, "\(preview.steps)")
+
+        w.stuck = refuses == "Pages" ? [pages] : refuses == "Writer" ? [writer] : []
+        applier.start(document, displayID: w.screen.id, requiring: desktop, reviewed: approval)
+        await w.finishCommand()
+        #expect(w.place(mail) == mailEnds, "\(applier.message ?? "-")")
+        #expect(w.launcher.launches == (second == "Notes" ? ["com.example.Notes"] : []) && w.newWindows.isEmpty)
+    }
+}
+
+extension SavedLayoutGatheringTests {
+    private func otherDisplayWorld() throws -> (DesktopWorld, SavedLayoutApplier) {
+        let w = try DesktopWorld(mode: .manual, twoDisplays: true)
+        w.runtime.applyLauncher = { [unowned w] in w.launcher }
+        w.runtime.applyActions = { [unowned w] in w.actions }
+        let applier = try #require(w.model.savedLayoutApplier)
+        let read = applier.snapshot
+        applier.snapshot = { [unowned w] in var state = try read(); state.knownWindows = w.system.windows; return state }
+        return (w, applier)
+    }
+
+    /// Pages does not leave the other display, so Mail comes from there, although the preview never planned that.
+    /// The dialog says that it may. It says nothing for a window that cannot come from another display.
+    @Test(arguments: ["other display", "this display", "dialog window"])
+    func theConfirmationNamesAWindowThatOnlyAFallbackMoves(_ mail: String) async throws {
+        let (w, applier) = try otherDisplayWorld()
+        defer { w.close() }
+        let pages = w.add("Pages", on: 5), fallback = w.add("Mail", on: mail == "this display" ? 2 : 5)
+        await w.tour()
+        if mail == "dialog window" { w.edit(fallback) { $0.isFloating = true } }
+        w.launcher.quit = ["com.example.Notes"]
+        await applier.prepareAppGroups()
+        let document = DesktopWorld.columns("Pages|Mail", "Notes")
+        let desktop = try #require(w.model.shownDesktop(on: w.screen.id))
+        let preview = try applier.preview(document, displayID: w.screen.id, reviewing: desktop)
+        let approval = try #require(preview.reviewForApply(endingFocus: false))
+        try #require(preview.confirmationDiagram?.moves.map(\.name) == ["Pages"] && !approval.transfers.keys.contains(fallback))
+        let lines = preview.steps.filter { $0.contains("may move") }
+        #expect(lines.count == (mail == "other display" ? 1 : 0) && lines.allSatisfy { $0.contains("Mail") }, "\(preview.steps)")
+
+        w.system.ignoredFrameWriteWindowIDs = [pages]
+        applier.start(document, displayID: w.screen.id, requiring: desktop, reviewed: approval)
+        await w.finishCommand()
+        #expect(w.place(fallback) == (mail == "other display" ? 1 : mail == "this display" ? 2 : 5), "\(applier.message ?? "-")")
+        #expect(w.place(pages) == 5 && w.launcher.launches == ["com.example.Notes"])
+    }
+
+    /// One Notes window comes and Notes opens the next one. The words "another window" keep the two apart.
+    @Test(arguments: [
+        (UInt64(2), ["Brings Notes to this desktop.", "Opens another Notes window."]),
+        (5, ["Opens another Notes window."]),
+        (nil, ["Opens 2 Notes windows."])
+    ] as [(UInt64?, [String])])
+    func theConfirmationTellsANewWindowFromOneThatComes(notes: UInt64?, says: [String]) async throws {
+        let (w, applier) = try otherDisplayWorld()
+        defer { w.close() }
+        let window = notes.map { w.add("Notes", on: $0, process: 200) }
+        await w.tour()
+        if notes == nil { w.launcher.quit = ["com.example.Notes"] }
+        await applier.prepareAppGroups()
+        let document = DesktopWorld.columns("Notes", "Notes")
+        let desktop = try #require(w.model.shownDesktop(on: w.screen.id))
+        let preview = try applier.preview(document, displayID: w.screen.id, reviewing: desktop)
+        let approval = try #require(preview.reviewForApply(endingFocus: false))
+        #expect(preview.steps == says)
+
+        applier.start(document, displayID: w.screen.id, requiring: desktop, reviewed: approval)
+        await w.finishCommand()
+        #expect(window.map { w.place($0) == 1 } != false && applier.lastRun?.result.placed == 2, "\(applier.message ?? "-")")
+        #expect((w.launcher.launches + w.newWindows).count == (notes == nil ? 2 : 1))
+    }
+
+    /// Ending Focus mode can change the plan even if the preview has every
+    /// window. A fallback move still needs a warning, without a launch.
+    @Test(arguments: [false, true]) func focusCanChangeWhichWindowMoves(mailCloses: Bool) async throws {
+        let w = try DesktopWorld(mode: .bento, twoDisplays: true)
+        defer { w.close() }
+        w.runtime.applyLauncher = { [unowned w] in w.launcher }
+        w.runtime.applyActions = { [unowned w] in w.actions }
+        let applier = try #require(w.model.savedLayoutApplier)
+        let read = applier.snapshot
+        applier.snapshot = { [unowned w] in var state = try read(); state.knownWindows = w.system.windows; return state }
+        let notes = w.add("Notes", on: 1)
+        w.add("Calendar", on: 1)
+        let pages = w.add("Pages", on: 5), mail = w.add("Mail", on: 5)
+        await w.tour()
+        w.model.setActiveMode(.manual, on: w.display(of: 5).id)
+        await w.settle()
+        await w.startFocusMode(notes)
+        try #require(w.model.isInFocusMode(w.screen.id))
+        await applier.prepareAppGroups()
+        let document = DesktopWorld.columns("Pages|Mail", "Notes")
+        let desktop = try #require(w.model.shownDesktop(on: w.screen.id))
+        let preview = try applier.preview(document, displayID: w.screen.id, reviewing: desktop)
+        try #require(preview.coming.isEmpty && preview.confirmationDiagram?.moves.map(\.name) == ["Pages"])
+        let approval = try #require(preview.reviewForApply(endingFocus: true))
+        #expect(approval.gatheringApps == [])
+        #expect(preview.steps.isEmpty)
+        #expect(preview.confirmation(endingFocus: true)?.detail.contains("Focus mode will end") == true)
+        let lines = preview.steps(screenName: { _ in "Laptop" }, endingFocus: true)
+        #expect(lines == ["If needed, Mail may move from Laptop."], "\(lines)")
+        w.system.ignoredFrameWriteWindowIDs = [pages]
+        if mailCloses {
+            w.remove(mail)
+            w.launcher.quit.insert("com.example.Mail")
+        }
+        applier.start(document, displayID: w.screen.id, requiring: desktop, reviewed: approval)
+        await w.finishCommand()
+        #expect(w.place(pages) == 5 && w.launcher.launches.isEmpty && w.newWindows.isEmpty)
+        if !mailCloses { #expect(w.place(mail) == 1, "\(applier.message ?? "-")") }
+    }
 }

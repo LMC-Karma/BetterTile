@@ -100,9 +100,9 @@ Changing the default or linking a layout leaves open windows in place.
 One local save of the regular desktops on all connected displays. It keeps
 workspace names and defaults, desktop positions, apps, window positions and
 the mode on each desktop. **Save Current Setup** updates this save.
-**Restore Setup** reopens missing apps and restores positions and modes.
-The user chooses between similar windows. A disconnected display keeps its
-last save. A sign-in offer starts nothing until the user chooses Restore.
+**Restore Setup** reopens missing apps, brings windows back to their desktops
+and restores positions and modes. A desktop that did not change stays as it is.
+Restore leaves out what it cannot bring back and names it at the end. A disconnected display keeps its last save. The question at launch starts nothing until the user chooses Restore.
 
 ## Desktop Bar
 
@@ -210,7 +210,10 @@ click, or a drag. Restore, the same action again, or restoring a peer from the
 Dock ends it and returns the previous Adaptive layout after the peers return.
 Another of the four actions resizes the window and keeps its peers away. Repair
 Layout also brings the peers back. A partition shortcut ends Focus mode before
-applying the requested partition.
+applying the requested partition. Saving or restoring your setup ends it on every
+desktop. Save Current Layout and Update from Current Desktop end it on that
+desktop. Applying a Saved Layout ends it on that desktop, and on another desktop
+only if a window for the layout comes from there.
 
 Outside Focus mode, Restore returns a tiled Adaptive window to its pane. In its
 pane already, it stays there and the Result pill says so. A tiled window never
@@ -296,9 +299,10 @@ display, such as "Pane added" or "Couldn’t apply layout". A failure pill can
 add a second line that gives the reason. The pill dismisses itself after a
 moment. A Saved Layout result pill offers **Details** and, when available, **Undo**.
 It stays while the pointer is over it.
-The **Result pills** setting in General chooses which pills show: **Always**,
-**Only problems** (failures and warnings) or **Never**. BetterTile records the
-outcome either way, so Saved Layouts keeps its results and Undo.
+**Result pills** in General defaults to **Only problems** (warnings and
+failures). **Always** adds successes. **Never** hides all pills. Saved Layouts
+keeps its results and Undo in every case. Save Current Setup and Restore Setup
+have their own progress and completion screen under all three settings.
 
 ## Saved Layout
 
@@ -341,12 +345,11 @@ user presses a mouse button or key. It uses eligible windows on the target displ
 
 ## Apply
 
-The operation that arranges eligible open windows using a Saved Layout on one
-display's current desktop. It never launches an app or requests a window.
-User-started Apply can reuse a preference-matching window from another visible
-display when it is unreserved and belongs to no pane there. Automatic Apply
-uses only the target display. Neither takes a window from a desktop
-that is not on screen.
+The operation that arranges windows using a Saved Layout on one display's current
+desktop. When the user starts it, it first brings the windows that the panes miss:
+minimized or hidden ones, ones from another desktop or display, and new ones of an
+app that is closed. An app that cannot come leaves only its own pane, with a short
+note. Automatic Apply uses only the windows that are on the target display.
 Escape cancels through the final input checkpoint before session commit,
 including input queued during frame writes. Once final validation and session
 commit begin, a later Escape does not cancel that Apply. Cancellation restores
@@ -354,11 +357,11 @@ the original frames while the desktop owner remains valid.
 An automatic Apply shows no result while the screen is locked or this user's
 session is inactive. If windows were left changed, it shows one result when
 the user returns. Incomplete recovery explains that Undo or Repair Layout is needed.
-Undo restores the previous session and frames while the touched desktops remain
-visible and their session structures have not changed. Mode, preset, Repair
-Layout, and pane membership changes expire Undo. A repeat that reports “already
-arranged” and changes nothing keeps the original Undo checkpoint. A later Apply
-that writes frames or changes a session replaces its previous checkpoint.
+Undo restores the previous session and frames while the session structures of the
+touched desktops have not changed. It goes to those desktops first. Mode, preset, Repair
+Layout, and pane membership changes expire Undo. A repeat that leaves every window
+and the session as they were keeps the original Undo checkpoint. A later Apply that
+leaves a window in another place or changes a session replaces its previous checkpoint.
 
 Saved Layouts can also Apply from the menu bar panel, the Layout Wheel, the
 Desktop Bar drawer or a Mac-local per-layout shortcut. The drawer uses the

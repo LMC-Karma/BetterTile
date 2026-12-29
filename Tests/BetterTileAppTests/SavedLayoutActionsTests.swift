@@ -76,8 +76,7 @@ extension SavedLayoutActionsTests {
         #expect(f.model.savedLayoutApplier?.lastRun?.result.placed == 1)
         f.system.availableDisplays = [f.system.mainDisplay]
         f.model.refreshSavedLayoutActionTarget()
-        #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent))
-        #expect(f.model.statusMessage == "Focus an app window to apply a layout.")
+        #expect(f.model.savedLayoutActionTargetName == "Built-in", "The only display needs no focused window")
         f.system.availableDisplays.append(f.other)
         #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent)) // Reconnect does not resurrect provenance.
     }
@@ -136,13 +135,28 @@ extension SavedLayoutActionsTests {
         }
     }
 
+    /// The newest choice wins: it waits for the running Apply and then follows it.
+    @Test func anotherLayoutFollowsTheRunningApply() async throws {
+        let f = try SavedLayoutActionFixture(); defer { f.close() }
+        let applier = try #require(f.model.savedLayoutApplier)
+        var last = f.document; last.name = "Last"; last.windows[0].rect = .init(x: 0, y: 0, width: 1, height: 1)
+        let lastURL = try f.files.create(SavedLayoutValidator.encode(last))
+        f.model.savedLayoutActions.refresh()
+        #expect(f.model.applySavedLayoutAction(f.url.lastPathComponent))
+        #expect(f.model.applySavedLayoutAction(lastURL.lastPathComponent))
+        try await waitForSavedLayoutState("The second layout did not follow the first one.") {
+            !applier.isBusy && applier.lastRun?.layoutName == "Last"
+        }
+        #expect(applier.lastRun?.result.placed == 1 && f.system.windows[0].frame == f.other.visibleFrame)
+    }
+
     @Test func panelAndShortcutShareTheRealApplierAndSettingsAdoptsItsUndo() async throws {
         let f = try SavedLayoutActionFixture(); defer { f.close() }
         let original = f.system.windows[0].frame
         let key = KeyboardShortcut(keyCode: 18, modifiers: [.control, .option], keyLabel: "1")
         #expect(f.model.setSavedLayoutActions(f.url.lastPathComponent, .init(shortcut: key, showInMenuBar: true)))
         f.model.handleSavedLayoutShortcut(f.url.lastPathComponent)
-        #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent)) // Includes the queued start, before isRunning.
+        #expect(f.model.applySavedLayoutAction(f.url.lastPathComponent)) // The same layout is already on its way.
         await f.finish()
         let applier = try #require(f.model.savedLayoutApplier)
         #expect(applier.lastRun?.result.placed == 1)
@@ -170,7 +184,8 @@ extension SavedLayoutActionsTests {
         f.system.desktopObservation?.fullscreenSpaceIDs = [.init(rawValue: 2)]
         #expect(f.model.applySavedLayoutAction(f.url.lastPathComponent))
         await f.finish()
-        #expect(f.model.savedLayoutApplier?.message?.contains("fullscreen, use Stage Manager") == true)
+        let message = try #require(f.model.savedLayoutApplier?.message)
+        #expect(message.contains("full screen") && !message.contains("Stage Manager"))
         #expect(f.system.frameWriteCounts.isEmpty)
         try FileManager.default.removeItem(at: f.url)
         #expect(!f.model.applySavedLayoutAction(f.url.lastPathComponent))

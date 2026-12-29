@@ -55,6 +55,7 @@ import Testing
         system.frameWriteCounts = [:]
         let applier = try #require(model.savedLayoutApplier)
         applier.observesKeyboard = false
+        applier.pause = { _ in throw CancellationError() } // These tests look at one transaction.
         applier.application = h.applier.application
         let document = SavedLayoutDocument(name: "Transfer and local", mode: .bento,
             layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.slot("transfer"), .slot("local")]),
@@ -223,5 +224,5 @@ func savedLayoutFallbackUsesTheNewestSourceSpaceBeforeWritingOrRestoring(duringR
     #expect(f.system.frameWriteCounts[f.b, default: 0] == (duringRollback ? 1 : 0))
     #expect(f.system.windows.first { $0.id == f.a }?.frame == BTRect(x: 3770, y: 30, width: 960, height: 1050))
     #expect(f.system.windows.first { $0.id == f.b }?.frame == f.baseline[f.b])
-    #expect(f.model.statusMessage?.contains("Repair Layout") == true)
+    #expect(result?.issues.last?.message.contains("Undo puts them back") == true)
 }

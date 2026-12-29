@@ -55,6 +55,78 @@ struct SavedLayoutPagePreview: View {
 }
 
 
+/// A small screen: a desktop picture with a frosted window for every pane, and its app icon. Workspaces and
+/// the Saved Layouts gallery both use it, so a saved arrangement looks the same on both pages.
+struct LayoutPicture: View {
+    private struct Window {
+        var rect: NormalizedRect
+        var preference: AppPreference?
+    }
+
+    private let windows: [Window]
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Nil draws an empty desktop.
+    init(document: SavedLayoutDocument?) {
+        let slots = Dictionary(document?.slots.map { ($0.id, $0.prefer.first) } ?? [], uniquingKeysWith: { first, _ in first })
+        windows = document.map(SavedLayoutMenuThumbnailMetrics.frames)?.map { rect, slot in
+            Window(rect: rect, preference: slot.flatMap { slots[$0] ?? nil })
+        } ?? []
+    }
+
+    /// The windows of a desktop that is not saved.
+    init(desktop: DesktopBarItem, apps: [WindowID: String]) {
+        let screen = desktop.screen, size = screen.size
+        windows = size.width < 1 || size.height < 1 ? [] : zip(desktop.frames, desktop.windows).map { frame, id in
+            Window(rect: .init(x: (frame.minX - screen.minX) / size.width, y: (frame.minY - screen.minY) / size.height,
+                               width: frame.size.width / size.width, height: frame.size.height / size.height), preference: apps[id].map(AppPreference.app))
+        }
+    }
+
+    static let margin: CGFloat = 4
+    static let gap: CGFloat = 1.5
+    static let largestIcon: CGFloat = 32
+
+    /// The icon in the middle of its window, about half as high as the window. Nil when 10 pt do not fit.
+    static func iconRect(in window: CGRect) -> CGRect? {
+        let edge = min(largestIcon, min(window.width, window.height) * 0.56).rounded()
+        guard edge >= 10 else { return nil }
+        return CGRect(x: window.midX - edge / 2, y: window.midY - edge / 2, width: edge, height: edge)
+    }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        var icons: [String: NSImage] = [:]
+        for case let .app(id)? in windows.map(\.preference) where icons[id] == nil {
+            icons[id] = SavedLayoutMenuIconCache.pictures.icon(for: id, dark: dark)
+        }
+        return Canvas { [icons] context, size in
+            let area = CGRect(origin: .zero, size: size).insetBy(dx: Self.margin, dy: Self.margin)
+            for window in windows {
+                let frame = CGRect(x: area.minX + window.rect.x * area.width, y: area.minY + window.rect.y * area.height,
+                                   width: window.rect.width * area.width, height: window.rect.height * area.height)
+                    .insetBy(dx: Self.gap, dy: Self.gap)
+                guard frame.width > 1, frame.height > 1 else { continue }
+                let shape = Path(roundedRect: frame, cornerRadius: SettingsRadius.pane, style: .continuous)
+                context.fill(shape, with: .color(SavedLayoutStage.window))
+                context.stroke(shape, with: .color(SavedLayoutStage.windowRim), lineWidth: 0.75)
+                guard let rect = Self.iconRect(in: frame) else { continue }
+                switch window.preference {
+                case let .app(id):
+                    if let icon = icons[id] { context.draw(Image(nsImage: icon).interpolation(.high), in: rect) }
+                case .group:
+                    var symbol = context.resolve(Image(systemName: "square.stack.3d.up"))
+                    symbol.shading = .color(SavedLayoutStage.ink)
+                    context.draw(symbol, in: rect.insetBy(dx: rect.width * 0.12, dy: rect.height * 0.12))
+                case nil: break
+                }
+            }
+        }
+        .background(SettingsStageBackdrop())
+        .accessibilityHidden(true)
+    }
+}
+
 /// Pane content has an intrinsic height so compact layouts can choose a native action that fits.
 struct SavedLayoutPreviewTileContent: View {
     let document: SavedLayoutDocument
@@ -82,18 +154,34 @@ struct SavedLayoutPreviewTileContent: View {
             set: { if !$0, let id = choosingSlot, slots.contains(id) { choosingSlot = nil } })
     }
 
+    /// A two-column picture can be only 250 points wide. Keep the action
+    /// readable when the full name and native button padding do not fit.
+    private var choiceLabel: some View {
+        ViewThatFits(in: .horizontal) {
+            Text("Choose Window").fixedSize()
+            Text("Choose…").fixedSize()
+            Image(systemName: "macwindow.on.rectangle")
+        }
+    }
+
+    private func chooseWindow(_ id: String, chooser: AnyView) -> some View {
+        Button { choosingSlot = id } label: { choiceLabel }
+            .font(SettingsFont.caption).controlSize(.small)
+            .accessibilityLabel("Choose Window").help("Choose Window")
+            .popover(isPresented: Binding(get: { choosingSlot == id }, set: { if !$0 { choosingSlot = nil } })) { chooser }
+    }
+
     @ViewBuilder private var compactContent: some View {
         let choices = availableChoices
         if choices.count == 1, let id = choices.first, let chooser = choice(id, { choosingSlot = nil }) {
-            Button("Choose Window") { choosingSlot = id }
-                .font(SettingsFont.caption).controlSize(.small)
-                .popover(isPresented: Binding(get: { choosingSlot == id }, set: { if !$0 { choosingSlot = nil } })) { chooser }
+            chooseWindow(id, chooser: chooser)
         } else if !choices.isEmpty {
-            Menu("Choose Window") {
+            Menu {
                 ForEach(choices, id: \.self) { id in
                     Button(preferenceTitle(id)) { choosingSlot = id }
                 }
-            }
+            } label: { choiceLabel }
+            .accessibilityLabel("Choose Window").help("Choose Window")
             .font(SettingsFont.caption).controlSize(.small)
             .popover(isPresented: compactChoicePresentation) {
                 if let id = choosingSlot, let chooser = choice(id, { choosingSlot = nil }) { chooser }
@@ -118,9 +206,7 @@ struct SavedLayoutPreviewTileContent: View {
                     SavedLayoutPreferenceLabel(preferences: slot.prefer, applications: applications, groups: appGroups,
                         compact: height < 180 || slots.count > 1)
                     if let chooser = choice(id, { choosingSlot = nil }) {
-                        Button("Choose Window") { choosingSlot = id }
-                            .font(SettingsFont.caption)
-                            .popover(isPresented: Binding(get: { choosingSlot == id }, set: { if !$0 { choosingSlot = nil } })) { chooser }
+                        chooseWindow(id, chooser: chooser)
                     }
                 }
             }

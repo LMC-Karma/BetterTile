@@ -118,6 +118,11 @@ enum SwitcherDisplay: String, CaseIterable {
     var followsDockSize: Bool { barPlacement.isBesideDock && matchDockSize }
     var customThickness: Double? { followsDockSize ? nil : barSize.barThickness }
     var remote = true
+    var desktopShortcuts = true
+    /// Desktops that the shortcuts of macOS cannot reach directly.
+    var missingDesktopShortcuts: [Int] = []
+    /// Whether macOS has its shortcuts for the next and the previous desktop on.
+    var desktopStepsAreOn = true
     var dock = false
     var hoverApps = true
     var previewAxis: DockWindowPreviewLayout.Axis = .horizontal
@@ -134,6 +139,7 @@ enum SwitcherDisplay: String, CaseIterable {
     /// workspaces are not part of Reset to Default.
     var switcherIsAtDefault: Bool {
         switcherDisplay == .pointer && remote && switcherStyle == .grid && switcherSize == .medium
+            && desktopShortcuts
     }
 
     var previewsAreAtDefault: Bool {
@@ -299,18 +305,84 @@ struct SwitchingSettings: View {
         .onAppear {
             if icons.isEmpty { icons = switchingSampleIcons() }
             if opensSample { samplePage = page }
+            runtime.refreshMissingDesktopShortcuts()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            runtime.refreshMissingDesktopShortcuts()
         }
         .onDisappear { options.problem = nil }
     }
 
     // MARK: Window Switcher
 
+    static let desktopShortcutCaption = "BetterTile presses the macOS shortcuts for you to switch desktops. It does not change them."
+
+    /// The key to set, or nothing while every desktop has one. A shortcut with
+    /// other keys is missing too, so never say that it is off.
+    static func missingShortcutCaption(_ numbers: [Int]) -> String? {
+        guard let first = numbers.first else { return nil }
+        let passes = "so BetterTile may pass the desktops between. "
+        let place = "in Keyboard Settings › Keyboard Shortcuts › Mission Control."
+        if numbers.count == 1 {
+            let key = first > 10 ? "Control-Option-\(first - 10)" : "Control-\(first % 10)"
+            return "macOS has no \(key) for Desktop \(first), " + passes + "Set it " + place
+        }
+        // Three or more in a row become "4 to 8".
+        var runs: [ClosedRange<Int>] = []
+        for number in numbers {
+            if let last = runs.last, last.upperBound + 1 == number { runs[runs.count - 1] = last.lowerBound...number }
+            else { runs.append(number...number) }
+        }
+        let parts = runs.flatMap { $0.count > 2 ? ["\($0.lowerBound) to \($0.upperBound)"] : $0.map(String.init) }
+        let list = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
+        return "macOS has no standard shortcuts for Desktops \(list), " + passes + "Set them " + place
+    }
+
+    /// No public address opens the list of Mission Control shortcuts itself.
+    static let keyboardSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
+
+    static let stepsOffCaption = "“Move left a space” and “Move right a space” are off in macOS, so BetterTile may not reach every desktop. "
+        + "Turn them on in Keyboard Settings › Keyboard Shortcuts › Mission Control."
+
+    /// The steps after Keyboard Settings opens. The arrows come first: with
+    /// them BetterTile reaches every desktop.
+    static func shortcutGuide(stepsAreOn: Bool, missing: [Int]) -> ResultPillFeedback? {
+        let place = "Click Keyboard Shortcuts…, then Mission Control. "
+        guard stepsAreOn else {
+            return .guide(title: "Turn on two shortcuts", detail: place + "Turn on “Move left a space” and “Move right a space”.")
+        }
+        guard let first = missing.first else { return nil }
+        return missing.count == 1
+            ? .guide(title: "Turn on one shortcut", detail: place + "Turn on “Switch to Desktop \(first)”.")
+            : .guide(title: "Turn on the desktop shortcuts", detail: place + "Turn on “Switch to Desktop \(first)” and the others you need.")
+    }
+
+    /// Window Switcher and Desktop Bar both switch desktops, so both pages have
+    /// this. The second row shows only while macOS lacks a shortcut.
+    private var desktopSwitching: some View {
+        SettingsGroup("Switch desktops") {
+            SettingsRow("Use desktop shortcuts", caption: Self.desktopShortcutCaption) {
+                Toggle("Use desktop shortcuts",
+                       isOn: Binding(get: { options.desktopShortcuts }, set: { runtime.setDesktopShortcuts($0) }))
+                    .labelsHidden().toggleStyle(.switch)
+            }
+            if options.desktopShortcuts,
+               let caption = options.desktopStepsAreOn ? Self.missingShortcutCaption(options.missingDesktopShortcuts) : Self.stepsOffCaption {
+                SettingsRow("Missing desktop shortcuts", caption: caption) {
+                    Button("Keyboard Settings…") { runtime.openDesktopShortcutSettings() }
+                }
+            }
+        }
+    }
+
     /// Settings and setup say this before the user gives up the macOS switcher.
     static let shortcutCaption = "Command-Tab replaces the macOS app switcher. "
         + "Minimized, hidden and full-screen windows are under •••."
 
-    /// Only a window can take the user to its desktop.
-    static let barCaption = "Hover to preview a desktop. Click to switch to it if it has an open window."
+    /// Without desktop shortcuts, only a window can take the user to its desktop.
+    static func barCaption(shortcuts: Bool) -> String {
+        "Hover to preview a desktop. " + (shortcuts ? "Click to switch to it." : "Click to switch to it if it has an open window.")
+    }
 
     private func shortcutRow(compact: Bool) -> some View {
         SettingsRow("Switch windows", caption: Self.shortcutCaption) {
@@ -346,6 +418,7 @@ struct SwitchingSettings: View {
                     .labelsHidden().toggleStyle(.switch)
             }
         }
+        desktopSwitching
         SettingsGroup("View") {
             HStack(spacing: SettingsSpacing.s2) {
                 ForEach(WindowSwitcherStyle.allCases, id: \.self) { style in
@@ -477,7 +550,7 @@ struct SwitchingSettings: View {
     @ViewBuilder private var desktopBar: some View {
         FeatureOffBanner(model: runtime.model, feature: .desktopBar, message: "Your choices below stay saved.")
         SettingsGroup(searchTitle: "Bar") {
-            SettingsRow("Show Desktop Bar", caption: Self.barCaption) {
+            SettingsRow("Show Desktop Bar", caption: Self.barCaption(shortcuts: options.desktopShortcuts)) {
                 Toggle("Show Desktop Bar", isOn: Binding(get: { options.dock }, set: { runtime.setDesktopBarEnabled($0) }))
                     .labelsHidden().toggleStyle(.switch)
             }
@@ -506,6 +579,7 @@ struct SwitchingSettings: View {
             }
             problem
         }
+        desktopSwitching
         SettingsGroup("Desktop style") {
             HStack(alignment: .top, spacing: SettingsSpacing.s2) {
                 barChoice(.numbers, title: "Numbers", detail: "Switch directly.")
@@ -1667,7 +1741,7 @@ struct SwitchingGuide: View {
                         }
                     case .desktopBar:
                         Text("Your desktops by the Dock").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                        Text(SwitchingSettings.barCaption
+                        Text(SwitchingSettings.barCaption(shortcuts: runtime?.switching.desktopShortcuts ?? true)
                              + " Use the list or grid for workspaces and Saved Layouts.")
                         if let runtime {
                             desktopBar(runtime)

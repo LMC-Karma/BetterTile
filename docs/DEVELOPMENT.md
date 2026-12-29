@@ -314,17 +314,20 @@ Use a normal Debug build with test windows. These commands affect real apps.
   two desktops different default modes and link one Saved Layout to both.
   Check that Done leaves the saved positions intact. Apply uses the linked
   mode. Restore uses the saved mode. Use Now uses the workspace default.
-- Move a window and quit two test apps. Choose **Restore Setup** once.
-  Check both displays. Delay one app's first window and verify Restore
-  waits on that desktop. A similar-window choice must use distinct
-  windows. Cancel it and verify no substitute receives a frame.
-  Interrupt between desktops. Check the partial result and original save.
+- Move a window, minimize another one and quit two test apps. Choose **Restore
+  Setup** once. Check both displays. Delay one app's first window and verify that
+  Restore waits on that desktop. Click and type between two desktops. Restore
+  must wait and then go on. Press Escape on another run. Check that it stops,
+  names the partial result and leaves the save as it was.
+- Move a saved window to another desktop, then restore. Verify that BetterTile
+  brings it back, that nothing is dragged afterwards and that the pointer returns.
+  Repeat with **Use desktop shortcuts** off. The window must stay, and the note
+  must name the app.
 - Close the last window of a test app that stays running. Restore its
   setup. Verify one background reopen request and the same process and
-  launch time. Repeat with a minimized window and with a second running
-  copy. Neither case should send an open request. Give the first display
-  an extra window. Verify that Restore names the conflict and completes
-  the unaffected display. Input or a failed move must stop both displays.
+  launch time. Repeat with a minimized window. It must come back without an open
+  request. Give the first display an extra window. It must stay in place while
+  the other windows return.
 - Interrupt a save, unplug a display and replace a window between samples.
   Verify that an incomplete save never overwrites a complete one. Test
   a valid save with a display absent. Reconnect it and check the retained
@@ -336,20 +339,20 @@ Use a normal Debug build with test windows. These commands affect real apps.
   report the missing workspace and still handle the other display. Save
   again and check that the freed position no longer blocks future saves.
   Check both app exclusion rules across a save and an immediate restore.
-- Relaunch with a saved setup. Confirm the names reappear and no app opens.
-  Set **Restore on Launch** to Off, then Ask to Restore. Check both a
-  manual launch and sign-in. The offer waits for a stable display map.
-  Choose **Not Now**. Confirm no app opens, no window moves and no
-  desktop is added or visited. Wake the Mac and reopen Settings. Neither
-  should repeat the offer.
-- Choose **Restore Last** and cancel. Check the old choice. Confirm the
-  opt-in and move a saved window before quitting. Check a manual relaunch
-  and login. Verify the saved position, even if the window moved at quit.
-  Type while desktops settle. Check that restore stops. Decline opening
-  a missing app and reopening a windowless app. Neither should open.
-  Turn the choice Off.
-- Move a saved window to another desktop and choose **Restore Setup**. Verify
-  that Restore leaves it there and names the app.
+- Save a setup. Check that **Ask to Restore on Launch** is on. Relaunch by
+  hand and at sign-in with another app active. Type while desktops change.
+  Check that the offer appears at once on the display under the pointer
+  and stays on each desktop. Return, Space and Escape should still reach
+  the other app. Try snapping, tiling, shortcuts, Desktop Bar and Window
+  Switcher. Open Settings and the menu. The offer should stay open.
+- Check that the first click on **Not Now** leaves windows in place.
+  Wake the Mac and reopen Settings. Neither should repeat the offer.
+  Relaunch and click **Restore** once. Check that a missing app opens
+  and the saved positions return. Press Escape during a restore to stop it.
+  Check **Don’t ask when BetterTile opens** with each answer. Verify the
+  switch turns off and the next launch shows no offer. Turn it back on
+  in Workspaces. Check that What’s New waits until the offer and any
+  restore finish.
 - Keep a missing position reserved and link the others.
   **Forget Setup…** clears the catalog after confirmation. Verify that open windows and the Saved Layout library stay intact.
   Relaunch and check that a new setup can be saved.
@@ -598,6 +601,11 @@ time. A function waits for its lane before the individual case timers
 start. Settings UI tests keep their own exclusive lease. A configured
 width bypasses the lanes. Core and macOS tests keep their existing
 scheduling.
+
+Set `BETTERTILE_TEST_DISABLE_SAMPLING=1` in the test process environment
+to keep watchdog reports without running `sample`. This covers both long
+tests with no progress and delays on the main thread or task pool. It
+leaves the test timeouts and pass criteria unchanged.
 
 After `swift build --build-tests`, `Tools/ci/run-tests.sh LOG_DIRECTORY` runs
 the products at the same time, as CI does. The second App half skips the same

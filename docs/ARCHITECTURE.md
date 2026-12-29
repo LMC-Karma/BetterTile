@@ -1133,11 +1133,20 @@ Settings records its own window number, display and current Space in memory
 when it becomes key. Automatic placements that intersect it queue one
 ordering check for the current turn. It checks each distinct overlap
 until it finds one that needs a repair. A desktop change suspends the choice.
-After returning to the verified desktop, the same window can resume its
-place above the managed windows. A regular app activated during that
-return takes precedence. Activation that settles on a different desktop
-leaves the original choice suspended. The check ignores a sheet, a key popover,
-another key window, a closed or minimized window and a changed display.
+On return, the same window can resume its place above the managed windows.
+The window list can settle before AppKit finishes ordering windows.
+Settings checks again after 150 and 450 milliseconds. Each check requires
+the same window number, display and known Space. Once the initial return
+completes, a later check can raise Settings only if it detects an overlap.
+A second desktop notification cancels the old checks. The new settlement
+keeps any return still in progress. macOS can activate another regular app
+automatically during the slide. A click or evidence of a keyboard choice
+takes precedence. An activation alone can trigger an overlap check for up
+to one second after a return. If the activation precedes a departure,
+Settings suspends protection for up to 350 milliseconds to recognize the
+switch. A choice on another desktop leaves the original choice suspended.
+The check ignores a sheet, a key popover, another key window, a closed
+or minimized window and a changed display.
 It never activates the app, changes the level or requests keyboard focus.
 A click away, a deliberate window selection, hiding the app or shutdown
 retires the choice and cancels queued work. This applies in every mode.
@@ -3262,9 +3271,8 @@ desktop commands only: while it is set, the press stops the old move, starts no
 new one and shows no message. The mark ends when the keys and mouse buttons are
 up, when the desktop settles, or after two seconds. A scroll or a key press does
 not stop a move that macOS already began, so the desktop can arrive after the
-visit ended. It has 1.5 s from the start of the visit. If it is not visible
-then, a Result pill gives the advice. A visit that failed without new input
-reports without this wait. A new visit, the Window
+visit ended. It has 1.5 s from the last step. If it is not visible then, a
+Result pill gives the advice. A move that never began reports without this wait. A new visit, the Window
 Switcher or a stop removes the mark and the wait without a message. A desktop
 on the way does not end the mark. A menu, the panel and the Desktop Bar
 do not read it, so a choice there starts a new visit.
@@ -3360,19 +3368,13 @@ capture. It only changes how BetterTile's own windows participate in a
 screenshot or recording that the user starts. Capture tools and macOS versions
 can differ in how they honor AppKit's sharing type.
 
-`resultPills` (`ResultPillVisibility`: Always, Only problems or Never) decides
-which Result pills appear. It defaults to `.always`, including when the key is
-missing, so older files keep today's pills without a schema bump. General ›
-Startup shows it, and Startup's Reset to Default restores Always. The model has
-one gate, `resultPillsShow(_:)`, with three callers: `presentActionResult` for
-user actions, `showAutomaticPill` for automatic outcomes on each display, and
-`hideSuppressedResultPills`. Both presenters record `lastActionFeedback` before
-the gate under every value, so Settings, Saved Layouts' Last run and Undo Apply
-controls, and Copy Diagnostics keep the outcome when its pill does not show. A
-suppressed pill still hides the older pill it would have replaced. When the
-setting changes, `ConfigurationChangeSet.resultPills` makes the model hide each
-pill on screen that the new value suppresses; allowed pills stay. The gate never
-changes `statusMessage`.
+`resultPills` defaults to `.problemsOnly` on first launch, when a file has
+no value and when the user resets Startup in General. Explicit values survive.
+`resultPillsShow(_:)` controls ordinary action and automatic results, including
+Apply and Undo. Both presenters record `lastActionFeedback` before the check.
+Settings, Saved Layouts, Undo Apply and Copy Diagnostics keep the outcome
+even when the pill stays hidden. A preference change hides suppressed pills
+without changing `statusMessage` or interrupting Save or Restore.
 
 The panel holds any command that `AppCommand` allows there. `panelCommands` on the
 model lists them in the user's order; a command from a newer version stays in the
@@ -3659,8 +3661,11 @@ These types perform no disk I/O and cannot overwrite an invalid source file.
 eligible open windows using ordered app and App Group preferences, then fills
 free panes and handles extras according to the mode. It returns a plan without
 mutating windows. The app layer owns the local files, editor and group store.
-Only Apply and Undo mutate windows through the coordinator. Capture and Update
-read the current desktop. See [SAVED_LAYOUTS.md](SAVED_LAYOUTS.md) for the
+Only Apply and Undo arrange windows through the coordinator. Capture and Update
+read the current desktop. If Focus mode is on, they first end it, so its
+minimized windows come back. Update keeps the file that the user confirmed: a
+layout that the user opens meanwhile is not touched, and an edit made meanwhile
+stays open as an unsaved change. See [SAVED_LAYOUTS.md](SAVED_LAYOUTS.md) for the
 format and assignment policy.
 
 ### Display sets and display triggers
@@ -3720,8 +3725,9 @@ appears.
   return, lock release and Apply completion can drain it once the session is
   available, including when return precedes the runtime's completion callback.
   Repeated notifications do not replay it. No changed frames means no deferred
-  pill; stopping clears deferred results. Incomplete recovery retains Repair
-  Layout guidance, and Undo is offered only while that run's checkpoint is valid.
+  pill; stopping clears deferred results. After an incomplete
+  recovery the result names Undo, which is offered only while that run's
+  checkpoint is valid.
 - **Pills.** An automatic Apply shows one `ResultPillController` for each display.
   The runtime keeps the newest result for each layout file for the Last run row.
   It releases a result when a readable library listing no longer contains the
@@ -3753,10 +3759,11 @@ bursts; Apply always reads a fresh inventory.
 ### Saved Layouts Apply and Undo
 
 Apply plans against eligible open windows on the target display's current
-desktop. A user-started Apply may reuse an unreserved preference-matching window
-from another visible display when it is outside that display's Adaptive and
-Tabbed panes. Automatic Apply stays on the target display. Apply does not open
-apps or request windows. The coordinator revalidates participants and owns window
+desktop. A user-started Apply first brings the windows that its panes miss; see
+[Desktop Workspaces](#desktop-workspaces). It may also reuse an unreserved
+preference-matching window from another visible display when it is outside that
+display's Adaptive and Tabbed panes. Automatic Apply stays on the target display
+and does not open apps or request windows. The coordinator revalidates participants and owns window
 mutations. Escape cancels through the final input checkpoint, including input
 queued during frame writes. Once final validation and session commit begin,
 a later Escape does not cancel that Apply. Synchronous AX batches can occupy
@@ -3770,9 +3777,165 @@ owner before committing the proposed session.
 Cancellation or a failed input checkpoint restores the baseline through the
 existing owner-guarded recovery path. Changed ownership still stops restoration.
 The key monitors are installed before App Group loading and inventory, and stay
-installed through this checkpoint. Undo restores the previous session and frames
-when safe. A followed
-layout keeps its pane preferences in the runtime session and gives matching new
+installed through this checkpoint.
+
+One window does not stop an Apply. `SavedLayoutPlanner` returns the windows that
+do not fit in `oversized`. It keeps the smallest windows in the panes and places
+the others as floats, clamped into the work area. `SavedLayoutApplier` makes up
+to three tries, with a 150 ms pause on the model's clock. A try that shows a new
+minimum size allows one more, for at most six. Before each try it
+waits up to three seconds for stabilization and display readiness. Each try is
+one complete coordinator transaction: it commits, or it restores the frames
+before the next try. The next plan uses what the failed try showed. A size that
+an app kept becomes its minimum. A window that did not move is planned as left
+in place; a window whose write failed gets a second try first. Once a try shows no
+new size, the next one accepts a kept size at the pane's origin
+(`acceptsKeptSizes`). The last try always does. In Manual, an app that stays larger
+than its place moves inside the work area in the same transaction. In Tabbed, a tab
+that stays larger than its pane does the same. If the app refuses that move, the
+other windows keep their places.
+
+For Manual windows and Adaptive floats, Apply and Restore check the destination
+display and position before committing the session. An app can
+ignore a move even when the write succeeds. A window that keeps its own size
+counts if it reaches its position or the position that fits inside the work
+area at that size. If a window stays behind, Apply leaves it out of the next
+plan. Restore retries the desktop. If the batch fails again, Restore
+checks the windows individually. It checks eligibility and Per-App Rules
+before each move. It leaves out a window that still refuses to move and
+names its app in the result. The coordinator checks Tabbed windows separately.
+
+If Escape interrupts placement, recovery checks the positions and
+sizes the apps accepted. A terminal can resize in steps in Manual,
+Adaptive or Tabbed. If an Adaptive window already fits its pane,
+Apply protects its original frame from the start. A retry can leave a
+window in place while its app still owes a reply to a different frame
+request. Apply compares a change against that request. It can correct
+an exact reply, a split reply or a size rounded to one step. A different
+move stops Apply. The command drops the requests when it ends.
+
+For a pane that needs a move, Adaptive keeps the first validated size until the
+coordinator confirms the requested frame or sees the same accepted
+size after a retry. A later move or resize while another pane waits
+stops Apply. A retry or Escape leaves the new frame alone. An app
+that adjusts its size after confirmation can also stop Apply because
+the adjustment can look like a user edit.
+
+Tabbed checks each window between writes. It keeps the first frame at the pane and
+the corresponding write generation for rollback. A larger window can
+shift left or up to stay on the display. Apply checks that it still
+spans the pane along each shifted axis and uses the settled size to
+make room on the next try. A background tab
+can accept a different size from the selected tab in the same pane.
+Its frame helps with recovery but does not decide whether the pane fits.
+
+macOS can report a window's size and position separately. Manual windows
+and floating windows can still show their old frame or just one part of
+the requested frame. Before treating that as a refusal or moving an
+oversized window back onto the display, Apply checks again. It allows
+up to three 50 ms intervals for the group. A window already at its
+requested frame needs no wait. The same check covers Undo. Adaptive
+panes use their existing settlement check.
+
+During the check for Manual windows and floats, an app can round its
+width or height to a resize step. The size change must stay within one
+step of both the request and the last reply. After a click, Apply can
+continue if the frames stay the same or the outstanding move reaches
+its exact destination. If BetterTile sees a pointer press and a different
+move or resize, it stops.
+
+Escape can arrive between reads. The last verified frame identifies
+which placements were still in progress. Recovery can then recognize
+the other half of the reply even if the first half arrived after the
+last read. A resize of an already placed window still stops recovery.
+BetterTile checks the returned frames before it decides whether the
+attempt still needs Undo. A pointer press can block a write. It does
+not prevent the final read of a return that BetterTile already sent.
+
+If a selected tab rounds up past its pane, Apply can try a smaller size.
+Before that second pass, it checks that the windows still match the
+first pass. If the coordinator rolls back just the second pass, Apply
+also restores the first pass to the original positions. Both checks
+use each window's ID. A new owner, a later write or a physical move
+can prevent the retry or rollback. For a selected tab or floating
+window, the coordinator can also confirm a second size within one
+resize step of the request, or a shift to fit the display. Apply uses
+that evidence only if it saw no pointer press during the pass.
+
+When Escape interrupts Tabbed placement, a tab may still show its
+original frame. If the coordinator already sent a change and the tab
+has not answered, it sends the original frame again. That write
+supersedes the pending change. The check includes background tabs.
+They can use the rest of the recovery time, but a missing reply from
+a background tab does not fail the group.
+
+Each write during rollback changes the window's generation too.
+`WindowCoordinator` reports that generation to Apply. While the app
+returns a window, its position and size can match different frames from
+the same operation. Apply can recognize that intermediate frame and
+continue restoring the other windows. It must still own the writes
+and have seen no pointer press. A newer write stops recovery. After a
+late cancellation, the last check only reads the frames. It does not
+send another move.
+
+If a display change delays recovery, Apply checks the original windows
+again when the display settles. A complete rollback removes that
+attempt's Undo and keeps the earlier Apply's Undo when it is still valid.
+Partial recovery retains the checkpoint for windows still out of place
+as long as BetterTile can identify them. If an ID now belongs to a
+different window, Apply stops retrying, withdraws the affected Undo
+and reports the change. Matching frames cannot prove identity. An
+earlier checkpoint that uses other windows can remain valid.
+
+All tries of one Apply share an Undo checkpoint. It holds the frames
+from before the first try. After a failed placement, Undo keeps only the
+frames of windows that Apply asked to move in any try. A user can move
+a window that already fit its pane, and Undo leaves that move alone.
+Tabbed placement, a return to Tabbed and a display change can affect
+all the windows, so their checkpoints keep all the frames. When the
+requested windows are back and the sessions have recovered, Undo keeps
+the previous Apply's checkpoint.
+
+The result for the layout and each pane includes moves from all tries
+of the current Apply. A direct move between displays keeps the original
+desktop and its session even if only the first try moved that window.
+Undo can then visit the source desktop after a switch. A change to the
+original layout session invalidates that Undo.
+
+When a window leaves an Adaptive desktop, Adaptive can forget that it
+floated or that it already had its initial position as the only window.
+Undo keeps the original session for that display. It restores only the
+returning window's state in the same session. It preserves the distinction
+between a window the user floated and one that did not fit. A routine
+check of that display waits while Apply commits or Undo runs.
+
+An app can return a window after Undo or a cancelled Apply has ended.
+While that Undo remains valid, Adaptive can recognize the returning
+window once. It checks the process, window binding, session, desktop
+membership and original position. The size can still be the last size
+seen at the end of the attempt if the app sets the position first.
+Once Adaptive processes that window, a later arrival counts as new.
+This check adds no wait to Apply or Undo.
+
+A first Undo can return a window to another display while an app
+ignores a different move. The next Undo skips the returned window
+only if it matches the original process, display, desktop and frame.
+The original desktop must be showing and the window must belong to
+that desktop alone. Each write still checks the returned window's
+identity and desktop and both layout sessions. The final check reads
+all the original frames, including those this try did not write.
+If the window was replaced, the checkpoint expires. If its frame
+changed before the retry, BetterTile names the app and leaves it alone.
+
+A pointer drag, a newer user action on that display, Escape, a cancelled
+task, or another desktop ends the tries. Automatic Apply does not try again when
+a window could not be restored. A reviewed Restore gets one try without a retry delay,
+and its windows, panes, frames and generation must still match the review.
+A session whose automatic writes are suspended accepts an Apply. The commit
+resumes the writes. A committed Tabbed layout counts as an entry that is done, so an
+app that refuses its pane on a later visit cannot turn the desktop back to Manual.
+
+Undo restores the previous session and frames when safe. A window that stood mostly past the edge of the display goes back there while its title bar shows: `WindowCoordinator` checks the `earlierFrames` of the run as it checks its own history. A followed layout keeps its pane preferences in the runtime session and gives matching new
 windows priority for empty panes. Following is not persisted.
 
 ### Saved Layouts outside Settings
@@ -3827,9 +3990,9 @@ category release commits nothing. More release opens a native chooser through a
 separate navigation callback. Hover checks cached library data and captured target/session provenance, without
 an Accessibility read; release resolves focus again and enters the existing applier.
 
-The menu bar panel draws each layout with the menu style of `SavedLayoutThumbnail`,
+The menu bar panel draws each layout with `SavedLayoutMenuThumbnail`,
 a 56×42 pt picture in a 56 pt row. It fills each pane and draws its icon in pane
-order, as the Settings picture does, so a later window or float covers the icons
+order, so a later window or float covers the icons
 below it. Each pane shows the icon of its first preference at 70% of the pane's
 shorter side, from 8 to 20 pt; a pane too small for 8 pt shows no icon.
 `SavedLayoutMenuIconCache` holds only the icons that the pictures draw, as 16, 20,
@@ -3862,30 +4025,266 @@ The link and the saved setup each have their own mode. Applying a layout
 or restoring positions requires a verified current desktop. Visiting a
 desktop never applies a layout.
 
+**Save Current Setup** and **Restore Setup** do every step themselves. One
+window, app or desktop that does not work out is left out, and the others go on.
+The result names it in one short note. `WorkspaceTour` holds what both share, and
+an Apply that the user starts uses it too:
+
+- It goes to a desktop, reads the windows there and returns to the starting
+  desktops.
+- If the user clicks or types, it waits until the input ends and goes on from
+  the desktop that shows then. Restore puts back the windows of one desktop in up
+  to three rounds with four tries each. After 120 pauses of 350 ms without a quiet moment
+  the command stops and says that the Mac stayed in use. A quiet moment starts the
+  count again. Before the first desktop, `settleForSetup` ends Focus mode, leaves a
+  full-screen app and frees the keyboard. It looks up to 90 times, 350 ms apart.
+  An Apply keeps the desktop where the user started it through all of this and goes
+  back to it. Save and Restore begin on the desktop that shows after it. The keys of a visit that macOS ignored are not the user's. A visit
+  that the user stopped is no failure of the desktop. The pauses after an
+  interrupted visit do not count as evidence that the user is still active.
+- `WindowCoordinator.workspaceInput` distinguishes quiet input, an isolated
+  hardware modifier that has stayed down for over a second, and other input.
+  Only quiet input permits travel. Save can read windows in place with the
+  modifier down when their desktops are known. A required visit waits up to
+  16 pauses of 350 ms for the modifier to clear. Further visits share that
+  wait until the key is released. Secure Input, a held mouse button or
+  fresh keyboard, click or scroll activity still blocks the read.
+- After four interrupted visits to the same desktop in Focus mode without
+  new input, Save leaves that desktop in Focus mode. `WorkspaceSetupCapture`
+  skips both remote and local reads of that desktop. This preserves its saved
+  windows, including the ones that Focus mode minimized. Save names the
+  skipped desktop and continues with the others.
+- A password field can have the keyboard as soon as its desktop shows, and
+  BetterTile presses no shortcut while Secure Input is on. After two seconds
+  without input `takeKeyboardFromPasswordField(waitingSince:)` makes BetterTile the
+  active app, so that the field lets go. If the user typed or clicked during this
+  wait, it takes ten seconds without input. It
+  leaves the prompts of macOS and of menu bar apps alone. The app needs a key window
+  on this desktop: otherwise macOS can go to a desktop where BetterTile has a window.
+  If the desktop of such a field shows at the end, its app becomes active again.
+- If an app opens in full screen, or the user goes to one, it first presses the
+  shortcut for the previous desktop until an ordinary desktop shows.
+- It stops at once when the user presses Escape or chooses **Cancel**, when the
+  saved file changes, or when a display is connected or disconnected. A changed
+  work area is no reason to stop. Then it goes back to the starting desktops,
+  unless the user already does something else or something else replaced the saved
+  file.
+- It keeps one progress notice on the display until the command ends. The results
+  of the single steps stay silent. Save and Restore use `SetupProgressView`
+  through the Result pill controller independently of the pill preference.
+  An app launch or a desktop switch can
+  show the notice immediately and cancel its delayed appearance. A question
+  hides the notice until the user answers. The desktop marker indicates the
+  position on the current display. It does not assume that earlier desktops succeeded.
+  The panel never requests focus. Updates keep the
+  same rotating arrows. Only the matching command's full success can change
+  them into a checkmark. A later command cancels the old dismissal. Apply
+  and Undo keep their existing notices.
+- Save supplies bundle identifiers from the observed windows and then the
+  draft. Restore supplies the saved apps for this desktop and can indicate
+  the app it is opening or moving. The notice shows each app once.
+  `SetupApplicationStrip` resolves up to seven icons per row on a background
+  executor. It can retain the preceding row on the same display. A change
+  of command, display or input state clears the rows. The desktop map tells
+  the controller whether a trip is possible. An ordinary AppKit panel
+  slides with the desktop. On macOS 26 and 27,
+  [WindowCoordinator](../Sources/BetterTileMacOS/SetupPanelSession.swift)
+  can attach one new panel to a temporary layer for Save or Restore.
+  `SetupPanelSession` owns the panel and the layer until dismissal. It
+  checks membership before reuse and after a move. The
+  [disclosure](SECURITY_DISCLOSURES.md#save-and-restore-progress-panel)
+  lists the limits and off switches. A failed Escape listener or secure
+  input prevents the cover. The Workspaces page still offers Cancel.
+- If attachment fails, the ordinary panel shows a smaller card for the
+  trip and the result. A click, an input wait, a two-second wait for a
+  new app window or eight seconds of unchanged progress on the layer
+  retires the cover. The same view moves to the ordinary panel. Progress
+  continues without another attempt to cover the desktop. Escape, sleep
+  and session interruption hide the panel immediately. Success turns the
+  arrows into a checkmark. An incomplete result shows missed apps and
+  Details on a smaller card. A quick command can skip straight to the card.
+- Workspaces reads the selected desktop's summary from the saved setup.
+  The linked Saved Layout has its own **Preview…** action. It shares the
+  Desktop Bar's Apply confirmation and plan checks. A changed link or
+  desktop invalidates that choice. Direct Apply stays a separate command.
+- It tries a desktop twice. Save and Restore try the desktops that did not show
+  once more at the end. After that the desktop is out of reach. The way back to the
+  starting desktop gets more tries. If it stays out of reach, the result is a warning.
+
 **Save Current Setup** stages one snapshot for all connected displays.
 `WorkspaceSetupMap` requires unique display UUIDs and complete, distinct
-desktop orders. `WorkspaceSetupCapture` compares two inventories. A
-managed app can fail its first window-list read or omit a window’s
-position or size before it has a registered identity. An unread visible
-window then blocks Save and Restore unless Application Rules exclude
-the app. A verified tiny surface or non-window role does not count.
-A sheet can have its own window number while Accessibility lists it
-under the parent window. If a visible app has an incomplete list, a
-bounded check of child roles can explain the refusal. It cannot turn
-the refusal into a successful read.
-A missing remote membership blocks setup operations for managed apps.
+desktop orders. `WorkspaceSetupCapture` reads each desktop, from a distance if
+the evidence is complete, otherwise with a visit. A visit ends after two equal
+looks. Without them, that desktop counts as one whose windows keep
+changing. If a window moves between desktops, Save checks both again.
+After three rounds it keeps the earlier save for each desktop where
+the last check shows a new arrival, a departure or a closed window.
+It also keeps the previous save if a captured window is now in the Dock,
+hidden, full screen or excluded by a Per-App Rule. Missing desktop
+information alone does not prove that a window moved.
+
+A desktop that was read from a distance is read once more at the end, after a visit or a
+pause. If its windows,
+their places or its mode are different by then, Save goes round again. Two points are no
+difference, because some apps correct their frame between two looks. A desktop that
+keeps changing keeps its earlier save.
+
+A desktop keeps its earlier save if BetterTile cannot reach it, if its windows
+keep changing, or if an app has fewer windows there than in the earlier save and
+did not answer or has an open window whose desktop macOS does not tell. Save visits
+such a desktop before it decides. An app that hangs can therefore not remove saved windows. The
+desktops that an earlier version saved one by one become a part of the setup at the
+first save, also when that save cannot read them. A close or a move
+that settles in time does not prevent a new save. Save skips apps
+that were already hidden. If a captured window drops out of the list,
+Save checks twice before it treats the app as hidden. When the window
+is listed, its own visibility counts. If a visible copy of the app did
+not answer and windows are missing, Save keeps the earlier record
+even when another copy of the app is hidden.
+A Per-App Rule that excludes the app still takes precedence, even if
+macOS did not report the desktop of one of its windows. If macOS
+reports no desktop for any window, Save changes nothing.
+
+Two kinds of window do not count, because nobody can see or reach them.
+`UnreachableWindows` holds the rule:
+
+- WindowServer places the window on no desktop, and its app does not report
+  it. The app never showed the window, or it is a tab behind another tab.
+  Minimized and hidden windows keep their desktop.
+- The user closed the window, but its app keeps it. From another desktop it
+  looks like an open window. BetterTile can tell only while that desktop shows:
+  the window is off screen, and the app reports its windows without it. An app
+  can leave out an open window for a moment, so two settled sweeps have to
+  agree. A sweep with any other answer starts the count again. BetterTile keeps
+  the result in memory until the window opens again, moves or goes away.
+
+An unknown answer never leaves a window out. Every settled refresh checks the
+known windows of the desktops that show. If the app reports the window as
+destroyed, BetterTile no longer knows it, and only the next visit gives the
+answer. A window that looked closed without a settled second read leaves
+nothing out. It only makes Save visit the desktop before it takes the window.
+Save also visits a desktop with a known window that no app returned.
+
+Restore can meet such a window too. Before it opens a new window of an app, it
+looks once at each desktop where a window of that app did not answer. An app
+whose windows are all closed can reopen, although it still keeps one.
+
+Save and Restore include every window of an Adaptive or Tabbed desktop, also
+one without a pane:
+
+- A floating window comes back at its saved place. `automaticFloats` in the file names the
+  windows that had no room in a pane. They stay automatic, so they get a pane when there is
+  room. A float of the user stays one. A save of an earlier version has no such field. In
+  Adaptive, a float without room in the panes then counts as automatic, but not one that the
+  user floated in this session. In Tabbed, only a window that BetterTile had floated itself
+  before Restore does.
+- Adaptive never puts a window with a fixed size in a pane. Save treats it as
+  floating. If the window of a saved pane has a fixed size when it opens again,
+  Restore leaves it out of the panes and names its app.
+- A window over an edge of the display comes inside with its size, because the
+  file has no place outside the display.
+- Adaptive has no pane for a window that is alone. Save keeps its place with one
+  empty pane. Restore puts it back without panes, so the next window still
+  makes them. If it shares its desktop with a new window by then, Adaptive has given both
+  a pane, and Restore moves neither. An app can keep a size of its own there, so Restore
+  compares only the corners.
+- An app can need more room than at the save, or the display can be smaller. The planner
+  keeps as many saved windows in panes as fit, and Restore plans the desktop again without the
+  others. An app can show its limit only when it is placed, and then its neighbour can. Restore
+  plans again for each window that shows a new one, up to four tries, and each plan decides anew
+  which windows get no pane. Those float where they are, and they count as automatic floats, so
+  they get a pane when there is room. At the end, each window without its place
+  moves inside the display. If it is larger than the display, it gets as small as its app allows.
+  A window that is less than 24 points
+  too large stays, as for an app that resizes in steps.
+- Tabs come back in their saved order, with the saved one in front. Windows that
+  were not saved follow them in the order that they have, in the pane that has most of its
+  saved tabs from theirs, or at the same place if none of those is open. A window that
+  comes out of the Dock on its way to another desktop is in front for a moment, so Restore
+  visits a Tabbed desktop that was done again. An app that just opened has
+  the keyboard, and Tabbed would show its tab. So Restore, Apply and Undo Apply give
+  the focus to the planned tab of that pane. A layout that a connected display starts
+  never moves the focus.
+- The last Tabbed state of an Adaptive desktop is only a memory of its tabs. When
+  one of its windows closes, only the Adaptive reducer changes the panes, so no
+  empty pane stays behind.
+- A desktop that has not shown since BetterTile started has no session. If its
+  starting mode is not Manual, Save visits it, so that the save has its mode.
+
+Save, Restore and Apply end Focus mode first, because its peers are minimized. If the large
+window is gone or the desktop changed its mode, Focus mode has nothing to return to. Its peers
+come back, and its record ends. A drag, a double click on a title bar and Fill start Focus mode without
+a record of the layout before, so the excluded windows of a session count too.
+
+After a display change, a retired session can still own windows in the Dock. The desktop of
+its remaining windows tells BetterTile where to end Focus mode. A visit can restore the session
+under a new desktop number. If macOS merged the windows into an existing desktop instead,
+only the list of minimized peers goes to that desktop. A restored window leaves the list even
+when its desktop does not show. On quit BetterTile asks macOS to restore the peers before
+it loses their identities.
+
+Apply ends Focus mode on its own desktop, including when the Desktop Bar or Settings names that
+desktop. Focus mode stays on for the other desktops, unless a window for a pane comes from
+there. If no window left such a desktop, Focus mode starts there again, also when Escape or
+an error ends the Apply. Save Current Setup, Restore Setup and an Apply that the
+user chose give a desktop three tries of up to seven seconds each. Four stopped
+visits to that desktop also end the attempts. An Apply that needs it stops.
+Save and Restore name the skipped desktop and keep its saved record. Restore
+reserves its windows in `WindowGathering`, leaves hidden apps hidden and avoids
+opening replacements. If one of those windows moves to a different desktop,
+Restore skips the layout there as well. If the skipped desktop no longer
+belongs to the verified map, the command stops.
+
+An automatic Apply and Save Current Layout end
+Focus mode on their desktop without a visit and wait up to 1.9 seconds. A peer that stays
+minimized is not in the save, and a note names its app. Adaptive waits for its peers before it
+arranges them. In Manual and Tabbed no layout waits, so `awaitFocusPeers` does it for the
+command, up to 1.9 seconds.
+
+After a visit, Save and Restore wait up to five seconds for Adaptive to arrange the windows.
+An app can refuse its pane again and again, so each desktop gets one such wait.
+
 With verified membership, an incomplete supplemental read retains the
 reserved identity and desktop only. It supplies no picker card or
-picture. Save can visit that desktop, wait for layout settlement and
-check those same identities twice. It
-returns to the starting desktop if input, identity and topology allow.
-Save stops before its first visit if a starting desktop has no window to
-return to.
+picture. Save visits that desktop. Save does not leave a starting desktop that
+has no way back: neither a window to return to nor a desktop shortcut. The other
+desktops of that display then keep their earlier save.
 An empty desktop keeps its mode without a layout document. A visible
 desktop keeps the mode it used when Save started. For an inactive desktop
-without a session, Save uses the default from the same edit. Replacing a
-previously populated desktop with an empty one requires confirmation
-and a new check, even when another display still has windows.
+without a session, Save uses the default from the same edit. If no window is
+open on any desktop but an earlier save has windows, Save asks before it
+replaces them.
+
+After placing windows, Restore checks the saved empty desktops against
+the latest list of regular desktops on each display. A desktop can
+disappear during a visit. Restore must not create a session for it
+or count it as restored. A confirmed window leaves the desktop and its
+mode alone. If the window list is incomplete, Restore can still recognize
+the saved mode in a single matching session whose writes are enabled.
+For an unvisited desktop with no retained session it checks the workspace
+default, then the app default, just as Save does. This check changes no
+session and cannot authorize a window move.
+
+The remaining desktops share one 80 ms pause and one fresh observation.
+Restore checks cancellation, input, the saved setup and the displays
+before it continues. It does not visit a desktop for this check. Only a
+complete observation of an empty desktop can authorize a mode change.
+The result distinguishes desktops with windows from those that BetterTile
+could not verify. It gets their positions from the setup map.
+
+A full picker read can limit an unanswered app to the desktops now
+showing. The same public window list must contain a visible normal-layer
+window of the app. For every process of that app, Restore checks for
+offscreen windows on the normal layer. It uses the same minimum size
+as the picker (80 by 48 points) to exclude menu bar strips. An offscreen
+window of that size still counts if its opacity is zero or missing.
+An incomplete list, duplicate number, unknown app or unlocated window
+prevents this conclusion. Restore still checks each
+desktop for observed and unresolved windows. The result names the app
+only for desktops that passed the other checks. It reports other
+unverified desktops separately. Either case shows a warning even after
+a partial restore. A new window on a desktop saved empty is an expected
+change.
 
 A live binding takes priority over a saved position. A missing desktop
 does not displace its neighbor. Restore reports missing desktops and
@@ -3908,120 +4307,460 @@ Accessibility access, links return only after fresh desktop evidence shows
 the same desktops. Lost access also pauses automatic updates. Earlier version 1
 records keep their optional reminder, position and checkpoint fields.
 
-**Restore on Launch** defaults to Off. Unknown values and a
-bare `last` value stay off. A legacy checkpoint alone stays available
-for manual restore. Only **Save Current Setup** makes a setup eligible.
-Ask offers that setup once on a manual or login launch.
+**Ask to Restore on Launch** starts on after **Save Current Setup**.
+An earlier checkpoint alone remains available for manual restore. A failed
+read skips the offer and leaves the switch available to turn it off.
+**Forget Setup** clears the preference.
 
-**Restore Last** requires confirmation in Workspaces. Local defaults bind
-that choice to a digest of the saved workspace IDs, reservations, modes
-and checkpoints. A later explicit save renews that choice. Replacing the
-file cannot grant it. Quitting never takes a new snapshot. An unfinished
-restore requires an offer. With Restore
-Last enabled, both manual and startup restores set a marker before work
-begins. A restore that reaches its end clears it for that save, even with
-notes about a skipped display or a missing desktop. Cancelling, new input or
-quitting during the operation leaves the marker in place. Not Now keeps the
-offer for the next launch.
-Saving a new setup or changing the launch choice resets the marker.
+On a manual or login launch, `reviewLaunch` offers the saved counts once,
+as soon as BetterTile starts. It needs Accessibility access and a readable
+setup. Diagnostics, previews, fixtures and setup assistant pages skip the
+offer. What’s New waits for the answer and any restore to finish.
 
-A replacement or a change to a saved checkpoint outside Save Current
-Setup turns Restore Last off. Workspaces explains that change. A failed
-read suspends launch restore without rewriting the saved preference or
-interruption flag. Workspaces shows the paused choice and lets the user turn
-it off while the file is unreadable. Turning it off removes the approval
-and interruption flag without writing the file. Otherwise, Reload and the
-next launch check the digest again.
+The nonactivating panel opens on the display of the pointer and shows on each of
+its desktops. It cannot become key and has no keyboard shortcuts. The user can keep
+working while it is open. Opening Settings or the menu leaves it open.
+Save, Restore, Forget, any other change to the saved workspaces, loss of access or
+turning off the switch closes it. The check box counts with either button, also
+while a command runs.
 
-Both launch choices require two agreeing display and desktop maps within
-six seconds. The monotonic deadline includes scheduling delays, desktop
-reads and automatic restore preflight. The prompt must appear before the
-deadline. The user can take as long as needed to answer it.
-Desktop stabilization, pending windows and layout settlement reset the
-count within that limit. A timeout sets a status message.
-Restore Last also reports a busy app, unavailable desktop or missing
-Accessibility access in its status. It never queues a later attempt.
-Opening Settings, new input or another workspace operation
-supersedes the request. The count summary grants no authority. Preflight
-compares the choice, revision, file, desktop map, display geometry and
-Space generation. It checks input since launch review began or the user
-chose **Restore**. The queued task repeats these checks against the original
-approval before installing bindings. It reads consent without migrating
-preferences or clearing an interruption marker. Neither choice gives
-permission to open or reopen apps. Those actions require review even for a
-saved setup. Each desktop visit rechecks the saved file, display geometry and
-original approval. During a restore, the reviewed window identities must still
-match. Only an answer to a review advances the input boundary.
+**Restore** checks the revision and file again and runs the same command
+as **Restore Setup** in Settings. **Not Now** starts nothing. Either button
+can turn off future offers. A click authorizes opening missing apps for an
+unchanged local save. Earlier or changed snapshots still need review.
 
-**Restore Setup** runs one operation across displays. `WorkspaceSetupRestore`
-carries the input boundary and completion counts from one display to the
-next. It groups nonempty destinations by display.
-Display identity, order, scale, frame and usable
-area must match across a visit. AppKit’s main screen can change with
-keyboard focus, so this check ignores only the main-screen flag.
-Restore never moves the pointer. Launches
-check the display of the key window separately.
+**Restore Setup** runs one operation across displays. `WorkspaceRestoration`
+handles one saved desktop after another. The desktop where the user started
+comes last, so Restore ends there. AppKit’s main screen can change with keyboard
+focus, so the display check compares only identity and frame.
 
-A separate local digest
-records which snapshots the user saved on this Mac. A matching save can
-reopen missing installed apps with the click that starts Restore.
-Older or modified snapshots need review. Each app chooses its documents.
-A running app must have one verified, visible process and no windows
-in either Accessibility or WindowServer. The same launch and empty
-inventory must still be present after visiting the destination. A visit needs
-an app with a window there, so Restore cannot open a missing app on an empty
-desktop that is not on screen. It stops with that reason. Check the
-launch or reopen decision again after reading the key window's display.
-A cancelled request with an unknown outcome asks the user to check the
-app. Only confirmed launches count as opened.
-BetterTile sends one inactive reopen request to that copy. It never
-sends a new-document command or retries an unconfirmed request.
-When an app has no windows, Restore counts its saved windows across
-all available displays. If several are missing, Restore asks the user
-to open them on their saved desktops. An unavailable display does not
-prevent a single launch on a connected one.
-`WorkspaceRestoration` waits for the exact process to supply a stable
-window on the destination before leaving. The bound is 30 samples at
-350 ms intervals for each launch. The final inventory must stabilize too.
-An extra window, excluded app or other conflict found before starting a
-display can skip that display. Restore verifies input and the complete
-display map before continuing. A failed visit, cancellation or uncertain
-write stops the operation. A desktop with no retained members can clear
-a stale focus only after another desktop on the same display reports
-that exact window.
+During Restore, Adaptive defers automatic follow-up checks for arrivals and
+closures on desktops with a saved split. It does the same when the first
+inventory shows at most one open window on a target desktop. A window in
+transit could otherwise trigger a temporary split and a second placement.
+If the desktop has several windows and only one was saved, Adaptive still
+makes room for its neighbours before placement. Window events, outstanding
+writes and checks on other desktops continue. Restore checks for the
+last pending event after 50 ms and backs off to 350 ms. The total wait for
+a busy desktop stays at 5.25 seconds. When Restore ends, fails or the user
+takes over, BetterTile schedules a check for any deferred work. Hidden
+desktops get their normal checks on the next visit.
 
-`WorkspaceRestorePlan` matches each saved position with a window on the same
-desktop. The user resolves ambiguous assignments. The dialog offers
-only windows from the frozen inventory and disables a window that another
-position took. Restore checks the complete answer again before any move.
-The plan must account for every eligible window on the target desktops. Save
-and matching share the same Application Rules. Restore checks blocked targets before
-opening apps for the display. On multiple displays, the review names
-the display as well as the desktop.
-`WorkspaceRestoreInventory` checks identity, desktop membership, target
-occupants and siblings across observations. The app keeps the reviewed
-window binding revision through Apply. Each forward write
-requires exact desktop membership. The final check after settlement
-compares the complete eligible set with the reviewed set again.
-Rollback retains its separate session, frame and ownership checks.
-Both immediate and deferred recovery keep the Restore binding revision.
-A replacement window cannot inherit the prior window’s rollback frame.
-A first visit may promote a provisional identity once for that exact
-process and window number. Completed Tabbed desktops retain their
-verified membership while later desktops are restored.
+A desktop that is done can change again: a window goes from there to another
+desktop, or an app opens its window late. After each round Restore compares the
+windows of every desktop with the ones it left there, from a distance. It restores
+the desktops that changed, also one that had no window until now, and the ones that
+failed in the first round. There are at most three rounds. A desktop that is done and
+where the user then clicked or typed stays as the user left it (`usedByUser`), unless
+a window that never came can come now. Then only the windows of such an app come, and the windows
+that are there get their saved places again. A desktop that is done stays done when a later round
+cannot improve it.
 
-A window can fill only a position on its own desktop. If a
-saved window is on another desktop, Restore names the app and skips that
-display before it opens or moves anything. The Saved Layout
-transaction pins recipients and roles through preparation
-and the pre-write check. On success the operation returns to its
-starting desktop, applying it last if it was a target. If the starting
-desktop has no window that BetterTile can activate, the operation stays on
-the last restored desktop, adds a note and continues with the other displays.
-Previously empty
-desktops must still be empty. Restore changes only the exact session's
-mode and leaves its starting default intact. Earlier changes stay in
-place after interruption.
+A separate local digest records which snapshots the user saved on this Mac. A matching
+save can reopen missing installed apps with the click that starts Restore. Older or
+modified snapshots need one review. `WorkspaceRuntime.reviewSetup` asks before Focus
+mode ends or a desktop changes, and passes the bundle IDs that it named.
+`WindowGathering` limits all launch, reopen and New Window requests to
+those apps (`allowed`), even if another app quits or restarts after the
+review. Each app chooses its documents.
+
+For each desktop, `WindowGathering` first brings the windows that are missing
+there. `WorkspaceWindowSupply` in Core compares the saved windows of each app with the
+open ones and picks the next window:
+
+1. A window of the app that is already on this desktop, minimized or not. A
+   hidden app is shown first.
+2. An extra window of the app from another desktop of this display, then from
+   another display. It never takes a window that another saved desktop needs.
+   When an app has several windows, each one counts first for the desktop where it
+   was saved, and then for the desktop where it is. So two windows that changed
+   places both go home. After waiting for input to stop, Restore checks
+   both desktops again. If the source lost another window in the meantime,
+   it can keep the one that was going to leave. The check ignores the
+   current move attempt. Taking a window out of the Dock can bring it
+   to the front. If it has no known home, Restore keeps that choice
+   when another open window of the same app can fill its place on the
+   source desktop. The other window must be free of any saved assignment.
+   On its desktop a window gets the position that it had in the save,
+   so two windows that the user swapped go back too, and a new window gets the
+   position that is free. BetterTile knows this only for windows that stayed open since the
+   save or the last restore, and only until BetterTile quits. `WorkspaceRuntime.seats`
+   holds the open window of each saved position, and `homes` is the desktop that follows
+   from it. No window identity goes into the file. For other windows the nearest
+   position counts, and at the same centre the size decides.
+3. A new window. An app that does not run starts. For Restore and Apply,
+   a launch gets the same ten seconds for a reply from macOS as a reopen.
+   Without a reply, BetterTile moves on and says the app may still open.
+   It does not repeat an unanswered request. The separate pane picker
+   still allows 60 seconds. Restore and Apply check for windows as soon as
+   the request returns. When the app needs to supply only one window,
+   the next two checks are 150 ms apart. This allows the model to process
+   the window event before confirming the window and its desktop. Further
+   checks, or checks for several missing windows, are 350 ms apart.
+   If several apps are missing on one desktop, an app that is still
+   starting and has no usable window can wait while the others run.
+   This also applies after macOS accepts a launch that shows no
+   window yet, or just a floating panel. The command checks each
+   request separately, then looks at the whole desktop again. Only
+   the same running instance gets credit for time already spent.
+   The first accepted launch, reopen or New Window request identifies
+   the running app for the rest of the command. If two copies are
+   open, only that copy can get the next request. If it quits, Restore
+   and Apply cannot restart it or ask its replacement for a window.
+   An app that has received no request can still start. The same
+   PID with a different launch date is a different process. If the
+   first window appears while another app opens, the next desktop
+   still allows time for the same launch to supply more windows.
+   Apply on multiple displays keeps following a new window from
+   one launch at a time, in case it first opens on another display.
+
+   While macOS reports a launch in progress, Restore and Apply stop
+   waiting after 8.4 seconds without a change in that app's window
+   list. This is the usual 24 intervals of 350 ms. A startup panel
+   appearing or closing gives the app more time. The longer check
+   still ends after 60 observations. A timeout cannot trigger another
+   launch or a New Window request. Escape cancels the wait.
+   An unfinished start is separate from a refused request. The
+   remaining desktops skip that wait. If the app finishes starting
+   during Restore, it gets its turn on later desktops. At the end
+   of each of the first two rounds, Restore checks which earlier
+   desktops can now get their missing windows. It still respects
+   Per-App Rules and any changes the user made. An unanswered
+   request keeps its original reason on every desktop.
+
+   An observation can fail after six reads. While waiting for a new
+   window or a window in the Dock, BetterTile checks each failed
+   observation against the time of the last successful one. After
+   8.4 seconds without desktop information it stops the command.
+   When the last check for a new window fails, it also stops. It never
+   uses a missing observation as evidence that the app needs a window.
+   If the entire desktop list is still unavailable, the return trip
+   allows about one more second across all displays.
+
+   A finished app can still be preparing its first window. For a launch
+   under 20 seconds old, Restore and Apply check whether BetterTile already
+   saw a regular window from that launch. This age selects the check.
+   It does not set a 20-second delay. A complete inventory records a
+   yes or no on the existing launch record. The process ID, launch date
+   and running instance must still match. A start screen, an unanswered
+   window state or a fixed-size window cannot establish that the app
+   already showed a regular window.
+
+   If the app showed a regular window and now has none, BetterTile can
+   request an immediate reopen. Otherwise a recent launch or a background
+   start gets at least until four seconds after launch. The same finished
+   process must also report no windows through Accessibility and
+   WindowServer for at least 1.75 seconds. The intervals overlap. A
+   window, an unreadable list or a different process interrupts the latter
+   check. Every reopen still requires both window lists and the same app
+   at the installed URL.
+
+   Before it asks an app for a window, BetterTile counts the missing
+   windows again. A window that just appeared here or can come from
+   another desktop takes priority. A startup panel can become a regular
+   window without changing its window number, even if the app also
+   opens a floating inspector. If consecutive checks disagree about
+   whether an app still needs a window, BetterTile
+   counts again, then allows one retry after a pause. A third
+   disagreement skips that app so the others can finish.
+
+   An app that quits again gets about two seconds to come back.
+   A running app without windows can receive one inactive reopen request
+   if macOS supplies its launch date. Without a date, as can happen with
+   Finder, BetterTile keeps the live `NSRunningApplication` and compares
+   it with the current instance using `isEqual`. It can use only the
+   matching app's New Window menu command. It checks the process again
+   after finding the menu item. For a first window it also checks both
+   window lists again. A process ID alone never authorizes a request.
+   Finder can list its desktop as one Accessibility scroll area.
+   Only the verified Finder process can use this exception. The owner,
+   role and second count must agree within the original read timeout.
+   WindowServer must still report no ordinary window on any desktop.
+
+   A running app with other windows gets one press of its New Window
+   command for each missing window. A launch at login can bring back several
+   windows, just like a launch by Restore or Apply. When one is present and
+   more are missing, the command gives the app eight intervals to supply
+   them. Once this desktop has its windows, one confirming observation
+   suffices if macOS also identifies their desktops. Restore can then
+   arrange this desktop while the app is still opening windows for later
+   desktops. When another desktop still needs that app, Restore continues
+   the startup check before asking for another window. A successful
+   New Window command asks for just one window. Its reply does not
+   start another wait for the app to restore a group of windows. Restore
+   asks for no more windows than the desktop misses, unless the last one opened on
+   another desktop that needs it too. Restore never asks an app again that opened none. It waits for a
+   window that fits a layout. Before a delayed request it checks Per-App
+   Rules again. While it looks up New Window, it also checks whether a
+   window has arrived. If an existing window enters full screen,
+   the command stops waiting and leaves that window there. If a
+   missing desktop or window observation
+   prevents a menu press, Restore and Apply wait 120 ms and try the
+   lookup once more. They check the original desktop, process,
+   permission and current need again. A failed or unanswered press
+   never triggers this retry. A start window goes away by itself. An app that
+   accepts a reopen can take about eight seconds to show a window before
+   BetterTile tries New Window. A dialog such as an Open panel can also
+   stay visible for about eight seconds. If New Window adds a second
+   panel and both stay visible for eight intervals without a usable
+   window, the app has answered. A panel that disappears, a missing
+   observation or no new panel leaves time for a late window.
+   A new window in the Dock counts as the window, and Restore opens it.
+
+macOS can show a window and tell no desktop of it, for example the first one after a login. It
+lists such a window only while it is on the screen, so it counts for the desktop where
+`WindowGathering` sees it first (`sightings`). No shortcut can take it along, and Restore leaves it
+where it is. If macOS tells no desktop of any window for six looks, Restore and Apply go on
+(`knowsNoPlaces`), and Save stops. Restore and Apply check this again before
+New Window. They can still reopen an app that both window lists confirm
+has no windows. When desktop information is available, two settled
+observations on a window's desktop can confirm that its app still
+keeps a closed window. Only the same launch can use this evidence for
+an initial New Window request.
+
+Apply uses the same steps for one desktop. `WindowGathering.choose` picks an app for each pane.
+An app that Per-App Rules turn off, that has a window in full screen, or whose windows
+cannot come leaves the pane to its next choice. The preview uses the same rules
+(`SavedLayoutApplier.coming`). Apply counts again after each attempt.
+For a pane with several preferences, Apply checks for new windows of
+the other apps while it waits. It counts windows it can bring from
+other desktops and displays, windows in the Dock and, before a request,
+hidden apps. It uses the same allocation with opening disabled to check
+whether the new windows could fill more panes. This includes a window
+that frees another app for an empty pane. Extra windows at login do
+not cut short the wait for an unrelated app.
+
+Apply counts again when a pane can be filled. It also removes a failed
+app from the choices, including App Group members. Each step that reduces
+the number of missing windows or removes an app allows two more attempts
+to handle windows that disappear. On the last attempt, Apply lets the
+current wait finish. Choosing again preserves an unfinished launch.
+An unanswered reopen cannot cause a second reopen of that process.
+An app can supply another window for a different pane if its other choices
+fail and the plan uses every window the app has here. Apply does not repeat
+a failed request. At the end the other displays show their desktops again, with up to
+six tries. If macOS still refuses, the result says so.
+
+The Desktop Bar checks the layout file and the target desktop again after
+the user confirms **Apply Here**. It also checks that Focus mode is still
+in the state the user saw at confirmation.
+When every window is already available, Apply checks the exact plan. When
+Apply must first bring windows or end Focus mode, the plan can change.
+If a window refuses its place in an exact plan, Apply can adjust sizes or
+use another window from that plan. It cannot add a transfer from another
+display or take a window that opened after confirmation. An explicit
+choice that cannot move leaves its place empty on the next attempt.
+The preview and Apply count each window once. Both reserve each window
+the user chose for a specific pane. The preview keeps other eligible
+windows from the source displays for **Choose Window**. Only the proposed
+or chosen transfers enter the placement plan. Gathering leaves chosen
+windows for final placement. Apply checks each choice between apps and
+before a delayed request to open a window. It retries an unreadable
+desktop count up to twice. While it looks for New Window, it checks
+that the chosen windows still belong to their desktops and that the
+ones on visible desktops remain usable.
+If a chosen window is missing from an otherwise stable
+desktop, Apply waits up to three seconds only while macOS still lists it
+on a visible desktop. A window on a source desktop that Apply temporarily
+left remains reserved while macOS still lists it there. The final plan
+checks the live window again after the return. A lost choice stops Apply
+and leaves the other valid choices available for the next attempt.
+The confirmation distinguishes existing windows from additional ones
+that the same app needs to open. A hidden app or a window with no known
+owner can suggest a match. When several apps are running, the same
+unidentified window can belong to any one of them. The preview describes
+that uncertainty for each app. Allocation still uses each window only
+once. The confirmation says when Apply may need to open a window.
+It names possible transfers from other displays if a preferred app fails.
+When the same alternative can move from another display or open a
+window, one line names both options. Ending Focus mode can change
+the plan even if the preview has a window for every pane. The confirmation
+also names possible transfers in that case. It lists other apps that
+can fill a pane if its first app fails. This includes apps already here
+that may need another window when the plan changes panes or tabs.
+Agreeing to move a window alone gives no permission to reopen its app.
+`SavedLayoutReview.gatheringApps` limits launch, reopen and New Window
+requests to the bundle IDs the confirmation lists for opening windows.
+An empty set permits only existing windows, even if one closes during Apply.
+`bringingApps` also includes the apps named for transfers. The initial
+count, gathering, final plan and placement retries use the same list.
+An unnamed window already open here can fill a pane, but Apply does
+not take it from another display, switch desktops to bring it, show
+its hidden app or bring it back from the Dock.
+If one pane uses an existing window and another can use the same app
+as a fallback, the confirmation can allow a request for an extra window.
+`requiredOpenWindows` records how many windows of that app must be
+open here first. The count includes windows already here, windows to
+bring back from the Dock and windows to move from another desktop or
+display. This permission allows only New Window. It cannot start the
+app or replace a closed window.
+
+Right before a move, Apply and Restore check the window identity, the
+app rule, the source desktop and whether the window is still needed.
+For a move to another display the target desktop must also show there.
+Turning the app off in Per-App Rules stops the trip. The last check
+before New Window counts late windows, including one that macOS shows
+without naming its desktop and one that cannot leave another display.
+Checking one app does not clear the last observations of the others.
+
+A window that did not answer can still be the one, or its app can keep it after
+the user closed it. Restore looks twice at its desktop before it opens another.
+
+`WindowCoordinator.carryWindow` brings a window from another desktop. macOS has
+no public call for this. `WindowCarry` does what a person does: it holds the
+title bar with the pointer, presses the macOS desktop shortcut and lets go. It
+grips the window between its title bar buttons, because apps can fill the rest of
+a title bar with tabs. First it moves the pointer down until the window follows.
+macOS keeps a window for about 40 points at an edge of the display and at the edge
+of another window, and there it ignores a slanted move. So the pointer goes
+straight down, by 60 points at most. Then the window goes back to its exact place.
+If it does not follow, the carry tries again, up to three times, because an app can
+need a moment. Each time it reads the points again and uses another one, because an app that draws its own
+title bar can keep one for itself. Right before the press it checks that the point is still
+between the buttons, because the window can have moved. Every way out releases the button and puts the
+pointer back. A carry counts its own events,
+so a click or key of the user ends it. `WindowCarryShield` keeps the user's mouse
+presses from macOS while the button is held: a second press would leave the window
+stuck. The setup cover can hide the title bar from the hit test. Only while
+the shield is active does the cover pass the drag through. The carry still
+checks the front window and the title bar before pressing. It restores the
+cover's click handling before releasing the shield.
+An interruption by the user does not count as a
+try. The result counts only when macOS reports the window on the new desktop. Each
+window gets three tries. A carry goes desktop by desktop, with the shortcuts for the
+next and previous desktop. If a full-screen app is on the way, it uses the number
+shortcut of the desktop instead. If macOS did not take a window along, its next try uses
+the other kind of shortcut. If a window of an
+app failed three times, the other windows of that app get two tries each, and after
+two of those Restore leaves the app out. If macOS took none of the first six
+along, each app still gets one try with each kind of shortcut. A stopped carry can leave
+its window on a desktop on the way. `WorkspaceTour` keeps the first desktop of each such
+window, and the result names it if it is on neither end, however the command ends. The events carry a mark, so that drag snapping and linked
+resizing ignore them. A window on another display gets a frame on this display instead,
+and follows it to the desktop that shows.
+
+An Adaptive desktop that still looks as it did at the save stays as it is
+(`WorkspaceRuntime.isAsSaved`). Its apps can need more room than their panes have, and
+Adaptive placed them one after another, so a new plan would move them. Only a window
+past the edge of the display moves inside. Save records the frames used
+for this check when it accepts each desktop. If an app resizes a window
+while Save reads the other desktops, Restore still compares the window
+with its size at capture. BetterTile keeps these frames in memory until
+it quits.
+
+Then `SavedLayoutApplier` places the windows with the reviewed plan. Restore
+compares the reviewed window identities, panes, frames and desktop generation
+again before the first write. A failed try rolls back first. After two
+failed batches, Restore tries each window alone. A pause can separate
+two attempts. Before each write, Restore checks the app, the window's
+identity and position, Per-App Rules, desktop membership, the work area
+and the session owner again. A newer move also blocks a correction at
+the edge of the display. Restore checks the result of an edge correction
+even when the Adaptive split still matches the save. If input interrupts
+this last correction, Restore waits for quiet and checks the original
+review once more. It leaves a window the user moved alone. If a float stays
+over the edge, the result names its app. A window already left out does
+not add a second warning when another window fills its place.
+Restore leaves out windows that refuse to move
+and plans again. A window that came but needs more room is planned with
+its new limit first. A desktop gets four tries. A click or key of
+the user costs none of them, up to twelve times. An empty position
+in the saved layout stays empty or closes up, and extra windows stay where they
+are. A new window can have no desktop for a moment. One that still has none at the third try
+stays out of the plan, and a note names its app.
+
+A full-screen app has no place in a setup or a layout. If one shows, Save, Restore
+and Apply press the shortcut for the previous desktop until an ordinary desktop
+shows. macOS can put a full-screen app beside another desktop than the one where
+it was opened, so they then go to `lastDesktop(on:)`, the desktop that the display
+showed before.
+If macOS stays in the app on one of several displays, Save and Restore leave that display
+alone (`WorkspaceTour.leftAlone`, `WorkspaceSetupMap.excluded`). It keeps its save, and the
+result names it.
+`keepPointer(in:)` puts the pointer on the display whose desktops must change,
+because macOS moves the display under the pointer. The pointer returns at the
+end.
+
+An Apply that the user starts runs the same steps for one desktop.
+`SavedLayoutApplier.applyWithItsWindows` plans the layout with the windows that
+are here. Each pane without a window of its own apps is a `SavedLayoutDemand.Pane`,
+also when a window that the layout does not name would fill it. The `gather` hook
+passes these panes to `WorkspaceRuntime`, which chooses one app for each. An app
+with a free window somewhere comes before one that must start. Then the layout is
+planned again with everything that came. A pane whose app did not come goes to
+another window as before, and the result carries the reason as a note. The model
+does not cancel the layout for the desktop changes of this step (`isGathering`).
+While one window is on its way, another one that only shows on another display can lose
+its pane or leave the desktop that shows. So when a window is missing, that one comes in this
+step too. Afterwards each other display goes back to the desktop where the user was last.
+`commandTrips` notes each step that the command takes (`noteStep`), so a desktop that the user
+chose meanwhile stays. A swipe on the trackpad is no input that BetterTile can see. But then a
+desktop shows that no step asked for. macOS can also show one by itself, when an app opens or a
+full-screen app is left. After that, only a desktop where the user clicked or typed counts as
+chosen (`isUserChoice`). A command that input stopped waits about a second before it goes on,
+because a desktop switch of the user takes half a second. macOS can show the
+window of an app that Apply opens on another display first. It gets no pane there
+(`BetterTileModel.arrivingWindow`), so the windows of that display and its Focus mode stay
+as they are. `applyDesktop` keeps the step away from a display with a full-screen app in front.
+A layout that applies by itself, a Restore plan and a reviewed plan without missing
+windows skip the step.
+
+Once Apply starts, it remembers newer window commands on the target
+display. A newer command can stop desktop preparation before Apply
+ends Focus mode. It can also stop the search before Apply asks another
+app for a window. The order of Tabbed commands follows the click or
+shortcut, even when a queued command finishes later. Once a window
+command has stopped Apply, choosing the same layout starts a new request.
+
+An app that already received a request can still open. A waiting Apply
+starts tracking commands when its own turn begins. A later snap
+must not become the starting position for a retry that would undo it.
+A held pointer also blocks a retry. A command on a different display
+does not interrupt Apply.
+
+An extra window that joins an Adaptive pane has the same checks as a
+window chosen for a slot, even when its frame already fits.
+If a fitted pane moves before the first write, Apply keeps the previous
+Undo and stops. A failed write to a different pane can cause another
+attempt. Apply compares a fitted pane with its frame from the previous
+attempt before writing to it. This protects moves during the failed
+write and the retry delay. A reply to an earlier request can still
+change the plan. The checks end when the command finishes.
+
+One Apply waits at most. `SavedLayoutApplier.start` keeps the newest one while a
+capture, another Apply or a setup command runs (`mustWait`), together with the desktop
+where the user chose it (`destination`). While the display shows a desktop where a step of the command
+ended or can still end, that is the desktop where the user was last, or the one
+where the command started (`commandHome(on:)`). Any other desktop is one that the user went
+to, so the choice belongs there. If the user is on the way to another desktop when they choose, `Place`
+reads the desktop when that switch ends, also while the command goes on. A step of the command itself is no such
+switch (`isLeaving`).
+Escape drops a waiting Apply together with the command. A capture, an Undo and, while an
+Apply, an Undo or a capture runs, a setup command wait in the same place, and the newest
+request replaces the one before. A setup command also waits for up to ten seconds until the Window Switcher closes or a question
+has its answer (`Answer`). Escape then drops the command too. The same rules admit a request from the menus, the Layout
+Wheel and a shortcut. In Settings, **Apply** on a layout waits during a save or a restore too, and the other buttons are off until the command ends. A waiting Undo
+keeps its record, also when Saved Layouts is turned off. An Undo that the user chooses during an Apply undoes that one. If there is
+nothing to undo when it starts, it says so. An Undo that finds the windows in their places
+goes back to the desktop that showed before. A waiting Apply runs only the layout that the user
+chose: if its file changed meanwhile, it stops with a message.
+`goTo` brings a capture that waited and an Undo to their own desktop with the steps of Apply.
+If the user went on during the switch, a capture reads the chosen desktop and
+returns to the one the user reached. Apply ends on the chosen desktop.
+Escape cancels the capture task and drops its queued action. The task checks for
+cancellation before and after travel and after Focus mode ends, before it can
+save or update a file. A capture that left the user's desktop to read another
+one tries to return if its target still shows. An interrupted Undo also goes back.
+macOS ends a slide that began, so a stopped command first waits for it (`isLeaving`, at most
+2.3 s after the last key, because some displays need more than a second) and then goes back. A second Escape or a click only makes it wait. It gives up only when the user
+goes to another desktop or stays active.
+A window that a stopped carry left on a desktop in between comes along (`takesAlong`). If that
+fails too, the result names the window and its desktop (`lostWindow`).
+
+Restore changes only the exact session’s mode and leaves its starting default
+intact. Completed desktops and opened apps stay in place after an interruption.
+If BetterTile has no way back to the starting desktop, it stays on the last
+restored desktop and adds a note.
 
 WorkspaceSetup decodes a portable recipe into validated Saved Layouts
 and unbound catalog entries. The app previews those values, checks names
@@ -4058,10 +4797,23 @@ marks change no layout. With Reduce Motion they change at once.
 Workspaces, Window Previews, Window Switcher and Desktop Bar are destinations
 in the main Settings window. Requests from the menu or Saved Layouts use
 the same navigator, clear the sidebar search and preserve Back and Forward.
-The Settings window retains a workspace draft across page changes. A request
-from Saved Layouts supplies a desktop and a proposed layout. Done commits
-the selected defaults. Save Current Setup can include the draft. Both
-recheck the desktop and catalog. A failed save leaves the edits in place.
+The Workspaces page draws every desktop of every display with
+`LayoutPicture`, and so do the cards of Saved Layouts. A saved desktop shows
+its saved windows. The page edits a draft of one desktop. A picker keeps its
+choice at once. A name is kept with Return, when the field loses the focus,
+when another app comes to the front, and before another desktop, another page
+or Restore Setup. Each time the
+runtime rechecks the desktop and the catalog. A choice belongs to its own
+desktop: `taking(changesOf:)` puts it on a fresh draft, so it is also kept
+after the user went elsewhere, added a desktop or saved the setup. While a
+command, a visit or a drag runs, the page keeps what it shows
+(`canReadDesktops`) and keeps the choice afterwards. A choice that cannot be
+kept stays in the draft with **Revert** and **Keep**, across page changes too.
+Save Current Setup can include the draft. A request from Saved Layouts
+supplies a desktop and a proposed layout, which waits for **Keep**.
+Apply on a Saved Layouts card opens that layout first. Unsaved edits of the
+open layout ask before that, and the Apply follows only when the user
+discards them.
 
 The three Switching & Dock pages and Setup share the same preferences,
 sample artwork and permission controls. Window Previews owns picture
@@ -4100,7 +4852,7 @@ does not apply the default on arrival. With a workspaces file, the name and
 the position of the new desktop are saved together. Without one, the form
 says that the name lasts until quit.
 
-Failures, skipped automatic restores and every outcome of Add a Desktop use
+Failures and every outcome of Add a Desktop use
 a Result pill on the display concerned. Workspaces also shows the full
 status line. A success that is already visible has no pill. The sign-in
 check stays quiet about success and about an unplugged display.
@@ -4246,7 +4998,8 @@ deadline.
 Other local windows use WindowCoordinator. Prefer a single verified destination for the
 whole app. A picker read also checks for visible omissions and offscreen
 window numbers missing from that process. An incomplete list blocks
-activation. When the app spans desktops, require the
+activation. The selected window can still be reached with a desktop shortcut.
+When the app spans desktops and no shortcut is available, require the
 app to confirm the exact selected window as its focused window. Check the
 binding and input again before each activation request. Compare the same
 launch, every reviewed window number, the on-screen and off-screen sets,
@@ -4259,10 +5012,11 @@ make it the focused window.
 An exact first-visit match can use its new Accessibility handle only
 while the original reservation still agrees. A declined or unanswered
 activation is not sent again. If an activation has left the desktop
-unchanged for half a second, BetterTile validates the foreground, window and
-order again, then reports that it could not verify the switch. New user input
+unchanged for 1,200 ms, BetterTile validates the foreground, window and
+order again before it requests one visit. This time starts again when another
+app comes to the front. New user input
 cancels the pending operation.
-Each visit waits for a notification and settlement. Settlement wakes the
+Each step waits for a notification and settlement. Settlement wakes the
 pending check. Focus and inventory events also wake the window check for
 the chosen app. A wake ends one sleep and grants no authority to write or
 activate. The elapsed time bounds the fallback and the final deadline even
@@ -4272,24 +5026,168 @@ The Accessibility window list can lag behind the Space notification. Wait for
 the selected ID without raising a sibling. A failed switch uses status
 feedback and leaves the user in control.
 
-A desktop visit has one route: a single app activation.
+With **Use desktop shortcuts**, which is on by default, a visit takes the
+first of these routes that applies:
+
+1. The numbered macOS shortcut for the destination. This needs one display.
+2. One app activation, when the trip would pass other desktops.
+3. The numbered shortcut of the desktop closest to the destination, then the
+   shortcuts for the next and previous desktop.
+4. Those two shortcuts alone, one step at a time.
+
+`DesktopShortcutTravel.swift` posts the keys. The shortcuts reach a desktop
+without a window. BetterTile never changes them. The third route needs fewer
+moves than steps alone. With shortcuts for
+Desktops 1 to 7, a visit from 1 to 8 is Control-7 and one step to the right.
+The stop can lie just past the destination if no desktop on the way is as
+close. The steps back can then cross a full-screen Space. The step shortcut
+from the stop must be on before the trip starts. A stop has the same checks
+as any step: its own verified arrival, no user input and the same desktop
+order. Numbers skip full-screen Spaces, and steps do not. Desktop Bar lights
+the destination from the click on, not the stop. The cells keep their widths
+until the desktops are read again, and a name shows only in the wide cell.
+Save Current Setup and Restore Setup use the shortcuts too.
+
+With several displays, the numbers count the desktops of all displays, so
+BetterTile uses only the two step shortcuts. macOS applies them to the display
+under the pointer. A choice in Desktop Bar or Window Switcher never moves the
+pointer. For another display it needs an app with a window on the destination.
+Save Current Setup and Restore Setup put the pointer on that display first.
+
 `requestDesktopActivation` looks for an app whose windows are all on the
 destination. Without one, it accepts an app that reports a window there as its
-focused window. macOS then shows that desktop. BetterTile waits up to 2,200 ms
-for the change to settle. It never tries a second route.
+focused window. macOS must follow an activated app to its desktop. System
+Settings can turn that off, and BetterTile then sends no activation, because it
+would only take the focus. As the second route, the activation also needs
+**Automatically rearrange Spaces based on most recent use** to be off, because
+macOS could otherwise move the app's desktop during the trip. That setting is on
+by default, so a missing value counts as on. When BetterTile knows which window
+the user used last on the destination, it activates only the app of that window.
+It sends nothing if that app also has windows elsewhere, or if any app did not
+answer.
 
-- An empty desktop has no app to activate, so BetterTile cannot switch to it.
-  A Result pill asks the user to switch manually.
-- macOS must follow an activated app to its desktop. System Settings can turn
-  that off. BetterTile does not read the setting. The visit then ends without a
-  desktop change, and BetterTile reports it.
-- An app can be in front although its only window is on the destination. The
-  Accessibility request then still moves the desktop. The fallback request
-  does not.
+macOS can accept the request and stay. After 1,200 ms without a report,
+BetterTile checks the input, desktops and order again and continues with the
+next route. This time starts again when another app comes to the front, because a
+slow app moves its desktop late. If the wait ends in any other way, the trip
+ends too. That includes the limit of 2,200 ms for the whole wait and a newer
+trip. Save Current Setup and Restore Setup do not start with an activation.
+With no usable shortcut from the starting desktop, the activation is the only
+route.
 
-Desktop Bar lights the destination from the click on. The cells keep their
-widths until the desktops are read again, and a name shows only in the wide
-cell.
+macOS names a new desktop only when the slide has ended, about half a second
+after its start, and sends its notice up to 200 ms later. A command that the
+user chooses in that time is for the next desktop. `desktopMotion` reads the
+windows on screen and their desktops: on macOS 27, the windows of the next
+desktop were on screen 50 to 200 ms after the keys, and the old ones left when
+the next desktop was empty. To detect the latter case, `checkingForDepartures`
+looks for a missing window exclusive to the departing desktop. The macOS layer
+rules out hidden apps, closed windows, windows already minimized at launch and
+windows still visible above the normal layer. Direct evidence of an incoming
+window takes precedence.
+
+Apply, Undo, Save Current Layout, Update from Current Desktop, Save Current
+Setup and Restore Setup use `arrival`. On a populated desktop without recent
+keys or motion, a click starts the command immediately. A key in the previous
+400 ms can precede the first visible motion. Even a command shortcut can
+hide a desktop key just before it. Allow 200 ms for the slide to appear.
+During Secure Input BetterTile does not check the key age. A command for
+one display still allows 200 ms. Setup has its own Secure Input check.
+An empty desktop at rest looks like a slide to an empty one, so a command
+chosen there can wait 800 ms.
+
+Once the slide shows, wait up to 1,500 ms for macOS to name the new desktop,
+report the change and update the layout session. A command queued behind
+another can observe a slide for up to 3 seconds. A new desktop on the target
+display restarts the timer. If several key presses could still be queued,
+look for motion for another 200 ms after each user switch, including
+when a command waits behind another one. This includes choices in the
+first 300 ms after the layout session settles. Steps made by the running
+command do not move the choice. Other displays can hold
+the command briefly, but only the chosen display resets its timer. Setup
+checks all displays. A late notice alone does not cancel Apply or Undo
+while the chosen desktops still show. Undo can retry an interrupted read.
+
+Once the running command ends, Apply, capture and Undo check again for
+motion. A slide during this check can delay the command. It cannot
+replace the desktop that the user chose. If the user moved on, a
+capture tries to return there after reading the chosen desktop.
+A queued Apply or capture can wait up to 1,500 ms for the session of
+its chosen desktop. This includes Apply on an edited draft. A later
+choice replaces it and Escape cancels it. Before gathering windows,
+the session must match the visible desktop.
+
+A window that an app has closed but retained can look like the start of
+a switch to an empty desktop. If no incoming window appears, a command
+can check just the missing windows' owners twice near the end of the wait.
+Both times, the same windows must be off screen on the same desktop and
+absent from their owners' Accessibility lists. A failed read or an unknown
+window reference keeps the command waiting until its deadline. Two
+matching reads clear the switch check for this command only. The two
+settled sweeps in `UnreachableWindows` still decide
+which windows count as closed.
+
+If macOS does not return the list of windows on screen, the desktop number
+alone cannot prove that a switch has ended. A failed observation neither
+restarts the timer nor releases a waiting command. If the chosen display
+still slides, has no confirmed desktop or
+has a session belonging to a different desktop at the deadline, stop
+before opening apps, moving windows or writing files. Capture checks the
+session against the window inventory again before using its mode or panes.
+A replaced request releases its observer.
+
+`DesktopPick` keeps the desktop of the choice. With no key in the last
+1.5 seconds, a switch seen only after a click counts as a later gesture.
+With recent keys, a new slide can still belong to an earlier shortcut.
+A key less than 50 ms old can be the command itself. In that case further
+input before the slide pins the choice to the stationary desktop. Once
+motion is visible, a later key does not redirect the choice. A swipe can
+leave no input timestamp. If it coincides with a shortcut, BetterTile cannot
+always tell which came first. It cannot pick a desktop that macOS skips.
+
+The running command can press its own desktop shortcuts. A slide already
+underway when it presses a shortcut still belongs to the user. A step
+that already arrived when the user chose the next command cannot account
+for a later slide, even if its notice has yet to arrive.
+When a stopped step has one possible destination and that desktop
+appears, `confirmStep` records its arrival. A switch back to the desktop
+it just left can then belong to the user. The press time must still
+match, so a late observation cannot finish a newer step.
+
+If a key came after the command's shortcut and before the choice,
+`userOvertakes` allows 200 ms after each arrival for another slide to
+appear. An interrupted step can still arrive for up to 2,300 ms after
+its shortcut. Each desktop that appears starts a new 2,300 ms limit.
+A failed read does not restart it.
+
+The running command can send another shortcut while macOS is still
+showing the desktops the user picked. The waiting choice tracks input
+before each step and checks whether the user stopped that step. This
+keeps the command's own keys and drags from counting as user input.
+After an interruption, the running command waits for that choice before
+it sends another desktop shortcut. Otherwise both could request the
+same desktop and hide the user’s last switch. This uses the existing
+5.25-second limit in `WorkspaceTour.settle`. An uninterrupted command
+or one with no waiting choice does not wait for this check.
+
+An app can be in front although its only window is on the destination. The
+Accessibility request then still moves the desktop. The fallback request
+does not.
+
+Save Current Setup counts a window on the starting desktop as a way back only
+while macOS follows activated apps. An app in front can turn the system
+shortcuts off for itself, as remote-desktop and virtual-machine apps do. No
+public call shows that. The keys then go to that app, no desktop changes, and
+the visit ends.
+
+`VisitObstacle` names what can stop a visit. If **Use desktop shortcuts** is
+off, the Result pill has a **Turn On** button. If macOS has its two step
+shortcuts off, the button opens Keyboard Settings and a second pill keeps the
+steps on screen, because macOS has no public address for the list itself. The
+user makes the change. While shortcuts are missing, the Desktop Bar and Window
+Switcher pages name the desktops without their standard numbered shortcut. A shortcut that is off or has other keys counts as missing.
+Settings reads them when its page opens and when BetterTile becomes active.
+That list needs one display and more than two desktops.
 
 Hover exposes Close and Minimize on the pointed window in Window Switcher
 and Dock app previews. These controls are siblings of the selection button.
@@ -4450,8 +5348,8 @@ settles. It keeps only the last desktop click that reaches it in that time,
 for up to two seconds, lights its number at once and visits that desktop when
 it can act again. It drops the click if the pointer leaves the bar, other input arrives,
 the order changes or another BetterTile action starts. It also drops the click
-if the current desktop is neither where the visit started nor where it was
-going, for example after a swipe. Miniatures keep their number and use session
+if the current desktop is not one that the visit started from, stopped at or
+was going to, for example after a swipe. Miniatures keep their number and use session
 geometry. Hover diagrams clip verified frames to the display, use cached
 app icons and request optional snapshots for eligible windows. An unnamed
 desktop keeps its number in the bar, the list and the grid. Opening any of
@@ -4581,15 +5479,18 @@ and the coordinator's arrival check. Apply Here shows matched
 windows, proposed frames and transfers from other displays. Confirmation
 requires a fresh match to the reviewed plan and target desktop. Empty
 positions use the fitted pane geometry or the saved Manual rectangles.
-Open Apps lists the first preference for each missing app. A separate
-confirmation rechecks the saved document, desktop and installed app.
-Running apps are skipped. This path never submits a placement plan.
+If windows must come first, the review names their apps. The plan then changes
+after the review, so Apply Here submits the layout instead of the reviewed plan.
 
 DesktopNavigation validates the desktop order. DesktopRoute snapshots
-the origin, the destination and the desktops of all displays. Only ordinary
-desktops get numbers.
-A visit requires fresh evidence. Only a verified
-app or exact window can request activation. A failed attempt never opens
+the origin, the destination, the desktops of all displays and the Spaces
+between, including full-screen Spaces. Only ordinary desktops get numbers.
+Each step requires fresh evidence. The shortcut route checks
+the exact system action and idle input, posts one key pair and waits for
+both the key receipt and the expected desktop to settle. The first receipt
+sets the input boundary for the next step. An unconfirmed post ends the
+trip without another post or an activation request. Without a usable shortcut,
+a verified app or exact window can request activation. A failed attempt never opens
 Mission Control. The adapter uses the system Dock and WindowManager
 Accessibility controls only during explicit creation. It checks the display,
 button roles, control count and desktop order again before each press.

@@ -31,6 +31,11 @@ public enum SteppedSizeAcceptance {
               widthShortfall <= maximumShortfall, heightShortfall <= maximumShortfall else { return .rejected }
         return abs(widthShortfall) <= tolerance && abs(heightShortfall) <= tolerance ? .exact : .stepped
     }
+
+    /// The window is where it was asked to be, whatever size its app chose.
+    public static func keepsPlace(requested: BTRect, actual: BTRect, tolerance: Double = 2) -> Bool {
+        abs(actual.minX - requested.minX) <= tolerance && abs(actual.minY - requested.minY) <= tolerance
+    }
 }
 
 /// The lengths a window that resizes in steps takes on one axis, learned

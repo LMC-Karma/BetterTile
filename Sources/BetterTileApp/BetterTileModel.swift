@@ -18,6 +18,7 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
     /// Known windows of the applications that the last complete sweep did not read.
     var unreadableApplicationWindowIDs: Set<WindowID> { get }
     var unreadVisibleApplicationBundles: [String] { get }
+    var unreadApplicationsOnlyOnScreen: Set<String> { get }
     func visibleWindows(recoveringApplicationPIDs: inout Set<Int32>) throws -> [WindowSnapshot]
     func cachedVisibleWindows(refreshing ids: Set<WindowID>) throws -> [WindowSnapshot]?
     func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot]
@@ -26,7 +27,14 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
     var unresolvedPickerSpaces: [WindowID: NativeSpaceID] { get }
     var unlocatedPickerBundles: Set<String> { get }
     var omittedPickerProcesses: Set<Int32> { get }
-    func hasWorkspaceSheet(in bundle: String) -> Bool
+    /// Windows that their applications closed but keep, on a desktop that has shown since.
+    var closedWindowIDs: Set<WindowID> { get }
+    var suspectedClosedWindowIDs: Set<WindowID> { get }
+    func confirmClosedWindows()
+    func applicationBundle(of window: WindowID) -> String?
+    var unreachableWindowNumbers: Set<CGWindowID> { get }
+    func hasShownWorkspaceWindow(processIdentifier: Int32, launchDate: Date) -> Bool
+    func keepsClosedWorkspaceWindow(processIdentifier: Int32, launchDate: Date) -> Bool
     func desktopForActivation(of pid: Int32, onScreen: Set<WindowID>, offScreen: Set<WindowID>) -> NativeDesktopObservation?
     func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation
     var pickerBindingRevision: UInt64 { get }
@@ -36,6 +44,7 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
     func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation?
     func nativeDesktopObservation() -> NativeDesktopObservation?
     func refreshNativeDesktopObservation() -> NativeDesktopObservation?
+    func desktopMotion(checking departures: DesktopDepartureCheck?) -> [DisplayID: NativeDesktopMotion]?
     /// Windows that the last complete sweep did not return, although the
     /// window server showed them on screen. Positive evidence only: empty when
     /// unknown.
@@ -62,11 +71,18 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
 extension AccessibilityWindowSystem: BetterTileWindowSystem {}
 
 extension BetterTileWindowSystem {
+    func desktopMotion(checking departures: DesktopDepartureCheck?) -> [DisplayID: NativeDesktopMotion]? { [:] }
     var pickerVisitSpaces: [WindowID: NativeSpaceID] { [:] }
     var unresolvedPickerSpaces: [WindowID: NativeSpaceID] { [:] }
     var unlocatedPickerBundles: Set<String> { [] }
     var omittedPickerProcesses: Set<Int32> { [] }
-    func hasWorkspaceSheet(in bundle: String) -> Bool { false }
+    var closedWindowIDs: Set<WindowID> { [] }
+    var suspectedClosedWindowIDs: Set<WindowID> { [] }
+    func confirmClosedWindows() {}
+    func applicationBundle(of window: WindowID) -> String? { nil }
+    var unreachableWindowNumbers: Set<CGWindowID> { [] }
+    func hasShownWorkspaceWindow(processIdentifier: Int32, launchDate: Date) -> Bool { false }
+    func keepsClosedWorkspaceWindow(processIdentifier: Int32, launchDate: Date) -> Bool { false }
     func desktopForActivation(of pid: Int32, onScreen: Set<WindowID>, offScreen: Set<WindowID>) -> NativeDesktopObservation? {
         guard let live = refreshNativeDesktopObservation(),
               let hits = (self as? any WindowStackReading)?.windowServerPresence(for: onScreen.union(offScreen)),
@@ -115,6 +131,7 @@ extension BetterTileWindowSystem {
     func displayArrangement() -> DisplayArrangement { DisplayArrangement(displays()) }
     var unreadableApplicationWindowIDs: Set<WindowID> { [] }
     var unreadVisibleApplicationBundles: [String] { [] }
+    var unreadApplicationsOnlyOnScreen: Set<String> { [] }
     func restoreEnhancedUserInterfaceBeforeQuit() {}
 }
 
@@ -185,6 +202,8 @@ final class BetterTileModel {
     var savedLayoutScreenName: @MainActor (DisplayID) -> String? = DisplayFingerprintReader.currentName(for:)
     private(set) var savedLayoutActionTargetName: String?
     private var userActionDisplayID: DisplayID?
+    /// The desktop that each display showed last. A full-screen app is no desktop.
+    private var lastDesktops: [DisplayID: NativeSpaceID] = [:]
     private(set) var savedLayoutShortcutFailures: Set<String> = []
     /// Window actions whose shortcut macOS refused to register.
     private(set) var shortcutFailures: Set<WindowAction> = []
@@ -296,6 +315,8 @@ final class BetterTileModel {
     var appKitWindowGestureFilter = AppKitWindowGestureFilter()
     let dividerResize: DividerOverlayController
     private var resultPill: ResultPillController?
+    /// Save and Restore Setup apply many layouts. Only their own result counts.
+    var silencesStepResults = false
     var resultPillFactory: () -> ResultPillController = { ResultPillController() }
     var focusHaloPresenterFactory: () -> any FocusHaloPresenting = { FocusHaloController() }
     /// Plays the Focus halo. It is made on first use.
@@ -327,7 +348,7 @@ final class BetterTileModel {
     var applicationRequestFrontmost: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     /// Settings and Setup are absent from the managed window inventory.
     var ownWindowFrames: () -> [BTRect]? = { nil }
-    @ObservationIgnored let settingsForeground = SettingsForeground()
+    @ObservationIgnored let settingsForeground: SettingsForeground
 
     func settingsSpace(on display: DisplayID) -> NativeSpaceID? {
         system.nativeDesktopObservation()?.currentSpace(on: display)
@@ -539,6 +560,10 @@ final class BetterTileModel {
     private var tabbedTaskIDs: [DisplayID: UUID] = [:]
     /// The mode and layout to keep if entry cannot place its selected tabs.
     private var tabbedEntryBaselines: [DesktopSessionID: LayoutSession] = [:]
+    /// An app can answer the last frame request of one try during the next.
+    @ObservationIgnored private var savedLayoutRequests: [WindowID: BTRect] = [:]
+    /// A pane that needed no write on one try can become a placement on the next.
+    @ObservationIgnored private var fittedSavedLayoutPanes: [WindowID: BTRect] = [:]
     private var tabbedExiting: Set<DisplayID> = []
     private var tabbedQueuedIntents: [DisplayID: [PendingTabbedIntent]] = [:]
     private var tabbedUndo: [DesktopSessionID: [TabbedUndoStep]] = [:]
@@ -580,6 +605,9 @@ final class BetterTileModel {
     private var tabbedCurtainRecheckTask: Task<Void, Never>?
     private var absenceConfirmationTask: Task<Void, Never>?
     private var arrivalSweepTask: Task<Void, Never>?
+    /// Only explicit Restore supplies a complete layout for the desktops it visits.
+    @ObservationIgnored var restoringDesktops = Set<SavedLayoutDesktop>()
+    @ObservationIgnored private var needsSweepAfterRestore = false
     private(set) var desktopArrivalTask: Task<Void, Never>?
     private var awaitingFirstArrival: Set<DisplayID> = []
     private var missingArrivalCheck: BetterTileClock.Instant?
@@ -609,6 +637,24 @@ final class BetterTileModel {
         var processes: [WindowID: FocusPeerProcess] = [:]
     }
     private var bentoStateBeforeFocus: [DesktopSessionID: BentoFocusSnapshot] = [:]
+    /// Apply brings windows meanwhile. Focus mode stays on for these desktops until one of them gives a window.
+    var keptFocusModes = Set<SavedLayoutDesktop>()
+    /// Apply opens this app for `displayID`. macOS can show the new window on another display first, and it leaves
+    /// that one at once. It gets no pane there, because the other panes would not all go back to their places.
+    struct ArrivingWindow {
+        var app: String, known: Set<WindowID>, displayID: DisplayID
+        func isOnItsWay(_ window: WindowSnapshot) -> Bool {
+            window.displayID != displayID && !known.contains(window.id) && window.bundleIdentifier?.lowercased() == app
+        }
+    }
+    var arrivingWindow: ArrivingWindow? {
+        didSet {
+            guard oldValue != nil else { return }
+            // One that stays gets its pane now.
+            pendingWindowEvents.recordTopologyChange()
+            schedulePendingWindowEvents()
+        }
+    }
     /// The action that sized the Focus mode window, per desktop session. The
     /// same action again ends Focus mode; another one resizes the window.
     private var bentoFocusActions: [DesktopSessionID: WindowAction] = [:]
@@ -643,7 +689,10 @@ final class BetterTileModel {
         var closedWindowIDs: Set<WindowID>
     }
     private var focusRestores: [DisplayID: FocusRestore] = [:]
-    private var focusRestoreSessionIDs: Set<DesktopSessionID> { Set(focusRestores.values.map(\.session.id)) }
+    /// Outside Adaptive no layout waits for the peers, so only a save and an Apply look at such a restore.
+    private var focusRestoreSessionIDs: Set<DesktopSessionID> {
+        Set(focusRestores.values.lazy.map(\.session).filter { $0.mode == .bento }.map(\.id))
+    }
 
     private var focusRestoreGeneration = 0
     /// Nil cancels the restore on every display. A cancelled wait has not
@@ -687,7 +736,8 @@ final class BetterTileModel {
            !requiringUserAction || (focused.isEligible && rule(for: focused).allowsDirectPlacement) {
             return focused.displayID
         }
-        if requiringUserAction { return userActionDisplayID.flatMap { connected.contains($0) ? $0 : nil } }
+        // Only one display leaves no doubt.
+        if requiringUserAction { return userActionDisplayID.flatMap { connected.contains($0) ? $0 : nil } ?? (connected.count == 1 ? connected.first : nil) }
         return activeDisplayID
     }
 
@@ -840,7 +890,7 @@ final class BetterTileModel {
     private var paneGapRelayoutPending = false
     private var paneGapBeforeRelayout: Double?
     /// Keep ordinary event sweeps on the last published gap until the coalesced pass.
-    private var paneGapForLayout: Double { paneGapBeforeRelayout ?? configuration.bentoInnerGap }
+    var paneGapForLayout: Double { paneGapBeforeRelayout ?? configuration.bentoInnerGap }
     var paneGapRelayoutSleep: (Duration) async throws -> Void = { try await BetterTileClock.live.sleep(for: $0) }
     private var configurationSaveTask: Task<Void, Never>?
     private var configurationNeedsSave = false
@@ -902,6 +952,7 @@ final class BetterTileModel {
         self.store = store
         windowPreviews = startRuntime && suppliedSystem == nil ? .live() : .init()
         self.clock = clock
+        settingsForeground = SettingsForeground(clock: clock)
         applicationRecoveryUptime = { uptime?() ?? ProcessInfo.processInfo.systemUptime }
         applicationRecoveryClock = clock
         displayRefreshDebouncer = DisplayRefreshDebouncer(clock: clock)
@@ -3557,7 +3608,7 @@ final class BetterTileModel {
             isWaitingForAccessibilityPermission = false
             permissionPollTask?.cancel()
             system.startWindowObservation()
-            statusMessage = "Accessibility access granted."
+            statusMessage = Self.accessibilityGranted
             workspaceResumed?()
             if recoverWindows { refreshActiveWindows(force: true) }
             focusFrame.refresh()
@@ -3760,6 +3811,11 @@ final class BetterTileModel {
         replayedTransferFrames.removeAll()
         confirmedOverhangs.removeAll()
         tabbedCurtainRecheckTask?.cancel()
+        // A new process cannot tell which windows Focus mode minimized.
+        let peers = sessionStore.retainedSessionIDs.reduce(into: Set<WindowID>()) { ids, id in
+            if let session = sessionStore.retainedSession(id) { ids.formUnion(session.excludedFocusWindowIDs) }
+        }
+        if !peers.isEmpty { _ = coordinator.restoreFocusDropPeers(peers) }
         // A held divider can roll back to pane frames. Finish that rollback
         // before restoring the windows' Native entry frames.
         dividerResize.hideAndCancel()
@@ -4392,6 +4448,7 @@ final class BetterTileModel {
         var reference: BTRect?
         var participants: [WindowID: Int32]
         let restoreRevision: UInt64?
+        var didRecoverDisplay: (@MainActor () -> Void)?
     }
     private var displayHoldRecoveries: [DisplayID: DisplayHoldRecovery] = [:]
     /// Display frames from the last refresh outside a hold. A gesture's
@@ -4671,6 +4728,9 @@ final class BetterTileModel {
         workspaceRuntime?.resumeBindings()
         let closed = confirmedGoneWindowIDs
         let minimized = confirmedMinimizedWindowIDs
+        // A display hold can absorb the Space stabilization that normally
+        // finishes the Settings return. Settle it before restoring window order.
+        settingsForeground.settled()
         refreshActiveWindows(force: true, windows: windows, desktopTransition: true)
         confirmedGoneWindowIDs.formUnion(closed)
         confirmedMinimizedWindowIDs.formUnion(minimized)
@@ -4693,12 +4753,12 @@ final class BetterTileModel {
 
     private func retainDisplayHoldRecovery(owner: LayoutSession, frames: [WindowID: BTRect],
                                            written: [WindowID: [BTRect]], reference: BTRect?,
-                                           restoreRevision: UInt64? = nil) {
+                                           restoreRevision: UInt64? = nil, didRecoverDisplay: (@MainActor () -> Void)? = nil) {
         let participants = Dictionary(uniqueKeysWithValues: observedRuleWindows.filter {
             frames[$0.id] != nil
         }.map { ($0.id, $0.processIdentifier) })
         displayHoldRecoveries[owner.displayID] = DisplayHoldRecovery(owner: owner, frames: frames, written: written,
-            reference: reference, participants: participants, restoreRevision: restoreRevision)
+            reference: reference, participants: participants, restoreRevision: restoreRevision, didRecoverDisplay: didRecoverDisplay)
         tabbedCommittedLayouts.removeValue(forKey: owner.id)
     }
 
@@ -4753,7 +4813,7 @@ final class BetterTileModel {
         for (displayID, recovery) in recoveries {
             let bindingsIntact = { @MainActor in
                 guard let revision = recovery.restoreRevision else { return true }
-                return self.workspaceBindingsAreCurrent(Set(recovery.frames.keys), asOf: revision)
+                return self.validateSavedLayoutBindings(Set(recovery.frames.keys), asOf: revision)
             }
             guard !isHoldingDisplayChange,
                   var owner = sessionStore.session(for: displayID), owner.id == recovery.owner.id,
@@ -4799,13 +4859,16 @@ final class BetterTileModel {
                 !self.isShutDown && self.displayChangeHold.token == token && !self.isHoldingDisplayChange
                     && self.sessionStore.isCurrent(owner.id, revision: revision, on: displayID)
                     && self.displayHoldDesktopIsCurrent(owner) && bindingsIntact()
+                    && (recovery.restoreRevision == nil || windows.allSatisfy {
+                        recovery.frames[$0.id] == nil || self.rule(for: $0).allowsBentoParticipation
+                    })
             }
             // Every window can keep a newer frame; then nothing needs writing.
             let outcome: WindowMutationOutcome = placements.isEmpty ? .applied : coordinator.applyPlacements(placements,
                 recordHistory: false, revalidateBeforeEachWrite: true, validating: valid)
             if outcome.isApplied {
                 owner.recordProposedFrames(Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) }))
-                _ = sessionStore.commit(owner, replacing: revision)
+                if sessionStore.commit(owner, replacing: revision) != nil, bindingsIntact() { recovery.didRecoverDisplay?() }
             } else if valid() {
                 suspendAutomaticBentoWrites(displayID: displayID, sessionID: owner.id,
                     error: "The interrupted layout could not be restored. Use Repair Layout.")
@@ -4831,6 +4894,7 @@ final class BetterTileModel {
         // Only a newer mode choice replaces a Tabbed exit in progress; `setMode`
         // records its own request. Other explicit actions keep the exit.
         displayHoldRecoveries.removeValue(forKey: displayID)
+        savedLayoutApplier?.userActed(on: displayID)
         guard isHoldingDisplayChange else { return }
         // A shortcut can reach the replacement display before the hold settles.
         // Retain the absent screen's sessions before activating that target.
@@ -4883,7 +4947,7 @@ final class BetterTileModel {
         checkedSuppressedArrival = false
         invalidateMenuPanelFocusReplay()
         menuRestoresAwaitingFrames.removeAll()
-        savedLayoutApplier?.cancel()
+        savedLayoutApplier?.desktopDidChange()
         cancelPaneApplicationRequest()
         #if DEBUG
         tracePendingArrivals("arrival_dropped", reason: "space_stabilization_restarts_discovery")
@@ -5611,6 +5675,10 @@ final class BetterTileModel {
                     sessionStore.removeMinimizedTabbedWindow(windowID)
                     displayChangeActiveMinimizedWindows.insert(windowID)
                 }
+            }
+            if event.kind == .restored {
+                // The active desktop handles the return below unless the event is buffered.
+                sessionStore.forgetRestoredFocusPeer(windowID, includingActive: isHoldingDisplayChange || isStabilizingSpace)
             }
             if event.kind == .restored || event.kind == .destroyed {
                 displayChangeDeferredMinimizedWindows.remove(windowID)
@@ -7405,6 +7473,8 @@ final class BetterTileModel {
     /// - Parameter windows: Every window of a complete, settled read.
     private func recordEmptyDesktops(_ windows: [WindowSnapshot], observation: NativeDesktopObservation?) {
         guard let observation else { return emptyDesktops.removeAll() }
+        // A later save or restore then needs no visit to find these windows.
+        if canRememberWorkspaceChanges { system.confirmClosedWindows() }
         let shown = observation.windowsOnCurrentSpaces(windows).filter { !$0.isMinimized }
         let minimized = Set(windows.lazy.filter(\.isMinimized).map(\.id))
         // A window can go to a desktop that is not on screen.
@@ -7509,7 +7579,8 @@ final class BetterTileModel {
     /// tab; its backdrop covers the rest of the pane.
     private func bentoEligible(_ windows: [WindowSnapshot]) -> [WindowSnapshot] {
         windows.filter {
-            guard !confirmedMinimizedWindowIDs.contains($0.id), rule(for: $0).allowsBentoParticipation else { return false }
+            guard !confirmedMinimizedWindowIDs.contains($0.id), rule(for: $0).allowsBentoParticipation,
+                  arrivingWindow?.isOnItsWay($0) != true else { return false }
             if sessionStore.session(for: $0.displayID)?.mode == .tabbed { return true }
             return $0.constraints.isResizable && $0.constraints.isMovable
         }
@@ -8052,6 +8123,12 @@ final class BetterTileModel {
                 guard sessionStore.session(for: display.id)?.mode == .bento else { continue }
             }
             if savedLayoutApplier?.ownedDisplayID == display.id { continue }
+            if !desktopTransition, savedLayoutApplier?.sourceDisplayIDs.contains(display.id) == true {
+                // `didFinish` of the applier runs this check.
+                deferredWindowIDs.formUnion(transferMembers(on: display.id))
+                pendingWindowEvents.recordTopologyChange()
+                continue
+            }
             // A shared layout cannot admit arrivals over an unresolved native snap.
             if unresolvedRecoveryDisplays.contains(display.id),
                sessionStore.session(for: display.id)?.mode == .bento,
@@ -8170,7 +8247,8 @@ final class BetterTileModel {
             if activation.session.mode == .tabbed {
                 refreshTabbedSession(
                     activation.session, display: display, windows: displayWindows,
-                    closed: consumedDestroyedWindowIDs,
+                    // An app can keep a closed window without a closed event.
+                    closed: consumedDestroyedWindowIDs.union(system.closedWindowIDs),
                     away: consumedMinimizedWindowIDs
                         .union(windows.filter { $0.displayID != display.id || !$0.isEligible }.map(\.id))
                         .union(activation.session.tabbedState?.windowIDs.filter { id in
@@ -8193,7 +8271,11 @@ final class BetterTileModel {
                 arrivalTrace.disposition("adaptive_plan_started", windowID: window.id, reason: "ambient_reconcile")
             } }
             #endif
-            let arrivalSession = activation.session
+            var arrivalSession = activation.session
+            let desktop = nativeObservation?.currentSpace(on: display.id).map { SavedLayoutDesktop(displayID: display.id, spaceID: $0) }
+            if let desktop, let returns = savedLayoutApplier?.lateReturns(to: desktop, among: displayWindows, observation: nativeObservation) {
+                for (id, earlier) in returns { Self.recognize(id, from: earlier, in: &arrivalSession) }
+            }
             let knownSpaceWindowIDs = self.knownSpaceWindowIDs(
                 on: display.id, eligible: eligible, observation: nativeObservation)
             let transition = ambientReconciler.transition(
@@ -8229,12 +8311,16 @@ final class BetterTileModel {
             // window that left while the user was away, or closed just before
             // the switch, gives its room back in normal sweeps too: they
             // corroborate its absence and then remove its pane.
+            // A desktop with one window has no tree yet. A second window that
+            // arrived while it was hidden needs the same normal sweep.
+            if desktopTransition, activation.session.mode == .bento, !activation.session.isBentoInitialized,
+               !activation.wasCreated, displayWindows.count > 1 { scheduleArrivalSweep(for: activation.session) }
             if desktopTransition, activation.session.mode == .bento, activation.session.isBentoInitialized {
                 let layout = transition.session.bentoState
                 let known = Set(layout.root?.windowIDs ?? []).union(layout.floatingWindowIDs)
                 let observed = Set(displayWindows.map(\.id))
                 if !observed.subtracting(known).isEmpty {
-                    scheduleArrivalSweep()
+                    scheduleArrivalSweep(for: activation.session)
                 }
                 // A suspended session runs no reducer, and a held window keeps
                 // its pane, so neither needs the follow-up.
@@ -8242,7 +8328,7 @@ final class BetterTileModel {
                    !Set(layout.root?.windowIDs ?? []).subtracting(observed)
                        .subtracting(heldWindowIDs(among: knownSpaceWindowIDs, on: display.id,
                            eligible: eligible, observation: nativeObservation)).isEmpty {
-                    scheduleAbsenceConfirmation()
+                    scheduleAbsenceConfirmation(for: activation.session)
                 }
             }
 
@@ -8313,6 +8399,7 @@ final class BetterTileModel {
                 sweepCommitted = sweepCommitted && committed
                 sweepNeedsRetry = sweepNeedsRetry || !committed
             }
+            if sweepCommitted, let desktop { savedLayoutApplier?.endLateReturns(to: desktop, of: Set(displayWindows.map(\.id))) }
             announceBentoOverflow(before: activation.session, on: display, windows: displayWindows)
         }
         if sweepCommitted {
@@ -8582,11 +8669,31 @@ final class BetterTileModel {
     private func logHeldAbsences(in session: LayoutSession) {
         if !session.presence.pending.isEmpty {
             Self.bentoLog.debug("holding absent panes until closure is confirmed")
-            scheduleAbsenceConfirmation()
+            scheduleAbsenceConfirmation(for: session)
         }
     }
 
-    private func scheduleArrivalSweep() {
+    /// Do not arrange a desktop automatically just before Restore replaces its layout.
+    /// This defers only the extra checks for arrivals and closures. Window events,
+    /// pending writes and checks for other desktops still run as usual.
+    private func deferSweepForRestore(_ session: LayoutSession) -> Bool {
+        guard let space = session.nativeSpaceID,
+              restoringDesktops.contains(.init(displayID: session.displayID, spaceID: space)) else { return false }
+        needsSweepAfterRestore = true
+        return true
+    }
+
+    /// Recheck what is visible after success, cancellation or interruption. Hidden
+    /// desktops get the usual arrival and closure checks on their next visit.
+    func resumeAdaptiveSweeps() {
+        restoringDesktops.removeAll()
+        guard needsSweepAfterRestore else { return }
+        needsSweepAfterRestore = false
+        scheduleArrivalSweep()
+    }
+
+    private func scheduleArrivalSweep(for session: LayoutSession? = nil) {
+        if let session, deferSweepForRestore(session) { return }
         guard arrivalSweepTask == nil, !isShutDown else { return }
         arrivalSweepTask = Task { @MainActor [clock, weak self] in
             try? await clock.sleep(for: .milliseconds(400))
@@ -8601,8 +8708,8 @@ final class BetterTileModel {
     /// no destroyed event arrives and closure waited for the watchdog's
     /// sweeps. While a pane is missing, sweep again shortly so the required
     /// consecutive misses accumulate in under a second.
-    private func scheduleAbsenceConfirmation() {
-        guard absenceConfirmationTask == nil, !isShutDown else { return }
+    private func scheduleAbsenceConfirmation(for session: LayoutSession) {
+        guard !deferSweepForRestore(session), absenceConfirmationTask == nil, !isShutDown else { return }
         absenceConfirmationTask = Task { @MainActor [clock, weak self] in
             try? await clock.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled else { return }
@@ -8791,18 +8898,23 @@ final class BetterTileModel {
     /// the Result pills setting allows it. Internal so tests can present each kind.
     /// - Parameter feedback: A pill that already says what went wrong,
     ///   used instead of one read from `error`.
+    /// - Parameter finishingSetup: The Save or Restore that worked completely.
+    ///   It changes only how its notice ends.
     func presentActionResult(
         succeeded: Bool,
         error: String? = nil,
         successMessage: String? = nil,
         feedback: ResultPillFeedback? = nil,
-        displayID: DisplayID?
+        displayID: DisplayID?,
+        finishingSetup: SetupProgress.Operation? = nil,
+        setupIssue: SetupIssue? = nil
     ) {
         focusHalo.actionFinished(succeeded: succeeded)
         let feedback = feedback ?? (succeeded
             ? successMessage.map(ResultPillFeedback.success) ?? ResultPillFeedback.success()
             : ResultPillFeedback.failure(error))
         lastActionFeedback = feedback
+        guard !silencesStepResults else { return }
         let workArea: BTRect?
         if let displayID {
             workArea = system.workArea(for: displayID)
@@ -8810,13 +8922,34 @@ final class BetterTileModel {
             let displays = system.displays()
             workArea = (displays.first(where: \.isMain) ?? displays.first)?.visibleFrame
         }
-        guard let workArea else { return }
-        // A suppressed pill still replaces the older one, so no stale pill outlives it.
-        guard resultPillsShow(feedback.kind) else { resultPill?.hide(); return }
+        // The display can be gone. The notice of a longer command has no time limit, so its result still ends it.
+        guard let workArea else { resultPill?.hide(); return }
+        // The check belongs to Save or Restore itself. Ordinary result messages,
+        // including an optional explanation after the check, keep the user's setting.
+        let completedSetup = succeeded && feedback.kind == .success ? finishingSetup : nil
+        guard completedSetup != nil || setupIssue != nil || resultPillsShow(feedback.kind) else { resultPill?.hide(); return }
         let controller = resultPill ?? resultPillFactory()
         resultPill = controller
         controller.overlayAppearance = configuration.overlayAppearance
-        controller.show(feedback, in: workArea)
+        controller.show(feedback, in: workArea, finishingSetup: completedSetup, setupIssue: setupIssue) { [weak self] in
+            self?.resultPillsShow(.success) == true
+        }
+    }
+
+    /// Says what a longer command does now. It is not a result, so nothing else changes.
+    /// - Parameter setup: Only for Save and Restore. The other commands keep the plain notice.
+    func presentProgress(_ title: String, detail: String, displayID: DisplayID, setup: SetupProgress? = nil) {
+        guard setup != nil || resultPillsShow(.success), let display = system.display(id: displayID) else { return }
+        let controller = resultPill ?? resultPillFactory()
+        resultPill = controller
+        controller.overlayAppearance = configuration.overlayAppearance
+        controller.show(.progress(title, detail: detail, setup: setup), on: display)
+    }
+
+    func hideProgress() { resultPill?.hide() }
+
+    func hideSetupProgress() {
+        if resultPill?.isShowingSetup == true { resultPill?.hide() }
     }
 
     /// The one Result pills gate. Every pill passes here after the caller
@@ -8831,7 +8964,7 @@ final class BetterTileModel {
     /// suppresses, on every display. Pills the setting still allows stay.
     private func hideSuppressedResultPills() {
         for controller in [resultPill].compactMap({ $0 }) + Array(automaticResultPills.values) {
-            guard let kind = controller.visibleKind, !resultPillsShow(kind) else { continue }
+            guard !controller.isShowingSetup, let kind = controller.visibleKind, !resultPillsShow(kind) else { continue }
             controller.hide()
         }
     }
@@ -9507,7 +9640,7 @@ extension BetterTileModel {
     private static let tabCommandsUnavailable = "Tab commands work on Tabbed desktops."
 
     private func performTabbedCommand(_ action: WindowAction, windowID: WindowID?, displayID: DisplayID,
-                                      expectedSpaceID: NativeSpaceID? = nil) {
+                                      expectedSpaceID: NativeSpaceID? = nil, fromQueue: Bool = false) {
         guard activeMode(for: displayID) == .tabbed else {
             presentLayoutWheelUnavailable(Self.tabCommandsUnavailable, displayID: displayID)
             return
@@ -9566,7 +9699,7 @@ extension BetterTileModel {
             }
             focusHalo.actionFocuses(id)
         }
-        handleTabbed(intent, on: displayID)
+        handleTabbed(intent, on: displayID, fromQueue: fromQueue)
     }
 
     private func performTabbedSnap(_ action: WindowAction, windowID: WindowID, displayID: DisplayID,
@@ -10462,8 +10595,9 @@ extension BetterTileModel {
     ///   before the placement. A selection that follows a focus change the
     ///   user made does not: that window is already in front.
     private func handleTabbed(_ intent: TabbedUIIntent, on displayID: DisplayID, raisesEarly: Bool = true,
-                              tabVisit: WorkspaceVisitCheck.TabSelection? = nil) {
-        if raisesEarly { releaseDisplayChangeHoldForUserAction(on: displayID) }
+                              tabVisit: WorkspaceVisitCheck.TabSelection? = nil, fromQueue: Bool = false) {
+        // The original choice already interrupted any earlier Apply. Finishing it cannot interrupt a later one.
+        if raisesEarly && !fromQueue { releaseDisplayChangeHoldForUserAction(on: displayID) }
         // A manual destination supersedes the request. Observing focus on another
         // pane only changes selection; the captured destination still owns the arrival.
         if raisesEarly { cancelPaneApplicationRequest() }
@@ -10963,9 +11097,10 @@ extension BetterTileModel {
                 }) { continue }
             }
             switch intent {
-            case let .ui(intent): handleTabbed(intent, on: displayID)
+            case let .ui(intent): handleTabbed(intent, on: displayID, fromQueue: true)
             case let .snap(id, action, space): performTabbedSnap(action, windowID: id, displayID: displayID, expectedSpaceID: space)
-            case let .command(action, id, space): performTabbedCommand(action, windowID: id, displayID: displayID, expectedSpaceID: space)
+            case let .command(action, id, space):
+                performTabbedCommand(action, windowID: id, displayID: displayID, expectedSpaceID: space, fromQueue: true)
             }
         }
         guard !isTabbedBusy(on: displayID) else { return }
@@ -11026,6 +11161,8 @@ extension BetterTileModel {
         tabbedFocusTask = Task { @MainActor [weak self] in
             try? await clock.sleep(for: delay)
             guard let self, !Task.isCancelled, !self.isStabilizingSpace else { return }
+            // Showing a tab writes its frame. `didFinish` of the applier comes back to this.
+            guard self.savedLayoutApplier?.ownedDisplayID == nil else { return }
             // An unreadable focus cannot become readable by retrying after each
             // placement, so only busy displays keep the refresh pending.
             let focused = (try? self.system.focusedWindow()) ?? nil
@@ -11086,7 +11223,9 @@ extension BetterTileModel {
         focusWarning = nil
         focusWarningTask?.cancel()
         if statusMessage == Self.unconfirmedPickerFocus { statusMessage = nil }
-        if lastActionFeedback?.message == Self.unconfirmedFocusTitle { resultPill?.hide() }
+        if lastActionFeedback?.message == Self.unconfirmedFocusTitle, resultPill?.isShowingSetup != true {
+            resultPill?.hide()
+        }
     }
 
     private func confirmLocalPickerFocus(_ id: WindowID, pick: WorkspaceVisitCheck.TabSelection,
@@ -12051,7 +12190,7 @@ extension BetterTileModel {
             let instances = paneApplicationLauncher.runningInstances(of: application)
             guard instances.count == 1, let instance = instances.first,
                   let running = RunningApplicationLookup.application(processIdentifier: instance.processIdentifier),
-                  running.bundleIdentifier == application.id, running.launchDate == instance.launchDate else { return }
+                  running.bundleIdentifier == application.id, !running.isTerminated, instance.sameLaunch(as: .init(running)) else { return }
             running.activate()
         case .chooseAnotherApp:
             tabbedOverlays[request.displayID]?.showPaneApplicationPicker(request.paneID)
@@ -12262,16 +12401,14 @@ extension BetterTileModel {
         guard savedLayoutActions.entries.contains(where: { $0.file == file }) else {
             return "This Saved Layout is no longer in the library."
         }
-        return savedLayoutApplier?.isBusy == false ? nil : "Another layout is applying. Try again when it finishes."
+        return savedLayoutApplier == nil ? "Saved Layouts are unavailable." : nil
     }
 
     /// The wheel names its display. The other surfaces undo the last Apply on any display.
     func undoApplyProblem(on displayID: DisplayID?) -> String? {
-        guard let applier = savedLayoutApplier, !applier.isBusy else {
-            return "Another layout is applying. Try again when it finishes."
-        }
-        // An earlier Apply or a restored workspace can still be undone.
-        if displayID.map(applier.canUndo(on:)) ?? applier.canUndo { return nil }
+        // An earlier Apply or a restored workspace can still be undone. An Undo waits for a command
+        // that runs, and an Apply that runs can be undone after it.
+        if let applier = savedLayoutApplier, applier.hasCurrentUndo(on: displayID) || applier.isApplyingLayout(on: displayID) { return nil }
         guard savedLayoutsEnabled else { return Self.savedLayoutsOff }
         return displayID == nil ? "There is no Apply to undo." : "There is no Apply to undo on this display."
     }
@@ -12286,20 +12423,81 @@ extension BetterTileModel {
     func saveCurrentLayoutProblem(on displayID: DisplayID?, inUse: CommandTarget.DisplayInUse? = nil) -> String? {
         guard savedLayoutsEnabled else { return Self.savedLayoutsOff }
         guard hasAccessibilityPermission else { return "Save Current Layout needs Accessibility access." }
-        guard savedLayoutApplier?.isBusy == false else { return "Wait until Apply finishes." }
         return captureDisplayID(displayID, inUse) == nil ? "Focus an app window to save its layout." : nil
     }
 
     /// The capture of the Saved Layouts page, without the page.
     func saveCurrentLayout(on displayID: DisplayID?) {
         guard let display = captureDisplayID(displayID, nil) else { return }
+        withEveryWindow(of: display) { [weak self] in self?.captureCurrentLayout(on: display) } refused: { [weak self] in
+            self?.presentActionResult(succeeded: false, feedback: $0 == Self.saveCancelled
+                ? .layoutResult(title: "Save cancelled", detail: "Nothing was saved.", kind: .warning, actions: [])
+                : .failure(title: "Couldn’t save the layout", detail: $0), displayID: display)
+        }
+    }
+
+    private static let otherDesktopShows = "Another desktop shows now."
+    /// The user stopped the save. That is no failure.
+    static let saveCancelled = "Save cancelled. Nothing was saved."
+
+    /// A layout is about all windows of a desktop, so Focus mode ends before a capture.
+    /// - Parameter refused: Gets the reason when something changed while the windows came back.
+    func withEveryWindow(of display: DisplayID, named name: String = "Save Current Layout", hasWaited: Bool = false,
+                         _ capture: @escaping @MainActor () -> Void, refused: @escaping @MainActor (String) -> Void) {
+        guard let applier = savedLayoutApplier else { return capture() }
+        let captureRefused: @MainActor (any Error) -> Void = {
+            refused($0 is CancellationError ? Self.saveCancelled : $0.localizedDescription)
+        }
+        let arrival = hasWaited || applier.mustWait ? nil : applier.arrival(display) { refused(Self.saveCancelled) }
+        if arrival != nil || applier.mustWait {
+            let place = arrival == nil ? applier.place(on: display) { [weak self] in applier.destination(display) ?? self?.shownDesktop(on: display) } : nil
+            applier.whenIdle(.capture, named: name, after: arrival ?? place?.answer { refused(Self.saveCancelled) }) { [weak self] arrived in
+                guard let self, savedLayoutsEnabled else { return refused(Self.savedLayoutsOff) }
+                guard arrived else { return refused(SavedLayoutApplier.unconfirmedDesktop) }
+                let home = place?.value ?? arrival?.desktop()
+                guard home.map({ applier.goTo != nil || self.isShown($0) }) ?? (arrival != nil) else { return refused(Self.otherDesktopShows) }
+                let go: @MainActor (BetterTileModel, _ comesBack: Bool) -> Void = { model, comesBack in
+                    guard let home, !model.isShown(home) else { return model.withEveryWindow(of: display, named: name, hasWaited: true, capture, refused: refused) }
+                    // The command before it went back to its own desktop, or the user already went on. The user chose this one.
+                    applier.captureAfterFocus(on: display, at: home, comesBack: comesBack, refused: captureRefused) { [weak model] in
+                        guard let model, model.savedLayoutsEnabled else { return refused(Self.savedLayoutsOff) }
+                        guard model.isShown(home) else { return refused(Self.otherDesktopShows) }
+                        capture()
+                    }
+                }
+                guard let notice = sessionArrival(of: home) else { return go(self, arrival != nil || place?.waitedAtRelease == true) }
+                applier.whenIdle(.capture, named: name, after: .init(check: notice, dropped: { refused(Self.saveCancelled) })) { [weak self] arrived in
+                    guard let self, savedLayoutsEnabled else { return refused(Self.savedLayoutsOff) }
+                    guard arrived else { return refused(SavedLayoutApplier.unconfirmedDesktop) }
+                    // The user stood there until now.
+                    go(self, true)
+                }
+            }
+            return
+        }
+        applier.dropNextAction()
+        guard isInFocusMode(display) || focusRestores[display] != nil else { return capture() }
+        let desktop = sessionStore.session(for: display)?.nativeSpaceID
+        applier.captureAfterFocus(on: display, refused: captureRefused) { [weak self] in
+            guard let self, savedLayoutsEnabled else { return refused(Self.savedLayoutsOff) }
+            guard sessionStore.session(for: display)?.nativeSpaceID == desktop else { return refused(Self.otherDesktopShows) }
+            capture()
+        }
+    }
+
+    private func captureCurrentLayout(on display: DisplayID) {
         let editor = SavedLayoutEditor(files: savedLayoutActions.files)
-        let message = SavedLayoutQuickCapture.save(model: self, editor: editor, displayID: display)
+        var leftOut: String?
+        let message = SavedLayoutQuickCapture.save(model: self, editor: editor, displayID: display) { leftOut = $0 }
         savedLayoutActions.refresh()
         let name = editor.url == nil ? nil : editor.document?.name
-        statusMessage = name == nil ? message : nil
-        presentActionResult(succeeded: name != nil, feedback: name.map { .success("Saved “\($0)”") }
-            ?? .failure(title: "Couldn’t save the layout", detail: message), displayID: display)
+        statusMessage = name == nil ? message : leftOut
+        let problem: ResultPillFeedback = editor.messageStatus?.kind == .bad
+            ? .failure(title: "Couldn’t save the layout", detail: message)
+            : .layoutResult(title: "Nothing to save yet", detail: message, kind: .warning, actions: [])
+        presentActionResult(succeeded: name != nil, feedback: name.map { name in
+            leftOut.map { .layoutResult(title: "Saved “\(name)”", detail: $0, kind: .success, actions: []) } ?? .success("Saved “\(name)”")
+        } ?? problem, displayID: display)
     }
 
     // MARK: Command shortcuts
@@ -12505,7 +12703,7 @@ extension BetterTileModel {
         }
         let visible = try windows ?? (refresh ? observeVisibleWindows() : observedRuleWindows)
         guard let observation = refresh ? system.refreshNativeDesktopObservation() : system.nativeDesktopObservation() else {
-            throw SavedLayoutFileError(message: "Desktop observations are unavailable. Saved Layouts are paused.")
+            throw SavedLayoutFileError(message: "macOS couldn’t identify the current desktop. Saved Layouts are paused.")
         }
         let displays = system.displays()
         let ready = Set(displays.filter { display in
@@ -12527,7 +12725,7 @@ extension BetterTileModel {
                 sessionStore.session(for: display.id)?.followed.map { (display.id, $0) }
             }), sessionOwners: Dictionary(uniqueKeysWithValues: displays.compactMap { display in
                 sessionStore.session(for: display.id).map { (display.id, $0) }
-            }), stackingOrder: order, workspaceBindingRevision: workspaceBindingRevision)
+            }), stackingOrder: order, workspaceBindingRevision: workspaceBindingRevision, closedWindowIDs: confirmedGoneWindowIDs)
     }
 
     /// A menu/shortcut target is refreshed on events and on the click, never while rendering.
@@ -12542,6 +12740,9 @@ extension BetterTileModel {
         let connected = system.connectedDisplayIDs()
         if let displayID { rememberUserActionDisplay(displayID, connectedIDs: connected) }
         savedLayoutApplier?.updateUndoDesktops(observation, connected: connected)
+        for (display, space) in observation?.currentSpaceByDisplay ?? [:] where observation?.fullscreenSpaceIDs.contains(space) == false {
+            lastDesktops[display] = space
+        }
         savedLayoutFollowingDisplayID = actionDisplayID(requiringUserAction: true, connectedIDs: connected)
         savedLayoutActionTargetName = savedLayoutFollowingDisplayID.flatMap { id in
             savedLayoutScreenName(id) ?? "Selected screen"
@@ -12564,13 +12765,11 @@ extension BetterTileModel {
     }
 
     @discardableResult func applySavedLayoutAction(_ file: String, display requested: DisplayID? = nil,
-                                                on expected: SavedLayoutDesktop? = nil, reviewed: SavedLayoutReview? = nil, selectedInSettings: Bool = false) -> Bool {
+                                                on expected: SavedLayoutDesktop? = nil, reviewed: SavedLayoutReview? = nil, selectedInSettings: Bool = false,
+                                                hasWaited: Bool = false) -> Bool {
         invalidateMenuPanelFocusReplay()
         guard savedLayoutsEnabled else { statusMessage = Self.savedLayoutsOff; return false }
-        guard let applier = savedLayoutApplier, !applier.isBusy else {
-            statusMessage = "Another layout is applying. Try again when it finishes."
-            savedLayoutActions.message = statusMessage; return false
-        }
+        guard let applier = savedLayoutApplier else { return false }
         if let reviewed {
             guard workspaceAvailable, reviewed.desktop == expected,
                   reviewed.generation == spaceStabilizationGeneration else { return false }
@@ -12581,30 +12780,95 @@ extension BetterTileModel {
         guard !selectedInSettings || selected != nil,
               let display = reviewed?.desktop.displayID ?? selected ?? requested ?? actionDisplayID(requiringUserAction: true),
               system.connectedDisplayIDs().contains(display) else {
-            statusMessage = "Focus an app window to apply a layout."
+            statusMessage = hasWaited ? SavedLayoutApplier.displayIsAway : "Focus an app window to apply a layout."
             savedLayoutActions.message = statusMessage; return false
         }
         do {
-            if let expected {
+            // An Apply that had to wait goes back to its desktop by itself.
+            if let expected, !hasWaited || reviewed != nil {
                 guard expected.displayID == display, !defersWindowEventWork,
                       let observation = system.refreshNativeDesktopObservation(),
                       observation.currentSpace(on: display) == expected.spaceID,
                       observation.allowsAutomaticLayout(on: display) else { return false }
             }
             let document = try savedLayoutActions.load(file)
-            if let reviewed, reviewed.document != document { return false }
+            if let reviewed, reviewed.document != document {
+                statusMessage = SavedLayoutApplier.fileChanged
+                return false
+            }
+            let arrival = hasWaited || applier.mustWait ? nil : applier.arrival(display) { [weak self] in
+                self?.statusMessage = SavedLayoutApplier.cancelled
+            }
+            if arrival != nil || applier.mustWait {
+                // The user is on the way to another desktop, and the layout is for that one.
+                let place = arrival == nil ? applier.place(on: display) : nil
+                let desktop = expected ?? place?.value, isKnown = arrival == nil && (expected != nil || place?.isKnown != false)
+                // The same layout is already on its way. It stays the last one that the user chose.
+                // A save, a restore or a capture that waits still follows.
+                if isKnown, applier.isApplying(document, on: display, desktop: desktop) {
+                    if [.apply, .undo].contains(applier.waitingRequest) { applier.dropNextAction() }
+                    return true
+                }
+                // During a switch the provisional desktop can still be the one this Apply started on.
+                // Only a confirmed match makes the second choice a duplicate.
+                let repeatedOn = isKnown ? nil : applier.applyingDesktop(for: document, on: display)
+                guard !isKnown || applier.canWait(for: desktop, on: display) else {
+                    statusMessage = SavedLayoutApplier.desktopNotReady
+                    savedLayoutActions.message = statusMessage
+                    return false
+                }
+                statusMessage = nil
+                applier.whenIdle(.apply, named: "“\(document.name)”", after: arrival ?? place?.answer { [weak self] in
+                    self?.statusMessage = SavedLayoutApplier.cancelled
+                }) { [weak self] arrived in
+                    guard let self else { return }
+                    guard arrived else { return applier.refuse(SavedLayoutApplier.unconfirmedDesktop, on: display) }
+                    statusMessage = nil
+                    let desktop = expected ?? place?.value ?? arrival?.desktop()
+                    if let repeatedOn, desktop == repeatedOn { return }
+                    if place != nil, !applier.canWait(for: desktop, on: display) { return applier.refuseToWait(on: display) }
+                    goOnApplying(file, document, display: display, on: desktop, reviewed: reviewed, selectedInSettings: selectedInSettings)
+                }
+                return true
+            }
+            // A closed app must not open for a desktop that BetterTile does not have yet.
+            if let notice = sessionArrival(of: expected) {
+                statusMessage = nil
+                applier.whenIdle(.apply, named: "“\(document.name)”", after: .init(check: notice, dropped: { [weak self] in
+                    self?.statusMessage = SavedLayoutApplier.cancelled
+                })) { [weak self] arrived in
+                    guard let self else { return }
+                    guard arrived else { return applier.refuse(SavedLayoutApplier.unconfirmedDesktop, on: display) }
+                    goOnApplying(file, document, display: display, on: expected, reviewed: reviewed, selectedInSettings: selectedInSettings)
+                }
+                return true
+            }
             savedLayoutActions.message = nil
             rememberUserActionDisplay(display)
             releaseDisplayChangeHoldForUserAction(on: display)
             savedLayoutActionFile = file
             applier.start(document, displayID: display, positions: .init(file: file, store: .init(files: savedLayoutActions.files)),
-                          requiring: expected, reviewed: reviewed)
+                          requiring: expected, reviewed: reviewed, hasWaited: true)
             refreshSavedLayoutActionTarget()
             return true
         } catch {
-            statusMessage = "This Saved Layout could not be opened. Reload the library and try again."
+            statusMessage = hasWaited ? "This Saved Layout could not be opened."
+                : "This Saved Layout could not be opened. Reload the library and try again."
             savedLayoutActions.message = statusMessage; savedLayoutActions.refresh(); return false
         }
+    }
+
+    /// The wait of an Apply is over. Only the layout that the user chose may open its apps.
+    private func goOnApplying(_ file: String, _ document: SavedLayoutDocument, display: DisplayID, on desktop: SavedLayoutDesktop?,
+                              reviewed: SavedLayoutReview?, selectedInSettings: Bool) {
+        if let now = try? savedLayoutActions.load(file), now != document {
+            statusMessage = SavedLayoutApplier.fileChanged
+            savedLayoutActions.message = statusMessage
+            return presentActionResult(succeeded: false, error: SavedLayoutApplier.fileChanged, displayID: display)
+        }
+        guard !applySavedLayoutAction(file, display: display, on: desktop, reviewed: reviewed,
+                                     selectedInSettings: selectedInSettings, hasWaited: true) else { return }
+        presentActionResult(succeeded: false, error: statusMessage ?? SavedLayoutApplier.reviewChanged, displayID: display)
     }
 
     func handleSavedLayoutShortcut(_ file: String) {
@@ -12702,7 +12966,9 @@ extension BetterTileModel {
                 return try self.savedLayoutApplySnapshot(refresh: true)
             }, commit: { [weak self] plan, desktop, snapshot, isCurrent in
                 guard let self else { return false }
-                return await self.commitSavedLayout(plan, desktop: desktop, snapshot: snapshot, isCurrent: isCurrent)
+                let committed = await self.commitSavedLayout(plan, desktop: desktop, snapshot: snapshot, isCurrent: isCurrent)
+                self.returnToAdaptive(snapshot.adaptiveSources)
+                return committed
             })
         applier.workspaceBindingsAreCurrent = { [weak self] ids, revision in
             self?.workspaceBindingsAreCurrent(ids, asOf: revision) == true
@@ -12716,6 +12982,7 @@ extension BetterTileModel {
                   session.nativeSpaceID == desktop.spaceID else { return nil }
             return session.id
         }
+        applier.focusPlannedTab = { [weak self] in self?.focusPlannedTab(of: $0, on: $1) }
         applier.prepareAppGroups = { [weak self] in await self?.appGroupsLoadTask?.value }
         applier.placementSnapshot = { [weak self] in
             guard let self else { throw CancellationError() }
@@ -12732,13 +12999,36 @@ extension BetterTileModel {
         applier.displayName = { [weak self] id, displays in
             savedLayoutDisplayName(id, among: displays) { self?.savedLayoutScreenName($0) }
         }
+        applier.pause = { [clock] in try await clock.sleep(for: $0) }
+        applier.isInteracting = { [weak self] in self?.isPointerHoldingWindow == true }
+        applier.endFocusMode = { [weak self, clock] display in
+            self?.endFocusMode(on: display)
+            for _ in 0..<20 where self?.isInFocusMode(display) == true || self?.focusRestores[display] != nil {
+                guard (try? await clock.sleep(for: .milliseconds(100))) != nil else { return }
+            }
+        }
+        applier.focusAppsInDock = { [weak self] in self?.focusAppsInDock(on: $0) ?? [] }
+        applier.isPointerDown = { [weak self] in self?.primaryButtonIsPressed() == true }
         applier.reservesOtherOwnerWindow = { [weak self] window in self?.reservesPaneOwnerWindow(window) ?? true }
         applier.didFinish = { [weak self] in
             guard let self else { return }
+            savedLayoutRequests = [:]
+            fittedSavedLayoutPanes = [:]
             // Saved Layouts went off during a workspace restore or an Undo.
             if !savedLayoutsEnabled { sessionStore.endFollowing() }
             schedulePendingWindowEvents()
+            if tabbedNeedsFocusRefresh { handleTabbedFocus() }
         }
+        applier.arrival = { [weak self] display, dropped in
+            var picked: SavedLayoutDesktop?
+            return self?.arrival(on: display) { [weak self] in
+                guard let self, let display else { return }
+                // Apply finds the desktop beside a full-screen app itself.
+                picked = fullScreenDisplays.contains(display) ? nil : shownDesktop(on: display)
+            }.map { .init(check: $0, dropped: dropped, desktop: { picked }) }
+        }
+        applier.userArrival = { [weak self] in self?.arrival(on: $0, isWaiting: true, isHere: $1) }
+        applier.userOvertakes = { [weak self] in self?.workspaceRuntime?.userOvertakes(on: $0) }
         savedLayoutApplier = applier
         if savedLayoutsEnabled { startSavedLayouts(applier) }
     }
@@ -12854,8 +13144,11 @@ extension BetterTileModel {
     func savedLayoutSessions() -> [DisplayID: SavedLayoutSession] {
         sessionStore.sessions.mapValues { session in
             if let state = session.tabbedState, session.mode == .tabbed { return .tabbed(state) }
-            if session.mode == .bento { return .bento(session.bentoState) }
-            return .manual
+            guard session.mode == .bento else { return .manual }
+            var state = session.bentoState
+            // Before its first pane, Adaptive still has a gap for the next one.
+            if state.root == nil { state.metrics.paneGap = session.paneGap(configured: paneGapForLayout) }
+            return .bento(state)
         }
     }
 
@@ -12882,6 +13175,26 @@ extension BetterTileModel {
             beginHaloForCommand()
             presentActionResult(succeeded: result.kind == .success, feedback: feedback, displayID: result.displayID)
         }
+    }
+
+    /// An app can report a new position before its size, or a rounded size
+    /// before its position. An unrelated frame can be a user's change.
+    private static func awaitingSavedFrame(_ frame: BTRect, from old: BTRect, to target: BTRect) -> Bool {
+        guard !frame.approximatelyEquals(target, tolerance: 2) else { return false }
+        if frame.approximatelyEquals(old, tolerance: 2)
+            || frame.approximatelyEquals(BTRect(origin: target.origin, size: old.size), tolerance: 2) { return true }
+        guard !SteppedSizeAcceptance.keepsPlace(requested: target, actual: frame) else { return false }
+        let sizeFirst = BTRect(origin: old.origin, size: target.size)
+        return SteppedSizeAcceptance.evaluate(requested: sizeFirst, actual: frame, allowsGrowth: true) != .rejected
+    }
+
+    /// Another window can finish rounding its size while we wait. Do not
+    /// use this tolerance to undo a resize after the window has settled.
+    private static func isSavedSizeAdjustment(_ frame: BTRect, after seen: BTRect, at target: BTRect) -> Bool {
+        func fits(_ actual: BTRect, _ request: BTRect) -> Bool {
+            SteppedSizeAcceptance.evaluate(requested: request, actual: actual, allowsGrowth: true) != .rejected
+        }
+        return fits(seen, target) && fits(frame, target) && fits(frame, seen)
     }
 
     private func commitSavedLayout(_ plan: SavedLayoutApplyPlan, desktop: SavedLayoutDesktop,
@@ -12921,10 +13234,14 @@ extension BetterTileModel {
             let overrides = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
             guard let proposed = try? state.placements(in: display.visibleFrame, windows: snapshot.windows) else { return false }
             let floats = placements.filter { !state.windowIDs.contains($0.windowID) }
-            placements = proposed.map { Placement(windowID: $0.windowID, frame: overrides[$0.windowID] ?? $0.frame) } + floats
+            placements = requestingSteppedLengths(proposed.map {
+                Placement(windowID: $0.windowID, frame: overrides[$0.windowID] ?? $0.frame)
+            }) + floats
             required = Set(state.selectedWindowIDs).union(floats.map(\.windowID))
         }
-        let ids = Set(placements.map(\.windowID)).union(plan.assignments.values)
+        // An extra window that already fits its added pane has no placement, but the new tree holds it.
+        let added = plan.extras.compactMap { $0.value == .addedAsPane ? $0.key : nil }
+        let ids = Set(placements.map(\.windowID)).union(plan.assignments.values).union(added)
         let participants = Dictionary(uniqueKeysWithValues: snapshot.windows.filter { ids.contains($0.id) }.map { ($0.id, $0) })
         // Recovery after a hold restores only this transaction's windows that
         // started on the target display. A window pulled in from another
@@ -12936,19 +13253,25 @@ extension BetterTileModel {
             .map { ($0.windowID, [$0.frame]) }) { first, _ in first }
         // Cancellation can revoke permission to continue while recovery is
         // still necessary. Neither path may write through a rebound handle.
-        let restoreRevision = snapshot.reviewedWorkspaceIDs == nil ? nil : snapshot.workspaceBindingRevision
+        let restoreRevision = snapshot.workspaceBindingRevision
         let bindingsIntact = { @MainActor in
-            guard let restoreRevision else { return true }
-            return self.workspaceBindingsAreCurrent(ids, asOf: restoreRevision)
+            guard self.validateSavedLayoutBindings(ids, asOf: restoreRevision) else {
+                self.savedLayoutApplier?.precommitRefusal = .windowsChanged
+                return false
+            }
+            return true
         }
-        let handOffToDisplayRefresh = { @MainActor in
+        var acceptedFrames: [WindowID: BTRect] = [:]
+        func handOffToDisplayRefresh() -> Bool {
             guard self.displayChangeHold.token != displayToken, !restorationWriteFailed, bindingsIntact(),
                   rollbackFailureGenerations.allSatisfy({ self.coordinator.rollbackWriteFailureGeneration(for: $0.key) == $0.value }),
                   self.sessionStore.isCurrent(sessionID, revision: recoveryOwner.revision, on: desktop.displayID),
                   !recoveryOwner.automaticWritesSuspended else { return false }
+            var written = requestedFrames
+            for (id, frame) in acceptedFrames where localParticipants[id] != nil { written[id, default: []].append(frame) }
             self.retainDisplayHoldRecovery(owner: recoveryOwner,
-                frames: localParticipants.mapValues(\.frame), written: requestedFrames, reference: display.frame,
-                restoreRevision: restoreRevision)
+                frames: localParticipants.mapValues(\.frame), written: written, reference: display.frame,
+                restoreRevision: restoreRevision, didRecoverDisplay: snapshot.didRecoverDisplay)
             self.savedLayoutApplier?.precommitRefusal = .displayChanged
             if !self.isHoldingDisplayChange { self.recoverAfterDisplayChange() }
             return true
@@ -12957,6 +13280,7 @@ extension BetterTileModel {
         // Closures nested in `recover` read this through a main-actor closure. Swift 6.3
         // wrongly treats a direct capture of the variable there as task-isolated.
         let currentValidatedParticipants = { @MainActor in validatedParticipants }
+        let currentPlacements = { @MainActor in placements }
         let readParticipants = { @MainActor in
             try self.system.cachedVisibleWindows(refreshing: ids) ?? self.observeVisibleWindows()
         }
@@ -13009,14 +13333,14 @@ extension BetterTileModel {
             // Restore requires positive membership on every forward check.
             // Recovery uses ownerIsCurrent and its independent frame guard.
             if let reviewed = snapshot.reviewedWorkspaceIDs {
-                guard reviewed == ids,
+                guard ids.isSubset(of: reviewed),
                       reviewed.allSatisfy({ observation.windowMembership[$0] == [desktop.spaceID] }) else { return false }
             }
             return ownerMatchesObservation(visible, observation)
         }
         let reviewedOccupantsMatch = { @MainActor (visible: [WindowSnapshot]) in
             guard let reviewed = snapshot.reviewedWorkspaceIDs else { return true }
-            guard reviewed == ids, self.workspaceReadIsComplete, isCurrent(),
+            guard ids.isSubset(of: reviewed), isCurrent(),
                   let observation = self.system.nativeDesktopObservation(),
                   reviewed.allSatisfy({ observation.windowMembership[$0] == [desktop.spaceID] }),
                   ownerMatchesObservation(visible, observation) else { return false }
@@ -13029,28 +13353,72 @@ extension BetterTileModel {
         let displayDestinations = snapshot.requestedTransfers.mapValues { $0.destination.displayID }
         let rollbackDisplays = snapshot.requestedTransfers.mapValues { $0.source.displayID }
         let baseline = Dictionary(uniqueKeysWithValues: snapshot.windows.map { ($0.id, $0.frame) })
+        coordinator.earlierFrames = snapshot.undoneSession == nil ? baseline
+            : Dictionary(uniqueKeysWithValues: plan.placements.map { ($0.windowID, $0.frame) })
+        defer { coordinator.earlierFrames = [:] }
         var ownedGenerations: [WindowID: UInt64] = [:]
         let ownsMutations = { @MainActor in
             ownedGenerations.allSatisfy {
                 self.coordinator.mutationGeneration(for: $0.key) == $0.value
             }
         }
-        let recover = { @MainActor in
+        /// Automatic writes wait after an incomplete rollback. An Apply reports it once, with its own
+        /// result, because its next try can still place the windows.
+        let pauseWrites = { @MainActor (error: String) in
+            if snapshot.reviewedWorkspaceIDs == nil {
+                self.sessionStore.suspendAutomaticWrites(sessionID: sessionID, on: desktop.displayID)
+            } else {
+                self.suspendAutomaticBentoWrites(displayID: desktop.displayID, sessionID: sessionID,
+                    error: error, surfaceFailure: snapshot.sessionIsAvailable())
+            }
+        }
+        // An app can answer one write in two parts: the place first, or the size first. In between, the place and
+        // the size come from two frames that Apply knows.
+        func isPartOfReply(_ frame: BTRect, between known: [BTRect]) -> Bool {
+            known.contains { SteppedSizeAcceptance.keepsPlace(requested: $0, actual: frame) } && known.contains {
+                abs($0.size.width - frame.size.width) <= 2 && abs($0.size.height - frame.size.height) <= 2
+            }
+        }
+        // Escape can arrive between the first read of a frame and the
+        // next read. Only this placement can explain a partial reply.
+        var outstandingReplies: [WindowID: BTRect] = [:]
+        var pointerDuringReplies = false
+        func recover() async {
             if handOffToDisplayRefresh() { return }
+            // A closed window can fail coordinator preflight before it calls the per-write validator.
+            let intact = bindingsIntact(), placements = currentPlacements()
+            // Without a write, no window has to go back, and the earlier layout stays in charge.
+            guard !placements.isEmpty else { return }
+            guard intact else {
+                pauseWrites("Saved Layout could not restore all previous frames.")
+                return
+            }
             let requested = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
+            let accepted = acceptedFrames
             // This synchronous restoration allocates its own new generations.
             // Check the checkpoint once; revalidate the owner and physical
             // frames before every write, including restoration's own writes.
             let stillOwnsMutations = ownsMutations()
+            let beforeRollback = ownedGenerations
+            let replies = outstandingReplies
+            var pointerWasDown = pointerDuringReplies
             let canRestore = {
+                if self.primaryButtonIsPressed() { pointerWasDown = true }
                 guard ownerIsCurrent(), self.activeBentoDrag == nil, !self.dragSnap.isGestureActive,
                       !self.dividerResize.isDragging, stillOwnsMutations else { return false }
                 let current = currentValidatedParticipants()
                 // A physical move does not allocate a coordinator generation. Keep that newer frame.
                 return ids.allSatisfy { id in
                     guard let frame = current.first(where: { $0.id == id })?.frame else { return false }
+                    if !pointerWasDown, let seen = replies[id], let from = baseline[id], let to = requested[id],
+                       Self.awaitingSavedFrame(seen, from: from, to: to),
+                       Self.awaitingSavedFrame(frame, from: from, to: to)
+                        || SteppedSizeAcceptance.evaluate(requested: to, actual: frame, allowsGrowth: true) != .rejected { return true }
                     return requested[id]?.approximatelyEquals(frame, tolerance: 2) == true
+                        || accepted[id]?.approximatelyEquals(frame, tolerance: 2) == true
                         || baseline[id]?.approximatelyEquals(frame, tolerance: 2) == true
+                        || !pointerWasDown && beforeRollback[id] != self.coordinator.mutationGeneration(for: id)
+                            && isPartOfReply(frame, between: [requested[id], accepted[id], baseline[id]].compactMap(\.self))
                 }
             }
             let restore = placements.compactMap { placement in
@@ -13059,75 +13427,411 @@ extension BetterTileModel {
             let failures = ids.map { ($0, self.coordinator.frameWriteFailureGeneration(for: $0)) }
             let rollback = self.coordinator.applyPlacements(restore, recordHistory: false, displayDestinations: rollbackDisplays, revalidateBeforeEachWrite: true, validating: canRestore)
             restorationWriteFailed = failures.contains { self.coordinator.frameWriteFailureGeneration(for: $0.0) != $0.1 }
+            if rollback.isApplied {
+                // The last validator has already read the frames. A pending reply
+                // can still show a rounded size from an earlier pass. Only read
+                // here, so that a completed return does not leave a stale Undo.
+                for _ in 0..<3 {
+                    guard currentValidatedParticipants().contains(where: { window in
+                        baseline[window.id]?.approximatelyEquals(window.frame, tolerance: 2) == false
+                    }) else { break }
+                    do { try await Task { [clock] in try await clock.sleep(for: .milliseconds(50)) }.value }
+                    catch { break }
+                    guard ownerIsCurrent() else { break }
+                }
+            }
             if !rollback.isApplied, !handOffToDisplayRefresh() {
-                self.suspendAutomaticBentoWrites(displayID: desktop.displayID, sessionID: sessionID,
-                    error: "Saved Layout could not restore all previous frames.",
-                    surfaceFailure: snapshot.sessionIsAvailable())
+                pauseWrites("Saved Layout could not restore all previous frames.")
             }
         }
-        // A window that keeps a larger size than its pane asked for names the cause of a rollback.
+        // A window that keeps a larger size than its pane, or its old place, decides how the next try plans.
         coordinator.resetRefusedSizes()
-        let noteRefusals = { @MainActor in
-            // Sizes the coordinator read before its own rollback, then sizes still showing now.
-            self.savedLayoutApplier?.refusedSizes.merge(self.coordinator.refusedSizes) { _, new in new }
-            guard let current = try? self.observeVisibleWindows() else { return }
-            for placement in placements {
-                guard let frame = current.first(where: { $0.id == placement.windowID })?.frame else { continue }
-                // A window back at its earlier frame was restored, not refused. Only the coordinator knows then.
-                if baseline[placement.windowID]?.approximatelyEquals(frame, tolerance: 2) == true { continue }
-                let size = frame.size
-                if size.width > placement.frame.size.width + 2 || size.height > placement.frame.size.height + 2 {
-                    self.savedLayoutApplier?.refusedSizes[placement.windowID] = size
+        let failedWrites = Dictionary(uniqueKeysWithValues: ids.map { ($0, coordinator.frameWriteFailureGeneration(for: $0)) })
+        /// - Parameter restored: The coordinator already put the windows back, so only its own evidence counts.
+        let noteRefusals = { @MainActor (restored: Bool) in
+            guard let applier = self.savedLayoutApplier else { return }
+            let current = restored ? [] : (try? self.observeVisibleWindows()) ?? []
+            for placement in currentPlacements() {
+                let id = placement.windowID
+                if required?.contains(id) != false, self.coordinator.frameWriteFailureGeneration(for: id) != failedWrites[id] {
+                    applier.failedWindows.insert(id)
+                    continue
                 }
+                let frame = current.first(where: { $0.id == id })?.frame
+                if let size = frame?.size ?? self.coordinator.refusedSizes[id] {
+                    let kept = BTSize(width: size.width > placement.frame.size.width + 2 ? size.width : 0,
+                                      height: size.height > placement.frame.size.height + 2 ? size.height : 0)
+                    if kept != .zero { applier.refusedSizes[id] = kept; continue }
+                }
+                if let frame, baseline[id]?.approximatelyEquals(frame, tolerance: 2) == true,
+                   !SteppedSizeAcceptance.keepsPlace(requested: placement.frame, actual: frame) { applier.unmovedWindows.insert(id) }
             }
         }
         // Compare only before this transaction's first write. Settlement must accept
         // the transaction's own new frames, and a refusal must preserve the older Undo.
         guard let beforeWrite = try? observeVisibleWindows(forRestore: snapshot.reviewedWorkspaceIDs != nil) else { return false }
         guard reviewedOccupantsMatch(beforeWrite) else {
-            savedLayoutApplier?.precommitRefusal = .bindingChanged
+            savedLayoutApplier?.precommitRefusal = .windowsChanged
             return false
         }
-        if participants.values.contains(where: { participant in
-            beforeWrite.first(where: { $0.id == participant.id })?.frame.approximatelyEquals(participant.frame, tolerance: 2) != true
-        }) {
-            savedLayoutApplier?.precommitRefusal = .beforeWrite("A window moved while applying. Try again.")
+        // A pane that already fits needs no write. A new plan must not overwrite a move
+        // that happened before the first write either. An earlier try can still get a reply.
+        var panes = Set<WindowID>()
+        if case let .bento(state) = plan.targetSession { panes = Set(state.root?.windowIDs ?? []) }
+        let written = Set(placements.map(\.windowID))
+        var inPlace = baseline.filter { ids.contains($0.key) && panes.contains($0.key) && !written.contains($0.key) }
+        func isEarlierReply(_ window: WindowSnapshot, from settled: BTRect) -> Bool {
+            guard let earlier = savedLayoutRequests[window.id],
+                  !earlier.approximatelyEquals(settled, tolerance: 2) else { return false }
+            return window.frame.approximatelyEquals(earlier, tolerance: 2)
+                || !pointerDuringReplies && (Self.awaitingSavedFrame(window.frame, from: settled, to: earlier)
+                    || SteppedSizeAcceptance.evaluate(requested: earlier, actual: window.frame, allowsGrowth: true) != .rejected)
+        }
+        // A failed write to another window can lead to a retry. Check the previous
+        // fitted frames too, before a new plan can treat a move as its starting point.
+        let previouslyFitted = fittedSavedLayoutPanes
+        if savedLayoutApplier?.isApplyingLayout(on: desktop.displayID) == true { fittedSavedLayoutPanes = inPlace }
+        var changedBeforeWrite = false
+        for participant in participants.values {
+            guard let window = beforeWrite.first(where: { $0.id == participant.id }) else { changedBeforeWrite = true; continue }
+            if let settled = previouslyFitted[window.id] ?? inPlace[window.id],
+               !window.frame.approximatelyEquals(settled, tolerance: 2), !isEarlierReply(window, from: settled) {
+                savedLayoutApplier?.precommitRefusal = .beforeWrite("A window moved, so the layout stopped.", retry: false)
+                return false
+            }
+            if !window.frame.approximatelyEquals(participant.frame, tolerance: 2) { changedBeforeWrite = true }
+        }
+        if changedBeforeWrite {
+            savedLayoutApplier?.precommitRefusal = .beforeWrite("A window kept moving, so nothing was changed.")
             return false
         }
-        let outcome: WindowMutationOutcome
+        // Restore puts each window back where it was. An app that keeps its own size
+        // there, such as one with a largest width, is no reason to undo the desktop.
+        // Apply can place any app. It accepts a smaller size in the pane, and plans once more
+        // for an app that stays larger before it accepts that size too.
+        let acceptsLarger = snapshot.reviewedWorkspaceIDs != nil || snapshot.acceptsKeptSizes
+        let acceptsSize = { (requested: BTRect, actual: BTRect) in
+            SteppedSizeAcceptance.evaluate(requested: requested, actual: actual, allowsGrowth: true) != .rejected
+                || SteppedSizeAcceptance.keepsPlace(requested: requested, actual: actual)
+                    && (acceptsLarger || actual.size.width <= requested.size.width + 2 && actual.size.height <= requested.size.height + 2)
+        }
+        var outcome = WindowMutationOutcome.applied
+        var keepsLargerSize = false
+        var restoreFirstPass = false
         switch plan.targetSession {
         case let .tabbed(state):
-            outcome = placements.isEmpty ? .applied : await coordinator.applyTabbed(placements: placements,
-                required: required, selected: state.selectedWindowIDs,
-                previousSelected: session.tabbedState?.selectedWindowIDs ?? [], focus: nil,
-                allowingRaise: { !snapshot.isAutomatic || self.allowsAutomaticTabbedRaise() },
-                displayDestinations: displayDestinations, rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
-                onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) }, isCurrent: valid)
+            let selected = required ?? []
+            // Background tabs are best effort. Their frames count for recovery only,
+            // never for deciding whether the selected tabs and floats fit.
+            var recoveryFrames: [WindowID: (frame: BTRect, generation: UInt64)] = [:]
+            let noteUnmoved: @MainActor (WindowID, BTRect, BTRect, BTRect) -> Void = { id, requested, before, actual in
+                guard selected.contains(id), actual.approximatelyEquals(before, tolerance: 2),
+                      !SteppedSizeAcceptance.keepsPlace(requested: requested, actual: actual) else { return }
+                self.savedLayoutApplier?.unmovedWindows.insert(id)
+            }
+            // An app can move a window that is larger than its pane back, so that it stays on the display.
+            // The window then still covers its pane. A frame that does not is no evidence of that.
+            func movedOntoDisplay(_ frame: BTRect, from pane: BTRect) -> Bool {
+                func fits(_ start: Double, _ end: Double, _ asked: Double, _ askedEnd: Double, _ limit: Double, _ limitEnd: Double) -> Bool {
+                    abs(start - asked) <= 2 || start < asked && start >= limit - 2 && end >= askedEnd - 2 && end <= limitEnd + 2
+                }
+                return !SteppedSizeAcceptance.keepsPlace(requested: pane, actual: frame)
+                    && fits(frame.minX, frame.maxX, pane.minX, pane.maxX, display.frame.minX, display.frame.maxX)
+                    && fits(frame.minY, frame.maxY, pane.minY, pane.maxY, display.frame.minY, display.frame.maxY)
+            }
+            for attempt in 0..<2 where !placements.isEmpty {
+                // Tabbed validates between writes and handles its own rollback while it waits.
+                // Pin each window's first new frame at its pane. A later poll must not replace
+                // that evidence with another size the user chose at the same position.
+                let before = Dictionary(uniqueKeysWithValues: validatedParticipants.map { ($0.id, $0.frame) })
+                let targets = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
+                let generations = Dictionary(uniqueKeysWithValues: ids.map { ($0, coordinator.mutationGeneration(for: $0)) })
+                var first: [WindowID: (frame: BTRect, generation: UInt64)] = [:]
+                // The last write of this pass to each window, forward or back.
+                var ownWrites: [WindowID: UInt64] = [:]
+                var firstSizes: [WindowID: BTSize] = [:]
+                var settled: [WindowID: BTRect] = [:]
+                var pointerWasDown = false
+                // The size can come before the place, or after it. A rounded size is known from the first time it shows.
+                @MainActor func noteFirstSize(_ window: WindowSnapshot) {
+                    guard firstSizes[window.id] == nil, let target = targets[window.id], let old = before[window.id],
+                          !old.approximatelyEquals(BTRect(origin: old.origin, size: window.frame.size), tolerance: 0.5),
+                          [old, target].contains(where: { SteppedSizeAcceptance.keepsPlace(requested: $0, actual: window.frame) }),
+                          SteppedSizeAcceptance.evaluate(requested: target, actual: BTRect(origin: target.origin, size: window.frame.size),
+                                                         allowsGrowth: true) != .rejected else { return }
+                    firstSizes[window.id] = window.frame.size
+                }
+                @MainActor func noteFirstFrames() {
+                    if self.primaryButtonIsPressed() { pointerWasDown = true }
+                    for window in currentValidatedParticipants() {
+                        let generation = self.coordinator.mutationGeneration(for: window.id)
+                        guard generation != generations[window.id] else { continue }
+                        if ownWrites[window.id] == nil { ownWrites[window.id] = generation }
+                        noteFirstSize(window)
+                        guard first[window.id] == nil else { continue }
+                        // A second pass can write the same rounded size to a background tab.
+                        let previous = recoveryFrames[window.id]
+                        let repeated = previous?.generation == generations[window.id]
+                            && previous?.frame.approximatelyEquals(window.frame, tolerance: 0.5) == true
+                        guard let target = targets[window.id], window.displayID == desktop.displayID,
+                              repeated || before[window.id]?.approximatelyEquals(window.frame, tolerance: 0.5) == false,
+                              SteppedSizeAcceptance.keepsPlace(requested: target, actual: window.frame)
+                                || movedOntoDisplay(window.frame, from: target) else { continue }
+                        first[window.id] = (window.frame, generation)
+                    }
+                }
+                let validateTabs = { @MainActor in
+                    guard valid() else { return false }
+                    noteFirstFrames()
+                    return true
+                }
+                let noteSettled: @MainActor (WindowID, BTRect, BTRect, BTRect) -> Void = { id, requested, before, actual in
+                    settled[id] = actual
+                    guard !pointerWasDown, selected.contains(id), movedOntoDisplay(actual, from: requested) else {
+                        noteUnmoved(id, requested, before, actual)
+                        return
+                    }
+                    // The next try makes room, also when the window already had this place.
+                    self.savedLayoutApplier?.refusedSizes[id] = .init(
+                        width: actual.size.width > requested.size.width + 2 ? actual.size.width : 0,
+                        height: actual.size.height > requested.size.height + 2 ? actual.size.height : 0)
+                }
+                // An app can reach its final size in two steps. The coordinator saw this frame hold still.
+                // It counts only near the requested one, and only if no drag can explain the second step.
+                @MainActor func settledFrame(_ id: WindowID) -> BTRect? {
+                    guard !pointerWasDown, selected.contains(id), let target = targets[id], let frame = settled[id],
+                          SteppedSizeAcceptance.evaluate(requested: target, actual: frame, allowsGrowth: true) != .rejected
+                            || movedOntoDisplay(frame, from: target) else { return nil }
+                    return frame
+                }
+                // Rollback can start, or go on, while an app has answered only a part.
+                @MainActor func isPartlyAnswered(_ window: WindowSnapshot) -> Bool {
+                    guard !pointerWasDown, let old = before[window.id], let target = targets[window.id] else { return false }
+                    let rounded = firstSizes[window.id].map { BTRect(origin: target.origin, size: $0) }
+                    return isPartOfReply(window.frame, between: [old, target, first[window.id]?.frame, settledFrame(window.id), rounded].compactMap(\.self))
+                }
+                // A retry must not overwrite a change that would have blocked rollback.
+                @MainActor func framesAreCurrent(restoring: Bool) -> Bool {
+                    // A frame can arrive between the last check and Escape.
+                    if restoring { noteFirstFrames() }
+                    let matches = currentValidatedParticipants().allSatisfy { window in
+                        // Rollback writes too, and an app can show its place in the layout a little longer.
+                        // Any other write is newer.
+                        let generation = self.coordinator.mutationGeneration(for: window.id)
+                        if let ours = ownWrites[window.id], generation != ours { return false }
+                        // Rollback can already have restored this window. Before a retry,
+                        // a move back to its old place is a newer choice.
+                        if restoring || first[window.id] == nil,
+                           before[window.id]?.approximatelyEquals(window.frame, tolerance: 2) == true { return true }
+                        // Tabbed also restores peers it never had to write. Leave a moved peer alone.
+                        guard generation != generations[window.id] else { return false }
+                        if restoring, isPartlyAnswered(window) { return true }
+                        if let written = first[window.id] {
+                            if written.frame.approximatelyEquals(window.frame, tolerance: 2)
+                                || settledFrame(window.id)?.approximatelyEquals(window.frame, tolerance: 2) == true { return true }
+                        } else if self.coordinator.frameWriteFailureGeneration(for: window.id) != failedWrites[window.id] {
+                            // A failed write can need rollback before its first validation.
+                            return true
+                        }
+                        return targets[window.id]?.approximatelyEquals(window.frame, tolerance: 2) == true
+                    }
+                    if !matches { self.savedLayoutApplier?.precommitRefusal = .windowsChanged }
+                    return matches
+                }
+                outcome = await coordinator.applyTabbed(placements: placements,
+                    required: required, selected: state.selectedWindowIDs,
+                    previousSelected: session.tabbedState?.selectedWindowIDs ?? [], focus: nil,
+                    allowingRaise: { !snapshot.isAutomatic || self.allowsAutomaticTabbedRaise() },
+                    displayDestinations: displayDestinations,
+                    onSizeMismatch: snapshot.reviewedWorkspaceIDs == nil ? noteSettled : nil, acceptsSteppedGrowth: true, acceptsKeptSizes: true,
+                    onApplied: { acceptedFrames = $0; settled = $0 },
+                    rollbackValidating: { ownerIsCurrent() && framesAreCurrent(restoring: true) },
+                    onRollbackWrite: { ownWrites[$0] = $1 }, revalidateBeforeEachWrite: true,
+                    onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) }, isCurrent: validateTabs)
+                switch outcome {
+                case .applied:
+                    for (id, write) in first where !selected.contains(id) { recoveryFrames[id] = write }
+                case .degraded:
+                    // An app can leave its rollback write unanswered. Its frame is still the one from this pass.
+                    for (id, write) in first { recoveryFrames[id] = (write.frame, ownWrites[id] ?? write.generation) }
+                case .failed:
+                    // Rollback put each background tab back to where this pass began.
+                    for (id, generation) in ownWrites where !selected.contains(id) {
+                        recoveryFrames[id] = before[id].map { ($0, generation) }
+                    }
+                }
+                // After a clean failure the coordinator has undone just this pass.
+                if attempt == 1, case .failed = outcome { restoreFirstPass = true }
+                // A window that resizes in steps can round up past its pane.
+                // Ask once more, for the next smaller step.
+                guard attempt == 0, outcome.isApplied, valid() else { break }
+                for placement in placements {
+                    guard let frame = acceptedFrames[placement.windowID],
+                          frame.size.width > placement.frame.size.width + 2 || frame.size.height > placement.frame.size.height + 2,
+                          SteppedSizeAcceptance.evaluate(requested: placement.frame, actual: frame, allowsGrowth: true) == .stepped else { continue }
+                    recordSteppedSize(placement.windowID, requested: placement.frame.size, settled: frame.size, windows: snapshot.windows)
+                }
+                let smaller = requestingSteppedLengths(placements)
+                guard smaller != placements else { break }
+                guard framesAreCurrent(restoring: false) else {
+                    outcome = .degraded(reason: SavedLayoutCommitRefusal.windowsChanged.message)
+                    break
+                }
+                placements = smaller
+            }
+            keepsLargerSize = placements.contains { placement in
+                acceptedFrames[placement.windowID].map { !acceptsSize(placement.frame, $0) } == true
+            }
+            for (id, write) in recoveryFrames where coordinator.mutationGeneration(for: id) == write.generation {
+                acceptedFrames[id] = write.frame
+            }
         case .bento, .manual:
             // A reviewed Restore and its Undo pin occupants and original
             // frames. No picture capture can run between that read and the write.
             let motion: WindowMotionKind? = snapshot.reviewedWorkspaceIDs == nil ? .savedLayoutApply : nil
-            outcome = placements.isEmpty ? .applied : coordinator.withWindowMotion(motion) {
+            for placement in placements { savedLayoutRequests[placement.windowID] = placement.frame }
+            if !placements.isEmpty { outcome = coordinator.withWindowMotion(motion) {
                 coordinator.applyPlacements(placements, recordHistory: false, displayDestinations: displayDestinations,
                     rollbackValidating: ownerIsCurrent, revalidateBeforeEachWrite: true,
                     onFinalValidationFailure: { self.savedLayoutApplier?.recordFailure(.coordinatorFinalOwnership) },
                     validating: valid)
+            } }
+        }
+        // An app that stays larger than its Manual or floating place, or a tab that is larger than its pane, can
+        // reach past the edge. Then it moves inside.
+        var shown = ids
+        if case let .tabbed(state) = plan.targetSession { shown = Set(state.selectedWindowIDs) }
+        let loose = placements.filter { !panes.contains($0.windowID) }
+        // The coordinator verifies Tabbed placements. Undo has no assignments and checks exact frames itself.
+        let restoring = snapshot.reviewedWorkspaceIDs != nil && !plan.assignments.isEmpty
+        let verifyLoose = !loose.isEmpty && plan.targetSession.mode != .tabbed
+            && (restoring || savedLayoutApplier?.isApplyingLayout(on: desktop.displayID) == true)
+        func tookPlace(_ window: WindowSnapshot, at place: BTRect) -> Bool {
+            window.displayID == desktop.displayID && window.tookPlace(at: place, in: display.visibleFrame)
+        }
+        // Manual windows and floats lack Adaptive's settlement check. A late
+        // position can look like a refusal. A late size can make the app look
+        // too large and trigger a second move while the first is in flight.
+        if plan.targetSession.mode != .tabbed, outcome.isApplied, !loose.isEmpty {
+            let targets = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
+            func awaitingReply(_ window: WindowSnapshot) -> Bool {
+                guard !panes.contains(window.id), let from = baseline[window.id], let to = targets[window.id] else { return false }
+                return Self.awaitingSavedFrame(window.frame, from: from, to: to)
             }
+            if validatedParticipants.contains(where: awaitingReply) {
+                ownedGenerations = Dictionary(uniqueKeysWithValues: ids.map { ($0, coordinator.mutationGeneration(for: $0)) })
+                pointerDuringReplies = primaryButtonIsPressed()
+                outstandingReplies = Dictionary(uniqueKeysWithValues: validatedParticipants.map { ($0.id, $0.frame) })
+                // Keep the first read only until the reply arrives. Escape may
+                // have to reverse a split write or a peer's rounded size.
+                for window in validatedParticipants {
+                    guard let from = baseline[window.id], let to = targets[window.id] else { continue }
+                    if window.displayID == desktop.displayID && acceptsSize(to, window.frame)
+                        || !pointerDuringReplies && Self.awaitingSavedFrame(window.frame, from: from, to: to) {
+                        acceptedFrames[window.id] = window.frame
+                    }
+                }
+                for _ in 0..<3 {
+                    do { try await clock.sleep(for: .milliseconds(50)) }
+                    catch { await recover(); return false }
+                    guard valid() else { await recover(); return false }
+                    pointerDuringReplies = pointerDuringReplies || primaryButtonIsPressed()
+                    guard ownsMutations(), validatedParticipants.allSatisfy({ window in
+                        guard let seen = outstandingReplies[window.id] else { return false }
+                        if seen.approximatelyEquals(window.frame, tolerance: 2) { return true }
+                        guard let from = baseline[window.id], let to = targets[window.id] else { return false }
+                        guard Self.awaitingSavedFrame(seen, from: from, to: to) else {
+                            return !pointerDuringReplies && Self.isSavedSizeAdjustment(window.frame, after: seen, at: to)
+                        }
+                        // A click does not stop an expected move. If the frame
+                        // also changed unexpectedly, protect a possible drag.
+                        let destination = snapshot.requestedTransfers[window.id]?.destination.displayID ?? desktop.displayID
+                        if to.approximatelyEquals(window.frame, tolerance: 2) { return window.displayID == destination }
+                        guard !pointerDuringReplies else { return false }
+                        if Self.awaitingSavedFrame(window.frame, from: from, to: to) { return true }
+                        return destination == desktop.displayID && tookPlace(window, at: to)
+                    }) else {
+                        savedLayoutApplier?.precommitRefusal = .windowsChanged
+                        await recover()
+                        return false
+                    }
+                    for window in validatedParticipants {
+                        outstandingReplies[window.id] = window.frame
+                        if let to = targets[window.id], tookPlace(window, at: to) { acceptedFrames[window.id] = window.frame }
+                    }
+                    if !validatedParticipants.contains(where: awaitingReply) { break }
+                }
+                outstandingReplies.removeAll()
+                acceptedFrames.removeAll()
+            }
+        }
+        if !loose.isEmpty, outcome.isApplied, !keepsLargerSize, valid() {
+            let current = Dictionary(uniqueKeysWithValues: ((try? observeVisibleWindows()) ?? []).map { ($0.id, $0) })
+            var larger = Set(loose.filter { current[$0.windowID]?.isTooLarge(for: $0.frame) == true }.map(\.windowID))
+            let moved = loose.compactMap { placement -> Placement? in
+                guard let window = current[placement.windowID], window.isLarger(than: placement.frame),
+                      !verifyLoose || tookPlace(window, at: placement.frame) else { return nil }
+                let frame = window.frame.moved(into: display.visibleFrame)
+                return frame.approximatelyEquals(window.frame) ? nil : Placement(windowID: window.id, frame: frame)
+            }
+            for placement in moved where outcome.isApplied {
+                // An app that refuses twice keeps the place of the layout. It does not stop the others.
+                for attempt in 0..<2 {
+                    let inside = coordinator.applyPlacements([placement], recordHistory: false, rollbackValidating: ownerIsCurrent,
+                                                             revalidateBeforeEachWrite: true, validating: valid)
+                    if case .failed = inside, valid() {
+                        if attempt == 1 { larger.insert(placement.windowID) }
+                        continue
+                    }
+                    if !inside.isApplied { outcome = inside }
+                    else if let index = placements.firstIndex(where: { $0.windowID == placement.windowID }) { placements[index] = placement }
+                    break
+                }
+            }
+            savedLayoutApplier?.largerWindows = larger.intersection(shown)
         }
         ownedGenerations = Dictionary(uniqueKeysWithValues: ids.map { ($0, coordinator.mutationGeneration(for: $0)) })
         guard outcome.isApplied else {
             savedLayoutApplier?.recordFailure(.modelPlacement)
-            noteRefusals()
-            if case .degraded = outcome, !handOffToDisplayRefresh() {
-                self.suspendAutomaticBentoWrites(displayID: desktop.displayID, sessionID: sessionID,
-                    error: "Saved Layout left an incomplete layout.",
-                    surfaceFailure: snapshot.sessionIsAvailable())
+            noteRefusals(true)
+            // A session hold can stop both validators before they check the in-memory window identities.
+            _ = bindingsIntact()
+            if restoreFirstPass { await recover() }
+            else if case .degraded = outcome, !handOffToDisplayRefresh() {
+                pauseWrites("Saved Layout left an incomplete layout.")
             }
             return false
         }
-        guard valid() else {
+        guard valid(), !keepsLargerSize else {
             savedLayoutApplier?.recordFailure(.modelPostPlacement)
-            noteRefusals(); recover(); return false
+            noteRefusals(false); await recover(); return false
+        }
+        if verifyLoose {
+            // Pin the size the app accepted before yielding. Recovery must recognize a stepped peer's
+            // frame if another window refused, and still leave a later physical move alone.
+            for placement in loose {
+                if let window = validatedParticipants.first(where: { $0.id == placement.windowID }), tookPlace(window, at: placement.frame) {
+                    acceptedFrames[placement.windowID] = window.frame
+                }
+            }
+        }
+        let settledPanesUnchanged = { @MainActor in
+            for window in validatedParticipants where panes.contains(window.id) {
+                let id = window.id
+                guard let settled = acceptedFrames[id] ?? inPlace[id],
+                      !settled.approximatelyEquals(window.frame, tolerance: 2) else { continue }
+                if acceptedFrames[id] == nil, isEarlierReply(window, from: settled) {
+                    // The coordinator can now correct this late reply. Its confirmation protects the pane again.
+                    inPlace.removeValue(forKey: id)
+                    continue
+                }
+                if written.isEmpty {
+                    // Nothing was written, so keep the earlier Undo. Another try would write over this change.
+                    self.savedLayoutApplier?.precommitRefusal = .beforeWrite("A window moved, so the layout stopped.", retry: false)
+                } else { self.savedLayoutApplier?.precommitRefusal = .windowsChanged }
+                return false
+            }
+            return true
         }
         if case let .bento(state) = plan.targetSession, !placements.isEmpty {
             let changed = Dictionary(uniqueKeysWithValues: placements.map { ($0.windowID, $0.frame) })
@@ -13135,24 +13839,58 @@ extension BetterTileModel {
             let tiled = snapshot.windows.filter { ids.contains($0.id) && state.root?.contains(windowID: $0.id) == true }.map {
                 Placement(windowID: $0.id, frame: changed[$0.id] ?? $0.frame)
             }
+            // Escape can precede the first check. Once a pane settles, recovery
+            // must leave a later resize alone, even while another pane waits.
+            let first = validatedParticipants
+            outstandingReplies = Dictionary(uniqueKeysWithValues: first.filter { panes.contains($0.id) }.map { ($0.id, $0.frame) })
+            pointerDuringReplies = pointerDuringReplies || primaryButtonIsPressed()
+            // Undo can ask for frames that already lay over each other, as after Grow or Move.
             let settled = await coordinator.settleAuthoritativePlacements(tiled,
+                floatingWindowIDs: BentoLayoutVerifier.overlappingWindowIDs(Dictionary(uniqueKeysWithValues: tiled.map { ($0.windowID, $0.frame) })),
                 revalidateBeforeEachWrite: true, didRetry: { ownedGenerations.merge($0) { _, new in new } },
                 onFailure: { cause in
                     self.savedLayoutApplier?.recordSettlementFailure(cause)
-                }, validating: valid)
-            guard settled.isApplied else { noteRefusals(); recover(); return false }
-            guard valid() else {
+                }, accepts: acceptsSize, onSettledFrame: { id, frame in
+                    if outstandingReplies.removeValue(forKey: id) != nil { acceptedFrames[id] = frame }
+                }, onAcceptedSizes: { frames in
+                    acceptedFrames.merge(frames) { _, latest in latest }
+                }, validating: {
+                    pointerDuringReplies = pointerDuringReplies || self.primaryButtonIsPressed()
+                    return valid() && settledPanesUnchanged()
+                })
+            guard settled.isApplied else {
+                for window in first where outstandingReplies[window.id] != nil {
+                    if let target = changed[window.id], let from = baseline[window.id],
+                       window.displayID == desktop.displayID && acceptsSize(target, window.frame)
+                        || !pointerDuringReplies && Self.awaitingSavedFrame(window.frame, from: from, to: target) {
+                        acceptedFrames[window.id] = window.frame
+                    }
+                }
+                noteRefusals(false); await recover(); return false
+            }
+            outstandingReplies.removeAll()
+            guard valid(), settledPanesUnchanged() else {
                 savedLayoutApplier?.recordFailure(.modelPostSettlement)
-                noteRefusals(); recover(); return false
+                noteRefusals(false); await recover(); return false
             }
         }
         // Capture signatures ignore vacancy UUIDs. A metadata-only restart may
         // need the planner's equivalent tree before its anchors can be installed.
         if !plan.isEmpty || (startsFollowing && snapshot.followingIntent.make(plan: plan, session: session) == nil) {
             let unmatched = Set(plan.unmatchedWindowIDs)
+            // Restore puts windows back. It does not decide for the user which ones float.
+            var automatic = snapshot.reviewedWorkspaceIDs == nil ? [] : session.automaticallyFloatingWindowIDs
+                .union(session.tabbedState?.automaticallyFloatingWindowIDs ?? [])
+            var chosen = session.bentoState.floatingWindowIDs.union(session.tabbedState?.floatingWindowIDs ?? []).subtracting(automatic)
+            for (id, isAutomatic) in snapshot.automaticFloats {
+                if isAutomatic { automatic.insert(id); chosen.remove(id) } else { chosen.insert(id); automatic.remove(id) }
+            }
+            // The way back from Tabbed is to the frames from before it, not to ones from an earlier time in Tabbed.
+            if session.mode != .tabbed { session.tabbedBaselineFrames = [:] }
             session.mode = plan.targetSession.mode
             session.savedLayoutPaneGap = nil
-            session.tabbedHasEntryBaseline = false
+            // The layout has its places now. If an app refuses its pane on the next visit, the desktop stays Tabbed.
+            session.tabbedHasEntryBaseline = session.mode == .tabbed
             session.automaticallyFloatingWindowIDs = []
             session.excludedFocusWindowIDs = []
             forgetUnreturnedFocusPeers(sessionID: session.id)
@@ -13165,13 +13903,24 @@ extension BetterTileModel {
                 session.savedLayoutPaneGap = state.metrics.paneGap
                 session.windowIDs = Set(state.root?.windowIDs ?? [])
                 session.isBentoInitialized = true
+                // The window that is alone has its place now. The next visit must not fill the display with it.
+                if snapshot.windows.filter({ $0.displayID == desktop.displayID && isWorkspaceLayoutWindow($0)
+                    && $0.constraints.isResizable && $0.constraints.isMovable }).count == 1 {
+                    session.hasAppliedSingleWindowPlacement = true
+                }
+                if snapshot.reviewedWorkspaceIDs != nil {
+                    keepAdaptiveState(of: &session, chosen: chosen, automatic: automatic, hadNoRoom: snapshot.automaticFloats.values.contains(true),
+                                      windows: snapshot.windows.filter { ids.contains($0.id) || snapshot.automaticFloats[$0.id] == true }, in: display)
+                }
             case var .tabbed(state):
                 var layout = state.layout
                 layout.floatingWindowIDs.formUnion(unmatched); state.synchronize(with: layout)
+                state.keepAutomaticFloats(automatic)
                 session.tabbedState = state; session.windowIDs = state.windowIDs
                 session.savedLayoutPaneGap = state.layout.metrics.paneGap
                 session.tabbedBaselineFrames.merge(baseline) { old, _ in old }
             }
+            if let earlier = snapshot.undoneSession, earlier.mode == session.mode { bringBack(earlier, in: &session, windows: snapshot.windows) }
             session.lastWorkArea = display.visibleFrame
             session.resumeAutomaticWrites()
             session.recordProposedFrames(Dictionary(uniqueKeysWithValues: ((try? observeVisibleWindows()) ?? []).map { ($0.id, $0.frame) }))
@@ -13179,30 +13928,44 @@ extension BetterTileModel {
         session.followed = snapshot.followingIntent.make(plan: plan, session: session)
         // Include placement, settlement and session-preparation reads in the input turn.
         // The proposal is still local; cancellation can restore the original session's frames.
-        guard await savedLayoutInputCheckpoint() else { recover(); return false }
+        guard await savedLayoutInputCheckpoint() else { await recover(); return false }
         // A targeted read can verify the original windows but miss a new
         // sibling. Re-read all occupants after the final suspension point.
         if snapshot.reviewedWorkspaceIDs != nil {
             guard let final = try? observeVisibleWindows(forRestore: true), reviewedOccupantsMatch(final) else {
                 savedLayoutApplier?.recordFailure(.modelFinalValidation)
-                savedLayoutApplier?.precommitRefusal = .bindingChanged
-                recover()
+                savedLayoutApplier?.precommitRefusal = .windowsChanged
+                await recover()
                 return false
             }
         }
-        guard valid() else {
+        guard valid(), settledPanesUnchanged() else {
             savedLayoutApplier?.recordFailure(.modelFinalValidation)
-            recover(); return false
+            await recover(); return false
         }
         guard ownsMutations() else {
             savedLayoutApplier?.recordFailure(.modelFinalValidation)
             savedLayoutApplier?.precommitRefusal = .mutationChanged
-            recover(); return false
+            await recover(); return false
+        }
+        if verifyLoose {
+            // A successful write can leave the window where it started, even on the other display.
+            // Use the final ownership read so an app has the input turn to finish moving.
+            let missed = loose.filter { placement in
+                guard let window = validatedParticipants.first(where: { $0.id == placement.windowID }) else { return true }
+                return !tookPlace(window, at: placement.frame)
+            }
+            if !missed.isEmpty {
+                savedLayoutApplier?.recordFailure(.modelFinalValidation)
+                savedLayoutApplier?.unmovedWindows.formUnion(missed.map(\.windowID))
+                await recover(); return false
+            }
         }
         guard sessionStore.commitIgnoringTabbedReturns(session, replacing: owner) != nil else {
             savedLayoutApplier?.recordFailure(.modelSessionCommit)
-            recover(); return false
+            await recover(); return false
         }
+        tabbedEntryBaselines.removeValue(forKey: session.id)
         if startsFollowing, session.followed == nil { savedLayoutApplier?.recordFollowingFailure() }
         if !plan.placements.isEmpty {
             coordinator.recordHistory(baseline.filter { id, _ in plan.placements.contains { $0.windowID == id } })
@@ -13273,7 +14036,7 @@ extension BetterTileModel {
     private var workspaceSessionAvailable: Bool {
         !isShutDown && hasAccessibilityPermission && !isWindowGestureActive
             && !isHoldingDisplayChange && !isShortcutCaptureActive
-            && displayChangeWorkspaceIsActive && !displayChangeScreenWasLocked && savedLayoutApplier?.isBusy != true
+            && displayChangeWorkspaceIsActive && !displayChangeScreenWasLocked && savedLayoutApplier?.isPlacing != true
     }
 
     var workspaceAvailable: Bool { workspaceSessionAvailable && !isStabilizingSpace }
@@ -13292,41 +14055,402 @@ extension BetterTileModel {
 
     func workspaceDisplays() -> [DisplaySnapshot] { workspaceAvailable ? system.displays() : [] }
 
-    /// The display that owns the key window. A new app opens its window there.
-    func workspaceLaunchDisplay() -> DisplayID? {
-        guard workspaceAvailable, let tabs = system as? any TabbedWindowSystem,
-              let pid = tabs.frontmostProcessIdentifier else { return nil }
-        let id: DisplayID
-        if pid == getpid() {
-            guard NSApp.isActive, let window = NSApp.keyWindow, window.isVisible, !window.isMiniaturized,
-                  let number = window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            else { return nil }
-            id = DisplayID(rawValue: number.stringValue)
-        } else {
-            guard let window = try? system.focusedWindow(), window.processIdentifier == pid,
-                  !window.isHidden, !window.isMinimized, case .confirmed = tabs.applicationFocus(of: window),
-                  !tabs.isTransientPopup(window),
-                  let desktop = system.nativeDesktopObservation(),
-                  let current = desktop.currentSpace(on: window.displayID),
-                  desktop.windowMembership[window.id] == [current],
-                  let hit = (system as? any WindowStackReading)?.windowServerPresence(for: [window.id])?[window.id],
-                  hit.isOnScreen, hit.processIdentifier == pid else { return nil }
-            id = window.displayID
-        }
-        guard workspaceDisplays().contains(where: { $0.id == id }), tabs.frontmostProcessIdentifier == pid
-        else { return nil }
-        return id
-    }
-
     /// A launch may wait for desktop stabilization and arriving windows.
     /// An active gesture, focus change or layout operation takes priority.
     var canAwaitWorkspaceWindows: Bool {
-        workspaceSessionAvailable && bentoStateBeforeFocus.isEmpty && focusRestores.isEmpty
-            && tabbedTasks.isEmpty
+        (bentoStateBeforeFocus.isEmpty || keptFocusModes.isSuperset(of: focusModeDesktops)) && focusRestores.isEmpty && isIdleApartFromFocusMode
+    }
+
+    private var isIdleApartFromFocusMode: Bool { workspaceSessionAvailable && tabbedTasks.isEmpty }
+
+    /// A display can disappear while Focus mode is on. Until the desktop shows again, its session is
+    /// retired. Follow its remaining windows to their new desktop, even when macOS renumbered it.
+    private var retiredFocusModes: [(desktop: SavedLayoutDesktop, session: LayoutSession)] {
+        let retired = sessionStore.retiredSessions.filter { !$0.session.excludedFocusWindowIDs.isEmpty }
+        guard !retired.isEmpty, let live = system.nativeDesktopObservation() else { return [] }
+        return retired.compactMap { owner in
+            let session = owner.session
+            let windows = owner.windowIDs.subtracting(session.excludedFocusWindowIDs)
+            let spaces = Set(windows.compactMap { id in
+                live.windowMembership[id].flatMap { $0.count == 1 ? $0.first : nil }
+            })
+            if spaces.count == 1, let space = spaces.first, !live.fullscreenSpaceIDs.contains(space),
+               let display = live.knownSpacesByDisplay.first(where: { $0.value.contains(space) })?.key {
+                return (.init(displayID: display, spaceID: space), session)
+            }
+            guard let space = session.nativeSpaceID, live.knownSpacesByDisplay[session.displayID]?.contains(space) == true,
+                  !live.fullscreenSpaceIDs.contains(space) else { return nil }
+            return (.init(displayID: session.displayID, spaceID: space), session)
+        }
+    }
+
+    /// A drag or a double click on a title bar starts Focus mode without a record of the layout before.
+    var focusModeDesktops: [SavedLayoutDesktop] {
+        let returning = Set(focusRestores.values.map(\.session.id))
+        let covered = sessionStore.storedDisplayIDs.flatMap { sessionStore.allSessions(for: $0) }
+            .filter { !$0.excludedFocusWindowIDs.isEmpty || returning.contains($0.id) || bentoStateBeforeFocus[$0.id] != nil }
+        var desktops = Set(retiredFocusModes.map(\.desktop))
+        for session in covered {
+            if let space = session.nativeSpaceID { desktops.insert(.init(displayID: session.displayID, spaceID: space)) }
+        }
+        return Array(desktops)
+    }
+
+    /// Whether Focus mode has windows of the desktop that shows in the Dock.
+    func isInFocusMode(_ display: DisplayID) -> Bool {
+        guard let session = sessionStore.session(for: display) else { return false }
+        return !session.excludedFocusWindowIDs.isEmpty || retiredFocusModes.contains {
+            $0.desktop.displayID == display && $0.desktop.spaceID == session.nativeSpaceID
+        }
+    }
+
+    func focusModeWindows(on desktop: SavedLayoutDesktop) -> Set<WindowID> {
+        var peers = desktopBarSessions(on: desktop.displayID).first { $0.nativeSpaceID == desktop.spaceID }?.excludedFocusWindowIDs ?? []
+        for owner in retiredFocusModes where owner.desktop == desktop { peers.formUnion(owner.session.excludedFocusWindowIDs) }
+        return peers
+    }
+
+    /// The apps with a window that did not come back from the Dock when Focus mode ended on the desktop that shows.
+    private func focusAppsInDock(on display: DisplayID) -> [String] {
+        guard let session = sessionStore.session(for: display), let peers = unreturnedFocusPeers[session.id] else { return [] }
+        let away = focusPeersAway(peers, sessionID: session.id)
+        let read = Dictionary(uniqueKeysWithValues: ((try? system.windowSnapshots(ids: away.minimized)) ?? []).map { ($0.id, FocusPeerProcess(window: $0)) })
+        return Set(away.minimized.union(away.notResponding).map { id in
+            let process = read[id] ?? unreturnedFocusPeerProcesses[id]
+            return process.flatMap(applicationNameForProcess) ?? process?.bundleIdentifier.flatMap { savedLayoutApplier?.application($0)?.name } ?? "An app"
+        }).sorted()
+    }
+
+    /// The large window of Focus mode on the desktop that shows, and the action that made it large.
+    func focusMode(on display: DisplayID) -> (window: WindowID, action: WindowAction)? {
+        guard let session = sessionStore.session(for: display), session.mode == .bento, !session.excludedFocusWindowIDs.isEmpty,
+              let window = session.windowIDs.subtracting(session.excludedFocusWindowIDs).sorted().first else { return nil }
+        return (window, bentoFocusActions[session.id] ?? .maximize)
+    }
+
+    /// Starts Focus mode again as it was.
+    /// - Returns: Whether it is on now.
+    func startFocusMode(_ focus: (window: WindowID, action: WindowAction)) -> Bool {
+        guard let window = try? system.windowSnapshots(ids: [focus.window]).first, !window.isMinimized else { return false }
+        return isInFocusMode(window.displayID) || performBentoFocusMode(focus.action, window: window) == true
+    }
+
+    /// Brings back the windows that Focus mode minimized on the desktop that shows.
+    func endFocusMode(on display: DisplayID) {
+        guard var session = sessionStore.session(for: display), focusRestores[display]?.session.id != session.id else { return }
+        // macOS merged these windows into an existing desktop. Bring back the peers with that desktop,
+        // but never replace its panes with the layout of the disconnected display.
+        for owner in retiredFocusModes where owner.desktop.displayID == display && owner.desktop.spaceID == session.nativeSpaceID {
+            var retired = owner.session
+            retired.excludedFocusWindowIDs.removeAll()
+            guard sessionStore.commitRetiredBookkeeping(retired, replacing: retired.revision) != nil else { continue }
+            bentoStateBeforeFocus.removeValue(forKey: retired.id)
+            bentoFocusActions.removeValue(forKey: retired.id)
+            sessionStore.update(display) { $0.excludedFocusWindowIDs.formUnion(owner.session.excludedFocusWindowIDs) }
+            guard let current = sessionStore.session(for: display) else { return }
+            session = current
+        }
+        guard bentoStateBeforeFocus[session.id] != nil || !session.excludedFocusWindowIDs.isEmpty else { return }
+        let id = session.windowIDs.subtracting(session.excludedFocusWindowIDs).sorted().first
+        if session.mode == .bento, let window = id.flatMap({ try? system.windowSnapshots(ids: [$0]).first }), window.displayID == display,
+           performBentoFocusMode(.restore, window: window) != nil { return }
+        // The large window is gone, or the desktop has another mode. The others still come back.
+        restoreFocusPeers(session.excludedFocusWindowIDs, sessionID: session.id)
+        sessionStore.update(display) { $0.excludedFocusWindowIDs.removeAll() }
+        if session.mode == .bento, let screen = system.display(id: display) { return scheduleBentoFocusRestore(session: session, display: screen) }
+        recordUnreturnedFocusPeers(session.excludedFocusWindowIDs, sessionID: session.id)
+        bentoStateBeforeFocus.removeValue(forKey: session.id)
+        awaitFocusPeers(of: session, on: display)
+    }
+
+    /// Outside Adaptive the windows only need time to leave the Dock. The ones that stay there are named in a save.
+    private func awaitFocusPeers(of session: LayoutSession, on display: DisplayID) {
+        cancelPendingFocusRestore(on: display)
+        focusRestoreGeneration &+= 1
+        let generation = focusRestoreGeneration, peers = session.excludedFocusWindowIDs
+        let task = Task { @MainActor [clock, weak self] in
+            let deadline = clock.now.advanced(by: .milliseconds(1900))
+            while let self, !isShutDown, !Task.isCancelled, let restore = focusRestores[display], restore.generation == generation {
+                let left = peers.subtracting(restore.closedWindowIDs)
+                let back = Set(((try? system.windowSnapshots(ids: left)) ?? []).filter { !$0.isMinimized }.map(\.id))
+                if back == left || clock.now >= deadline {
+                    confirmedMinimizedWindowIDs.subtract(back)
+                    recordUnreturnedFocusPeers([], returned: back.union(restore.closedWindowIDs), sessionID: session.id)
+                    focusRestores.removeValue(forKey: display)
+                    return
+                }
+                try? await clock.sleep(for: .milliseconds(50))
+            }
+        }
+        focusRestores[display] = FocusRestore(task: task, session: session, generation: generation, closedWindowIDs: confirmedGoneWindowIDs)
+    }
+
+    func windowsInDock(_ windows: Set<WindowID>) -> Set<WindowID> {
+        guard !windows.isEmpty else { return [] }
+        return Set(((try? system.windowSnapshots(ids: windows)) ?? []).filter(\.isMinimized).map(\.id))
+    }
+
+    /// Nothing could end Focus mode on these desktops, or a desktop is gone. Its windows stay in the Dock.
+    func forgetFocusMode(on desktops: Set<SavedLayoutDesktop>) {
+        bentoStateBeforeFocus = bentoStateBeforeFocus.filter { id, _ in
+            guard let session = sessionStore.retainedSession(id), let space = session.nativeSpaceID else { return false }
+            return !desktops.contains(.init(displayID: session.displayID, spaceID: space))
+        }
+    }
+
+    var isStabilizingWorkspace: Bool { isStabilizingSpace || !settlementTasks.isEmpty }
+
+    func lastDesktop(on display: DisplayID) -> NativeSpaceID? {
+        lastDesktops[display].flatMap { system.nativeDesktopObservation()?.knownSpacesByDisplay[display]?.contains($0) == true ? $0 : nil }
+    }
+
+    /// Also while a layout is on its way, when `workspaceTopology` gives nothing.
+    func shownDesktop(on display: DisplayID) -> SavedLayoutDesktop? {
+        system.refreshNativeDesktopObservation()?.currentSpace(on: display).map { .init(displayID: display, spaceID: $0) }
+    }
+
+    func isShown(_ desktop: SavedLayoutDesktop) -> Bool { shownDesktop(on: desktop.displayID) == desktop }
+
+    func isSliding(_ display: DisplayID) -> Bool { system.desktopMotion(checking: nil)?[display] == .sliding }
+
+    /// The notice of macOS comes a little after the desktop shows. Until then the session is the one of the old desktop.
+    private func hasSession(_ live: NativeDesktopObservation, on display: DisplayID?) -> Bool {
+        live.currentSpaceByDisplay.allSatisfy { id, space in
+            guard display == nil || id == display, live.allowsAutomaticLayout(on: id),
+                  let known = sessionStore.session(for: id)?.nativeSpaceID else { return true }
+            return known == space
+        }
+    }
+
+    /// How long a command waits for the notice.
+    private static let noticeLimit = Duration.milliseconds(1_500)
+
+    /// What a command waits for that already has its desktop: it waited for another command, or the user named the desktop.
+    /// - Returns: Nil when BetterTile has the session, or another desktop shows. The command goes back to its own then.
+    private func sessionArrival(of desktop: SavedLayoutDesktop?) -> (@MainActor () -> SavedLayoutApplier.Arrival)? {
+        guard let desktop else { return nil }
+        /// Nil when macOS does not answer.
+        func isReady() -> Bool? {
+            guard let live = system.refreshNativeDesktopObservation(),
+                  let current = live.currentSpace(on: desktop.displayID) else { return nil }
+            return current != desktop.spaceID || hasSession(live, on: desktop.displayID)
+        }
+        guard isReady() != true else { return nil }
+        let start = clock.now
+        return { [weak self] in
+            guard let self else { return .unavailable }
+            let isReady = isReady() == true
+            if isReady, !isStabilizingSpace { return .ready }
+            guard clock.now - start >= Self.noticeLimit else { return .waiting }
+            return isReady ? .ready : .unavailable
+        }
+    }
+
+    /// What a command waits for when the user chooses it on the way to another desktop. It is for the desktop that shows then.
+    /// The user can also go on after the choice, before the wait ends. The command stays with the desktop that they picked.
+    /// - Parameters:
+    ///   - display: Nil for any display.
+    ///   - isWaiting: Another command runs. Its own steps do not count, and `sessionArrival` waits for the notice after it.
+    ///   - isHere: The user stands on the desktop that they picked, as far as macOS shows it. The last call counts.
+    /// - Returns: Nil when the desktops stand still and no key from just before the choice can still move them.
+    private func arrival(on display: DisplayID?, isWaiting: Bool = false,
+                         isHere: @escaping @MainActor () -> Void) -> (@MainActor () -> SavedLayoutApplier.Arrival)? {
+        /// Only the display of the command. Another one that goes on and on must not hold the command.
+        func shown(_ live: NativeDesktopObservation) -> [DisplayID: NativeSpaceID] {
+            live.currentSpaceByDisplay.filter { display == nil || $0.key == display }
+        }
+        let switchLimit = isWaiting ? .milliseconds(3_000) : Self.noticeLimit
+        let departures = DesktopDepartureCheck(clock: clock, limit: switchLimit)
+        // Motion that started before the running command pressed its keys
+        // still belongs to the user while the same desktop is leaving.
+        var userSlides: [DisplayID: SavedLayoutDesktop] = [:]
+        func motion() -> [DisplayID: NativeDesktopMotion]? {
+            guard let states = system.desktopMotion(checking: departures) else { return nil }
+            var continuing: [DisplayID: SavedLayoutDesktop] = [:]
+            let motion = states.filter { item in
+                guard isWaiting, let shown = shownDesktop(on: item.key) else { return true }
+                if workspaceRuntime?.isLeaving(shown) == true,
+                   item.value != .sliding || userSlides[item.key] != shown { return false }
+                if item.value == .sliding { continuing[item.key] = shown }
+                return true
+            }
+            userSlides = continuing
+            // Let both displays finish a switch before reading their windows.
+            return motion.filter { display == nil || $0.key == display || !isWaiting && $0.value == .sliding }
+        }
+        // A command can be waiting for a notice about a desktop that was
+        // already visible at the choice. Only a new press can move it again.
+        var arrived: [DisplayID: ContinuousClock.Instant] = [:]
+        func isStepping(_ id: DisplayID, in live: NativeDesktopObservation) -> Bool {
+            guard isWaiting, let step = workspaceRuntime?.pendingStep(on: id), step.pressed != arrived[id] else { return false }
+            return live.knownSpacesByDisplay[id]?.contains(step.from) == true
+        }
+        /// Whether the user went to the desktop that shows. The steps of the running command do not count, nor its way home.
+        func isUsers(_ space: NativeSpaceID, on id: DisplayID, in live: NativeDesktopObservation) -> Bool {
+            guard isWaiting, let runtime = workspaceRuntime else { return true }
+            return runtime.isUserChoice(.init(displayID: id, spaceID: space))
+                || runtime.commandHome(on: id)?.spaceID == space && !isStepping(id, in: live)
+        }
+        let chosen = ProcessInfo.processInfo.systemUptime
+        let keys = KeysBeforeChoice(workspaceRuntime)
+        let firstRead = motion(), first = firstRead ?? [:], initial = system.refreshNativeDesktopObservation()
+        let before = initial.map(shown)
+        let isOnItsWay = isWaiting && workspaceRuntime?.userOvertakes(on: display) != nil
+        if isWaiting, let before, let runtime = workspaceRuntime {
+            for (id, space) in before {
+                guard let step = runtime.pendingStep(on: id), step.from != space else { continue }
+                if runtime.commandHome(on: id)?.spaceID != space { arrived[id] = step.pressed }
+                runtime.confirmStep(at: .init(displayID: id, spaceID: space), pressed: step.pressed)
+            }
+        }
+        let wasRead = !isStabilizingSpace && initial.map { hasSession($0, on: isWaiting ? display : nil) } != false
+            || isWaiting && (isOnItsWay || !keys.mayBeQueued || initial.map { live in shown(live).contains { isUsers($1, on: $0, in: live) } } != true)
+        // The running command has its own steps. The commands for all desktops wait for a password field themselves.
+        let looksForSlide = isWaiting ? keys.age != nil && !isOnItsWay : display != nil || keys.age != nil
+        // After several quick keys, macOS shows one desktop after the other. The next one takes a moment to show too.
+        // The notice and its first stable frames can arrive in the gap between
+        // two slides. The last key can be older than a single switch by then.
+        let justSettled = suppressSpaceFrameEventsUntil.map { clock.now < $0 } == true
+        let expectsSwitch = looksForSlide && (keys.canStartSlide || justSettled && keys.mayBeQueued)
+        var mayStillSlide = expectsSwitch || !wasRead && keys.mayBeQueued ? clock.now + KeysBeforeChoice.firstSign : nil
+        guard firstRead == nil || !first.isEmpty || !wasRead || mayStillSlide != nil else { return nil }
+        var slides = firstRead == nil || first.values.contains(.sliding), last = before, start = clock.now, isNoted = false
+        let pick = display.map { display in
+            // While the notice is on its way, the last keys are the ones that led here.
+            DesktopPick(slides: firstRead == nil || first[display] == .sliding, space: before?[display], at: clock.now, mayHaveKeys: keys.mayBeQueued,
+                        earlierSlideUntil: wasRead && !keys.mayBeTheCommand ? mayStillSlide : nil, isHere: isHere)
+        }
+        return { [weak self] in
+            guard let self else { return .unavailable }
+            // A read that begins at the boundary can precede the first incoming
+            // window. Use the time of the observation, not when its checks finish.
+            let observedAt = clock.now
+            let now = motion()
+            // A failed read says nothing about the slide. It neither releases the command nor extends the wait.
+            let live = system.refreshNativeDesktopObservation(), current = live.map(shown)
+            guard let now, let live, let current, !current.isEmpty else {
+                return clock.now - start < switchLimit ? .waiting : .unavailable
+            }
+            if current != last {
+                if keys.mayBeQueued, current.contains(where: { $1 != last?[$0] && isUsers($1, on: $0, in: live) && !isStepping($0, in: live) }) {
+                    mayStillSlide = clock.now + KeysBeforeChoice.firstSign
+                }
+                (last, start) = (current, clock.now)
+            } else if now.values.contains(.sliding) { mayStillSlide = nil }
+            slides = slides || now.values.contains(.sliding)
+            // An empty desktop looks the same while it shows and while another one comes.
+            let stands = now.isEmpty || !now.values.contains(.sliding) && current != before
+            let isUsers = current.allSatisfy { isUsers($1, on: $0, in: live) }
+            if let display {
+                pick?.look(slides: now[display] == .sliding, space: current[display], at: clock.now,
+                           hasActed: workspaceRuntime?.visitInputIsQuiet(chosen) == false, isUsers: isUsers)
+            } else if isWaiting, stands, isUsers {
+                // The running command can go on from here. The choice stays with this desktop.
+                isHere()
+                isNoted = true
+            }
+            let isRead = isWaiting || !isStabilizingSpace && hasSession(live, on: nil)
+            // While another command runs, a longer wait costs nothing.
+            let limit = slides ? switchLimit : !isRead ? Self.noticeLimit : .milliseconds(800)
+            guard stands && isRead && mayStillSlide.map({ observedAt > $0 }) != false || clock.now - start >= limit else { return .waiting }
+            if display.map({ now[$0] == .sliding }) ?? now.values.contains(.sliding) { return .unavailable }
+            // The notice never came. The windows are those of this desktop, but the session is not. Another display may still wait for its own.
+            if !isWaiting, !hasSession(live, on: display) { return .unavailable }
+            if pick?.isKnown != true, !isNoted { isHere() }
+            return .ready
+        }
+    }
+
+    /// The last key press before a choice, as its age and nothing else.
+    @MainActor private struct KeysBeforeChoice {
+        /// On macOS 27 the first windows of the next desktop appeared 50 to 200 ms after the keys. Until then nothing shows the switch.
+        static let firstSign = Duration.milliseconds(200)
+        /// Nil during Secure Input, when BetterTile does not ask, and without the Workspaces feature.
+        let age: TimeInterval?
+        private let isSecure: Bool
+        init(_ runtime: WorkspaceRuntime?) {
+            isSecure = runtime?.passwordFieldIsActive == true
+            age = isSecure ? nil : runtime?.secondsSinceKeyDown()
+        }
+        /// Use the same interval as the wait for a slide. Without an answer there is no evidence either way.
+        var mayBeQueued: Bool { age.map { $0 <= 1.5 } ?? true }
+        /// A command shortcut can hide the preceding desktop key. Look for motion even for a fresh key.
+        var canStartSlide: Bool { age.map { $0 <= 0.4 } ?? isSecure }
+        /// A key less than 50 ms old can be the command itself. If another key arrives before
+        /// any motion, it must not redirect a command chosen on a stationary desktop.
+        var mayBeTheCommand: Bool { age.map { $0 < 0.05 } ?? false }
+    }
+
+    /// Which desktop the user meant, when they choose a command near a switch. macOS names a desktop only when its slide ends,
+    /// and it does not tell when the slide began. So a slide after the choice can come from keys before it.
+    @MainActor private final class DesktopPick {
+        /// On macOS 27 the first windows appeared within 200 ms of the keys. Allow twice that for a queued switch.
+        /// A swipe may leave no input timestamp. Without recent keys, keep the first desktop that stands still.
+        private static let latestSign = Duration.milliseconds(400)
+        private let mayHaveKeys: Bool
+        /// Until then, a slide comes from keys before the choice. macOS shows it before the one of later keys.
+        private let earlierSlideUntil: ContinuousClock.Instant?
+        private var space: NativeSpaceID?
+        /// Nil during a slide.
+        private var stoodSince: ContinuousClock.Instant?
+        private var isFinal = false
+        private(set) var isKnown = false
+        private let isHere: @MainActor () -> Void
+
+        init(slides: Bool, space: NativeSpaceID?, at now: ContinuousClock.Instant, mayHaveKeys: Bool,
+             earlierSlideUntil: ContinuousClock.Instant?, isHere: @escaping @MainActor () -> Void) {
+            (self.space, self.mayHaveKeys, self.earlierSlideUntil, self.isHere) = (space, mayHaveKeys, earlierSlideUntil, isHere)
+            if !slides, space != nil { stoodSince = now; note() }
+        }
+        private func note() {
+            isKnown = true
+            isFinal = !mayHaveKeys
+            isHere()
+        }
+
+        /// - Parameters:
+        ///   - hasActed: The user pressed a key or clicked after the choice.
+        ///   - isUsers: False on a desktop where only the running command went. The user did not pick it.
+        func look(slides: Bool, space current: NativeSpaceID?, at now: ContinuousClock.Instant, hasActed: Bool, isUsers: Bool) {
+            guard !isFinal, let current else { return }
+            let isOther = current != space, canBeEarlier = earlierSlideUntil.map { now <= $0 } == true
+            if isOther, isKnown, !isUsers { return isFinal = true }
+            // The user stood there at the choice, and goes on now.
+            if slides || isOther, !canBeEarlier, let stoodSince,
+               hasActed || slides && now - stoodSince > Self.latestSign { return isFinal = true }
+            if !slides || isOther && (hasActed || !mayHaveKeys) {
+                note()
+                // The user came here with the choice made. What they press now is for later.
+                if hasActed, isOther || !canBeEarlier { isFinal = true }
+            }
+            if slides { stoodSince = nil } else if isOther || stoodSince == nil { stoodSince = now }
+            space = current
+        }
+    }
+
+    /// The displays that show a full-screen app instead of a desktop.
+    var fullScreenDisplays: [DisplayID] {
+        guard let live = system.refreshNativeDesktopObservation() else { return [] }
+        return live.currentSpaceByDisplay.filter { live.fullscreenSpaceIDs.contains($0.value) }.keys.sorted()
+    }
+
+    /// A sweep is on its way that can still change the layout of a desktop
+    /// that just appeared. Save and Restore wait for it, up to their own limit.
+    var expectsLayoutSweep: Bool {
+        arrivalSweepTask != nil || absenceConfirmationTask != nil || windowEventTask != nil
     }
 
     var canRememberWorkspaceChanges: Bool {
-        canAwaitWorkspaceWindows && !isStabilizingSpace && settlementTasks.isEmpty && pendingWindowArrivals.isEmpty
+        canAwaitWorkspaceWindows && isStill
+    }
+
+    private var isStill: Bool { !isStabilizingSpace && settlementTasks.isEmpty && pendingWindowArrivals.isEmpty }
+
+    /// The desktop that shows here is ready for a layout, and BetterTile has its session. Focus mode can still be on for other desktops.
+    func isReadyForLayout(on display: DisplayID) -> Bool {
+        sessionStore.session(for: display).flatMap { bentoStateBeforeFocus[$0.id] } == nil
+            && focusRestores.isEmpty && isIdleApartFromFocusMode && isStill
+            && system.refreshNativeDesktopObservation().map { hasSession($0, on: display) } != false
     }
 
     /// The Desktop Bar needs only the order and current desktop during placement.
@@ -13342,8 +14466,32 @@ extension BetterTileModel {
         return system.navigationTopology(displays: system.displays())
     }
 
+    /// The bundle ID of each window that BetterTile knows, also on other desktops.
+    func windowApps() -> [WindowID: String] {
+        let known = (system as? AccessibilityWindowSystem)?.knownWindows() ?? observedRuleWindows
+        return Dictionary(known.compactMap { window in window.bundleIdentifier.map { (window.id, $0) } }) { first, _ in first }
+    }
+
     func desktopBarSessions(on display: DisplayID) -> [LayoutSession] {
         sessionStore.allSessions(for: display)
+    }
+
+    /// A desktop saved empty has only a mode to restore. Check it without
+    /// changing the session when Restore cannot account for every window.
+    func alreadyUsesWorkspaceMode(_ mode: LayoutMode, on desktop: SavedLayoutDesktop, current: NativeSpaceID) -> Bool {
+        let display = desktop.displayID
+        let active = sessionStore.session(for: display)?.nativeSpaceID
+        guard !isTabbedBusy(on: display), active == nil || active == current else { return false }
+        let sessions = sessionStore.allSessions(for: display).filter { $0.nativeSpaceID == desktop.spaceID }
+        if let session = sessions.first {
+            return sessions.count == 1 && !session.automaticWritesSuspended && session.mode.availableMode == mode.availableMode
+        }
+        // Only an unvisited desktop uses the starting mode. A visible
+        // desktop's session may still be waiting for its native identity.
+        guard desktop.spaceID != current, !sessionStore.retainedNativeDesktops.contains(desktop),
+              let entry = workspaceRuntime?.bindings.entry(for: desktop) else { return false }
+        let initial = entry.defaultMode?.mode ?? configuration.defaultLayoutMode
+        return initial.availableMode == mode.availableMode
     }
 
     /// Change only session state. An empty desktop has no frame to write.
@@ -13356,42 +14504,149 @@ extension BetterTileModel {
 
     var workspaceBindingRevision: UInt64 { system.pickerBindingRevision }
 
+    /// Undo also brings back what a saved session does not have.
+    private func bringBack(_ earlier: LayoutSession, in session: inout LayoutSession, windows: [WindowSnapshot]) {
+        let open = Set(windows.map(\.id)), automatic = earlier.automaticallyFloatingWindowIDs.intersection(open)
+        session.automaticallyFloatingWindowIDs = automatic
+        session.savedLayoutPaneGap = earlier.savedLayoutPaneGap
+        session.bentoReinsertionAnchors = earlier.bentoReinsertionAnchors.filter { open.contains($0.key) }
+        session.hasAppliedSingleWindowPlacement = earlier.hasAppliedSingleWindowPlacement
+        guard var tabs = session.tabbedState else { return }
+        tabs.keepAutomaticFloats(automatic.union(earlier.tabbedState?.automaticallyFloatingWindowIDs ?? []))
+        session.tabbedState = tabs
+        if earlier.tabbedHasEntryBaseline { session.tabbedBaselineFrames = earlier.tabbedBaselineFrames.filter { open.contains($0.key) } }
+    }
+
+    /// Undo and a stopped Apply put windows back on another display, where Adaptive can have forgotten them. Without
+    /// this, the next check gives a floating window a pane, and places a window that is alone again.
+    private func returnToAdaptive(_ sources: [WindowID: LayoutSession]) {
+        guard !sources.isEmpty else { return }
+        let live = system.refreshNativeDesktopObservation()
+        for (id, earlier) in sources {
+            sessionStore.update(earlier.displayID) { session in
+                guard let space = session.nativeSpaceID, live?.windowMembership[id] == [space] else { return }
+                Self.recognize(id, from: earlier, in: &session)
+            }
+        }
+    }
+
+    /// Every later change on that desktop stays.
+    private static func recognize(_ id: WindowID, from earlier: LayoutSession, in session: inout LayoutSession) {
+        guard session.id == earlier.id, session.mode == .bento else { return }
+        if earlier.hasAppliedSingleWindowPlacement { session.hasAppliedSingleWindowPlacement = true }
+        guard earlier.bentoState.floatingWindowIDs.contains(id), session.bentoState.root?.contains(windowID: id) != true else { return }
+        session.bentoState.floatingWindowIDs.insert(id)
+        if earlier.automaticallyFloatingWindowIDs.contains(id) { session.automaticallyFloatingWindowIDs.insert(id) }
+    }
+
+    /// A layout does not say why a window floats. Without this, a window that Adaptive leaves outside the
+    /// panes would stay a user's float. For a save of an earlier version, only the lack of a free pane tells.
+    ///
+    /// - Parameters:
+    ///   - chosen: Windows that the user floated, before the save or in this session.
+    ///   - automatic: Windows that Adaptive floated.
+    ///   - hadNoRoom: At the save, some windows had no room in a pane.
+    private func keepAdaptiveState(of session: inout LayoutSession, chosen: Set<WindowID>, automatic: Set<WindowID>, hadNoRoom: Bool,
+                                   windows: [WindowSnapshot], in display: DisplaySnapshot) {
+        let state = session.bentoState
+        let tiled = windows.filter { $0.constraints.isResizable && $0.constraints.isMovable }
+        if case .vacant = state.root, tiled.count == 1 {
+            // Adaptive has no panes for a window that is alone. The next window makes them.
+            session.bentoState = BentoLayoutState(metrics: state.metrics)
+            session.savedLayoutPaneGap = nil
+            session.isBentoInitialized = false
+            session.hasAppliedSingleWindowPlacement = true
+            return
+        }
+        let planner = BentoPlanner(newWindowSide: configuration.bentoNewWindowSide,
+                                   balancesNewWindows: configuration.bentoBalancesNewWindows)
+        let observation = BentoObservation(bounds: display.visibleFrame, windows: tiled)
+        if case .vacant = state.root, tiled.count > 1, hadNoRoom || chosen.isDisjoint(with: tiled.map(\.id)) {
+            // Save writes no panes for windows that need more room than the display has.
+            // Let Adaptive arrange them again, so that they do not stay floating.
+            let together = planner.plan(state: .init(layout: BentoLayoutState(metrics: state.metrics)),
+                                        observation: observation, intent: .activate).state.layout
+            if hadNoRoom || (tiled.count <= planner.maximumManagedWindows
+                && BentoConstraintSolver().solve(state: together, in: display.visibleFrame, constraints: observation.constraints) == nil) {
+                session.bentoState = BentoLayoutState(floatingWindowIDs: state.floatingWindowIDs.subtracting(Set(tiled.map(\.id)).subtracting(chosen)),
+                                                      metrics: state.metrics)
+                session.savedLayoutPaneGap = nil
+                session.isBentoInitialized = false
+                return
+            }
+        }
+        session.automaticallyFloatingWindowIDs = state.floatingWindowIDs.subtracting(chosen).intersection(tiled.map(\.id)).filter { id in
+            // One that fits now floated in the saved setup by choice.
+            automatic.contains(id) || planner.plan(state: .init(layout: state), observation: observation, intent: .insert(id))
+                .state.layout.root?.contains(windowID: id) != true
+        }
+    }
+
+    static let accessibilityGranted = "Accessibility access granted."
+
     func isWorkspaceLayoutWindow(_ window: WindowSnapshot) -> Bool {
         window.isEligible && !window.isFloating && rule(for: window).allowsBentoParticipation
             && !reservesPaneOwnerWindow(window)
     }
 
-    var unreadWorkspaceApplication: String? {
-        func managed(_ bundle: String) -> Bool {
-            bundle.isEmpty || configuration.applicationRules.rule(for: bundle).allowsBentoParticipation
+    /// Apps that did not answer the last read. An empty name is an unknown app.
+    var silentWorkspaceApplications: Set<String> {
+        system.unlocatedPickerBundles.union(system.unreadVisibleApplicationBundles).filter {
+            $0.isEmpty || configuration.applicationRules.rule(for: $0).allowsBentoParticipation
         }
-        return system.unreadVisibleApplicationBundles.first(where: managed)
-            ?? system.unlocatedPickerBundles.first(where: managed)
     }
 
-    /// Called only after an incomplete read has stopped Save or Restore.
-    func workspaceReadAdvice() -> String {
-        guard let bundle = unreadWorkspaceApplication, !bundle.isEmpty else {
-            return "An app didn’t report all of its windows. Let the windows settle and try again."
+    /// An unanswered app can also have a window away from the current desktops. A full window
+    /// list can rule that out, but it cannot resolve a window with no known desktop.
+    var unreadWorkspaceWindows: (mayBeElsewhere: Bool, singleApp: String?) {
+        let unread = silentWorkspaceApplications
+        let elsewhere = unread.contains {
+            $0.isEmpty || system.unlocatedPickerBundles.contains($0) || !system.unreadApplicationsOnlyOnScreen.contains($0)
         }
-        let name = savedLayoutApplier?.application(bundle)?.name ?? bundle
-        if system.hasWorkspaceSheet(in: bundle) {
-            return "Close the dialog in \(name) and try again."
-        }
-        if system.unlocatedPickerBundles.contains(bundle) {
-            return "BetterTile couldn’t verify which desktop contains a window from \(name). Check its windows and try again."
-        }
-        return "\(name) didn’t report all of its windows. Check the app and try again."
+        guard unread.count == 1, let app = unread.first, !app.isEmpty,
+              system.unreadVisibleApplicationBundles.contains(app) else { return (elsewhere, nil) }
+        return (elsewhere, app)
     }
 
     var workspaceReadIsComplete: Bool {
         system.unreadOnScreenWindowIDs.isEmpty && system.unreadableApplicationWindowIDs.isEmpty
-            && unreadWorkspaceApplication == nil
+            && silentWorkspaceApplications.isEmpty
     }
 
     func workspaceBindingsAreCurrent(_ ids: Set<WindowID>, asOf revision: UInt64,
                                      visits: Set<WindowID> = []) -> Bool {
         ids.allSatisfy { system.restoreBindingIsCurrent($0, asOf: revision, visit: visits.contains($0)) }
+    }
+
+    /// An interrupted Apply can keep its Undo until recovery finishes. That Undo must never reach a replacement.
+    private func validateSavedLayoutBindings(_ ids: Set<WindowID>, asOf revision: UInt64) -> Bool {
+        let changed = ids.filter {
+            confirmedGoneWindowIDs.contains($0) || !system.restoreBindingIsCurrent($0, asOf: revision, visit: false)
+        }
+        guard !changed.isEmpty else { return true }
+        savedLayoutApplier?.invalidateUndo(involving: changed, desktop: nil)
+        return false
+    }
+
+    /// Grows while desktops show. A window found here was only kept by its app.
+    var closedWorkspaceWindows: Set<WindowID> { system.closedWindowIDs }
+
+    func keepsClosedWorkspaceWindow(_ instance: PaneApplicationInstance) -> Bool {
+        guard let date = instance.launchDate else { return false }
+        return system.keepsClosedWorkspaceWindow(processIdentifier: instance.processIdentifier, launchDate: date)
+    }
+
+    /// These windows looked closed when their desktop showed last. Only another visit can tell.
+    var suspectedWorkspaceWindows: Set<WindowID> { system.suspectedClosedWindowIDs.subtracting(system.closedWindowIDs) }
+
+    /// The launcher of Restore. It can reopen an app that kept only closed windows.
+    var setupApplicationLauncher: any PaneApplicationLaunching {
+        WorkspacePaneApplicationLauncher(
+            launchTimeout: 10,
+            unreachable: { [weak self] in self?.system.unreachableWindowNumbers ?? [] },
+            hasShownWindow: { [weak self] pid, date in
+                self?.system.hasShownWorkspaceWindow(processIdentifier: pid, launchDate: date) == true
+            })
     }
 
     func workspaceTopology() -> NativeDesktopObservation? {
@@ -13422,26 +14677,53 @@ extension BetterTileModel {
                                     after: generation, since: started, route: nil)
     }
 
+    /// Every intermediate desktop needs its own notification and settlement.
     /// An activation request or a changed WindowServer ID alone is insufficient.
-    /// The desktop needs its own notification and settlement.
+    /// `notStarted` reports the one end that proves that nothing moved: its
+    /// time passed without a desktop change. Any other end leaves that open.
     private func settledArrival(_ target: SavedLayoutDesktop, after generation: Int,
                                 since started: TimeInterval, route: DesktopRoute?,
-                                inputIsQuiet: @MainActor (TimeInterval) -> Bool = WindowCoordinator.noWorkspaceInput(since:)) async -> WorkspaceArrival? {
+                                receipt: DesktopStepReceipt? = nil, travel: DesktopTravel = .init(),
+                                notStarted start: (after: Duration, report: () -> Void)? = nil) async -> WorkspaceArrival? {
+        var confirmedSince: TimeInterval? = receipt == nil ? started : nil
         let check = WorkspaceVisitCheck()
         pendingDesktopArrival = check
+        var startBy = start.map { clock.now + $0.after }
+        let apps = system as? any TabbedWindowSystem
+        var front = apps?.frontmostProcessIdentifier
         let deadline = clock.now + .milliseconds(2_200)
         while clock.now < deadline, pendingDesktopArrival === check {
+            // A slow app comes to the front late, and only then can its desktop
+            // start to move.
+            if let start, apps?.frontmostProcessIdentifier != front {
+                front = apps?.frontmostProcessIdentifier
+                startBy = clock.now + start.after
+            }
+            if let start, let startBy, clock.now >= startBy, spaceStabilizationGeneration == generation {
+                start.report()
+                return nil
+            }
             guard !Task.isCancelled, !isShutDown, hasAccessibilityPermission, !isHoldingDisplayChange,
                   spaceStabilizationGeneration <= generation + 1 else { return nil }
-            if route != nil, !inputIsQuiet(started) { return nil }
-            if spaceStabilizationGeneration == generation + 1 && !isStabilizingSpace {
+            if let receipt {
+                switch travel.status(receipt, started) {
+                case .interrupted: return nil
+                case .pending:
+                    guard confirmedSince == nil else { return nil }
+                case let .confirmed(since):
+                    // Never move the idle boundary past subsequent user input.
+                    if confirmedSince == nil { confirmedSince = since }
+                }
+            }
+            if let since = confirmedSince, route != nil, !travel.inputIsQuiet(since) { return nil }
+            if spaceStabilizationGeneration == generation + 1 && !isStabilizingSpace, let since = confirmedSince {
                 guard workspaceAvailable, let observation = system.refreshNativeDesktopObservation(),
                       observation.currentSpace(on: target.displayID) == target.spaceID,
                       route?.agrees(with: observation, at: target.spaceID) ?? observation.allowsAutomaticLayout(on: target.displayID)
                 else { return nil }
-                rememberUserActionDisplay(target.displayID)
+                if target.spaceID == route?.destination || route == nil { rememberUserActionDisplay(target.displayID) }
                 return WorkspaceArrival(desktop: target, observation: observation,
-                                        generation: generation + 1, inputSince: started)
+                                        generation: generation + 1, inputSince: since)
             }
             await check.wait(until: min(deadline, clock.now + .milliseconds(40)), clock: clock)
         }
@@ -13458,12 +14740,12 @@ extension BetterTileModel {
 
     /// A provisional row authorizes travel only. Never issue an AX window
     /// action until the same owner, number and desktop have been observed.
-    private func travelInventory(_ route: DesktopRoute, choice: WindowChoice?,
+    private func travelInventory(_ route: DesktopRoute, at current: NativeSpaceID, choice: WindowChoice?,
                                  in reading: WorkspaceObservation? = nil) -> WorkspaceObservation? {
         let expected = choice.flatMap { selection in selection.source.inventory.rows.first { $0.id == selection.id } }
         guard choice == nil || expected != nil, !coordinator.popupHasFocus(),
               let fresh = reading ?? observeWorkspace(app: expected?.bundleIdentifier),
-              let observation = fresh.desktop, route.agrees(with: observation, at: route.origin.spaceID)
+              let observation = fresh.desktop, route.agrees(with: observation, at: current)
         else { return nil }
         if let expected, let choice {
             guard let row = fresh.inventory.rows.first(where: { $0.id == expected.id }),
@@ -13473,23 +14755,25 @@ extension BetterTileModel {
                   expected.spaces == row.spaces, expected.displayID == row.displayID,
                   let hit = (system as? any WindowStackReading)?.windowServerPresence(for: [row.id])?[row.id],
                   !hit.isOnScreen, hit.processIdentifier == row.processIdentifier,
-                  pickerBindingMatches(expected, in: choice.source),
-                  choice.source.generation == fresh.generation,
-                  fresh.frontmostPID == choice.source.frontmostPID || fresh.frontmostPID == row.processIdentifier,
-                  case .visitAndRecheck = choice.source.inventory.resolve(row.id, in: fresh.inventory) else { return nil }
+                  pickerBindingMatches(expected, in: choice.source) else { return nil }
+            if current == route.origin.spaceID {
+                guard choice.source.generation == fresh.generation,
+                      fresh.frontmostPID == choice.source.frontmostPID || fresh.frontmostPID == row.processIdentifier,
+                      case .visitAndRecheck = choice.source.inventory.resolve(row.id, in: fresh.inventory) else { return nil }
+            }
         }
         return fresh
     }
 
-    /// Whether a visit can arrive. It runs the checks of
-    /// `requestDesktopActivation` and activates nothing.
+    /// Whether a visit without a desktop shortcut can arrive. It runs the
+    /// checks of `requestDesktopActivation` and activates nothing.
     /// One `reading` can answer for every desktop of a menu.
     func desktopReach(from origin: SavedLayoutDesktop, to target: NativeSpaceID,
                       in reading: WorkspaceObservation? = nil) -> DesktopReach {
         guard origin.spaceID != target else { return .yes }
         guard workspaceAvailable, let topology = workspaceTopology(),
               let route = DesktopRoute(from: origin, to: target, observation: topology),
-              let fresh = travelInventory(route, choice: nil, in: reading), fresh.frontmostPID != nil
+              let fresh = travelInventory(route, at: origin.spaceID, choice: nil, in: reading), fresh.frontmostPID != nil
         else { return .unknown }
         if requestDesktopActivation(route, probing: fresh) { return .yes }
         // An app that did not answer could still own a window there.
@@ -13500,6 +14784,7 @@ extension BetterTileModel {
 
     /// Process activation can expose a sibling. Validate the whole decision
     /// inside both activation attempts, after resolving the running copy.
+    /// Only a declined request with current evidence can try desktop travel.
     private func activateForVisit(_ row: WindowInventory.Row, in fresh: WorkspaceObservation,
                                   presented: WorkspaceObservation?, focusedWindow: WindowSnapshot? = nil,
                                   probing: Bool = false, allowed: () -> Bool) -> VisitActivation {
@@ -13550,29 +14835,41 @@ extension BetterTileModel {
         let result = coordinator.activateApplication(bundleIdentifier: bundle, processIdentifier: pid) { isCurrent() }
         if stale { return .stale }
         WorkspaceVisitCheck.trace(result == .unavailable ? "ActivationDeclined" : "ActivationSent")
+        // A request that went out late or in the other way can still move the
+        // desktop. So every sent request gets its time before a shortcut.
         return result == .unavailable ? .declined : .sent
     }
 
-    /// Accept one known destination for the entire app or its exact
-    /// focused window. Never try a speculative raise
+    /// Without a desktop shortcut, accept one known destination for the
+    /// entire app or its exact focused window. Never try a speculative raise
     /// to change the app's preferred window on another desktop.
     /// `reading` answers from windows that were just read, without the activation.
+    /// `keepsFront`: a desktop shortcut can also go there, so activate only an
+    /// app that is sure to bring this desktop and no other. Never bring it
+    /// before the window that the user last used there.
     func requestDesktopActivation(_ route: DesktopRoute, choice: WindowChoice? = nil, probing reading: WorkspaceObservation? = nil,
-                                  allowed: () -> Bool = { true }) -> Bool {
+                                  keepsFront: Bool = false, allowed: () -> Bool = { true }) -> Bool {
         let probing = reading != nil
-        guard let fresh = travelInventory(route, choice: choice, in: reading),
+        guard coordinator.desktopFollowsApplications,
+              let fresh = travelInventory(route, at: route.origin.spaceID, choice: choice, in: reading),
               fresh.frontmostPID != nil, !Task.isCancelled, allowed() else { return false }
-        let candidates = fresh.inventory.rows.filter { row in
+        var candidates = fresh.inventory.rows.filter { row in
             row.displayID == route.origin.displayID && row.spaces == [route.destination]
                 && row.location == .remote && !row.isFullScreen && !row.isHidden && !row.isMinimized
                 && !row.isHiddenTab && (choice == nil || choice?.id == row.id)
+        }
+        // The rows are in the order of last use. An unread app could own the
+        // window in front.
+        if keepsFront, let front = candidates.first {
+            guard fresh.unreadApplications.isEmpty else { return false }
+            if windowRecency.contains(front.id) { candidates = [front] }
         }
         if let candidate = candidates.first(where: { fresh.canActivate($0, forDesktopOnly: true) }) {
             if !probing { invalidateMenuPanelFocusReplay() }
             return activateForVisit(candidate, in: fresh, presented: choice?.source, probing: probing, allowed: allowed) == .sent
         }
         // With windows on several desktops, macOS picks one of them.
-        guard let target = candidates.first(where: {
+        guard !keepsFront, let target = candidates.first(where: {
             $0.canCloseOrMinimize && !fresh.incompleteActivationProcesses.contains($0.processIdentifier)
         }) else { return false }
         let id = target.id
@@ -13589,23 +14886,118 @@ extension BetterTileModel {
         }
     }
 
-    /// Show a desktop by activating an app with a window there. After an
-    /// activation that did not arrive, there is no second request.
-    func navigateWorkspace(from origin: SavedLayoutDesktop, to target: NativeSpaceID,
-                           started: TimeInterval, choice: WindowChoice? = nil, afterActivation: Bool = false,
-                           inputIsQuiet: @MainActor (TimeInterval) -> Bool = WindowCoordinator.noWorkspaceInput(since:),
-                           authorized: () -> Bool = { true }) async -> WorkspaceArrival? {
-        guard !afterActivation, workspaceAvailable, let topology = workspaceTopology(),
-              let route = DesktopRoute(from: origin, to: target, observation: topology) else { return nil }
-        let generation = spaceStabilizationGeneration
-        func allowed() -> Bool {
-            !Task.isCancelled && authorized() && isWorkspaceCurrent(generation) && inputIsQuiet(started)
+    @MainActor struct DesktopTravel {
+        var inputIsQuiet: @MainActor (TimeInterval) -> Bool = WindowCoordinator.noWorkspaceInput(since:)
+        var status: @MainActor (DesktopStepReceipt, TimeInterval) -> DesktopStepReceipt.Status = WindowCoordinator.desktopStepStatus
+        var step: (@MainActor (DesktopRoute, NativeSpaceID, TimeInterval, () -> Bool) async -> DesktopStepResult)?
+        /// Whether an app can take this trip in one move, before any step.
+        var activatesFirst: @MainActor (DesktopRoute) -> Bool = { _ in false }
+
+        /// Tells when the user's input stops the trip.
+        func reporting(_ stopped: @escaping @MainActor () -> Void) -> Self {
+            var travel = self
+            travel.inputIsQuiet = { [inputIsQuiet] in
+                let isQuiet = inputIsQuiet($0)
+                if !isQuiet { stopped() }
+                return isQuiet
+            }
+            travel.status = { [status] in
+                let result = status($0, $1)
+                if result == .interrupted { stopped() }
+                return result
+            }
+            return travel
         }
-        guard allowed(), requestDesktopActivation(route, choice: choice, allowed: allowed),
-              let arrival = await settledArrival(.init(displayID: origin.displayID, spaceID: target), after: generation,
-                                                 since: started, route: route, inputIsQuiet: inputIsQuiet),
-              authorized() else { return nil }
-        return arrival
+    }
+
+    func navigateWorkspace(from origin: SavedLayoutDesktop, to target: NativeSpaceID,
+                           started: TimeInterval, shortcuts: Bool,
+                           authorized: () -> Bool = { true }) async -> WorkspaceArrival? {
+        await navigateWorkspace(from: origin, to: target, started: started,
+                                travel: desktopTravel(shortcuts: shortcuts), authorized: authorized)
+    }
+
+    var desktopStepsAreOn: Bool { coordinator.desktopStepsAreOn }
+    var desktopFollowsApplications: Bool { coordinator.desktopFollowsApplications }
+    var frontmostProcess: Int32? { (system as? any TabbedWindowSystem)?.frontmostProcessIdentifier }
+    func canStep(on route: DesktopRoute) -> Bool { coordinator.canStep(on: route) }
+    func missingDesktopShortcuts(upTo count: Int) -> [Int] { coordinator.missingDesktopShortcuts(upTo: count) }
+
+    /// `activatesFirst` is for a visit that the user asked for. Restore
+    /// keeps the route that it reviewed.
+    func desktopTravel(shortcuts: Bool, activatesFirst: Bool = false) -> DesktopTravel {
+        var travel = DesktopTravel()
+        if shortcuts {
+            travel.step = coordinator.requestDesktopStep
+            if activatesFirst { travel.activatesFirst = coordinator.passesDesktops }
+        }
+        return travel
+    }
+
+    /// macOS reports a new desktop only when its slide has ended, about half a
+    /// second after the start. An activation without a report for this long
+    /// moves nothing. A shorter wait could press a key during the slide.
+    static let activationStartLimit = Duration.milliseconds(1_200)
+
+    func navigateWorkspace(from origin: SavedLayoutDesktop, to target: NativeSpaceID,
+                           started: TimeInterval, travel: DesktopTravel, choice: WindowChoice? = nil,
+                           afterActivation: Bool = false, authorized: () -> Bool = { true }) async -> WorkspaceArrival? {
+        guard workspaceAvailable, let topology = workspaceTopology(),
+              let route = DesktopRoute(from: origin, to: target, observation: topology) else { return nil }
+        var current = origin.spaceID
+        var since = started
+        var activated = afterActivation
+        if !afterActivation, travel.step != nil, travel.activatesFirst(route) {
+            let generation = spaceStabilizationGeneration
+            func allowed() -> Bool {
+                !Task.isCancelled && authorized() && isWorkspaceCurrent(generation) && travel.inputIsQuiet(started)
+            }
+            guard allowed() else { return nil }
+            if requestDesktopActivation(route, choice: choice, keepsFront: true, allowed: allowed) {
+                activated = true
+                var stayed = false
+                let arrival = await settledArrival(.init(displayID: origin.displayID, spaceID: target), after: generation,
+                    since: started, route: route, travel: travel, notStarted: (Self.activationStartLimit, { stayed = true }))
+                if let arrival { return authorized() ? arrival : nil }
+                // macOS can accept the request and stay. The steps below may
+                // only start from the desktop where the trip began.
+                guard stayed, allowed(), let live = workspaceTopology(), route.agrees(with: live, at: origin.spaceID) else { return nil }
+            }
+        }
+        for _ in route.stops.dropFirst() {
+            let generation = spaceStabilizationGeneration
+            func allowed() -> Bool {
+                !Task.isCancelled && authorized() && isWorkspaceCurrent(generation) && travel.inputIsQuiet(since)
+            }
+            guard allowed() else { return nil }
+            let result: DesktopStepResult
+            if let step = travel.step {
+                guard choice == nil || travelInventory(route, at: current, choice: choice) != nil,
+                      !coordinator.popupHasFocus() else { return nil }
+                result = await step(route, current, since, allowed)
+            } else { result = .unavailable }
+            let expected: NativeSpaceID
+            let receipt: DesktopStepReceipt?
+            switch result {
+            case .unavailable:
+                guard current == origin.spaceID, !activated,
+                      requestDesktopActivation(route, choice: choice, allowed: allowed) else { return nil }
+                expected = target
+                receipt = nil
+            case .interrupted: return nil
+            case let .posted(next, posted):
+                guard route.allows(next, from: current) else { return nil }
+                expected = next
+                receipt = posted
+            }
+            let next = SavedLayoutDesktop(displayID: origin.displayID, spaceID: expected)
+            guard let arrival = await settledArrival(next, after: generation, since: since, route: route,
+                                                     receipt: receipt, travel: travel), authorized() else { return nil }
+            if expected == target { return arrival }
+            since = arrival.inputSince
+            current = expected
+        }
+        return nil
     }
 
     func workspaceDesktop(on requested: DisplayID? = nil) -> (SavedLayoutDesktop, NativeDesktopObservation)? {
@@ -13873,6 +15265,159 @@ extension BetterTileModel {
         }
     }
 
+    // MARK: Restore Setup brings windows to their desktop
+
+    enum WorkspaceCarry {
+        case arrived(WorkspaceArrival), refused
+        /// The user clicked or typed. The window can be on any desktop of the way.
+        case interrupted
+    }
+
+    /// Takes one window along to another desktop of its display.
+    func carryWorkspaceWindow(_ id: WindowID, from origin: SavedLayoutDesktop, to target: NativeSpaceID, started: TimeInterval,
+                              otherShortcuts: Bool, stepping: @escaping @MainActor (NativeSpaceID, NativeSpaceID) -> Void,
+                              authorized: @escaping () -> Bool) async -> WorkspaceCarry {
+        guard workspaceAvailable, let topology = workspaceTopology(), topology.windowMembership[id] == [origin.spaceID],
+              let route = DesktopRoute(from: origin, to: target, observation: topology) else { return .refused }
+        let generation = spaceStabilizationGeneration
+        let since: TimeInterval
+        switch await coordinator.carryWindow(id, on: route, since: started, otherShortcuts: otherShortcuts,
+                                             setupProgress: resultPill, stepping: stepping, allowed: authorized) {
+        case let .arrived(time): since = time
+        case .refused: return .refused
+        case .interrupted: return .interrupted
+        }
+        // The layout of the new desktop starts only after macOS reports the switch.
+        let deadline = clock.now + .seconds(4)
+        while clock.now < deadline, authorized() {
+            if spaceStabilizationGeneration > generation, !isStabilizingSpace, let desktop = workspaceTopology(),
+               desktop.currentSpace(on: origin.displayID) == target {
+                return .arrived(.init(desktop: .init(displayID: origin.displayID, spaceID: target), observation: desktop,
+                                      generation: spaceStabilizationGeneration, inputSince: since))
+            }
+            do { try await clock.sleep(for: .milliseconds(40)) } catch { return .refused }
+        }
+        return .refused
+    }
+
+    /// Known windows that did not answer this read, with their desktops. Only
+    /// a visit shows whether such a window is still open.
+    func silentWorkspaceWindows(in state: WorkspaceObservation) -> [(app: String?, desktop: SavedLayoutDesktop)] {
+        guard let desktop = state.desktop else { return [] }
+        let observed = Set(state.windows.map(\.id))
+        let places = desktop.windowMembership.compactMapValues { $0.count == 1 ? $0.first : nil }
+            .merging(state.unresolvedPickerSpaces) { $1 }
+        return places.sorted { $0.key < $1.key }.compactMap { id, space in
+            guard !observed.contains(id), let display = desktop.desktopOrder.first(where: { $0.value.contains(space) })?.key,
+                  !desktop.fullscreenSpaceIDs.contains(space) else { return nil }
+            return (system.applicationBundle(of: id)?.lowercased(), .init(displayID: display, spaceID: space))
+        }
+    }
+
+    /// The window comes back on the desktop that shows. That is its own.
+    func unminimizeWorkspaceWindow(_ window: WindowSnapshot, on desktop: SavedLayoutDesktop) async -> Bool {
+        await restoreOtherWindow(.minimized(window, desktop, asOf: workspaceBindingRevision), generation: spaceStabilizationGeneration)
+    }
+
+    /// Moves a window to the desktop that another display shows. The layout
+    /// that follows gives it its place.
+    func moveWorkspaceWindow(_ window: WindowSnapshot, to display: DisplaySnapshot) -> Bool {
+        let area = display.visibleFrame
+        let size = BTSize(width: min(window.frame.size.width, area.size.width), height: min(window.frame.size.height, area.size.height))
+        let frame = BTRect(x: area.minX + (area.size.width - size.width) / 2, y: area.minY + (area.size.height - size.height) / 2,
+                           width: size.width, height: size.height)
+        let isMoved = coordinator.applyPlacements([.init(windowID: window.id, frame: frame)], recordHistory: false,
+                                                  displayDestinations: [window.id: display.id]).isApplied
+        if isMoved, window.displayID != display.id {
+            // The display that lost the window fills the empty pane now.
+            pendingWindowEvents.recordTopologyChange()
+            schedulePendingWindowEvents()
+        }
+        return isMoved
+    }
+
+    enum WorkspacePlacementResult { case placed, refused(larger: Bool), moved, changed }
+
+    /// Each individual try can follow a pause. The batch's review still has to authorize this window.
+    func tryWorkspacePlacement(_ placement: Placement, on desktop: SavedLayoutDesktop, from review: SavedLayoutApplySnapshot,
+                               validating isCurrent: () -> Bool, pause: () async throws -> Void) async -> WorkspacePlacementResult {
+        let id = placement.windowID, display = desktop.displayID
+        guard let before = review.windows.first(where: { $0.id == id }), before.displayID == display,
+              review.observation.windowMembership[id] == [desktop.spaceID],
+              let owner = review.sessionOwners?[display], owner.nativeSpaceID == desktop.spaceID,
+              let area = review.displays.first(where: { $0.id == display })?.visibleFrame else { return .changed }
+        func participant() -> WindowSnapshot? {
+            guard canRememberWorkspaceChanges, isWorkspaceCurrent(review.generation), isCurrent(),
+                  let visible = try? system.cachedVisibleWindows(refreshing: [id]) ?? observeVisibleWindows(forRestore: true),
+                  let observation = workspaceTopology(), observation.currentSpace(on: display) == desktop.spaceID,
+                  observation.allowsAutomaticLayout(on: display), observation.windowMembership[id] == [desktop.spaceID],
+                  let window = observation.windowsOnCurrentSpaces(visible.filter { $0.id == id }).first,
+                  window.displayID == display, window.processIdentifier == before.processIdentifier,
+                  window.bundleIdentifier == before.bundleIdentifier, window.constraints.isMovable, isWorkspaceLayoutWindow(window),
+                  system.workArea(for: display) == area, sessionStore.session(for: display)?.equalsIgnoringTabbedReturns(owner) == true,
+                  workspaceBindingsAreCurrent([id], asOf: review.workspaceBindingRevision) else { return nil }
+            return window
+        }
+        guard let start = participant() else { return .changed }
+        // A failed batch can leave a window at the requested origin with a newly revealed minimum.
+        // Never probe over another move, even if the original handle is still current.
+        guard start.frame.approximatelyEquals(before.frame, tolerance: 2) else {
+            return start.tookPlace(at: placement.frame, in: area) ? .placed : .moved
+        }
+        let outcome = coordinator.applyPlacements([placement], recordHistory: false, revalidateBeforeEachWrite: true) {
+            guard let window = participant() else { return false }
+            return window.frame.approximatelyEquals(before.frame, tolerance: 2) || window.tookPlace(at: placement.frame, in: area)
+        }
+        // The app can answer first and move its window back after that.
+        if outcome.isApplied { try? await pause() }
+        guard let actual = participant() else { return .changed }
+        if outcome.isApplied, actual.tookPlace(at: placement.frame, in: area) { return .placed }
+        guard actual.frame.approximatelyEquals(before.frame, tolerance: 2) else { return .moved }
+        return .refused(larger: actual.isLarger(than: placement.frame))
+    }
+
+    /// The window with the keyboard would bring its own tab to the front again, as would an app that
+    /// just opened. The planned tab of that pane takes the keyboard instead.
+    private func focusPlannedTab(of session: SavedLayoutSession, on desktop: SavedLayoutDesktop) {
+        guard case let .tabbed(state) = session, system.nativeDesktopObservation()?.currentSpace(on: desktop.displayID) == desktop.spaceID,
+              let focused = (try? system.focusedWindow()) ?? nil, isFrontmost(focused), isApplicationFocusedWindow(focused),
+              let planned = state.pane(containing: focused.id)?.selected, planned != focused.id else { return }
+        tabbedFocusSuppressedUntil = tabbedClock.now.advanced(by: .milliseconds(300))
+        tabbedIntendedFocus = IntendedTabFocus(windowID: planned, until: tabbedClock.now.advanced(by: .seconds(1)))
+        _ = coordinator.focusTabbedWindow(planned)
+    }
+
+    func showWorkspaceApplication(_ bundleIdentifier: String) async -> Bool {
+        let hidden = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).filter { !$0.isTerminated && $0.isHidden }
+        guard hidden.count == 1 else { return false }
+        return await coordinator.showHiddenApplication(hidden[0]) { !Task.isCancelled }
+    }
+
+    func openWorkspaceWindow(of bundleIdentifier: String, process: Int32, authorized: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
+        await coordinator.requestNewApplicationWindow(processIdentifier: process, bundleIdentifier: bundleIdentifier,
+                                                      validating: authorized) == .requested
+    }
+
+    /// macOS switches only the desktops of the display with the pointer.
+    func keepPointer(on display: DisplayID) {
+        guard let frame = system.display(id: display)?.frame, system is AccessibilityWindowSystem else { return }
+        coordinator.keepPointer(in: frame)
+    }
+    /// Save, Restore or Apply is over. The user gets the pointer and the keyboard back.
+    func returnInput() {
+        coordinator.returnPointer()
+        coordinator.returnKeyboard()
+    }
+    func takeKeyboardFromPasswordField(waitingSince start: TimeInterval) async -> Bool {
+        guard !displayChangeScreenIsLocked() else { return false }
+        return await coordinator.takeKeyboardFromPasswordField(waitingSince: start)
+    }
+
+    func leaveFullScreen(on display: DisplayID, since: TimeInterval, allowed: () -> Bool) async -> TimeInterval? {
+        keepPointer(on: display)
+        return await coordinator.leaveFullScreen(on: display, since: since) { !Task.isCancelled && allowed() }
+    }
+
     /// A direct Dock choice asks for focus too. Wait for the exact window
     /// to appear, then use the same checks as any other window selection.
     /// The window menu only asks to restore and never schedules a raise.
@@ -13929,6 +15474,8 @@ extension BetterTileModel {
             let minimized = Set(windows.lazy.filter { $0.isMinimized && (app == nil || app == $0.bundleIdentifier) }.map(\.id))
             if !minimized.isEmpty { desktop = system.desktopForRestoring(minimized, in: current) }
         }
+        if includeRemote, canRememberWorkspaceChanges { system.confirmClosedWindows() }
+        for id in system.closedWindowIDs { desktop?.windowMembership[id] = nil }
         let visits = includeRemote ? system.pickerVisitSpaces : [:]
         for (id, space) in visits { desktop?.windowMembership[id] = [space] }
         // An application with no windows here can still report the main
@@ -13988,7 +15535,7 @@ extension BetterTileModel {
         guard !Task.isCancelled, stillRequested() else { return .unavailable }
         settingsForeground.clear()
         var attemptedActivation = afterActivation
-        if !afterActivation, !row.requiresVisit, fresh.canActivate(row) {
+        if !afterActivation, !row.requiresVisit, coordinator.desktopFollowsApplications, fresh.canActivate(row) {
             switch activateForVisit(row, in: fresh, presented: source, allowed: stillRequested) {
             case .sent: return .activated(fresh)
             case .stale: return .unavailable

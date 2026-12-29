@@ -147,7 +147,8 @@ import SwiftUI
             for command in shown where next[command] == nil {
                 if let reason = model.commands.availability(command, target).reason { next[command] = reason } else { open.append(command) }
             }
-            if !open.isEmpty, let reading = model.observeWorkspace() {
+            // With a desktop shortcut of macOS only the visit itself can tell.
+            if !open.isEmpty, !runtime.switching.desktopShortcuts, let reading = model.observeWorkspace() {
                 for command in open {
                     try? await clock.sleep(for: .milliseconds(10))
                     guard !Task.isCancelled, model.isWorkspaceCurrent(generation), runtime.canCheckDesktops else { return }

@@ -226,6 +226,7 @@ import Testing
     @Test func aClosedPanelFollowsAndReadsNothing() async throws {
         let world = try CommandWorld()
         defer { world.close() }
+        world.runtime.setDesktopShortcuts(false)
         let stage = try PanelStage(world, [])
         defer { stage.host.close() }
         let row = stage.desktops.row, reads = world.system.completeSweepCount
@@ -243,6 +244,7 @@ import Testing
     @Test func openingReadsNoWindowsAndTheCheckWaitsUntilTheUserRests() async throws {
         let world = try CommandWorld()
         defer { world.close() }
+        world.runtime.setDesktopShortcuts(false)
         #expect(world.model.setPanelCommands([.desktop(2), .desktop(3), .action(.nextDesktop), .action(.nameDesktop)]) == nil)
         let desktops = MenuPanelDesktops(model: world.model), start = world.system.completeSweepCount
         desktops.willOpen()
@@ -282,6 +284,7 @@ import Testing
     func aVisitToAnEmptyDesktopGivesThatReasonAndNothingMoves(_ surface: AppCommandSurface) async throws {
         let world = try CommandWorld()
         defer { world.close() }
+        world.runtime.setDesktopShortcuts(false)
         world.system.frontmostOverride = world.system.windows[0].processIdentifier
         let next = AppCommand.action(.nextDesktop)
         guard case let .no(reason) = world.commands.reachability(next, .panel) else { Issue.record("Not blocked"); return }

@@ -148,7 +148,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
     public var showDockIcon: Bool
     public var showsOverlaysInScreenRecordings: Bool
     /// Which Result pills show. The outcome is recorded either way.
-    public var resultPills: ResultPillVisibility = .always
+    public var resultPills: ResultPillVisibility = .defaultValue
     /// The BetterTile status items in the menu bar. With this and the Dock icon off,
     /// reopening the app (Finder, Spotlight, `open`) shows Settings.
     public var showMenuBarIcon: Bool
@@ -211,7 +211,7 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         accessibilityPromptRequested: Bool = false,
         showDockIcon: Bool = false,
         showsOverlaysInScreenRecordings: Bool = false,
-        resultPills: ResultPillVisibility = .always,
+        resultPills: ResultPillVisibility = .defaultValue,
         showMenuBarIcon: Bool = true,
         showRepairMenuBarItem: Bool = true,
         snappingEnabled: Bool = true,
@@ -339,8 +339,8 @@ public struct BetterTileConfiguration: Codable, Hashable, Sendable {
         accessibilityPromptRequested = try container.decodeIfPresent(Bool.self, forKey: .accessibilityPromptRequested) ?? false
         showDockIcon = try container.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
         showsOverlaysInScreenRecordings = try container.decodeIfPresent(Bool.self, forKey: .showsOverlaysInScreenRecordings) ?? false
-        // Configurations saved before this setting existed keep every pill.
-        resultPills = try container.decodeIfPresent(ResultPillVisibility.self, forKey: .resultPills) ?? .always
+        // A stored choice stays. A configuration without one takes the current default.
+        resultPills = try container.decodeIfPresent(ResultPillVisibility.self, forKey: .resultPills) ?? .defaultValue
         // Configurations saved before this setting existed keep the menu bar icon.
         showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
         // Configurations saved before this setting existed keep the Repair Layout item.

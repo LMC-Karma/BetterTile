@@ -26,7 +26,7 @@ struct SavedLayoutSettings: View {
     @State var pagePlan = SavedLayoutPagePlan()
     var target: SavedLayoutTarget { model?.savedLayoutTarget ?? fallbackTarget }
     var readTargetDisplays: @MainActor () -> [LiveDisplay] = { DisplayFingerprintReader.current() }
-    @AppStorage("savedLayoutsBindingsExpanded") private var bindingsExpanded = true
+    @AppStorage("savedLayoutsBindingsExpanded") private var bindingsExpanded = false
     /// True while the search needs the display bindings open. It never changes the stored choice.
     @State private var searchShowsBindings = false
     @State private var showsFileDetails = false
@@ -227,6 +227,7 @@ struct SavedLayoutSettings: View {
                 if !isEmptyLibrary {
                     HStack(spacing: SettingsSpacing.s2) { newLayoutButton(prominent: false); saveCurrentButton(prominent: false) }
                         .buttonBorderShape(.capsule)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .padding(.horizontal, SettingsSpacing.s6).padding(.top, SettingsPageHeader.topInset)
@@ -266,25 +267,14 @@ struct SavedLayoutSettings: View {
                                         if let document = editor.document { apply(document, on: display) }
                                     })
                                 } label: {
-                                    SettingsSearchTitle("Display binding & automatic apply", kind: .group)
+                                    HStack(alignment: .firstTextBaseline, spacing: SettingsSpacing.s2) {
+                                        SettingsSearchTitle("Automatic Apply", kind: .group)
+                                        Text(hasAutomaticApply(editor.url) ? "On" : "Off")
+                                            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                                    }
                                 }
                                 .disclosureGroupStyle(SavedLayoutSectionDisclosureStyle())
-                                .settingsSearchGroup("Display binding & automatic apply")
-                            }
-                        }
-                    }
-                    if !isEditing, let runtime = model?.workspaceRuntime {
-                        let file = editor.isDirty || editor.hasInvalidSource ? nil : editor.url?.lastPathComponent
-                        SettingsGroup("Workspaces") {
-                            SettingsRow("Current desktop on " + targetName, searchTitle: "Current desktop",
-                                        caption: file == nil
-                                            ? "Save a layout to link it to this desktop’s workspace."
-                                            : "Link this layout for later. You can apply it without changing the workspace’s default mode.") {
-                                Button(file == nil ? "Workspaces" : "Link to Workspace…") {
-                                    guard let displayID else { return }
-                                    runtime.showContinuity(on: displayID, suggestedFile: file, requiring: targetDesktop)
-                                }
-                                .disabled(isApplying || displayID == nil || model?.hasAccessibilityPermission != true)
+                                .settingsSearchGroup("Automatic Apply")
                             }
                         }
                     }
@@ -333,20 +323,24 @@ struct SavedLayoutSettings: View {
     private var firstUse: some View {
         SettingsGroup("Create your first layout") {
             HStack(alignment: .top, spacing: SavedLayoutPageMetrics.firstUseGap) {
-                firstUseChoice(title: "Build your own arrangement", detail: "Start empty, choose a mode and shape, then add apps.") {
-                    newLayoutButton(prominent: true)
+                firstUseChoice(title: "Keep what is on screen", detail: "Save the apps and window positions on this desktop. Apply can reopen apps and bring their windows here from other desktops.") {
+                    saveCurrentButton(prominent: true)
                 }
-                firstUseChoice(title: "Keep what is on screen", detail: "Copy the apps and positions on this desktop.") {
-                    saveCurrentButton(prominent: false)
+                firstUseChoice(title: "Build your own", detail: "Start empty, choose a mode and shape, then add apps.") {
+                    newLayoutButton(prominent: false)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(SavedLayoutPageMetrics.firstUseGap)
             HStack {
                 Button("Import JSON…", action: importFile)
-                Spacer(minLength: 0)
+                Spacer(minLength: SettingsSpacing.s3)
+                // Save Current Layout reads this screen.
+                if showsDisplayPicker { displayPicker }
             }
             .padding(.horizontal, SettingsMetrics.rowInset)
             .frame(minHeight: SettingsMetrics.rowMinHeight)
+            if let reason = target.unavailableReason { NoticeBanner(.warning, title: reason) }
         }
         .buttonBorderShape(.capsule)
         .font(SettingsFont.body)
@@ -361,7 +355,7 @@ struct SavedLayoutSettings: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(SavedLayoutPageMetrics.firstUseTilePadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(SettingsColor.neutralChoice, in: RoundedRectangle.settings(SettingsRadius.tile))
     }
 
@@ -376,19 +370,27 @@ struct SavedLayoutSettings: View {
 
     // MARK: Layout cards
 
+    /// Every layout as a picture with its own Apply button. The display choice above the cards is the one for all of them.
     private var layoutStrip: some View {
         VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+            // An Apply blocker is one notice directly above the cards and their Apply buttons.
+            if let reason = target.unavailableReason, !creation.isDraft, !isApplying {
+                NoticeBanner(.warning, title: reason).settingsFrameProbe("apply-blocker")
+            }
             HStack(spacing: SettingsSpacing.s3) {
                 SettingsSearchTitle("Layouts", kind: .group).font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(editor.entries.count) \(editor.entries.count == 1 ? "layout" : "layouts") · A–Z")
-                    .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-                SettingsSearchField("Find a layout", text: $search)
-                    .frame(maxWidth: SavedLayoutPageMetrics.searchWidth)
+                displayPicker
+                if editor.entries.count > SavedLayoutPageMetrics.searchMinimum || !search.isEmpty {
+                    SettingsSearchField("Find a layout", text: $search)
+                        .frame(maxWidth: SavedLayoutPageMetrics.searchWidth)
+                }
             }
             .padding(.leading, SettingsMetrics.groupEdgeInset)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: SavedLayoutPageMetrics.cardMinWidth), spacing: SettingsSpacing.s2, alignment: .top)],
+            .settingsFrameProbe("layout-title-row")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: SavedLayoutPageMetrics.cardMinWidth, maximum: SavedLayoutPageMetrics.cardMaxWidth),
+                                         spacing: SettingsSpacing.s2, alignment: .top)],
                       alignment: .leading, spacing: SettingsSpacing.s2) {
                     if editor.url == nil, let document = editor.document {
                         layoutCard(document: document, name: document.name, url: nil, selected: true)
@@ -408,18 +410,22 @@ struct SavedLayoutSettings: View {
                 Text("No layouts match “\(search)”.").font(SettingsFont.body).foregroundStyle(SettingsColor.text2)
                     .padding(.horizontal, SettingsMetrics.groupEdgeInset)
             }
-            headerActionsCaption
+            // No vertical fixedSize: measured at zero width it reports one word per line.
+            SettingsPageLink("Select a layout to see its details. Apply can open apps and bring windows here from other desktops. To save all desktops, use [Workspaces](page).") {
+                model?.requestedSettingsDestination = .workspaces
+            }
+            .lineLimit(2)
+            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
         }
     }
 
-    /// The caption of the header's New Layout and Save Current Layout. It sits under the layout cards, and at the
-    /// top of the editor while the cards are hidden, so it stays in view whenever the two buttons are.
+    /// The caption of the header's New Layout and Save Current Layout, at the top of the editor.
     private var headerActionsCaption: some View {
-        // No vertical fixedSize: measured at zero width it reports one word per line.
-        Text("New Layout starts empty. Save Current Layout copies the On: screen.")
-            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-            .lineLimit(2)
-            .padding(.horizontal, SettingsMetrics.groupEdgeInset)
+        SettingsPageLink("Save Current Layout adds a new layout from this desktop. New Layout starts empty. To save all desktops, use [Workspaces](page).") {
+            model?.requestedSettingsDestination = .workspaces
+        }
+        .lineLimit(2)
+        .padding(.horizontal, SettingsMetrics.groupEdgeInset)
     }
 
     var filteredEntries: [URL] {
@@ -432,39 +438,44 @@ struct SavedLayoutSettings: View {
             guard let url, !selected else { return }
             request(.open(url))
         } label: {
-            // A choice tile: neutral at rest, the soft accent fill and ring when open.
-            HStack(spacing: 10) {
-                Group {
-                    if let document { SavedLayoutThumbnail(document: document, isSelected: selected) }
-                    else {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12))
-                            .foregroundStyle(SettingsColor.attention)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(SettingsColor.well, in: RoundedRectangle.settings(SettingsRadius.thumbnail))
+            // A choice tile, as the desktops in Workspaces: neutral at rest, the soft accent fill and ring when open.
+            VStack(alignment: .leading, spacing: 6) {
+                Color.clear.aspectRatio(16 / 10, contentMode: .fit)
+                    .overlay {
+                        if let document { LayoutPicture(document: document) }
+                        else {
+                            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 20))
+                                .foregroundStyle(SettingsColor.attention)
+                        }
                     }
-                }.frame(width: SavedLayoutPageMetrics.cardThumbnail.width, height: SavedLayoutPageMetrics.cardThumbnail.height)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(SettingsFont.body.weight(.semibold)).foregroundStyle(SettingsColor.text1)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .background(SettingsColor.fill)
+                    .clipShape(.settings(PictureChoiceMetrics.pictureRadius))
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: SettingsSpacing.s1) {
+                        Text(name).font(SettingsFont.control.weight(selected ? .semibold : .medium)).foregroundStyle(SettingsColor.text1)
+                            // Similar names often differ at the end.
+                            .lineLimit(1).truncationMode(.middle)
+                        // Automatic Apply is a small accent bolt after the name.
+                        if hasAutomaticApply(url) {
+                            Image(systemName: "bolt.fill").font(SettingsFont.small).foregroundStyle(Color.accentColor)
+                                .help("Applies when its displays connect.").accessibilityLabel("Automatic")
+                        }
+                    }
                     Text(cardSummary(document, unsaved: url == nil || (selected && editor.isDirty), problem: url.flatMap { editor.entryProblems[$0] }))
                         .font(SettingsFont.caption)
                         .foregroundStyle(document == nil ? SettingsColor.attention : SettingsColor.text2)
                         .lineLimit(document == nil ? 3 : 1)
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.9)
+                        // Apply sits beside this line, so the name has the whole width.
+                        .padding(.trailing, document == nil || creation.isDraft ? 0 : SavedLayoutPageMetrics.cardApplyWidth)
+                        .frame(minHeight: SavedLayoutPageMetrics.cardApplyHeight)
                 }
-                Spacer(minLength: 0)
+                .padding(.horizontal, PictureChoiceMetrics.padding)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, SettingsSpacing.s2).padding(.leading, SettingsSpacing.s2)
-            .padding(.trailing, hasAutomaticApply(url) ? SavedLayoutPageMetrics.autoBadgeWidth : 10)
-            .frame(maxWidth: .infinity, minHeight: SavedLayoutPageMetrics.cardMinHeight, alignment: .leading)
-            .overlay(alignment: .topTrailing) {
-                // Automatic Apply sits in the top corner, as a small accent label.
-                if hasAutomaticApply(url) {
-                    Label("Auto", systemImage: "bolt.fill").labelStyle(SavedLayoutTightLabelStyle())
-                        .font(SettingsFont.small.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.top, SettingsSpacing.s2).padding(.trailing, 10)
-                }
-            }
+            .padding([.top, .horizontal], PictureChoiceMetrics.padding)
+            .padding(.bottom, PictureChoiceMetrics.bottomPadding)
         }
         .buttonStyle(SettingsChoiceButtonStyle(isSelected: selected))
         .help(name)
@@ -478,6 +489,42 @@ struct SavedLayoutSettings: View {
                     .disabled(!canCapture || document == nil)
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if let document, !creation.isDraft {
+                cardApply(document, url: url, selected: selected)
+                    .padding(.trailing, SettingsSpacing.s2).padding(.bottom, PictureChoiceMetrics.bottomPadding)
+            }
+        }
+    }
+
+    /// Apply sits on the layout that it applies. The open layout has the page's one prominent button.
+    @ViewBuilder private func cardApply(_ document: SavedLayoutDocument, url: URL?, selected: Bool) -> some View {
+        if selected, isApplying, isBeingApplied(document) {
+            ProgressView().controlSize(.small).frame(height: SavedLayoutPageMetrics.cardApplyHeight)
+                .padding(.trailing, SettingsSpacing.s3).accessibilityLabel(applyingStatus(document))
+        } else {
+            let button = Button("Apply") { applyCard(url) }
+                .controlSize(.small).buttonBorderShape(.capsule)
+                .disabled(!canApplyCard(document, selected: selected))
+                .help(target.unavailableReason ?? (model?.hasAccessibilityPermission != true ? "Apply needs Accessibility access." : "Bring its windows to the current desktop."))
+                .accessibilityLabel("Apply " + document.name)
+            if selected { button.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).settingsFrameProbe("apply") }
+            else { button }
+        }
+    }
+
+    func canApplyCard(_ document: SavedLayoutDocument, selected: Bool) -> Bool {
+        if selected { return canApply(document) }
+        return session != nil && model?.hasAccessibilityPermission == true && !document.slots.isEmpty && !isApplying && target.unavailableReason == nil
+    }
+
+    /// Opens the layout of the card and applies it. Unsaved edits of the open layout ask first, as they do for a click.
+    func applyCard(_ url: URL?) {
+        guard let url, editor.selectedLibraryURL != url else {
+            if let document = editor.document { apply(document) }
+            return
+        }
+        request(.open(url, applying: true))
     }
 
     var isEditing: Bool { editing || creation.isDraft }
@@ -486,10 +533,16 @@ struct SavedLayoutSettings: View {
         return displayTriggers?.trigger(for: url.lastPathComponent)?.enabled == true
     }
 
-    private func cardSummary(_ document: SavedLayoutDocument?, unsaved: Bool, problem: String? = nil) -> String {
+    func cardSummary(_ document: SavedLayoutDocument?, unsaved: Bool, problem: String? = nil) -> String {
         guard let document else { return problem ?? "Unreadable file" }
-        let apps = SavedLayoutUpdateMapping.panes(document).count
-        return unsaved && creation.isDraft ? "Draft · Not saved" : "\(document.mode.title) · \(apps) \(apps == 1 ? "pane" : "panes")" + (unsaved ? " · Unsaved" : "")
+        if unsaved { return creation.isDraft ? "Draft · Not saved" : "\(document.mode.title) · Unsaved" }
+        // A floating window has a position but no pane. Each tab has its own window.
+        if document.mode == .manual || !document.floats.isEmpty {
+            let count = document.slots.count
+            return "\(document.mode.title) · \(count) \(count == 1 ? "window" : "windows")"
+        }
+        let count = SavedLayoutCanvasGeometry.panes(document).count
+        return "\(document.mode.title) · \(count) \(count == 1 ? "pane" : "panes")"
     }
 
     private var isApplying: Bool {
@@ -540,6 +593,8 @@ struct SavedLayoutSettings: View {
             session?.apply(document: document, displayID: explicit ?? targetOverride?.displayID)
             return
         }
+        // The words about the last save, such as "Choose Apply", are over.
+        if editor.messageStatus?.kind != .bad { editor.message = nil }
         // Publish the click's fresh destination before the session starts its preview and run.
         model?.settingsSavedLayoutApplyStarted()
         session?.apply(document: document, displayID: id)
@@ -564,7 +619,19 @@ struct SavedLayoutSettings: View {
     }
     func showsUndoApply(_ document: SavedLayoutDocument) -> Bool { ownsSelection(document) && session?.canUndo == true }
     func applyingStatus(_ document: SavedLayoutDocument) -> String {
-        ownsSelection(document) ? "Applying…" : "Another layout is applying…"
+        guard let applier = model?.savedLayoutApplier else { return ownsSelection(document) ? "Applying…" : "Another layout is applying…" }
+        if applier.isCapturing || applier.waitingRequest == .capture { return "Saving layout…" }
+        if applier.waitingRequest == .apply, !applier.isApplying || applier.isRestoring || applier.isUndoing {
+            return applier.waitingName == "“\(document.name)”" ? "This layout comes next…" : "Another layout comes next…"
+        }
+        if applier.isUndoing { return "Undoing…" }
+        // Restore Setup uses the same steps.
+        if applier.isRestoring { return "Arranging windows…" }
+        return isBeingApplied(document) ? "Applying…" : "Another layout is applying…"
+    }
+    private func isBeingApplied(_ document: SavedLayoutDocument) -> Bool {
+        guard let applier = model?.savedLayoutApplier else { return ownsSelection(document) }
+        return !applier.isRestoring && applier.applyingDocument == document
     }
     func canApply(_ document: SavedLayoutDocument) -> Bool {
         session != nil && model?.hasAccessibilityPermission == true && !document.slots.isEmpty && !editor.hasInvalidSource && !isApplying && target.unavailableReason == nil
@@ -593,7 +660,7 @@ struct SavedLayoutSettings: View {
             return name.isEmpty ? "Disconnected" : "Disconnected — " + name
         }
         let name = target.name(for: pickerDisplayID) ?? targetName
-        return !isApplying && target.picked == nil ? name + " (follows focus)" : name
+        return !isApplying && target.picked == nil ? name + " (current screen)" : name
     }
     @ViewBuilder private var displayPicker: some View {
         if showsDisplayPicker {
@@ -646,119 +713,73 @@ struct SavedLayoutSettings: View {
             }
         }) : [:]
         return VStack(alignment: .leading, spacing: SettingsSpacing.s3) {
-            // An Apply blocker is one notice directly above the title row and its Apply button.
-            if let reason = target.unavailableReason, !creation.isDraft, !isApplying {
-                NoticeBanner(.warning, title: reason).settingsFrameProbe("apply-blocker")
-            }
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(document.name).font(SettingsFont.itemTitle).foregroundStyle(SettingsColor.text1)
-                        .lineLimit(2).help(document.name)
-                    Text("Fills the current desktop of one screen.")
-                        .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-                    if owns { Text(targetContext(document)).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2) }
-                }
+            HStack(spacing: SettingsSpacing.s2) {
+                Text(document.name).font(SettingsFont.itemTitle).foregroundStyle(SettingsColor.text1)
+                    .lineLimit(1).help(document.name)
+                if editor.isDirty { SettingsPill("Unsaved changes", tint: SettingsColor.attention) }
                 Spacer(minLength: 8)
-                fileMenuButton.disabled(isApplying)
-                if !creation.isDraft {
-                    displayPicker
-                    if isApplying {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small).accessibilityHidden(true)
-                            Text(applyingStatus(document)).font(SettingsFont.body).foregroundStyle(SettingsColor.text2)
-                        }
-                    } else {
-                        Button("Apply") { apply(document) }
-                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                            .disabled(!canApply(document))
-                            .help(target.unavailableReason ?? (model?.hasAccessibilityPermission != true ? "Apply needs Accessibility access." : "Arrange open windows on the current desktop."))
-                    }
+                if editor.isDirty {
+                    Button("Save Changes") { _ = editor.save() }.disabled(editor.hasInvalidSource)
                 }
+                Button("Edit Layout") { editing = true }.disabled(isApplying || editor.hasInvalidSource)
+                fileMenuButton.disabled(isApplying)
             }
             .buttonBorderShape(.capsule)
             .padding(.horizontal, SettingsMetrics.groupEdgeInset)
-            .settingsFrameProbe("layout-title-row")
-            if creation.isDraft {
-                Text("Add apps to the draft, then save. No windows change until you choose Apply.")
-                    .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-            } else if editing {
-                HStack {
-                    Text("Changes stay in the draft until you save.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-                    Spacer()
-                    Button("Done Editing") { editing = false }.buttonBorderShape(.capsule)
-                }
-            } else {
-                SettingsGroup {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Label("Layout preview", systemImage: "display")
-                            Spacer()
-                            let panes = SavedLayoutUpdateMapping.panes(document).count
-                            Text("\(document.mode.title) · \(panes) \(panes == 1 ? "pane" : "panes")")
-                        }.font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: SavedLayoutPageMetrics.previewGap) {
-                                previewArtwork(document, states: states, owns: owns).frame(width: SavedLayoutPageMetrics.previewWidth)
-                                applyPlanLines.frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
-                            }
-                            VStack(alignment: .leading, spacing: 12) {
-                                previewArtwork(document, states: states, owns: owns)
-                                applyPlanLines
-                            }
-                        }
+            SettingsGroup {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: SavedLayoutPageMetrics.previewGap) {
+                        previewArtwork(document, states: states, owns: owns).frame(width: SavedLayoutPageMetrics.previewWidth)
+                        applyPlanLines.frame(minWidth: 220, maxWidth: .infinity, alignment: .leading).padding(.top, SettingsSpacing.s1)
                     }
-                    .padding(.top, 10).padding(.horizontal, SettingsSpacing.s3).padding(.bottom, SettingsSpacing.s3)
-                    HStack {
-                        Text("Apps and positions are saved. Documents and tabs inside apps are not.")
-                            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-                        Spacer(minLength: 8)
-                        Button("Edit Layout") { editing = true }
-                            .buttonBorderShape(.capsule)
-                            .disabled(isApplying || editor.hasInvalidSource)
+                    VStack(alignment: .leading, spacing: 12) {
+                        previewArtwork(document, states: states, owns: owns)
+                        applyPlanLines
                     }
-                    .padding(.horizontal, SettingsMetrics.rowInset).padding(.vertical, 6)
-                    .frame(minHeight: SettingsMetrics.rowMinHeight)
                 }
+                .padding(SettingsSpacing.s3)
+                applyResult(document, states: states)
+                layoutSwitchRows(document)
             }
-            layoutSwitches(document)
-            if editor.isDirty, !creation.isDraft {
-                HStack {
-                    Spacer()
-                    Button("Save Changes") { _ = editor.save() }.disabled(editor.hasInvalidSource)
-                        .controlSize(.small).buttonBorderShape(.capsule)
-                        .padding(.trailing, SettingsMetrics.groupEdgeInset)
-                }
-            }
-            if !creation.isDraft {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: SettingsSpacing.s2) {
-                            if isApplying { ProgressView().controlSize(.small).accessibilityHidden(true) }
-                            Text(pageStatus(document, states: states)).font(SettingsFont.headline).foregroundStyle(SettingsColor.text1)
-                        }
-                        Text(pageDetail(document)).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    if showsUndoApply(document) {
-                        Button("Undo Apply") { session?.undo() }.disabled(isApplying).buttonBorderShape(.capsule)
-                            .settingsFrameProbe("undo-apply")
-                    }
-                }
-                .padding(.top, SettingsSpacing.s1)
-                .padding(.horizontal, SettingsMetrics.groupEdgeInset)
-            }
+            .toggleStyle(.switch)
             if let problem = session?.problem { NoticeBanner(.warning, title: problem).settingsFrameProbe("apply-problem") }
         }.font(SettingsFont.body)
+    }
+    /// What Apply will do, what it does now or what it did, with Undo.
+    private func applyResult(_ document: SavedLayoutDocument, states: [String: SavedLayoutSlotStatus]) -> some View {
+        HStack(spacing: SettingsSpacing.s4) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: SettingsSpacing.s2) {
+                    if isApplying { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                    Text(isApplying ? applyingStatus(document) : pageStatus(document, states: states))
+                        .font(SettingsFont.body).foregroundStyle(SettingsColor.text1)
+                }
+                Text(pageDetail(document)).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if ownsSelection(document) { Text(targetContext(document)).font(SettingsFont.caption).foregroundStyle(SettingsColor.text2) }
+            }
+            Spacer(minLength: 8)
+            if showsUndoApply(document) {
+                Button("Undo Apply") { session?.undo() }.disabled(isApplying).buttonBorderShape(.capsule)
+                    .settingsFrameProbe("undo-apply")
+            }
+        }
+        .padding(.horizontal, SettingsMetrics.rowInset).padding(.vertical, SettingsMetrics.rowVerticalPadding)
+        .frame(minHeight: SettingsMetrics.rowMinHeight)
     }
     private func previewArtwork(_ document: SavedLayoutDocument, states: [String: SavedLayoutSlotStatus], owns: Bool) -> some View {
         SavedLayoutPagePreview(document: document, applications: applications, workArea: isApplying ? (session?.preview?.workArea ?? pagePlan.workArea) : pagePlan.workArea, states: states,
                             choice: { slot, dismiss in slotChooser(slot, document: document, onChosen: dismiss) }, appGroups: appGroups)
     }
 
+    /// What the last Apply of this layout did. Windows can have changed since then.
+    private var lastPresentation: SavedLayoutPlanPresentation? {
+        guard session?.choices.isEmpty != false, let document = editor.document, ownsSelection(document) else { return nil }
+        return session?.run?.planPresentation
+    }
+
     private var planPresentation: SavedLayoutPlanPresentation? {
-        if session?.choices.isEmpty != false, let document = editor.document, ownsSelection(document),
-           let presentation = session?.run?.planPresentation { return presentation }
+        if let lastPresentation { return lastPresentation }
         return pagePlan.presentation(groups: appGroups, resolvedBundleIDs: model?.appGroupsStore.resolvedBundleIDs ?? [:],
             name: { applications[$0]?.name ?? "An app that is not installed" },
             displayName: { target.name(for: $0) ?? "Display" })
@@ -767,7 +788,7 @@ struct SavedLayoutSettings: View {
     @ViewBuilder private var applyPlanLines: some View {
         if !isApplying, let presentation = planPresentation {
             VStack(alignment: .leading, spacing: 6) {
-                SettingsOverline("Now on " + (target.name(for: target.selectionID) ?? targetName))
+                SettingsOverline((lastPresentation == nil ? "When applied on " : "Last apply on ") + (target.name(for: lastPresentation == nil ? target.selectionID : session?.run?.displayID) ?? targetName))
                 ForEach(Array(presentation.lines.enumerated()), id: \.offset) { _, line in
                     Text(line).font(SettingsFont.control).foregroundStyle(SettingsColor.text1)
                         .fixedSize(horizontal: false, vertical: true)
@@ -788,19 +809,26 @@ struct SavedLayoutSettings: View {
     }
 
     /// The layout's switches. The editor draws them with small switches, as its other controls are small.
-    private func layoutSwitches(_ document: SavedLayoutDocument, compact: Bool = false) -> some View {
-        SettingsGroup {
-            if document.mode == .bento {
-                SettingsRow("Add extra windows as panes") {
-                    Toggle("", isOn: Binding(get: { document.extraWindows == .addAsPanes },
-                        set: { on in editor.edit { $0.extraWindows = on ? .addAsPanes : .float } })).labelsHidden()
-                }
+    @ViewBuilder private func layoutSwitches(_ document: SavedLayoutDocument, compact: Bool = false) -> some View {
+        // A group without a row still draws its box.
+        if document.mode == .bento || document.hasFollowedPane {
+            SettingsGroup { layoutSwitchRows(document) }.toggleStyle(.switch).controlSize(compact ? .small : .regular)
+        }
+    }
+
+    @ViewBuilder private func layoutSwitchRows(_ document: SavedLayoutDocument) -> some View {
+        if document.mode == .bento {
+            SettingsRow("Add extra windows as panes", caption: "Off: other windows on the desktop float.") {
+                Toggle("", isOn: Binding(get: { document.extraWindows == .addAsPanes },
+                    set: { on in editor.edit { $0.extraWindows = on ? .addAsPanes : .float } })).labelsHidden()
             }
-            SettingsRow("Keep this layout for new windows") {
+        }
+        if document.hasFollowedPane {
+            SettingsRow("Keep this layout for new windows", caption: "After Apply, a new window of these apps fills its empty pane.") {
                 Toggle("", isOn: Binding(get: { document.keepForNewWindows },
                     set: { on in editor.edit { $0.keepForNewWindows = on } })).labelsHidden()
             }
-        }.toggleStyle(.switch).controlSize(compact ? .small : .regular)
+        }
     }
 
     /// Apply cannot run: Accessibility access is off, or the chosen screen is not connected. The page then says so
@@ -810,13 +838,17 @@ struct SavedLayoutSettings: View {
     }
 
     func pageStatus(_ document: SavedLayoutDocument, states: [String: SavedLayoutSlotStatus]) -> String {
+        if let applier = model?.savedLayoutApplier, applier.isCapturing || applier.waitingRequest == .capture { return "Saving layout…" }
         if isApplying, session?.isStarting == true || model?.savedLayoutApplier?.isRunning == false { return "Applying…" }
-        guard ownsSelection(document) else { return isApplyBlocked ? "Not available" : "Ready to apply" }
+        guard ownsSelection(document) else {
+            if isApplyBlocked { return "Not available" }
+            return pagePlan.problem == nil ? "Ready to apply" : "Preview unavailable"
+        }
         if isApplying { return "Applying…" }
+        if let run = session?.run, run.planPresentation == nil, run.result.placed == 0 { return run.status.rawValue }
         if states.values.contains(where: { SavedLayoutPagePreview.needsRecovery($0) }) { return "Some windows need attention" }
         if let run = session?.run {
             if run.planPresentation?.alreadyArranged == true { return run.presentation.title }
-            if run.status == .applied, !run.offersUndo { return "Already applied" }
             return run.status.rawValue
         }
         return "Ready to apply"
@@ -824,9 +856,14 @@ struct SavedLayoutSettings: View {
     func pageDetail(_ document: SavedLayoutDocument) -> String {
         if ownsSelection(document), let reason = session?.undoUnavailableReason { return reason }
         if ownsSelection(document), let session, let run = session.run, !isApplying {
-            if let presentation = run.planPresentation { return presentation.pageDetail(movedSlots: run.result.movedSlots) }
+            if let presentation = run.planPresentation {
+                if presentation.hasNothingToApply, !presentation.issues.isEmpty { return run.presentation.pillDetail }
+                return presentation.pageDetail(movedSlots: run.result.movedSlots)
+            }
             let states = document.slots.compactMap { session.state(forSlot: $0.id) }
             let placed = run.result.placed
+            // The layout stopped before it had a plan. The reason says more than the counts.
+            if placed == 0, let issue = run.presentation.issues.first { return issue.message }
             let skipped = states.filter { $0 == .skipped }.count
             let attention = max(0, document.slots.count - placed - skipped)
             var parts = ["\(placed) placed"]
@@ -835,12 +872,22 @@ struct SavedLayoutSettings: View {
             return parts.joined(separator: " · ")
         }
         if model?.hasAccessibilityPermission != true { return "Apply and Save Current Layout need Accessibility access. Editing and export do not." }
-        return "Uses eligible open windows on this desktop."
+        if target.unavailableReason != nil { return "Choose a connected display to apply this layout." }
+        if !isApplying, pagePlan.problem != nil { return "Apply checks the desktop again before moving any windows." }
+        // Undo sends a window back to another display only when Apply moved it straight from there. When Apply also
+        // had to bring or open other windows, that one can come with them and stays.
+        return (model?.availableDisplays.count ?? 1) > 1
+            ? "Undo restores positions and reverses direct moves between displays. Apps stay open. Windows from other desktops stay here."
+            : "Undo restores the arrangement. Apps stay open and windows from other desktops stay here."
     }
     func slotChooser(_ slot: String, document: SavedLayoutDocument, onChosen: @escaping () -> Void = {}) -> AnyView? {
         guard !isApplying, let preview = pagePlan.preview, preview.document == document, preview.problem == nil,
               let row = preview.rows.first(where: { $0.id == slot }), row.choiceWindows.count > 1 else { return nil }
-        return AnyView(SavedLayoutWindowChoiceList(appName: row.appName, windows: row.choiceWindows,
+        // The pane can show a different app until the chosen window arrives.
+        let name = model?.savedLayoutApplier?.windowApplicationName(row.choiceWindows[0]) ?? row.appName
+        let sources = Set(row.choiceWindows.map(\.displayID)).subtracting([preview.displayID])
+        let names = Dictionary(uniqueKeysWithValues: sources.map { ($0, target.name(for: $0) ?? "another display") })
+        return AnyView(SavedLayoutWindowChoiceList(appName: name, windows: row.choiceWindows, sources: names,
             chosen: session?.choices[slot]) { window in chooseWindow(window, forSlot: slot, document: document, onChosen: onChosen) })
     }
     func chooseWindow(_ window: WindowID, forSlot slot: String, document: SavedLayoutDocument, onChosen: () -> Void = {}) {
@@ -863,7 +910,11 @@ struct SavedLayoutSettings: View {
             header: AnyView(VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
                 VStack(alignment: .leading, spacing: 2) {
                     titleRow(document)
-                    Text("Fills the current desktop of one screen.").font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                    Text(document.mode == .tabbed
+                         ? "Fills the current desktop of one screen. Turn off Stage Manager for Tabbed."
+                         : "Fills the current desktop of one screen.")
+                        .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, SettingsMetrics.groupEdgeInset)
                 modeRow(document)
@@ -880,15 +931,44 @@ struct SavedLayoutSettings: View {
     }
 
     private func titleRow(_ document: SavedLayoutDocument) -> some View {
-        HStack(spacing: 8) {
-            Text(document.name).font(SettingsFont.itemTitle).foregroundStyle(SettingsColor.text1)
-                .lineLimit(1).truncationMode(.tail)
-                .help(document.name).textSelection(.enabled)
-            if document.mode != .manual, let layout = document.layout { shapeMenu(layout) }
-            if editor.isDirty || editor.url == nil {
-                SettingsPill(editor.url == nil ? "Not saved yet" : "Unsaved changes", tint: SettingsColor.attention)
+        let name = Text(document.name).font(SettingsFont.itemTitle).foregroundStyle(SettingsColor.text1)
+            .lineLimit(1).truncationMode(.tail)
+            .help(document.name).textSelection(.enabled)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                name
+                editorShape(document)
+                editorSaveStatus
+                Spacer(minLength: 8)
+                editorActions
             }
-            Spacer(minLength: 8)
+            // The proportions panel can leave too little room for the name and the whole Save Layout label.
+            VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+                HStack(spacing: 8) { name; editorSaveStatus }
+                HStack(spacing: 8) {
+                    editorShape(document)
+                    Spacer(minLength: 8)
+                    editorActions
+                }
+            }
+        }
+        .buttonBorderShape(.capsule)
+        .font(SettingsFont.body)
+        .frame(minHeight: SettingsMetrics.controlHeight + SettingsSpacing.s2)
+    }
+
+    @ViewBuilder private func editorShape(_ document: SavedLayoutDocument) -> some View {
+        if document.mode != .manual, let layout = document.layout { shapeMenu(layout) }
+    }
+
+    @ViewBuilder private var editorSaveStatus: some View {
+        if editor.isDirty || editor.url == nil {
+            SettingsPill(editor.url == nil ? "Not saved yet" : "Unsaved changes", tint: SettingsColor.attention)
+        }
+    }
+
+    private var editorActions: some View {
+        HStack(spacing: 8) {
             if creation.isDraft {
                 Button("Cancel") { request(.cancelDraft) }
                 Button("Save Layout") {
@@ -896,6 +976,7 @@ struct SavedLayoutSettings: View {
                 }
                 .buttonStyle(.borderedProminent).keyboardShortcut("s", modifiers: .command)
                 .disabled(editor.hasInvalidSource)
+                .settingsFrameProbe("draft-save-layout")
             } else {
                 Button("Done Editing") { editing = false }
                 // Save is the editor's one primary button. Apply is not shown while editing.
@@ -906,11 +987,9 @@ struct SavedLayoutSettings: View {
                 .disabled(editor.hasInvalidSource || !(editor.isDirty || editor.url == nil))
                 .keyboardShortcut("s", modifiers: .command)
             }
-            fileMenuButton
+            fileMenuButton.settingsFrameProbe("editor-file-menu")
         }
-        .buttonBorderShape(.capsule)
-        .font(SettingsFont.body)
-        .frame(minHeight: SettingsMetrics.controlHeight + SettingsSpacing.s2)
+        .fixedSize()
     }
 
     /// The five preset shapes, each with its layout icon as a template image (1.265 times the 14 pt menu size).
@@ -953,6 +1032,13 @@ struct SavedLayoutSettings: View {
         Button("Update from Current Desktop") { request(.updateFromDesktop) }
             .disabled(!canUpdate).help(updateUnavailableReason ?? captureHelp)
         if !isEditing { Button("Edit Layout") { editing = true }.disabled(isApplying || editor.hasInvalidSource) }
+        if !isEditing, let runtime = model?.workspaceRuntime, let file = editor.url?.lastPathComponent {
+            Button("Link to Workspace…") {
+                guard let displayID else { return }
+                runtime.showContinuity(on: displayID, suggestedFile: file, requiring: targetDesktop)
+            }
+            .disabled(isApplying || editor.isDirty || editor.hasInvalidSource || displayID == nil || model?.hasAccessibilityPermission != true)
+        }
         Divider()
         Button("Import JSON…", action: importFile)
         Divider()
@@ -1199,7 +1285,8 @@ struct SavedLayoutSettings: View {
         target.unavailableReason ?? (model?.hasAccessibilityPermission == true ? "Wait until Apply finishes." : "Save Current Layout needs Accessibility access.")
     }
     @ViewBuilder private func saveCurrentButton(prominent: Bool) -> some View {
-        let button = Button { request(.capture) } label: { Label("Save Current Layout", systemImage: "viewfinder") }
+        // A double click saves one layout.
+        let button = Button { if !NSApp.isRepeatedClick { request(.capture) } } label: { Label("Save Current Layout", systemImage: "viewfinder") }
             .disabled(!canCapture).help(canCapture ? captureHelp : captureUnavailableReason)
         if prominent { button.buttonStyle(.borderedProminent) } else { button }
     }
@@ -1217,36 +1304,46 @@ struct SavedLayoutSettings: View {
     private func saveCurrentLayout() {
         guard let model, let id = captureDisplay() else { return }
         session?.cancelReview()
-        SavedLayoutQuickCapture.save(model: model, editor: editor, displayID: id, replacingDraft: true)
+        let chosen = editor.moment()
+        model.withEveryWindow(of: id) { [editor] in
+            let before = editor.document
+            SavedLayoutQuickCapture.save(model: model, editor: editor, displayID: id, replacingDraft: editor.isUnchanged(since: chosen))
+            if editor.document != before { creation.finish(); editing = false }
+        } refused: { [editor] in editor.reportRefusal("save", $0) }
     }
     var updateUnavailableReason: String? {
         if isApplying { return "Wait until Apply finishes." }
-        if hasRecoverableRun(editor.document) { return "Finish or undo this layout’s Apply before updating it." }
         if editor.url == nil || editor.hasInvalidSource || (editor.rejectedURL != nil && editor.rejectedURL == editor.url) { return "Open a readable saved layout before updating it." }
         return canCapture ? nil : captureUnavailableReason
     }
-    private func hasRecoverableRun(_ document: SavedLayoutDocument?) -> Bool {
-        guard let document, session?.owner?.document == document, session?.run != nil else { return false }
-        return session?.canUndo == true || document.slots.contains {
-            switch session?.state(forSlot: $0.id) {
-            case .failed, .needsChoice: true
-            default: false
-            }
-        }
-    }
     private func updateFileRefusal(_ url: URL) -> String? {
         guard canCapture else { return captureUnavailableReason }
-        guard let document = editor.entryDocuments[url] else { return "Open a readable saved layout before updating it." }
-        return hasRecoverableRun(document) ? "Finish or undo this layout’s Apply before updating it." : nil
+        return editor.entryDocuments[url] == nil ? "Open a readable saved layout before updating it." : nil
     }
     var canUpdate: Bool { updateUnavailableReason == nil }
     private func updateFromDesktop(libraryURL: URL? = nil) {
         guard let model, let applier = model.savedLayoutApplier, let id = captureDisplay() else { return }
+        let chosen = editor.moment(updating: libraryURL)
+        model.withEveryWindow(of: id, named: "Update from Current Desktop") { update(from: id, applier, chosen) } refused: { [editor] in
+            editor.reportRefusal("update", $0)
+        }
+    }
+    /// - Parameter chosen: The file and the draft when the user confirmed the update.
+    private func update(from id: DisplayID, _ applier: SavedLayoutApplier, _ chosen: SavedLayoutEditor.Moment) {
         do {
             let setup = try applier.captureSetup(displayID: id)
-            let captured = try SavedLayoutQuickCapture.document(from: setup, existingNames: [])
-            if editor.updateFromCurrentDesktop(captured, libraryURL: libraryURL) { creation.finish(); editing = false }
-        } catch { editor.reportFailure("Couldn’t update: \(error.localizedDescription) Your draft was kept.") }
+            let captured = try SavedLayoutQuickCapture.document(from: setup, existingNames: [], updating: true)
+            let isSame = editor.isUnchanged(since: chosen)
+            if editor.updateFromCurrentDesktop(captured, chosen: chosen, groups: applier.expandedPreferences, appName: { applier.application($0)?.name }) {
+                if isSame { creation.finish(); editing = false }
+                let names = Dictionary(uniqueKeysWithValues: Set(setup.windows.map(\.bundleID)).compactMap { id in
+                    applier.application(id).map { (id, $0.name) }
+                })
+                if let leftOut = SavedLayoutQuickCapture.leftOut(of: setup, appNames: names) {
+                    editor.message = [editor.message, leftOut].compactMap { $0 }.joined(separator: " ")
+                }
+            }
+        } catch { editor.reportFailure("Couldn’t update: \(SavedLayoutQuickCapture.reason(error)) Your draft was kept.") }
     }
     var deleteSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -1274,10 +1371,10 @@ struct SavedLayoutSettings: View {
     private var privacyDetails: some View {
         DisclosureGroup(isExpanded: $showsFileDetails) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Apply and Save Current Layout work on the current desktop and need Accessibility access. Editing and export work without Accessibility access.")
+                Text("Save Current Layout reads the current desktop. Apply arranges it and can bring windows from other desktops or open the apps of the layout. Both need Accessibility access. Editing and export work without Accessibility access.")
                 Text("Window matching remembers each saved layout’s last placed positions in a separate local cache. It contains no window identities and is not exported. Delete a layout to remove its matching hints.")
                 Text("Saved locally: layout name, app bundle IDs, slot and group IDs, geometry, tab order and selection, and deliberate floats. No window titles, document paths, or native desktop identities are saved.")
-                Text("Files stay until you delete them. Import opens a draft and keeps the original. Export writes only to the destination you choose. Apply runs when you choose it or through Automatic Apply from a display binding you enable, and only on the current desktop.")
+                Text("Files stay until you delete them. Import opens a draft and keeps the original. Export writes only to the destination you choose. Apply runs when you choose it or through Automatic Apply from a display binding you enable. Automatic Apply uses only the windows that are already on the desktop.")
                 Text("Display bindings are saved separately in Display Triggers.json on this Mac: each bound display’s UUID, vendor, model, serial number, and name. They are never exported or sent anywhere. Remove a binding to delete it.")
                 Text(editor.url?.path ?? "Unsaved draft — save before quitting BetterTile.")
                     .textSelection(.enabled)
@@ -1436,11 +1533,11 @@ struct SavedLayoutSettings: View {
         return session?.adoptRun(document: document) == true
     }
     /// The first layout of a new page keeps its last run. After that, a run of this page ends when
-    /// the user opens another layout or edits this one.
+    /// the user opens another layout or edits this one. An Apply that still runs goes on, without a warning.
     func resetApplyGroup(isFirstLayout: Bool = false) {
         guard !adoptRun(of: isFirstLayout ? lastRunFile : model?.savedLayoutActionFile) else { return }
         if model?.savedLayoutActionFile != nil { session?.cancelReview() }
-        else { session?.reset() }
+        else if !isApplying { session?.reset() }
     }
 
     func perform(_ action: SavedLayoutEditorAction) {
@@ -1450,16 +1547,16 @@ struct SavedLayoutSettings: View {
         resetApplyGroup()
         switch action {
         case let .new(setup): if creation.begin(setup, editor: editor) { editing = true }
-        case .capture:
-            let before = editor.document
-            saveCurrentLayout()
-            if editor.document != before { creation.finish(); editing = false }
+        case .capture: saveCurrentLayout()
         case .updateFromDesktop: updateFromDesktop()
         case let .updateFromFile(url):
             updateFromDesktop(libraryURL: url)
         case .cancelDraft:
             if creation.cancel(editor: editor) { editing = false }
-        case let .open(url): if editor.load(url) { creation.finish(); editing = false }
+        case let .open(url, applying):
+            guard editor.load(url) else { return }
+            creation.finish(); editing = false
+            if applying, let document = editor.document { apply(document) }
         case let .reload(url): editor.reload(url)
         case let .importFile(url): if editor.beginImport(url, groups: model?.appGroupsStore) { creation.finish() }
         case let .mode(mode): editor.setMode(mode)
@@ -1568,16 +1665,17 @@ struct SavedLayoutTargetWindowObserver: NSViewRepresentable {
 enum SavedLayoutPageMetrics {
     /// The space between the page's sections.
     static let sectionSpacing: CGFloat = 22
-    /// A layout card: at least 200 pt wide and 52 pt high, with a 42 × 30 pt thumbnail.
-    static let cardMinWidth: CGFloat = 200
-    static let cardMinHeight: CGFloat = 52
-    static let cardThumbnail = CGSize(width: 42, height: 30)
-    /// The room kept at a card's trailing edge for the Auto label.
-    static let autoBadgeWidth: CGFloat = 46
-    /// The Find a layout field.
+    /// A layout card: a 16:10 picture over the name and Apply.
+    static let cardMinWidth: CGFloat = 178
+    static let cardMaxWidth: CGFloat = 234
+    /// The room for Apply beside the second line of a card.
+    static let cardApplyHeight: CGFloat = 20
+    static let cardApplyWidth: CGFloat = 54
+    /// The Find a layout field, for a library that needs it.
     static let searchWidth: CGFloat = 190
+    static let searchMinimum = 6
     /// The layout preview beside the plan lines.
-    static let previewWidth: CGFloat = 300
+    static let previewWidth: CGFloat = 250
     static let previewGap: CGFloat = 14
     /// A tab row in the side card.
     static let tabRowHeight: CGFloat = 30
@@ -1653,13 +1751,6 @@ private struct SavedLayoutDisclosureButton<Label: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isExpanded ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-/// An icon and title with a 3 pt gap, for small inline labels such as Auto.
-struct SavedLayoutTightLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 3) { configuration.icon; configuration.title }
     }
 }
 

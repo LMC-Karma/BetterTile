@@ -440,6 +440,10 @@ public struct TabbedLayoutState: Hashable, Sendable {
     public var floatingWindowIDs: Set<WindowID> { layout.floatingWindowIDs }
     /// Floating windows that the user did not float. See `automaticFloats`.
     public var automaticallyFloatingWindowIDs: Set<WindowID> { automaticFloats.intersection(floatingWindowIDs) }
+    /// A restored layout keeps the reason why a window floats.
+    public mutating func keepAutomaticFloats(_ ids: Set<WindowID>) {
+        automaticFloats.formUnion(ids.intersection(floatingWindowIDs))
+    }
     public var windowIDs: Set<WindowID> { groups.windowIDs }
     public var selectedWindowIDs: [WindowID] { groups.panes.compactMap(\.selected) }
     public var hiddenWindowIDs: Set<WindowID> { groups.hiddenWindowIDs }

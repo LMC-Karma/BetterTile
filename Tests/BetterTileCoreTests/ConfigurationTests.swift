@@ -77,7 +77,7 @@ import Testing
         ([.layoutWheel], { $0.layoutWheel.levelCount = .two }),
         ([.menuBarIcon], { $0.showMenuBarIcon.toggle() }),
         ([.menuBarIcon], { $0.showRepairMenuBarItem.toggle() }),
-        ([.resultPills], { $0.resultPills = .problemsOnly }),
+        ([.resultPills], { $0.resultPills = .always }),
         ([.focusHalo], { $0.focusHalo = .everyFocusChange }),
         ([.focusHalo], { $0.focusEffects.border = .thick }),
         ([], { $0.accessibilityPromptRequested = true }),

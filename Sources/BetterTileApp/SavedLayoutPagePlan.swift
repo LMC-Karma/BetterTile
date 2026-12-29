@@ -67,6 +67,7 @@ extension SavedLayoutPreviewRow {
             if reason == .largestFreeSlot { return "Frontmost window · largest free pane" }
             if reason == .chosen { return "Uses the chosen window" }
             return "\(windows.count) windows · nearest is used"
+        case .tooLarge: return "Too large for this pane · floats"
         case .empty: return "Leaves the pane empty"
         case .onAnotherDesktop: return "Only on another desktop"
         case .notInstalled: return "Not installed"
@@ -105,7 +106,8 @@ extension SavedLayoutPagePlan {
             workArea: area, groups: groups, resolvedBundleIDs: resolvedBundleIDs, name: name,
             windowName: { names[$0] ?? "An app that is not installed" },
             uninstalledBundleIDs: Set(groups.expand(preview.document.slots.flatMap(\.prefer), resolvedBundleIDs: resolvedBundleIDs).bundleIDs
-                .filter { name($0) == "An app that is not installed" }), movedFrom: moved)
+                .filter { name($0) == "An app that is not installed" }), movedFrom: moved,
+            coming: Dictionary(preview.rows.compactMap { row in row.coming.map { (row.id, $0.text) } }) { first, _ in first })
         presentation.issues = SavedLayoutPlanPresentation.preferenceIssues(document: preview.document,
             groups: groups, resolvedBundleIDs: resolvedBundleIDs)
         return presentation

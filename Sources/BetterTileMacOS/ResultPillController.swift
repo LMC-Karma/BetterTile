@@ -32,16 +32,19 @@ public struct ResultPillFeedback: Equatable, Sendable {
     public let detail: String?
     public let symbolName: String
     public let dismissDelay: TimeInterval
+    /// Only Save Current Setup and Restore Setup use the centered progress view.
+    public let setup: SetupProgress?
     /// Buttons under the text. A pill with buttons accepts the pointer and stays while it is over it.
     public let actions: [ResultPillAction]
 
     init(kind: Kind, message: String, detail: String? = nil, symbolName: String, dismissDelay: TimeInterval,
-         actions: [ResultPillAction] = []) {
+         actions: [ResultPillAction] = [], setup: SetupProgress? = nil) {
         self.kind = kind
         self.message = message
         self.detail = detail
         self.symbolName = symbolName
         self.dismissDelay = dismissDelay
+        self.setup = setup
         self.actions = actions
     }
 
@@ -58,9 +61,24 @@ public struct ResultPillFeedback: Equatable, Sendable {
 
     /// A failure whose title already says what went wrong, such as which
     /// window does not fit. The detail is the second line.
-    public static func failure(title: String, detail: String?) -> Self {
+    /// A button can start the fix, so the pill then stays longer.
+    public static func failure(title: String, detail: String?, actions: [ResultPillAction] = []) -> Self {
         Self(kind: .failure, message: title, detail: detail, symbolName: "xmark",
-             dismissDelay: detail == nil ? 1.6 : 3)
+             dismissDelay: !actions.isEmpty ? 8 : detail == nil ? 1.6 : 3, actions: actions)
+    }
+
+    /// What a longer command does now. It stays until the command ends and the result replaces it.
+    public static func progress(_ title: String, detail: String, setup: SetupProgress? = nil) -> Self {
+        Self(kind: .success, message: title, detail: detail, symbolName: progressSymbol, dismissDelay: 120, setup: setup)
+    }
+    static let progressSymbol = "arrow.triangle.2.circlepath"
+    var isProgress: Bool { symbolName == Self.progressSymbol }
+
+    /// Steps to follow in System Settings. They stay beside its window until
+    /// the user is done.
+    public static func guide(title: String, detail: String) -> Self {
+        Self(kind: .warning, message: title, detail: detail, symbolName: "command", dismissDelay: 45,
+             actions: [ResultPillAction(title: "Done", accessibilityLabel: "Close these steps") {}])
     }
 
     public static func failure(_ error: String?) -> Self {
@@ -201,6 +219,9 @@ public enum ResultPillLayout {
     }
 
     static func frame(for feedback: ResultPillFeedback, in workArea: BTRect) -> BTRect {
+        if let setup = feedback.setup {
+            return setup.frame(in: workArea)
+        }
         var width: Double
         var height: Double
         if let detail = feedback.detail {
@@ -219,7 +240,8 @@ public enum ResultPillLayout {
         if !feedback.actions.isEmpty { width = max(width, minimumActionWidth); height += actionRowHeight }
         return BTRect(
             x: workArea.midX - width / 2,
-            y: workArea.minY + 24,
+            // A title bar can be at the top. The windows below a notice of a longer command still move.
+            y: feedback.isProgress ? workArea.maxY - 24 - height : workArea.minY + 24,
             width: width,
             height: height
         ).clamped(to: workArea)
@@ -234,10 +256,20 @@ public final class ResultPillController {
     )
 
     public var overlayAppearance = OverlayAppearance() {
-        didSet { (panel.contentView as? OverlayGlassView)?.overlayAppearance = overlayAppearance }
+        didSet {
+            pillContent.overlayAppearance = overlayAppearance
+            (panel.contentView as? SetupProgressView)?.overlayAppearance = overlayAppearance
+        }
     }
     private let clock: BetterTileClock
-    private let panel: NSPanel
+    private let ordinaryPanel: NSPanel
+    private var setupSession: SetupPanelSession?
+    private var panel: NSPanel { setupSession?.panel ?? ordinaryPanel }
+    var makeSetupSession: ((CGRect) -> SetupPanelSession?)?
+    private let reduceMotion: () -> Bool
+    private let displayOptions: () -> PopupGlass.DisplayOptions
+    private let loadApplicationIcon: SetupApplicationStrip.LoadIcon?
+    private lazy var pillContent = makeContentView()
     private let stack = NSStackView()
     private let icon = NSImageView()
     private var displayedSymbol: String?
@@ -252,6 +284,18 @@ public final class ResultPillController {
     /// The kind of the pill on screen, or nil when no pill shows. A change to
     /// the Result pills setting hides the pill only when it suppresses this kind.
     public private(set) var visibleKind: ResultPillFeedback.Kind?
+    /// Setup progress and its checkmark are independent of the Result pills setting.
+    public var isShowingSetup: Bool { panel.contentView is SetupProgressView }
+    private var showsProgress = false
+    private var carryShielded = false
+    var coversDesktop: Bool { showsProgress && (panel.contentView as? SetupProgressView)?.showsBackdrop == true }
+
+    /// The existing carry shield blocks physical clicks until the drag
+    /// ends. Leave the cover visible while the title bar receives the drag.
+    func setCarryShielded(_ shielded: Bool) {
+        carryShielded = shielded
+        if coversDesktop { panel.ignoresMouseEvents = shielded }
+    }
 
     public convenience init() {
         self.init(panel: NSPanel(
@@ -259,19 +303,28 @@ public final class ResultPillController {
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
-        ))
+        ), loadApplicationIcon: SetupApplicationStrip.installedIcon)
+        makeSetupSession = WindowCoordinator.makeSetupSession
     }
 
-    init(panel: NSPanel, clock: BetterTileClock = .live) {
+    init(panel: NSPanel, clock: BetterTileClock = .live,
+         reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+         displayOptions: @escaping () -> PopupGlass.DisplayOptions = PopupGlass.systemDisplayOptions,
+         loadApplicationIcon: SetupApplicationStrip.LoadIcon? = nil) {
+        self.displayOptions = displayOptions
+        self.loadApplicationIcon = loadApplicationIcon
         self.clock = clock
-        self.panel = panel
+        ordinaryPanel = panel
+        self.reduceMotion = reduceMotion
         panel.level = .statusBar
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle, .fullScreenAuxiliary]
-        panel.contentView = makeContentView()
+        panel.contentView = pillContent
         hover.onEnter = { [weak self] in
             guard let self else { return }
             self.hoveredPresentation = self.presentationID
@@ -285,17 +338,72 @@ public final class ResultPillController {
     }
 
     public func show(_ feedback: ResultPillFeedback, on display: DisplaySnapshot) {
-        show(feedback, in: display.visibleFrame)
+        show(feedback, in: display.visibleFrame, displayFrame: display.frame)
     }
 
-    public func show(_ feedback: ResultPillFeedback, in workArea: BTRect) {
+    public func show(_ feedback: ResultPillFeedback, in workArea: BTRect,
+                     displayFrame: BTRect? = nil, finishingSetup: SetupProgress.Operation? = nil,
+                     setupIssue: SetupIssue? = nil,
+                     allowsFollowUp: @escaping @MainActor () -> Bool = { true }) {
         let interval = Self.signposter.beginInterval("showResultPill")
         defer { Self.signposter.endInterval("showResultPill", interval) }
-        guard let mainFrame = NSScreen.screens.first?.frame else { return }
+        guard let mainFrame = NSScreen.screens.first?.frame else { hide(); return }
         dismissalTask?.cancel()
         presentationID = UUID()
         visibleKind = feedback.kind
+        if let setup = feedback.setup {
+            presentSetup(setup, step: feedback.message, detail: feedback.detail ?? "",
+                         work: workArea, main: mainFrame, display: displayFrame)
+            return
+        }
 
+        if let session = setupSession, !session.isAttached() {
+            restorePillContent()
+            showsProgress = false
+        }
+        // A quick command can finish before its first progress update. Show
+        // that result in the small card without flashing a full desktop.
+        let finished = feedback.kind == .success ? finishingSetup : setupIssue?.operation
+        if let finished, !feedback.isProgress, !isShowingSetup || !showsProgress {
+            presentSetup(.init(operation: finished), step: "", detail: "", work: workArea, main: mainFrame)
+        }
+        if let setupIssue, feedback.kind != .success, let view = panel.contentView as? SetupProgressView,
+           view.show(setupIssue, dismiss: dismissalCompletion()) {
+            showsProgress = false
+            panel.ignoresMouseEvents = false
+            scheduleDismissal(after: 5)
+            return
+        }
+        if let finishingSetup, feedback.kind == .success, !feedback.isProgress,
+           let view = panel.contentView as? SetupProgressView,
+           view.complete(finishingSetup, message: feedback.message) {
+            showsProgress = false
+            if feedback.detail == nil && feedback.actions.isEmpty || !allowsFollowUp() {
+                scheduleDismissal(after: view.showsBackdrop ? 1.15 : 1.8)
+            } else {
+                // Keep the original result's explanation and buttons. Never
+                // let this transition replace a command that has since begun.
+                dismissalTask = Task { @MainActor [weak self, clock, presentationID] in
+                    do { try await clock.sleep(for: .milliseconds(1_150)) } catch { return }
+                    guard let self, !Task.isCancelled, self.presentationID == presentationID else { return }
+                    guard allowsFollowUp() else { return self.hide() }
+                    self.show(feedback, in: workArea)
+                }
+            }
+            return
+        }
+        // The next step of the same command only changes the text.
+        let continues = feedback.isProgress && showsProgress && panel.isVisible
+            && (feedback.setup != nil) == (panel.contentView is SetupProgressView)
+        restorePillContent()
+        showsProgress = feedback.isProgress
+        // A result belongs to the desktop that shows. The desktops change under a notice.
+        let behavior: NSWindow.CollectionBehavior = feedback.isProgress ? [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+            : [.moveToActiveSpace, .transient, .ignoresCycle, .fullScreenAuxiliary]
+        if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }
+
+        let frame = ResultPillLayout.frame(for: feedback, in: workArea)
+        let target = CoordinateConverter.toAppKit(frame, mainScreenFrame: mainFrame)
         label.stringValue = feedback.message
         detailLabel.stringValue = feedback.detail ?? ""
         detailLabel.isHidden = feedback.detail == nil
@@ -308,17 +416,16 @@ public final class ResultPillController {
                 accessibilityDescription: feedback.message
             )
         }
-        icon.contentTintColor = feedback.kind == .success ? .systemGreen : feedback.kind == .warning ? .systemOrange : .systemRed
+        icon.contentTintColor = feedback.isProgress ? .controlAccentColor
+            : feedback.kind == .success ? .systemGreen : feedback.kind == .warning ? .systemOrange : .systemRed
         // The system's secondary colour, and its Dark label colour, are too faint on glass.
         let onGlass = (panel.contentView as? OverlayGlassView)?.showsGlass == true
         label.textColor = PopupGlass.labelColor(onGlass: onGlass)
         detailLabel.textColor = onGlass ? PopupGlass.labelColor(onGlass: true) : .secondaryLabelColor
         showActions(feedback.actions)
 
-        let frame = ResultPillLayout.frame(for: feedback, in: workArea)
         detailLabel.preferredMaxLayoutWidth = max(0, frame.size.width - ResultPillLayout.detailChrome)
-        let target = CoordinateConverter.toAppKit(frame, mainScreenFrame: mainFrame)
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = continues || self.reduceMotion()
         panel.alphaValue = reduceMotion ? 1 : 0
         panel.setFrame(reduceMotion ? target : target.offsetBy(dx: 0, dy: 10), display: true)
         panel.orderFrontRegardless()
@@ -332,6 +439,73 @@ public final class ResultPillController {
         }
 
         scheduleDismissal(after: feedback.dismissDelay)
+    }
+
+    private func presentSetup(_ setup: SetupProgress, step: String, detail: String,
+                              work: BTRect, main: CGRect, display: BTRect? = nil) {
+        // A Space may temporarily report the panel as offscreen. The command,
+        // not this transient visibility, owns the panel and the turn.
+        var continues = showsProgress && (panel.contentView as? SetupProgressView)?.operation == setup.operation
+        let starting = !continues
+        if let session = setupSession, starting || !session.isAttached() {
+            restorePillContent()
+            continues = false
+        }
+        let fullFrame = CoordinateConverter.toAppKit(display ?? work, mainScreenFrame: main)
+        if starting, setup.maySwitchDesktops, !step.isEmpty, setup.canStopWithEscape, !setup.isWaitingForUser,
+           SetupProgress.fitsAppCard(in: work), SetupProgress.fitsBackdrop(fullFrame.size),
+           PopupGlass.showsGlass(overlayAppearance, options: displayOptions()),
+           let session = makeSetupSession?(fullFrame) {
+            ordinaryPanel.orderOut(nil)
+            restorePillContent()
+            setupSession = session
+        }
+        showsProgress = true
+        let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }
+        let view: SetupProgressView
+        if let existing = panel.contentView as? SetupProgressView {
+            view = existing
+        } else {
+            showActions([])
+            view = SetupProgressView(clock: clock, reduceMotion: reduceMotion,
+                                     displayOptions: displayOptions, loadIcon: loadApplicationIcon)
+            view.requestFrame = { [weak self, weak view] frame, coversDesktop in
+                guard let self, let view, self.panel.contentView === view else { return }
+                // A click, a prompt or a stall retires the layer. Keep the same
+                // view so the next update cannot cover the user's windows again.
+                let returning = !coversDesktop && self.setupSession != nil
+                if returning, let session = self.setupSession {
+                    self.setupSession = nil
+                    view.fixedDuringTravel = false
+                    session.close()
+                    self.ordinaryPanel.collectionBehavior = behavior
+                    self.ordinaryPanel.contentView = view
+                }
+                let panel = self.panel
+                let passClicks = (!coversDesktop || self.carryShielded) && view.issueView == nil
+                if panel.hasShadow == coversDesktop { panel.hasShadow = !coversDesktop }
+                if panel.ignoresMouseEvents != passClicks { panel.ignoresMouseEvents = passClicks }
+                if panel.frame != frame { panel.setFrame(frame, display: true) }
+                if returning {
+                    panel.alphaValue = 1
+                    panel.orderFrontRegardless()
+                }
+            }
+            view.overlayAppearance = overlayAppearance
+            panel.contentView = view
+        }
+        view.fixedDuringTravel = setupSession != nil
+        let previousFrame = panel.frame
+        view.update(setup, step: step, detail: detail, work: work, main: main, display: display)
+        if let session = setupSession, session.panel.frame != previousFrame, !session.isAttached() {
+            view.revealWindows()
+        }
+        if !continues {
+            panel.alphaValue = 1
+            view.fadeInContents()
+            if setupSession == nil { panel.orderFrontRegardless() }
+        }
     }
 
     private func showActions(_ actions: [ResultPillAction]) {
@@ -362,15 +536,11 @@ public final class ResultPillController {
         dismissalTask = Task { @MainActor [clock, weak self] in
             try? await clock.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
-            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                self.visibleKind = nil
-                self.panel.orderOut(nil)
-                return
-            }
+            if self.reduceMotion() { return self.hide() }
             let completion = self.dismissalCompletion()
-            let exit = self.panel.frame.offsetBy(dx: 0, dy: 8)
+            let exit = self.panel.contentView is SetupProgressView ? self.panel.frame : self.panel.frame.offsetBy(dx: 0, dy: 8)
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.18
+                context.duration = (self.panel.contentView as? SetupProgressView)?.showsBackdrop == true ? 0.32 : 0.18
                 context.timingFunction = CAMediaTimingFunction(name: .easeIn)
                 self.panel.animator().alphaValue = 0
                 self.panel.animator().setFrame(exit, display: true)
@@ -384,8 +554,7 @@ public final class ResultPillController {
         let presentationID = presentationID
         return { [weak self] in
             guard let self, self.presentationID == presentationID else { return }
-            self.visibleKind = nil
-            self.panel.orderOut(nil)
+            self.hide()
         }
     }
 
@@ -396,6 +565,23 @@ public final class ResultPillController {
         presentationID = UUID()
         visibleKind = nil
         panel.orderOut(nil)
+        showsProgress = false
+        restorePillContent()
+    }
+
+    private func restorePillContent() {
+        let setup = panel.contentView as? SetupProgressView
+        setup?.stop()
+        if let session = setupSession {
+            setupSession = nil
+            session.close()
+            return
+        }
+        guard setup != nil else { return }
+        panel.ignoresMouseEvents = true
+        panel.hasShadow = true
+        panel.contentView = pillContent
+        pillContent.overlayAppearance = overlayAppearance
     }
 
     /// The detail's wrapping must match what `ResultPillLayout` measures.
@@ -409,7 +595,7 @@ public final class ResultPillController {
         label.maximumNumberOfLines = ResultPillLayout.detailLineLimit
     }
 
-    private func makeContentView() -> NSView {
+    private func makeContentView() -> ResultPillContentView {
         let effect = ResultPillContentView()
         effect.cornerRadius = 20
         effect.overlayAppearance = overlayAppearance
@@ -433,6 +619,9 @@ public final class ResultPillController {
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 1
+        text.setCustomSpacing(6, after: detailLabel)
+        // Otherwise the block keeps the height of an earlier pill with buttons.
+        text.setHuggingPriority(.defaultHigh, for: .vertical)
         stack.addArrangedSubview(icon)
         stack.addArrangedSubview(text)
         stack.translatesAutoresizingMaskIntoConstraints = false

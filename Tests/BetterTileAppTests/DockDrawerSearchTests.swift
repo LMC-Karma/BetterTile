@@ -140,6 +140,29 @@ struct DockDrawerSearchTests {
         #expect(search.selection == Self.ids[0])
     }
 
+    @Test(arguments: [false, true])
+    func layoutsStayInTheDrawerUntilItFinishesFading(grid: Bool) throws {
+        let log = Log()
+        var view = drawer(log, grid: grid)
+        view.toggleSearch = {}
+        view.prepareSearch()
+        let search = try #require(view.search)
+        search.select(.layouts)
+        search.query = "columns"
+        let names = view.shown.layouts.map(\.title)
+        try #require(names == ["Columns"])
+        let next = search.endPresentation(animated: true)
+        #expect(view.shown.section == .layouts && view.shown.windows.isEmpty)
+        #expect(view.shown.layouts.map(\.title) == names)
+        #expect(!search.commit())
+        var reopened = drawer(log, grid: grid, search: next)
+        reopened.toggleSearch = {}
+        reopened.prepareSearch()
+        #expect(reopened.shown.section == .windows && !reopened.shown.windows.isEmpty)
+        #expect(view.shown.section == .layouts && view.shown.layouts.map(\.title) == names)
+        #expect(log.focused.isEmpty && log.actions.isEmpty)
+    }
+
     @Test func resetReleasesTheFocusActionAndClearsTheQuery() throws {
         final class Owner {}
         weak var released: Owner?

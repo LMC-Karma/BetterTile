@@ -16,8 +16,8 @@ before proposing a new interface.
 | --- | --- | --- |
 | Move, resize or focus a window | [Accessibility and application control](#accessibility-and-application-control) | [Window numbers and minimum sizes](#private-symbols-in-release-builds), [Enhanced accessibility and full screen](#undocumented-names-behind-public-calls) |
 | Follow Spaces and display changes | [Window order, displays and desktops](#window-order-displays-and-desktops) | [Space membership and Stage Manager](#private-symbols-in-release-builds) |
-| Switch windows or create a desktop | [Shortcuts and pointer input](#shortcuts-and-pointer-input) | [Mission Control identifiers and shortcut handling](#undocumented-names-behind-public-calls) |
-| Restore a saved setup | [Storage and preferences](#storage), [launching apps](#nsworkspace-and-other-applications) | [Space membership](#private-symbols-in-release-builds) |
+| Switch windows or create a desktop | [Shortcuts and pointer input](#shortcuts-and-pointer-input) | [Mission Control identifiers, desktop shortcuts and shortcut handling](#undocumented-names-behind-public-calls) |
+| Save or restore a setup | [Storage and preferences](#storage), [launching apps](#nsworkspace-and-other-applications), [progress](#panels-drawing-and-animation) | [Space membership](#private-symbols-in-release-builds), [temporary panel layer](#save-and-restore-progress-panel) |
 | Show pictures or animate a snap | [Screen Recording](#still-pictures-and-screen-recording), [panels and rendering](#panels-drawing-and-animation) | [Exact identity](#private-symbols-in-release-builds) |
 | Draw the Desktop Bar | [Appearance and animation](#appearance-graphics-and-motion) | [Desktop order](#private-symbols-in-release-builds), [Dock position](#undocumented-names-behind-public-calls) |
 | Set the app icon | [Dock tile plug-in and Finder](#app-icon-and-dock-tile) | [Finder conventions](#other-system-conventions) |
@@ -68,7 +68,8 @@ defaults write com.lmckarma.BetterTile disablePrivateAPIs -bool true
 
 BetterTile reads the switch at launch for exact window identity, Space
 observation, Stage Manager groups and the minimum-size attributes. Glide
-also checks it during use.
+and the [Save and Restore progress panel](#save-and-restore-progress-panel)
+also check it during use.
 **Copy Diagnostics** reports only whether the switch is set.
 
 To restore automatic use, remove the key with
@@ -76,6 +77,9 @@ To restore automatic use, remove the key with
 
 With the switch on, BetterTile makes these changes.
 
+- Save and Restore cannot create a temporary layer. To turn off only
+  the layer, set `disableSetupPanelLayer` and relaunch. See the
+  [panel switch](../SECURITY.md#private-apis).
 - Windows are matched by process and frame instead of an exact number.
 - Glide uses Instant.
 - Tabbed shows no shared curtain. Unsafe order repairs do not run.
@@ -84,6 +88,8 @@ With the switch on, BetterTile makes these changes.
 - Desktop Bar has no numbers or miniatures. Its Settings page says why.
 - Desktop Workspaces actions that need a verified desktop do not start.
   **Add a Desktop…** also stops, because it needs the Space observation.
+- Saved Layouts cannot capture, update, apply or undo an arrangement without
+  a verified desktop. The saved layouts and setup remain on disk.
 
 The switch does not cover the names in
 [Undocumented names behind public calls](#undocumented-names-behind-public-calls).
@@ -92,7 +98,9 @@ macOS permission or public extension setting.
 
 ### Private symbols in release builds
 
-These read-only observations have maintainer approval in
+The [progress panel](#save-and-restore-progress-panel) has separate approval
+for six private calls that make changes. The following read-only
+observations have maintainer approval in
 [issue #32](https://github.com/LMC-Karma/BetterTile/issues/32) and in
 [Where the Space observation is used](SECURITY_DISCLOSURES.md#where-the-space-observation-is-used),
 which lists each feature, when it reads and why.
@@ -101,13 +109,57 @@ which lists each feature, when it reads and why.
 | --- | --- | --- | --- |
 | `_AXUIElementGetWindow` in HIServices ([source](../Sources/BetterTileMacOS/WindowObservationSupport.swift)) | Joins an Accessibility window to its WindowServer number. Tabbed order, divider coverage, previews, Glide and Space membership use this number. | Found once at launch with `dlsym` on the process handle. The image is not checked. A number is used only after a WindowServer record with the same process, layer zero and the expected on-screen state confirms it. | An error or a zero number gives no identity. BetterTile logs the fallback once and matches windows by process and frame. |
 | `AXMinSize`, `AXMinimumSize` ([source](../Sources/BetterTileMacOS/AccessibilityWindowSystem.swift)) | Read the minimum window size that an app states. | Requested in the same batched read as the frame. A value must be finite, positive and no larger than the display. | A missing or invalid value is ignored. The default and learned minimums apply. |
-| `SLSMainConnectionID`, `SLSCopyManagedDisplaySpaces`, `SLSCopySpacesForWindows` in SkyLight ([source](../Sources/BetterTileMacOS/NativeDesktopObservationProvider.swift)) | Read the current Space on each display, the desktop order, full-screen Spaces and the Spaces of known window numbers. Bento sessions, Window Switcher, Desktop Bar, Desktop Workspaces, Glide and desktop creation use this observation. | `dlopen` of SkyLight, then `dlsym` of each name. There is no version check beyond the macOS 26 minimum. Every display and Space record must parse with typed IDs and cover every display. Membership requests use mask `0x7`. Only Space types 0 and 4 enter the desktop order, and type 4 marks a full-screen Space. | One malformed value rejects the whole observation. BetterTile then infers sessions from public data and logs the fallback once. A window without membership stays unknown. A window on several Spaces floats. |
+| `SLSMainConnectionID`, `SLSCopyManagedDisplaySpaces`, `SLSCopySpacesForWindows` in SkyLight ([source](../Sources/BetterTileMacOS/NativeDesktopObservationProvider.swift)) | Read the current Space on each display, the desktop order, full-screen Spaces and the Spaces of known window numbers. Bento sessions, Window Switcher, Desktop Bar, Desktop Workspaces, Glide and desktop creation use this observation. A Saved Layout or setup command also reads the Spaces of the layer-0 windows on screen, to notice that another desktop slides in. | `dlopen` of SkyLight, then `dlsym` of each name. There is no version check beyond the macOS 26 minimum. Every display and Space record must parse with typed IDs and cover every display. Membership requests use mask `0x7`. Only Space types 0 and 4 enter the desktop order, and type 4 marks a full-screen Space. | One malformed value rejects the whole observation. BetterTile then infers sessions from public data and logs the fallback once. A window without membership stays unknown to the layouts. The picker and Desktop Workspaces leave out a window that WindowServer places on no Space and that no app reported. They also leave out a window that was off screen while its Space showed, if its app answered without it. A window on several Spaces floats. |
 | `AXWindowIDs` on `com.apple.WindowManager` ([source](../Sources/BetterTileMacOS/StageManagerGroupResolver.swift)) | Resolves a dragged Stage Manager thumbnail to one real window. | Reads only the group, list and button path, at most 8 groups, 4 lists and 20 buttons. Each ID must be a unique positive 32-bit number. A targeted WindowServer read must show layer zero and a known owner that is not WindowManager or BetterTile. The frontmost valid member wins. | Ordinary hit-testing applies. If the member has no Accessibility window, the thumbnail drag ends. The path follows Rectangle's `StageUtil.swift`, as recorded in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). |
 
-All four are read only. Window numbers, Space IDs and Accessibility hashes stay
+For Saved Layouts and setup commands, [`desktopMotion(checking:)`](../Sources/BetterTileMacOS/AccessibilityWindowSystem.swift)
+compares the normal-level window numbers from `CGWindowListCopyWindowInfo` with
+their Space membership. It skips BetterTile overlays. When no normal window
+identifies the current desktop, the same list tells whether a known window
+is still on screen at another level. A minimized window can retain its Space
+and does not indicate motion. When the only sign of a switch is a missing
+window, the command can check the same launch's public `AXWindows` list
+twice. It uses the Accessibility references and window numbers already
+known for that launch. A failed read or an unknown reference cannot
+explain a departure. The check reads no titles or pixels.
+If the public window list is missing, a waiting command tries again.
+It cannot take a failed read as proof that the desktop has stopped moving.
+A missing or invalid topology prevents a command that needs a verified desktop. These checks
+apply to Debug and Release on macOS 26 and later.
+[Provider tests](../Tests/BetterTileMacOSTests/NativeDesktopObservationProviderTests.swift)
+cover the off switch and malformed replies.
+[Command tests](../Tests/BetterTileAppTests/SavedLayoutGatheringTests.swift)
+cover a missing desktop observation during a user request.
+[Waiting tests](../Tests/BetterTileAppTests/SavedLayoutWaitingTests.swift)
+cover desktops with only minimized, always-on-top or recently closed windows.
+They also check that an unreadable window list preserves the setup and Undo.
+
+The four observations above are read only. Window numbers, Space IDs and Accessibility hashes stay
 in memory with the owning process and its launch. Logs record availability
 and one fallback reason. They never record titles, identifiers, desktop
 topology or Stage Manager contents.
+
+### Save and Restore progress panel
+
+The [approved layer](SECURITY_DISCLOSURES.md#save-and-restore-progress-panel)
+is available in standard Debug and Release on macOS 26 and 27. Only
+**Save Current Setup** and **Restore Setup** can request it.
+[SetupPanelSession](../Sources/BetterTileMacOS/SetupPanelSession.swift)
+resolves all nine SkyLight symbols at runtime, including cleanup. It uses
+`CGWindowListCopyWindowInfo` for just the new panel's number and owner.
+It checks both off switches, the connection and the AppKit window identity
+before creating the layer and before attaching. A failed check or missing
+symbol selects the compact AppKit card during desktop travel. The card also
+handles the result. A click, input wait or stalled step can retire a working
+layer early. No screen capture or new permission is required.
+
+| Calls | Purpose and limit |
+| --- | --- |
+| `SLSMainConnectionID`, `SLSCopyManagedDisplaySpaces` | Require a live connection and a readable list of managed Space IDs. Reject a layer ID in that list. |
+| `SLSSpaceCreate`, `SLSSpaceSetAbsoluteLevel`, `SLSShowSpaces` | Create a type 1 non-user Space, set level 0 and show only the new layer. |
+| `SLSSpaceAddWindowsAndRemoveFromSpaces` | Attach only the fresh BetterTile panel, after checking the AppKit object and process ID. The mask is `0x7`. |
+| `SLSCopySpacesForWindows` | With mask `0xf`, require exactly one membership for the panel and match the new layer ID. |
+| `SLSHideSpaces`, `SLSSpaceDestroy` | After ordering the panel out, retire only this layer on its original connection, including when verification fails. |
 
 ### Undocumented names behind public calls
 
@@ -121,7 +173,9 @@ These names ship in release builds. Each call is a public Apple API.
 | `AppleActionOnDoubleClick`, `AppleMiniaturizeOnDoubleClick` in the global domain ([source](../Sources/BetterTileMacOS/TitleBarDoubleClickController.swift), [source](../Sources/BetterTileApp/SettingsShell.swift)) | BetterTile maximizes or restores a window on a title-bar double click only when the system action is Do Nothing. BetterTile's own windows follow the system action. | Read only. | A missing value follows the macOS default, which is Zoom, or Minimize when the older key is true. |
 | `AppleInterfaceStyle` and the distributed notification `AppleInterfaceThemeChangedNotification` ([source](../Sources/BetterTileMacOS/LayoutWheelLiquidAdapter.swift), [source](../Sources/BetterTileMacOS/LayoutWheelLiquidPreview.swift)) | The Layout Wheel follows the system light or dark appearance, even when BetterTile's Settings override the app appearance. | Read and observe only. The notification only triggers a redraw. | A missing value means light. Public appearance and color notifications also refresh the wheel. |
 | Mission Control identifiers `mc`, `mc.display`, `mc.spaces`, `mc.spaces.list`, `mc.spaces.add` ([source](../Sources/BetterTileMacOS/MissionControlNavigation.swift)) | **Add a Desktop…** and **Create Desktop for…** create a desktop after confirmation. | **Writes.** BetterTile opens `/System/Applications/Mission Control.app`, sends `AXPress` to Add once, then presses the new desktop's button once. It inspects only `com.apple.WindowManager` and `com.apple.dock`, each a single process under `/System/Library/CoreServices/`. It needs the Space observation, a frame match for the display, an enabled button, Accessibility access, Secure Input off and an unchanged topology before each press. It never uses a localized title or a screen coordinate. | It checks up to 45 times at 70 ms intervals. A changed or missing tree cancels the operation. A press that times out counts as sent and is never repeated, so a desktop can still appear. BetterTile never removes a desktop. |
-| `x-apple.systempreferences:` pane IDs `com.apple.preference.security?Privacy_Accessibility`, `?Privacy_ScreenCapture` and `com.apple.Desktop-Settings.extension` ([source](../Sources/BetterTileApp/SetupAssistantView.swift), [source](../Sources/BetterTileApp/WindowPreviewAccess.swift)) | Open the System Settings pane that a permission or Dock setting needs. | Opens System Settings only. | If Setup cannot open the Desktop & Dock pane, it opens System Settings. The other buttons have no fallback. |
+| `x-apple.systempreferences:` pane IDs `com.apple.preference.security?Privacy_Accessibility`, `?Privacy_ScreenCapture`, `com.apple.Desktop-Settings.extension` and `com.apple.Keyboard-Settings.extension` ([source](../Sources/BetterTileApp/SetupAssistantView.swift), [source](../Sources/BetterTileApp/WindowPreviewAccess.swift), [source](../Sources/BetterTileApp/SwitchingSettings.swift)) | Open the System Settings pane that a permission, Dock setting or desktop shortcut needs. | Opens System Settings only. | If Setup cannot open the Desktop & Dock pane, it opens System Settings. The other buttons have no fallback. |
+| Action numbers 79, 81 and 118 to 133 of `AppleSymbolicHotKeys` in `com.apple.symbolichotkeys` ([source](../Sources/BetterTileMacOS/DesktopShortcutTravel.swift)) | Find the keys for **Move left a space**, **Move right a space** and **Switch to Desktop 1** to **16**. The public list `CopySymbolicHotKeys` says which keys are on, but not what they do. | Read only. Before each step, and when Settings shows the missing shortcuts. BetterTile presses keys only when the preference and the public list agree and the keys are the standard ones. **Use desktop shortcuts** turns the key presses off. `disablePrivateAPIs` does not affect the read. | A missing entry means the macOS default: the two arrows on and the numbers off. An unreadable or changed value means that BetterTile presses nothing. |
+| `AppleSpacesSwitchOnActivate` in the global domain, `workspaces-auto-swoosh` and `mru-spaces` in `com.apple.dock` ([source](../Sources/BetterTileMacOS/DesktopShortcutTravel.swift)) | Know whether macOS shows the desktop of an app that comes to the front, and whether it keeps the desktops in order. | Read only, before a visit. | A missing value means the macOS default, which is on for all three. When macOS does not follow apps, BetterTile activates none for a visit. |
 | Command-Tab session event tap ([source](../Sources/BetterTileMacOS/CommandTabShortcut.swift)) | The optional Command-Tab replacement consumes the shortcut before the system switcher sees it. | Public `CGEvent.tapCreate` at the head of the session. Apple does not document that this order suppresses the system switcher. | When macOS disables the tap, BetterTile cancels the open gesture and enables the tap again. A check every 5 seconds finds a tap that stopped without a callback. If enabling fails, Command-Tab returns to macOS and BetterTile starts a new tap after 250 ms, with longer delays up to 30 seconds. A tap without Accessibility trust closes. |
 
 ### Other system conventions
@@ -196,9 +250,22 @@ compatibility guarantee for those inputs.
   `kAXMenuItemCmdCharAttribute`, `kAXMenuItemCmdModifiersAttribute` and
   `AXUIElementCopyActionNames`. It rechecks a unique recognized command
   before pressing it. It never types Command-N. A press cannot identify
-  which window will arrive. Before confirming an app has no windows for
-  reopen, BetterTile checks both `AXUIElementGetAttributeValueCount` on
-  the window list and the full WindowServer list.
+  which window will arrive. On all supported builds, Restore and Apply
+  recheck the active desktop and the windows before the press. If macOS
+  returns no observation and the check blocks the press, they can retry
+  the lookup once. A failed press never triggers a second press.
+  Before confirming an app has no windows for reopen, BetterTile
+  checks both `AXUIElementGetAttributeValueCount` on
+  the window list and the full WindowServer list. On all supported builds,
+  Restore and Apply also recognize Finder's desktop when it is the only
+  entry. For the verified Finder process, `AXUIElementCopyAttributeValues`
+  reads up to two entries. `AXUIElementGetPid` and `kAXRoleAttribute`
+  must confirm one scroll area owned by Finder. A second count must
+  still give one. This check needs no title or contents. An unreadable
+  list, a different owner or role, or another entry blocks the exception.
+  WindowServer can still veto the request on any desktop.
+  [Window inventory tests](../Tests/BetterTileMacOSTests/AccessibilityWindowSystemTests.swift)
+  cover the fallback.
 
 ### Window order, displays and desktops
 
@@ -224,6 +291,19 @@ compatibility guarantee for those inputs.
   Operations that require an exact match can decline. A
   [Stage group](../Sources/BetterTileMacOS/StageManagerGroupResolver.swift)
   drag validates candidate owners and order or falls back to hit testing.
+- **Restoring empty desktops.** On all supported builds, Restore reuses
+  the last full `.optionAll` read to check where a visible app with
+  unread windows can have windows. The check needs exact window identity.
+  Restore groups window numbers by process and app. It can still verify
+  other desktops if the app has a visible normal-layer window and no
+  offscreen normal-layer window. Both checks use the minimum size of
+  80 by 48 points to exclude menu bar strips.
+  An offscreen window that meets that minimum still counts if its opacity
+  is missing or zero. A missing row, duplicate number, unknown app or window
+  without a known desktop blocks this exception. No additional lookup
+  runs against WindowServer. The [window list tests](../Tests/BetterTileMacOSTests/WindowObservationSupportTests.swift)
+  and [Restore tests](../Tests/BetterTileAppTests/WorkspaceRoundTripTests.swift)
+  check both the exception and the fallback.
 - **Display geometry.** `NSScreen.screens`, `frame`, `visibleFrame`,
   `backingScaleFactor` and `NSScreenNumber` describe the screens.
   The [coordinate converter](../Sources/BetterTileMacOS/CoordinateConverter.swift)
@@ -258,14 +338,58 @@ compatibility guarantee for those inputs.
   display bounds and enabled actions in the system UI. The hierarchy can
   change. Only creation opens the overview. BetterTile presses Add at most
   once, verifies the addition and can press the new desktop once.
-- **Visit a desktop.** BetterTile has one route to another desktop. It
-  activates an app with `NSRunningApplication.activate(options:)` or
-  `kAXFrontmostAttribute`, and macOS shows the app's desktop. The app needs
-  a verified window there. An empty desktop has no route. Before a visit,
+- **Visit a desktop.** BetterTile has two routes to another desktop.
+  [Desktop shortcuts](../Sources/BetterTileMacOS/DesktopShortcutTravel.swift)
+  press a shortcut that macOS has for its desktops. `CopySymbolicHotKeys`
+  lists the keys that are on. `CGEvent(keyboardEventSource:virtualKey:keyDown:)`
+  and `CGEvent.post(tap:)` send one key pair per step.
+  `CGPreflightPostEventAccess` checks the access, which comes with
+  Accessibility. This is the only code that posts key events.
+  The other route activates an app with `NSRunningApplication.activate(options:)`
+  or `kAXFrontmostAttribute`, and macOS shows the app's desktop. The app needs
+  a verified window there. Before each step,
   `IsSecureEventInputEnabled` and `CGEventSource.secondsSinceLastEventType`
   check for Secure Input and newer keyboard, mouse button or scroll input.
-  BetterTile posts no key events and never moves the pointer. It has no call
-  that moves a window to another desktop.
+  Saved Layout and setup commands use the same elapsed times to check the
+  age of the last key press when the user chooses a command. A key in the
+  previous 400 ms can precede the first visible sign of a switch. Keys in
+  the previous 1.5 seconds can still be queued. BetterTile skips the age
+  check during Secure Input. While waiting for a switch, a layout command
+  also checks for later input so it can stay on the chosen desktop.
+  [Arrival tests](../Tests/BetterTileAppTests/LayoutArrivalTargetTests.swift)
+  cover clicks and shortcuts before visible motion, late notices and
+  Secure Input.
+  `NSEvent.pressedMouseButtons` checks for held buttons.
+  `CGEventSource.flagsState` checks the hardware and login session for
+  modifiers. A hardware modifier always blocks travel. After one second
+  without a modifier change, a session-only flag expires. A hardware flag
+  on its own then allows Save Current Setup to read windows in place.
+  [Input tests](../Tests/BetterTileAppTests/WorkspaceInputWaitTests.swift)
+  cover release, a persistent flag, Secure Input and interrupted visits.
+  `CGEventSource.counterForEventType` confirms that only the posted pair
+  arrived. A visit from Desktop Bar, Window Switcher or a Dock preview
+  never moves the pointer. Save Current Setup, Restore Setup, an Apply that
+  prepares its desktop or brings windows, and an Undo Apply, a Save Current
+  Layout or an Update from Current Desktop that goes back to its desktop put it on
+  the display whose desktops must change with `CGWarpMouseCursorPosition`, and back at
+  the end. If a password field has the keyboard on the way,
+  [they take it](../Sources/BetterTileMacOS/PasswordFieldFocus.swift) with a key
+  `NSPanel` and `NSApplication.activate(ignoringOtherApps:)`, and give it back
+  with `NSRunningApplication.activate(options:)`.
+- **Move a window to another desktop.** Only **Restore Setup** and an Apply that
+  the user starts do this.
+  macOS has no public call for it, so [the carry](../Sources/BetterTileMacOS/WindowCarry.swift)
+  repeats what a person does. `CGEvent(mouseEventSource:mouseType:mouseCursorPosition:mouseButton:)`
+  and `CGEvent.post(tap:)` hold the title bar of the window with the left
+  button, one desktop shortcut follows for each step, and the button is
+  released. The shortcuts for the next and previous desktop come first, the
+  numbered ones second. `kAXCloseButtonAttribute`, `kAXMinimizeButtonAttribute` and
+  `kAXZoomButtonAttribute` give the place of the title bar.
+  `AXUIElementCopyElementAtPosition` checks that the window is in front there.
+  `CGEventSource.counterForEventType` finds clicks and keys of the user, which
+  end the carry. The events have `eventSourceUserData` set, so that BetterTile's
+  own drag features ignore them. The Space observation confirms the new desktop.
+  `disablePrivateAPIs` turns that observation off, and then no window moves.
 
 ### Shortcuts and pointer input
 
@@ -300,9 +424,19 @@ compatibility guarantee for those inputs.
     reverse Tab and Escape during switching. It checks key codes and
     repeat flags without reading characters. Secure Input, a refused or
     late first press, or tap failure leaves switching to macOS.
+  - Two [short taps](../Sources/BetterTileMacOS/ShortSessionTap.swift) use
+    `.defaultTap` and end with their command. One sees key presses during Save
+    Current Setup, Restore Setup and while Apply prepares its desktop or brings
+    windows. It also sees them while a chosen command waits: for a desktop switch
+    of the user to end, or for the Window Switcher or a question to close. It
+    passes every key on and reports only Escape. The [other](../Sources/BetterTileMacOS/WindowCarryShield.swift)
+    sees mouse buttons while BetterTile holds a window for a move to another
+    desktop. It holds back the user's presses, because a second press during a
+    held press leaves the window stuck.
 - **AppKit monitors.** `NSEvent.addLocalMonitorForEvents`,
   `addGlobalMonitorForEvents` and `removeMonitor` support Layout Wheel,
-  Tabbed Auto-hide, drag and resize cancellation and chooser dismissal.
+  Tabbed Auto-hide, drag and resize cancellation, chooser dismissal and
+  Escape while Apply places windows.
   Global monitors observe. Local monitors can consume navigation or Escape.
   [Right Control](../Sources/BetterTileMacOS/LayoutWheelInput.swift) checks
   IOKit.hidsystem masks including `NX_DEVICERCTLKEYMASK` and rejects
@@ -391,6 +525,25 @@ audio stream. BetterTile rechecks permission and discards late results.
 - **Drawing.** `NSGraphicsContext`, `NSBezierPath` and `CGPath` draw
   glyphs and outlines. TextKit's `NSTextStorage`, `NSLayoutManager` and
   `NSTextContainer` measure Result pill text.
+- [Setup progress](../Sources/BetterTileMacOS/SetupProgressView.swift) uses
+  `CAShapeLayer` and `CAKeyframeAnimation` to turn two arrows into a
+  checkmark. Reduce Motion shows the final shape immediately. The view
+  reads the command's current status and desktop position in memory.
+  [App rows](../Sources/BetterTileMacOS/SetupApplicationStrip.swift)
+  use `NSWorkspace.urlForApplication(withBundleIdentifier:)` and
+  `icon(forFile:)` to resolve a bounded set of icons off the main actor.
+  [SetupBackdrop](../Sources/BetterTileMacOS/SetupBackdrop.swift) draws
+  an illustration in a `CGContext` and blurs it with Accelerate's
+  `vImageBoxConvolve_ARGB8888`. A drawing failure leaves a solid background.
+  The panel never asks for focus. A click reveals the windows underneath.
+  A smaller AppKit panel shows progress during desktop travel unless the
+  [progress layer](#save-and-restore-progress-panel) verifies a fixed panel.
+  If [the Escape listener](../Sources/BetterTileMacOS/ShortSessionTap.swift)
+  fails to start or secure input blocks Escape, Save and Restore keep
+  the desktop visible. The existing **Cancel** button remains available.
+  [Incomplete results](../Sources/BetterTileMacOS/SetupIssueView.swift)
+  use the command's app names, icons and in-memory reasons. None of these
+  views takes a screen image or changes a system animation setting.
 - **QuartzCore.** `CALayer`, `CAShapeLayer`, `CAGradientLayer` and
   `CATextLayer` compose overlays. `CATransaction` and `NSAnimationContext`
   group changes. `CABasicAnimation`, `CAKeyframeAnimation` and
@@ -523,9 +676,9 @@ older values for migration.
 | `BetterTileAvailableUpdate` | Display version and build of a known update (Release only) | [BetterTileApp.swift](../Sources/BetterTileApp/BetterTileApp.swift) |
 | `BetterTileWindowThumbnails`, `BetterTileOtherDesktopPictures` | Window Previews request and scope | [WindowPreviewAccess.swift](../Sources/BetterTileApp/WindowPreviewAccess.swift) |
 | `BetterTileGlideVisibleSceneV2` | Glide approval | [BetterTileModel.swift](../Sources/BetterTileApp/BetterTileModel.swift) |
-| `BetterTileRestoreOnLaunch`, `BetterTileSavedSetupApprovals` | Restore choice on manual launch or login, and approvals for missing apps during manual restores. Launch restores always ask before opening or reopening apps | [WorkspaceLaunch.swift](../Sources/BetterTileApp/WorkspaceLaunch.swift), [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
-| `BetterTileRestoreLastSetup`, `BetterTileLaunchRestoreInProgress` | Restore Last confirmation for a saved setup and interruption marker. A mismatched save cannot start an unattended restore. A failed read pauses the choice and leaves Turn Off available. | [WorkspaceLaunch.swift](../Sources/BetterTileApp/WorkspaceLaunch.swift) |
-| `disablePrivateAPIs` | [Switch for private observations](#switch-for-private-capabilities). Absent means use validated features when available. | [WindowObservationSupport.swift](../Sources/BetterTileMacOS/WindowObservationSupport.swift) |
+| `BetterTileRestoreOnLaunch`, `BetterTileSavedSetupApprovals`, `BetterTileSavedSetupTime` | Offer a saved setup at launch. A missing value, `ask` or `last` enables the offer. `off` disables it. Only a click starts Restore. The separate app approvals let an unchanged save reopen missing apps. The time shows how old the save is | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift), [WorkspaceSetup.swift](../Sources/BetterTileApp/WorkspaceSetup.swift) |
+| `disablePrivateAPIs` | [Switch for private observations and the progress layer](#switch-for-private-capabilities). Absent means use validated features when available. | [WindowObservationSupport.swift](../Sources/BetterTileMacOS/WindowObservationSupport.swift), [SetupPanelSession.swift](../Sources/BetterTileMacOS/SetupPanelSession.swift) |
+| `disableSetupPanelLayer` | Use the smaller card for desktop travel without turning off desktop lookup. Absent means use the layer where supported. | [SetupPanelSession.swift](../Sources/BetterTileMacOS/SetupPanelSession.swift) |
 | `BetterTileKeepWorkspaces`, `BetterTileDockCompanion` | Workspace persistence and Desktop Bar choices | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
 | `BetterTileDesktopBarDisplay`, `BetterTileDesktopBarFinish`, `BetterTileDesktopBarOverflow`, `BetterTileDesktopBarPlacement`, `BetterTileDesktopBarSize`, `BetterTileDesktopBarStayVisible`, `BetterTileDesktopBarStyle`, `BetterTileFoldDesktopBar`, `BetterTileMatchDockSize`, `BetterTileShowBarChevron` | Desktop Bar position, material, browsing, visibility and controls | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
 | `BetterTileShowDockWindowPreviews`, `BetterTileDockPreviewAxis`, `BetterTileDockPreviewSize`, `BetterTileDockPreviewStyle` | Dock preview behavior and presentation | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
@@ -569,10 +722,12 @@ network call.
 | `NSStatusBar.system.statusItem(withLength:)`, `autosaveName`, `isVisible` | BetterTile and Repair Layout menu bar items. AppKit keeps their positions | A missing status button leaves the item without an action |
 | `NSMenu`, `NSMenuItem`, `applicationDockMenu(_:)` | Main menu and the Dock icon menu | Required system facility |
 | `NSWindow`, `NSPanel`, `NSHostingView`, `NSHostingController` | Settings, setup assistant, menu panel, Desktop Bar, Window Switcher and other overlays | Required system facility |
+| `NSWindow.isOnActiveSpace`, `windowNumber(at:belowWindowWithWindowNumber:)`, `orderFrontRegardless()` | [Settings](../Sources/BetterTileApp/SettingsShell.swift) checks the front window number after overlapping placements and on desktop return. It can order its own window without activating the app. | No late repair without the original window, display and verified Space. An unknown window number gives no evidence of overlap. |
+| `NSEvent.modifierFlags`, `CGEventSource.secondsSinceLastEventType`, `IsSecureEventInputEnabled` | An app activation alone can come from macOS during a desktop switch. Settings checks for Command or Option and the age of the last key down since the switch. | Yields to keyboard selection and to Secure Input. Reads no key codes or text. |
 | `NSAlert.runModal()`, `NSApp.runModal(for:)`, `NSApp.presentError` | Confirmations and errors | Required system facility |
 | `NSEvent.addGlobalMonitorForEvents`, `addLocalMonitorForEvents`, `removeMonitor` | Closes the menu panel and pickers on outside clicks, watches input during Saved Layout Apply and display trigger waits, tracks the pointer for Desktop Bar hover | Global monitors only observe. macOS delivers global key events only while Accessibility is granted |
 | `NSApp.nextEvent(matching:until:inMode:dequeue:)`, `NSApp.sendEvent`, `CFRunLoopAddObserver` | Services queued input before a Saved Layout Apply starts | Stops after 256 events, and the Apply deadline still applies |
-| `NSAppleEventManager.shared().currentAppleEvent`, `kAEOpenApplication`, `keyAELaunchedAsLogInItem` | Detects login for workspace reminders. Restore on Launch also applies on manual launch | No event means an ordinary launch |
+| `NSAppleEventManager.shared().currentAppleEvent`, `kAEOpenApplication`, `keyAELaunchedAsLogInItem` | Detects login for earlier workspace reminders. The setup offer works on both manual and login launches | No event means an ordinary launch |
 
 Sources are [BetterTileApp.swift](../Sources/BetterTileApp/BetterTileApp.swift),
 [BetterTileModel.swift](../Sources/BetterTileApp/BetterTileModel.swift),
@@ -591,6 +746,8 @@ and [WorkspacePanels.swift](../Sources/BetterTileApp/WorkspacePanels.swift).
 | `activateFileViewerSelecting(_:)` | Reveal in Finder for Saved Layouts, App Groups and display triggers | Required system facility |
 | `setIcon(_:forFile:options:)` | Writes or clears the custom Finder icon of the app bundle | Returns false. The record is kept so the next launch tries again |
 | `runningApplications`, `frontmostApplication`, `NSRunningApplication` | Running apps for pickers, the System Settings guide, and the lock screen check (`com.apple.loginwindow` in front) | A process that ended is skipped |
+| `NSRunningApplication.processIdentifier`, `launchDate`, `isFinishedLaunching` | Restore and Apply check whether a recent launch can still supply its own windows. A flag on the existing launch record remembers whether a complete inventory saw a regular window. | A missing date or changed process cannot confirm a previous window. Both the running app and public window lists must still pass the reopen checks. |
+| `NSRunningApplication.isEqual(_:)`, `isTerminated`, `bundleURL` | On all supported builds, if macOS supplies no launch date, Restore and Apply keep the live instance in memory. They check its identity and installed URL before using its New Window menu command. | A missing, terminated or replaced instance blocks the request. An undated process never receives an inactive reopen. [Window request tests](../Tests/BetterTileAppTests/WorkspaceRoundTripTests.swift) cover these cases. |
 | `NSRunningApplication.hide()`, `terminate()` | Hide and Quit in the menu of one window ([BetterTileModel.swift](../Sources/BetterTileApp/BetterTileModel.swift)). BetterTile first checks the window, process and bundle identifier. It offers no Quit for Finder and never forces an app to quit | A result pill says that the window or desktop changed. The app can refuse or show a save prompt |
 | `notificationCenter` observers | App launch, quit, hide and activation, wake, screen sleep and wake, session change, active Space change, display options | Required system facility |
 | `CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], …)` | Front-to-back owner process IDs of layer-0 windows, to order app instances in the pane picker. No titles are read | An empty list keeps the activation order |
@@ -707,7 +864,7 @@ permission. The Dock session marker uses `DockSession` and
 
 | Framework | Calls | Use | Source |
 | --- | --- | --- | --- |
-| CryptoKit | `SHA256.hash(data:)` | Finder icon digest, Saved setup identity, and the approval hash for reopening apps. Local only | [BetterTileApp.swift](../Sources/BetterTileApp/BetterTileApp.swift), [WorkspaceSetup.swift](../Sources/BetterTileApp/WorkspaceSetup.swift) |
+| CryptoKit | `SHA256.hash(data:)` | Finder icon digest and approval hashes for reopening saved apps. Local only | [BetterTileApp.swift](../Sources/BetterTileApp/BetterTileApp.swift), [WorkspaceSetup.swift](../Sources/BetterTileApp/WorkspaceSetup.swift) |
 | OSLog | `Logger`, `OSSignposter` with subsystem `com.lmckarma.BetterTile` | Unified log entries and signposts in the categories `ApplicationUI`, `Model`, `Bento`, `Tabbed`, `SavedLayoutTiming`, `WindowSwitcher` and `request-focus`. App identifiers in `request-focus` entries use `.private`. These targets write no log file | [BetterTileModel.swift](../Sources/BetterTileApp/BetterTileModel.swift), [SavedLayoutApplier.swift](../Sources/BetterTileApp/SavedLayoutApplier.swift), [PaneApplicationPicker.swift](../Sources/BetterTileApp/PaneApplicationPicker.swift) |
 | UniformTypeIdentifiers | `UTType.json`, `.applicationBundle`, `.plainText`, `NSOpenPanel`, `NSSavePanel` | Import and export of Saved Layouts and Saved setups, choosing an app. The app reads only the file the user picks | [SavedLayoutSettings.swift](../Sources/BetterTileApp/SavedLayoutSettings.swift), [WorkspaceImport.swift](../Sources/BetterTileApp/WorkspaceImport.swift), [ApplicationPicker.swift](../Sources/BetterTileApp/ApplicationPicker.swift) |
 | AppKit pasteboard | `NSPasteboard.PasteboardType("com.lmckarma.BetterTile.menu-action")`, `NSPasteboardItem` | Drag reorder of menu panel actions inside Settings | [MenuBarSettings.swift](../Sources/BetterTileApp/MenuBarSettings.swift) |

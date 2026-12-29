@@ -1588,20 +1588,27 @@ func paneLauncherLiveEarlierRequestStillRefusesNextRequest(earlier: String) asyn
 }
 
 /// A made-up running application for liveness tests. It never names a real process.
-private final class StubRunningApplication: NSRunningApplication, @unchecked Sendable {
+final class StubRunningApplication: NSRunningApplication, @unchecked Sendable {
     private let stubProcessIdentifier: pid_t
     private let stubLaunchDate: Date?
     private let stubBundleIdentifier: String?
     private let stubPolicy: NSApplication.ActivationPolicy
     private let stubTerminated: Bool
+    private let stubURL: URL?
+    private let launch: UUID
+    var stubHidden = false
+    var starting = false
 
     init(processIdentifier: pid_t, launchDate: Date?, bundleIdentifier: String? = paneTestApp.id,
-         policy: NSApplication.ActivationPolicy = .regular, terminated: Bool = false) {
+         policy: NSApplication.ActivationPolicy = .regular, terminated: Bool = false,
+         url: URL? = nil, launch: UUID = UUID()) {
         stubProcessIdentifier = processIdentifier
         stubLaunchDate = launchDate
         stubBundleIdentifier = bundleIdentifier
         stubPolicy = policy
         stubTerminated = terminated
+        stubURL = url
+        self.launch = launch
         super.init()
     }
 
@@ -1610,6 +1617,11 @@ private final class StubRunningApplication: NSRunningApplication, @unchecked Sen
     override var bundleIdentifier: String? { stubBundleIdentifier }
     override var activationPolicy: NSApplication.ActivationPolicy { stubPolicy }
     override var isTerminated: Bool { stubTerminated }
+    override var bundleURL: URL? { stubURL }
+    override var isHidden: Bool { stubHidden }
+    override var isFinishedLaunching: Bool { !starting }
+    override func isEqual(_ object: Any?) -> Bool { (object as? StubRunningApplication)?.launch == launch }
+    override var hash: Int { launch.hashValue }
 }
 
 private let livenessLaunchDate = Date(timeIntervalSince1970: 1)
@@ -1621,6 +1633,25 @@ private let livenessInstance = PaneApplicationInstance(processIdentifier: 9_001,
         #expect(pid == instance.processIdentifier)
         return perPID
     })
+}
+
+/// AppKit can return two equal objects for the same launch. A replacement
+/// at the same PID has no right to use the first launch's inventory.
+@Test(.appTestApplication) @MainActor func anUndatedWindowlessAppNeedsTwoMatchingIdentities() {
+    let launch = UUID()
+    func running(_ identity: UUID) -> StubRunningApplication {
+        StubRunningApplication(processIdentifier: 9001, launchDate: nil, url: paneTestApp.url, launch: identity)
+    }
+    let app = running(launch), other = running(launch), replacement = running(UUID())
+    let instance = PaneApplicationInstance(app)
+    func opening(_ listed: NSRunningApplication) -> SetupAppOpening? {
+        WorkspacePaneApplicationLauncher.setupOpening(for: paneTestApp, matches: [app], listed: [listed]) { $0 == 9001 }
+    }
+    #expect(opening(other) == .newWindow(instance))
+    #expect(opening(replacement) == nil)
+    #expect(workspaceIsAlive(listed: [], perPID: other, instance: instance))
+    #expect(!workspaceIsAlive(listed: [replacement], perPID: replacement, instance: instance))
+    #expect(!instance.sameLaunch(as: .init(processIdentifier: 9001, launchDate: nil)))
 }
 
 /// The workspace liveness question matches the recorded process ID and launch date, skips a process that
@@ -1837,6 +1868,7 @@ func paneRequestArrivalSurvivesOtherSavedLayoutApplies(previousApply: Bool, canc
     _ = PaneApplicationTestClock(model)
     let applier = try #require(model.savedLayoutApplier)
     applier.observesKeyboard = false
+    applier.pause = { _ in await Task.yield() }
     applier.feedback = { _ in }
     applier.application = { _ in paneTestApp }
 

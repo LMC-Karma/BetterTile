@@ -39,7 +39,8 @@ public struct GlobalGestureEvent: Equatable, Sendable {
 
     /// The shared event tap's conversion. It copies only scalar gesture data.
     init?(tapEvent event: CGEvent, type: CGEventType) {
-        guard let kind = GlobalGestureEventKind(type) else { return nil }
+        guard let kind = GlobalGestureEventKind(type),
+              event.getIntegerValueField(.eventSourceUserData) != WindowCarry.mark else { return nil }
         self.init(
             kind: kind,
             // CGEvent's global display coordinates already use the same
@@ -72,7 +73,8 @@ public struct GlobalGestureEvent: Equatable, Sendable {
 
     @MainActor
     init?(_ event: NSEvent, kind: GlobalGestureEventKind) {
-        guard let mainFrame = NSScreen.screens.first?.frame else { return nil }
+        guard let mainFrame = NSScreen.screens.first?.frame,
+              event.cgEvent?.getIntegerValueField(.eventSourceUserData) != WindowCarry.mark else { return nil }
         self.init(
             kind: kind,
             position: Self.position(

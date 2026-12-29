@@ -74,9 +74,19 @@ extension WindowCoordinator {
 
     /// Check elapsed idle time only. No keys, events or pointer locations are recorded.
     public static func noWorkspaceInput(since started: TimeInterval) -> Bool {
+        !IsSecureEventInputEnabled() && noInput(since: started)
+    }
+
+    /// The same without a look at Secure Input.
+    static func noInput(since started: TimeInterval) -> Bool {
         let elapsed = ProcessInfo.processInfo.systemUptime - started
-        return !IsSecureEventInputEnabled() && [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        return [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
             .allSatisfy { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) > elapsed }
+    }
+
+    /// No input since then, and no key or mouse button is held down.
+    public static func userIsDone(since started: TimeInterval) -> Bool {
+        noWorkspaceInput(since: started) && canPostDesktopStep
     }
 
     private func navigationOperation(

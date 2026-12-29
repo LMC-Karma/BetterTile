@@ -95,6 +95,9 @@ func manualApplyRecoveryRestoresOnlyItsWindowsAndKeepsNewerFrames(change: Manual
             "A window outside the Apply was written after the hold")
     #expect(try frame(other, in: system) == held[other])
     let recovered = try frame(window, in: system)
+    if change == .none || change == .otherWindowMoved || change == .displayOriginMoved {
+        #expect(!applier.canUndo && applier.lastRun?.offersUndo == false)
+    }
     switch change {
     case .none, .otherWindowMoved:
         #expect(recovered.approximatelyEquals(original, tolerance: 2), "The Apply's window is at \(recovered)")

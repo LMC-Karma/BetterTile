@@ -69,13 +69,14 @@ import Testing
         #expect(try SavedLayoutValidator.decode(SavedLayoutValidator.encode(withFloat)) == withFloat)
     }
 
-    @Test func captureClipsAFloatThatReachesPastTheWorkAreaAndRejectsOneOutsideIt() throws {
+    @Test func captureBringsAFloatInsideWithItsSizeAndRejectsOneOutsideTheWorkArea() throws {
         let session = SavedLayoutSession.bento(.init(root: .leaf(a)))
         var windows = eligible()
         windows[1].frame = BTRect(x: 900, y: 600, width: 500, height: 500)
         let clipped = try SavedLayoutCaptureSelection.capture(name: "Clipped", session: session, windows: windows,
                                                               checked: [a, b], workArea: bounds)
         let rect = try #require(clipped.floats.first?.rect)
+        #expect(abs(rect.width - 0.5) < 0.000001 && abs(rect.height - 0.625) < 0.000001)
         #expect(rect.x + rect.width <= 1.000001)
         #expect(rect.y + rect.height <= 1.000001)
         windows[1].frame = BTRect(x: 5000, y: 5000, width: 200, height: 200)

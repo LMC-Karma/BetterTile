@@ -4,144 +4,428 @@
 import BetterTileCore
 import Foundation
 
-/// Build a single transient draft for all connected displays. No disk writes
-/// and no change to the workspace catalog until the entire draft is verified.
+/// Reads all connected desktops into one draft. It writes nothing. A window
+/// or a desktop that does not work out is left out, and the others are saved.
 @MainActor final class WorkspaceSetupCapture {
-    struct Desktop: Equatable {
+    struct Desktop {
         let mode: WorkspaceDefaultMode
         let document: SavedLayoutDocument?
-        let ids: Set<WindowID>
+        /// The open window of each slot.
+        let windows: [String: WindowID]
+        /// The slots that float because no pane had room for them.
+        var automaticFloats: Set<String>?
+        /// Restore compares against the same read that supplied the saved frames.
+        var look: WorkspaceRuntime.AdaptiveLook?
+        var ids: Set<WindowID> { Set(windows.values) }
+
+        /// Some apps adjust their frames by a point between reads.
+        func agrees(with earlier: Desktop?, in area: BTRect) -> Bool {
+            guard let earlier, mode == earlier.mode, windows == earlier.windows,
+                  automaticFloats == earlier.automaticFloats else { return false }
+            if document == earlier.document { return true }
+            guard var now = document, let before = earlier.document else { return false }
+            let frames = now.windows + now.floats, saved = before.windows + before.floats
+            guard frames.count == saved.count, zip(frames, saved).allSatisfy({ a, b in
+                a.slot == b.slot && a.rect.frame(in: area).approximatelyEquals(b.rect.frame(in: area), tolerance: 2)
+            }) else { return false }
+            now.windows = before.windows
+            now.floats = before.floats
+            return now == before
+        }
     }
 
     struct Problem: LocalizedError {
-        let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
+        let lines: [String]
+        var errorDescription: String? { lines.joined(separator: " ") }
+        init(_ message: String) { lines = [message] }
+        init(_ lines: [String]) { self.lines = lines }
     }
 
     typealias Draft = [SavedLayoutDesktop: Desktop]
     private typealias Item = WorkspaceSetupMap.Item
     private let runtime: WorkspaceRuntime
     private let staged: WorkspaceBindings
-    private let revision: Int
+    /// The windows that were minimized only because of Focus mode.
+    private let focusWindows: [WindowID: SavedLayoutDesktop]
+    /// These desktops still have windows minimized by Focus mode. Neither
+    /// a remote read nor a visit can replace their earlier save.
+    private let keptFocusModes: Set<SavedLayoutDesktop>
     private var model: BetterTileModel { runtime.model }
     private let map: WorkspaceSetupMap
     private let actions: WorkspaceRestoration.Actions
-    private var since: TimeInterval
-    private var generation: Int
-    private let changed = Problem("The desktops or windows changed. Let them settle, then save again.")
+    private let tour: WorkspaceTour
+    private let launcher: any PaneApplicationLaunching
 
-    init(runtime: WorkspaceRuntime, map: WorkspaceSetupMap, staged: WorkspaceBindings, actions: WorkspaceRestoration.Actions,
-         generation: Int, since: TimeInterval) {
+    /// What was left out. The user has nothing to do for it.
+    private(set) var notes: [String] = []
+    /// A window can be missing, or the starting desktop did not come back.
+    private(set) var hasWarning = false
+    /// Desktops that keep their earlier save, with the reason.
+    var failures: [String] {
+        let focused: [WorkspaceTour.Failure] = map.items.filter { keptFocusModes.contains($0.desktop) }.map {
+            (tour.name($0.desktop), "BetterTile couldn’t end Focus mode there.")
+        }
+        return WorkspaceTour.sentences(runtime.leftOut(of: map) + focused + failed, done: "saved")
+    }
+    private var failed: [WorkspaceTour.Failure] = []
+    private(set) var looks: [SavedLayoutDesktop: WorkspaceRuntime.AdaptiveLook] = [:]
+
+    init(runtime: WorkspaceRuntime, map: WorkspaceSetupMap, staged: WorkspaceBindings, focusWindows: [WindowID: SavedLayoutDesktop], actions: WorkspaceRestoration.Actions,
+         launcher: any PaneApplicationLaunching, since: TimeInterval) {
         self.runtime = runtime
         self.staged = staged
-        self.revision = runtime.setup.revision
+        self.focusWindows = focusWindows
+        keptFocusModes = runtime.model.keptFocusModes
         self.map = map
         self.actions = actions
-        self.since = since
-        self.generation = generation
+        self.launcher = launcher
+        tour = WorkspaceTour(runtime: runtime, actions: actions, command: "Save", since: since)
+        tour.leftAlone = map.excluded
+        tour.needsPlaces = true
     }
 
-    // Visits and confirmations advance this boundary. The final save
-    // must check the latest one, after the last display and topology reads.
-    var inputIsQuiet: Bool { actions.inputIsQuiet(since) }
+    private let unreadable = Problem("BetterTile couldn’t read the open windows.")
 
-    private var unchanged: Bool {
-        !Task.isCancelled && inputIsQuiet && model.isWorkspaceCurrent(generation)
-            && WorkspaceSetupMap.sameDisplays(map.screens, model.workspaceDisplays())
-    }
+    func collect() async throws -> Draft { try await tour.run { try await readAll() } }
 
-    private var current: Bool { unchanged && model.canRememberWorkspaceChanges }
-
-    private func settle() async throws {
-        // A Space can finish switching before Adaptive has finished its writes.
-        for _ in 0..<6 {
-            guard unchanged else { throw changed }
-            if model.canRememberWorkspaceChanges { return }
-            try await actions.pause()
-        }
-        guard current else { throw changed }
-    }
-
-    /// WindowServer-only rows may justify visiting a desktop. Never save
-    /// their frames or treat a missing Accessibility row as an empty desktop.
-    private func read(visiting desktop: SavedLayoutDesktop? = nil) throws -> WorkspaceObservation {
-        guard current, let source = model.observeWorkspace(), let topology = source.desktop,
-              source.generation == generation, current,
-              map.agrees(with: topology, visiting: desktop),
-              Set(source.windows.map(\.id)).count == source.windows.count else { throw changed }
-        guard model.workspaceReadIsComplete else {
-            throw Problem(model.workspaceReadAdvice() + " Your last save is unchanged.")
-        }
-        let observed = Set(source.windows.map(\.id))
-        let destinations = Set(map.items.map(\.desktop))
-        let regular = Set(destinations.map(\.spaceID))
-        // A frame can belong to a different screen than its Space, for
-        // example after a display change. Per-screen filtering alone would
-        // let every desktop omit that window on both verification reads.
-        for window in source.windows where model.isWorkspaceLayoutWindow(window) {
-            guard let spaces = topology.windowMembership[window.id], spaces.count == 1,
-                  let space = spaces.first else {
-                throw Problem("A window is shared or has no verified desktop. Give it one desktop before saving.")
+    private func readAll() async throws -> Draft {
+        try await tour.ready()
+        let starts = tour.starts
+        var draft = Draft()
+        /// The desktops that were read without a visit. One look does not show that their windows stand still.
+        var unvisited = Set<SavedLayoutDesktop>()
+        /// Two looks from another desktop differed. The last round goes there, because a visit shows more.
+        var doubtful = Set<SavedLayoutDesktop>()
+        var last: WorkspaceObservation?
+        // A window can move while BetterTile looks at another desktop. Look at those two desktops again.
+        for round in 0..<3 {
+            var pending = [Item]()
+            guard let source = try await tour.observe() else { throw unreadable }
+            for item in map.items where draft[item.desktop] == nil && !keptFocusModes.contains(item.desktop) {
+                // One look does not prove that a window is closed. The desktops that show get a longer one below.
+                // A saved window can be missing only because its app does not answer. A visit asks again.
+                if !starts.contains(item.desktop), round < 2 || !doubtful.contains(item.desktop), var value = desktop(item, from: source),
+                   unanswered(item, value, among: silent(in: source)) == nil {
+                    value.look = runtime.look(at: item.desktop, in: source)
+                    draft[item.desktop] = value
+                    unvisited.insert(item.desktop)
+                } else { pending.append(item) }
             }
-            guard !topology.fullscreenSpaceIDs.contains(space) else { continue }
-            guard destinations.contains(.init(displayID: window.displayID, spaceID: space)) else {
-                throw Problem("A window and its desktop point to different displays. Check the displays before saving.")
+            (failed, notes) = ([], [])
+            for item in pending.filter({ !starts.contains($0.desktop) }) + pending.filter({ starts.contains($0.desktop) }) {
+                draft[item.desktop] = try await visit(item, starts: starts, from: source)
+                unvisited.remove(item.desktop)
+            }
+            for start in starts where try await !tour.arrive(at: start) {
+                notes.append("BetterTile couldn’t return to \(tour.name(start)), where you started.")
+            }
+            // Two looks without time between them show nothing about a window that moves.
+            if pending.isEmpty { try await actions.pause() }
+            last = try await tour.observe()
+            guard let last else { throw unreadable }
+            let silent = silent(in: last)
+            let restless = Set(map.items.filter { item in
+                guard unvisited.contains(item.desktop) else { return false }
+                guard let seen = desktop(item, from: last), unanswered(item, seen, among: silent) == nil,
+                      let area = map.screens.first(where: { $0.id == item.desktop.displayID })?.visibleFrame else { return true }
+                return !seen.agrees(with: draft[item.desktop], in: area)
+            }.map(\.desktop))
+            doubtful.formUnion(restless)
+            let closed = draft.filter { hasClosedWindow($0.value, in: last) }.keys
+            let changed = changedDesktops(in: draft, at: last).union(restless).union(closed)
+            var hidden = desktopsWithHiddenApps(draft, at: last)
+            let moved = draft.filter {
+                changed.contains($0.key) || hidden.contains($0.key) || !agrees($0.value, on: $0.key, with: last)
+            }.keys
+            // A desktop that did not show, or an app that did not answer, gets a second chance.
+            guard round < 2, !moved.isEmpty || (round == 0 && !failed.isEmpty) else {
+                // No round is left to read these again. One look can show Hide for an app that only did not
+                // answer, so it takes two.
+                if !hidden.isEmpty {
+                    try await actions.pause()
+                    hidden.formIntersection(desktopsWithHiddenApps(draft, at: last))
+                }
+                for item in map.items where changed.contains(item.desktop) || hidden.contains(item.desktop) {
+                    draft[item.desktop] = nil
+                    fail(tour.name(item.desktop), "The windows kept changing.")
+                }
+                break
+            }
+            for desktop in moved { draft[desktop] = nil }
+        }
+        // A window that never stopped moving counts once.
+        var seen = Set<WindowID>()
+        for item in map.items {
+            guard let found = draft[item.desktop] else { continue }
+            if seen.isDisjoint(with: found.ids) { seen.formUnion(found.ids) } else {
+                draft[item.desktop] = nil
+                fail(tour.name(item.desktop), "The windows kept changing.")
             }
         }
-        guard topology.windowMembership.allSatisfy({ id, spaces in
-            spaces.isDisjoint(with: regular) || observed.contains(id)
-        }) else { throw Problem("An app didn’t report all of its windows. Check the desktops before saving.") }
-        return source
+        report(last, draft)
+        looks = draft.compactMapValues(\.look)
+        return draft
     }
 
-    private func desktop(_ item: Item, from source: WorkspaceObservation) throws -> Desktop? {
+    /// Nothing is open on any desktop, but an earlier save has windows. This can be a mistake.
+    func confirmEmptyReplacement() async throws {
+        let prompt = WorkspacePrompt("Replace the saved windows?",
+            detail: "No windows were found on the \(failures.isEmpty ? "connected displays" : "desktops that BetterTile could read"). Saving now removes their saved app positions.",
+            icon: "rectangle.stack.badge.minus", action: "Save Empty Setup")
+        prompt.destructive = true
+        guard actions.present(prompt) == .alertFirstButtonReturn else { throw CancellationError() }
+    }
+
+    // MARK: One desktop
+
+    private func visit(_ item: Item, starts: [SavedLayoutDesktop], from source: WorkspaceObservation) async throws -> Desktop? {
+        let known = source.windows.filter {
+            $0.displayID == item.desktop.displayID && isSavable($0)
+                && source.desktop?.windowMembership[$0.id] == [item.desktop.spaceID]
+        }
+        let name = tour.begin(item.desktop, applications: known.compactMap(\.bundleIdentifier))
+        tour.say("Checking \(name)…")
+        // Do not leave a desktop that a visit could not return to. Without a
+        // desktop shortcut, no app can show an empty one.
+        if let start = starts.first(where: { $0.displayID == item.desktop.displayID }), start != item.desktop,
+           !runtime.canReturn(to: start, from: item.desktop.spaceID, in: source) {
+            fail(name, "There is no way back from there. \(runtime.unreachableReason)")
+            return nil
+        }
+        // An app can need a moment here. Two equal looks end the wait.
+        var checked: Desktop?, isSettled = false
+        var missing = Set<String>(), ghosts = Set<String>(), named = Set<String>()
+        for look in 0..<8 {
+            guard try await tour.arrive(at: item.desktop) else { fail(name, tour.unreachableReason); return nil }
+            if look > 0 { try await actions.pause() }
+            guard let source = try await tour.observe() else { continue }
+            // Later looks accept that an app does not answer.
+            guard var seen = desktop(item, from: source, complete: look >= 5 || model.workspaceReadIsComplete) else { continue }
+            let closed = seen.ids.union(model.closedWorkspaceWindows)
+            // A window that the user closed or moved during the save is not lost. macOS still lists the window of an app that hangs.
+            let lost = known.filter { window in
+                !closed.contains(window.id) && source.windows.first { $0.id == window.id }?.isMinimized != true
+                    && source.desktop?.windowMembership[window.id]?.contains(item.desktop.spaceID) == true
+            }
+            guard look >= 5 || lost.isEmpty else { checked = nil; continue }
+            tour.found((seen.document?.slots ?? []).compactMap(\.bundleIdentifier), on: item.desktop)
+            missing = Set(lost.compactMap(\.bundleIdentifier)).union(model.silentWorkspaceApplications)
+            if missing.isEmpty, !model.workspaceReadIsComplete { missing.insert("") }
+            ghosts = Set(model.silentWorkspaceWindows(in: source).filter { $0.desktop == item.desktop }.map { $0.app ?? "" })
+            named = silent(in: source)
+            missing = missing.filter { named.contains($0) || !isHidden($0) }
+            guard let area = map.screens.first(where: { $0.id == item.desktop.displayID })?.visibleFrame else { continue }
+            isSettled = seen.agrees(with: checked, in: area)
+            if isSettled { break }
+            seen.look = runtime.look(at: item.desktop, in: source)
+            checked = seen
+        }
+        guard let checked, isSettled else { fail(name, "The windows kept changing."); return nil }
+        // An app that hangs must not cost the user its saved windows.
+        if let app = unanswered(item, checked, among: named, or: missing.union(ghosts)) {
+            fail(name, "BetterTile couldn’t read all windows of \(title(app)).")
+            return nil
+        }
+        // An app with an open dialog also counts as silent. Its window is in the setup.
+        let read = Set((checked.document?.slots ?? []).compactMap(\.app))
+        silent[item.desktop] = Set(missing.filter { !read.contains($0.lowercased()) }.map { $0.isEmpty ? "An app" : title($0) })
+        return checked
+    }
+
+    /// The apps with an open window whose desktop macOS does not tell.
+    private func unplaced(in source: WorkspaceObservation) -> Set<String> {
+        Set(source.windows.filter { !$0.isMinimized && !$0.isHidden && source.desktop?.windowMembership[$0.id]?.isEmpty != false }.compactMap(\.bundleIdentifier))
+    }
+
+    /// The apps that can have a window on a desktop where BetterTile does not see it from another one.
+    /// A read names an app only for a process without Hide.
+    private func silent(in source: WorkspaceObservation) -> Set<String> { model.silentWorkspaceApplications.union(unplaced(in: source)) }
+
+    /// An app that did not answer and has fewer windows here than in the earlier save.
+    /// - Parameters:
+    ///   - named: The apps that the last read names, from `silent(in:)`. An empty name is an unknown app.
+    ///   - others: Apps whose windows are missing for a reason that can be Hide.
+    private func unanswered(_ item: Item, _ now: Desktop, among named: Set<String>, or others: Set<String> = []) -> String? {
+        guard !named.isEmpty || !others.isEmpty, let earlier = staged.entry(for: item.desktop).flatMap({ runtime.savedCapture($0.id) }) else { return nil }
+        func count(_ document: SavedLayoutDocument?) -> [String: Int] {
+            (document?.slots ?? []).compactMap(\.app).reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        }
+        let here = count(now.document), before = count(earlier)
+        let named = Set(named.map { $0.lowercased() }), silent = named.union(others.map { $0.lowercased() })
+        return earlier.slots.compactMap { if case let .app(app)? = $0.prefer.first { app } else { nil } }.filter { app in
+            let key = app.lowercased()
+            guard before[key, default: 0] > here[key, default: 0], silent.contains(key) || silent.contains(""),
+                  model.configuration.applicationRules.rule(for: app).allowsBentoParticipation else { return false }
+            // The windows of a hidden app are not part of a setup. Nobody waits for them.
+            // When a read names the app, one of its processes is not hidden. Hide on another copy explains nothing.
+            return named.contains(key) || !isHidden(app)
+        }.min()
+    }
+
+    /// Whether the setup can hold this window. A few apps have no identifier, or one that no layout file can hold.
+    private func isSavable(_ window: WindowSnapshot) -> Bool {
+        model.isWorkspaceLayoutWindow(window) && window.bundleIdentifier.map(SavedLayoutValidator.isBundleIdentifier) == true
+    }
+
+    private func isHidden(_ bundle: String) -> Bool { !bundle.isEmpty && model.savedLayoutApplier?.application(bundle).map(launcher.isHidden) == true }
+    private func title(_ bundle: String) -> String { model.savedLayoutApplier?.application(bundle)?.name ?? bundle }
+
+    private func fail(_ name: String, _ reason: String) { failed.append((name, reason)) }
+
+    /// The windows of a desktop are still the ones in the draft. The others
+    /// have no number yet, or their apps keep them after the user closed them.
+    private func agrees(_ saved: Desktop, on desktop: SavedLayoutDesktop, with source: WorkspaceObservation) -> Bool {
+        guard let topology = source.desktop else { return true }
+        return saved.ids.allSatisfy { id in topology.windowMembership[id].map { $0 == [desktop.spaceID] } != false }
+    }
+
+    /// The desktops with a window that this read does not list, of an app with Hide on. A listed window
+    /// shows its own Hide, and another copy of its app can be the hidden one.
+    private func desktopsWithHiddenApps(_ draft: Draft, at source: WorkspaceObservation) -> Set<SavedLayoutDesktop> {
+        let listed = Set(source.windows.map(\.id))
+        return Set(draft.filter { _, saved in
+            saved.document?.slots.contains { slot in
+                guard let id = saved.windows[slot.id], !listed.contains(id),
+                      case let .app(app)? = slot.prefer.first else { return false }
+                return isHidden(app)
+            } == true
+        }.keys)
+    }
+
+    /// A confirmed move can invalidate two snapshots. A missing desktop number proves no move.
+    private func changedDesktops(in draft: Draft, at source: WorkspaceObservation) -> Set<SavedLayoutDesktop> {
+        let away = Set(source.windows.filter { $0.isMinimized || $0.isHidden || $0.isFullScreen }.map(\.id))
+        let rules = model.configuration.applicationRules
+        var changed = Set<SavedLayoutDesktop>(), kept = model.closedWorkspaceWindows
+        for (desktop, saved) in draft {
+            // The user can have ruled an app out of layouts since this desktop was read.
+            if saved.document?.slots.contains(where: { slot in
+                if case let .app(app)? = slot.prefer.first { !rules.rule(for: app).allowsBentoParticipation } else { false }
+            }) == true { changed.insert(desktop) }
+            for id in saved.ids {
+                let spaces = source.desktop?.windowMembership[id] ?? []
+                if away.contains(id) || !spaces.isEmpty && spaces != [desktop.spaceID] {
+                    changed.insert(desktop)
+                } else { kept.insert(id) }
+            }
+        }
+        for window in source.windows where !kept.contains(window.id) && isSavable(window) {
+            guard let spaces = source.desktop?.windowMembership[window.id], spaces.count == 1,
+                  let space = spaces.first else { continue }
+            // The display and desktop must agree before an arrival can invalidate a draft.
+            let destination = SavedLayoutDesktop(displayID: window.displayID, spaceID: space)
+            if draft[destination] != nil { changed.insert(destination) }
+        }
+        return changed
+    }
+
+    /// The user closed a window after its desktop was read. An app that does not answer says nothing about its windows.
+    private func hasClosedWindow(_ saved: Desktop, in source: WorkspaceObservation) -> Bool {
+        guard let topology = source.desktop, model.workspaceReadIsComplete else { return false }
+        return saved.ids.contains { id in topology.windowMembership[id] == nil && !source.windows.contains { $0.id == id } }
+    }
+
+    /// Apps that did not answer when their desktop was read last.
+    private var silent: [SavedLayoutDesktop: Set<String>] = [:]
+
+    /// Names the open windows that no desktop could keep.
+    private func report(_ source: WorkspaceObservation?, _ draft: Draft) {
+        func list(_ apps: Set<String>) -> String { ListFormatter.localizedString(byJoining: apps.sorted()) }
+        let saved = draft.values.reduce(into: Set<WindowID>()) { $0.formUnion($1.ids) }
+        var unnamed = Set<String>(), unplaced = Set<String>(), small = Set<String>(), minimized = Set<String>(), away = Set<String>()
+        if let source, let topology = source.desktop {
+            let left = Set(map.items.map(\.desktop).filter { draft[$0] == nil }.map(\.spaceID)).union(topology.fullscreenSpaceIDs)
+                .union(map.excluded.flatMap { topology.knownSpacesByDisplay[$0] ?? [] })
+            for window in source.windows where model.isWorkspaceLayoutWindow(window) && !window.isMinimized && !saved.contains(window.id) {
+                let spaces = topology.windowMembership[window.id] ?? []
+                // A window on every desktop has no saved place, and needs none.
+                guard spaces.count < 2, spaces.isDisjoint(with: left) else { continue }
+                if isSavable(window) { unplaced.insert(window.bundleIdentifier.map(title) ?? "an app") } else {
+                    unnamed.insert(model.savedLayoutApplier?.windowApplicationName(window) ?? "An app")
+                }
+            }
+            for window in source.windows where window.isMinimized && focusWindows[window.id].map({ draft[$0] != nil }) == true {
+                minimized.insert(window.bundleIdentifier.map(title) ?? "an app")
+            }
+            // An app with a window only in the Dock can look open to the user.
+            let found = Set(source.windows.filter { saved.contains($0.id) || focusWindows[$0.id] != nil }.compactMap(\.bundleIdentifier))
+            for window in source.windows where window.isMinimized && model.isWorkspaceLayoutWindow(window.whenOpen) {
+                guard let app = window.bundleIdentifier, !found.contains(app), topology.windowMembership[window.id]?.isDisjoint(with: left) != false else { continue }
+                away.insert(title(app))
+            }
+            // An app with only a dialog or a small panel looks open, but no layout has a place for it.
+            let kept = Set(source.windows.filter { saved.contains($0.id) || $0.isMinimized || model.isWorkspaceLayoutWindow($0) }.compactMap(\.bundleIdentifier))
+            let places = Set(draft.keys.map(\.spaceID))
+            for window in source.windows where window.isEligible && window.isFloating && !window.isHidden {
+                guard let app = window.bundleIdentifier, !kept.contains(app), app != Bundle.main.bundleIdentifier,
+                      model.configuration.applicationRules.rule(for: app).allowsBentoParticipation,
+                      let spaces = topology.windowMembership[window.id], spaces.count == 1, spaces.isSubset(of: places) else { continue }
+                small.insert(title(app))
+            }
+        }
+        hasWarning = !notes.isEmpty || !minimized.isEmpty || !unplaced.isEmpty || !unnamed.isEmpty || !silent.values.allSatisfy(\.isEmpty)
+        if !small.isEmpty {
+            notes.append("\(list(small)) \(small.count == 1 ? "has" : "have") no window that fits a layout, so \(small.count == 1 ? "it isn’t" : "they aren’t") in the setup.")
+        }
+        if !unnamed.isEmpty { notes.append("BetterTile couldn’t identify \(list(unnamed)), so \(unnamed.count == 1 ? "it isn’t" : "they aren’t") in the setup.") }
+        away.subtract(unplaced)
+        if !away.isEmpty { notes.append("\(list(away)) \(away.count == 1 ? "is minimized, so it isn’t" : "are minimized, so they aren’t") in the setup.") }
+        if !minimized.isEmpty { notes.append("A window of \(list(minimized)) stayed minimized, so it isn’t in the setup.") }
+        if !unplaced.isEmpty { notes.append("BetterTile couldn’t tell the desktop of a window of \(list(unplaced)), so it isn’t in the setup.") }
+        let silent = silent.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        if !silent.isEmpty { notes.append("\(list(silent)) didn’t answer, so \(silent.count == 1 ? "its" : "their") windows can be missing from the setup.") }
+    }
+
+    /// - Parameter complete: The apps answered, or BetterTile does not wait for them any longer.
+    /// - Returns: Nil when only a visit, or another look, can tell.
+    private func desktop(_ item: Item, from source: WorkspaceObservation, complete: Bool = false) -> Desktop? {
         let target = item.desktop
         let display = target.displayID
-        guard let screen = map.screens.first(where: { $0.id == display }),
-              let topology = source.desktop, let visible = topology.currentSpace(on: display) else { throw changed }
+        guard let area = model.connectedDisplays().first(where: { $0.id == display })?.visibleFrame,
+              let topology = source.desktop, let visible = topology.currentSpace(on: display) else { return nil }
         let local = visible == target.spaceID
-        let label = "Desktop \(item.slot.position)"
-        if source.unresolvedPickerSpaces.values.contains(target.spaceID) {
-            guard local else { return nil }
-            throw Problem("An app on \(label) didn’t report all of its windows. Your previous setup is unchanged.")
+        guard local ? complete : !source.unresolvedPickerSpaces.values.contains(target.spaceID) else { return nil }
+        let observed = Set(source.windows.map(\.id))
+        if !local, topology.windowMembership.contains(where: { $0.value.contains(target.spaceID) && !observed.contains($0.key) }) {
+            return nil
         }
-        let layout = model.desktopBarSessions(on: display).filter {
-            $0.nativeSpaceID == target.spaceID || (local && $0.nativeSpaceID == nil)
-        }
-        guard layout.count <= 1, layout.first?.automaticWritesSuspended != true else {
-            throw Problem("Check the layout on \(label) before saving.")
-        }
-        let session: SavedLayoutSession
+        // A session without a desktop can stay from before the first read. It
+        // only counts when this desktop has no session of its own.
+        let sessions = model.desktopBarSessions(on: display)
+        let own = sessions.filter { $0.nativeSpaceID == target.spaceID }
+        let layout = own.isEmpty && local ? sessions.filter { $0.nativeSpaceID == nil } : own
+        var session: SavedLayoutSession
         if let owner = layout.first, owner.mode == .tabbed, let tabs = owner.tabbedState {
             session = .tabbed(tabs)
         } else if let owner = layout.first, owner.mode == .bento {
             session = .bento(owner.bentoState)
         } else { session = .manual }
-        let rows = Dictionary(uniqueKeysWithValues: source.inventory.rows.map { ($0.id, $0) })
+        let rows = Dictionary(source.inventory.rows.map { ($0.id, $0) }) { first, _ in first }
         var windows: [SavedLayoutEligibleWindow] = []
-        for window in source.windows where window.displayID == display && model.isWorkspaceLayoutWindow(window) {
-            guard let spaces = topology.windowMembership[window.id], spaces == [target.spaceID] else { continue }
+        for window in source.windows where window.displayID == display && isSavable(window) {
+            guard let spaces = topology.windowMembership[window.id], spaces == [target.spaceID],
+                  let bundle = window.bundleIdentifier else { continue }
             guard let row = rows[window.id], row.spaces == spaces, row.processIdentifier == window.processIdentifier,
                   row.displayID == display, row.location == (local ? .visible : .remote),
-                  row.hasLayoutEvidence, let bundle = window.bundleIdentifier, row.bundleIdentifier == bundle,
-                  !bundle.isEmpty else {
+                  row.hasLayoutEvidence, row.bundleIdentifier == bundle else {
                 if !local { return nil }
-                throw Problem("An app on \(label) hasn’t supplied a complete window. Try saving again.")
+                continue
             }
-            windows.append(.init(id: window.id, bundleID: bundle, frame: window.frame,
+            windows.append(.init(id: window.id, bundleID: bundle, frame: window.frame.kept(in: area),
                                  constraints: window.constraints, frontRank: .max))
         }
         let ids = Set(windows.map(\.id))
-        if session.mode != .manual, let owner = layout.first,
-           !owner.bentoState.floatingWindowIDs.isDisjoint(with: ids)
-            || !owner.automaticallyFloatingWindowIDs.isDisjoint(with: ids)
-            || owner.tabbedState?.floatingWindowIDs.isDisjoint(with: ids) == false {
-            throw Problem("A window on \(label) is floating. Return it to the layout or switch to Manual before saving.")
-        }
-        let members = SavedLayoutCaptureSelection.members(of: session)
-        guard members.isSubset(of: ids) else {
-            if !local { return nil }
-            throw Problem("A window is missing from the layout on \(label). Check the layout before saving.")
+        // The user can have closed a window here that its app keeps. Look again before saving it.
+        if !local, !ids.isDisjoint(with: model.suspectedWorkspaceWindows) { return nil }
+        // BetterTile has not shown this desktop yet, so its mode did not start.
+        // The visit starts it. Without a visit, a save would record Manual.
+        if !local, layout.isEmpty, !ids.isEmpty,
+           (runtime.bindings.entry(for: target)?.defaultMode?.mode ?? model.configuration.defaultLayoutMode) != .manual { return nil }
+        if !SavedLayoutCaptureSelection.members(of: session).isSubset(of: ids) {
+            guard local else { return nil }
+            // The layout can keep a place for a window that is hidden, closed or on
+            // another desktop now. Save what this desktop shows.
+            session = session.keeping(ids)
         }
         guard !ids.isEmpty else {
             // A change to the starting mode does not switch the current
@@ -151,118 +435,72 @@ import Foundation
             let defaults = wasVisible ? runtime.bindings : staged
             let mode = layout.first?.mode ?? defaults.entry(for: target)?.defaultMode?.mode
                 ?? model.configuration.defaultLayoutMode
-            return Desktop(mode: .init(saved: mode), document: nil, ids: [])
+            return Desktop(mode: .init(saved: mode), document: nil, windows: [:])
         }
-        if session.mode != .manual && members != ids {
-            if !local { return nil }
-            throw Problem("Finish arranging the windows on \(label) before saving.")
-        }
-        let document = try SavedLayoutCaptureSelection.capture(name: "Workspace", session: session, windows: windows,
-                                                               checked: ids, workArea: screen.visibleFrame)
-        guard document.slots.count == ids.count else { throw changed }
-        return Desktop(mode: .init(saved: document.mode), document: document, ids: ids)
-    }
-
-    private func visit(_ next: SavedLayoutDesktop, from origin: SavedLayoutDesktop) async throws {
-        func approved() -> Bool {
-            !Task.isCancelled && runtime.setup.revision == revision && runtime.setupFileIsCurrent
-                && WorkspaceSetupMap.sameDisplays(map.screens, model.workspaceDisplays())
-        }
-        guard current, approved(), let reached = await actions.visit(origin, next.spaceID, since, approved),
-              approved(), reached.desktop == next, map.agrees(with: reached.observation, visiting: next)
-        else { throw Problem("Couldn’t verify the desktop switch. \(WorkspaceRuntime.desktopVisitAdvice)") }
-        generation = reached.generation
-        since = reached.inputSince
-    }
-
-    func confirmEmptyReplacement(of draft: Draft, workspaces: [String]) async throws {
-        let empty = draft.values.allSatisfy { $0.ids.isEmpty }
-        let names = workspaces.prefix(4).joined(separator: ", ") + (workspaces.count > 4 ? "…" : "")
-        let detail = empty
-            ? "No windows were found on the connected displays. Saving now removes their saved app positions."
-            : "No eligible windows were found for \(names). Updating the setup removes the saved app positions for these desktops."
-        let prompt = WorkspacePrompt("Replace the saved windows?", detail: detail,
-            icon: "rectangle.stack.badge.minus", action: empty ? "Save Empty Setup" : "Update Setup")
-        prompt.destructive = true
-        guard actions.present(prompt) == .alertFirstButtonReturn else { throw CancellationError() }
-        since = ProcessInfo.processInfo.systemUptime
-        guard try await collect() == draft else { throw changed }
-    }
-
-    func collect() async throws -> Draft {
-        let first = try read()
-        let provisional = Set(first.inventory.rows.filter(\.requiresVisit).map(\.id))
-            .union(first.unresolvedPickerSpaces.keys)
-        var draft = Draft()
-        var pending = [Item]()
-        for item in map.items {
-            if let value = try desktop(item, from: first) { draft[item.desktop] = value }
-            else { pending.append(item) }
-        }
-        // No app can show an empty desktop. Do not leave one that a visit
-        // could not return to.
-        for item in pending {
-            guard let home = map.navigation[item.desktop.displayID]?.current else { throw changed }
-            let origin = SavedLayoutDesktop(displayID: item.desktop.displayID, spaceID: home)
-            guard first.inventory.rows.contains(where: { $0.canShow(origin) }) else {
-                throw Problem("The desktop on Display \(item.displayNumber) has no window that BetterTile can return to. "
-                    + "Switch to a desktop with a window there, then save again.")
-            }
-        }
-        for item in pending {
-            guard let home = map.navigation[item.desktop.displayID]?.current else { throw changed }
-            let origin = SavedLayoutDesktop(displayID: item.desktop.displayID, spaceID: home)
-            runtime.setup.progress = "Checking Desktop \(item.slot.position)…"
-            try await visit(item.desktop, from: origin)
-            do {
-                try await settle()
-                let required = Set(first.unresolvedPickerSpaces.filter { $0.value == item.desktop.spaceID }.keys)
-                    .union(first.windows.filter {
-                        $0.displayID == item.desktop.displayID && model.isWorkspaceLayoutWindow($0)
-                            && first.desktop?.windowMembership[$0.id] == [item.desktop.spaceID]
-                    }.map(\.id))
-                guard let checked = try desktop(item, from: read(visiting: item.desktop)),
-                      required.isSubset(of: checked.ids) else {
-                    throw Problem("An app didn’t report the same windows on Desktop \(item.slot.position). Your previous setup is unchanged.")
+        var automatic = layout.first.map { $0.automaticallyFloatingWindowIDs.union($0.tabbedState?.automaticallyFloatingWindowIDs ?? []) } ?? []
+        if session.mode != .manual, let owner = layout.first {
+            // Every window outside the panes keeps its place beside them.
+            var floating = owner.bentoState.floatingWindowIDs.union(owner.automaticallyFloatingWindowIDs)
+                .union(owner.tabbedState?.floatingWindowIDs ?? [])
+            if case var .bento(state) = session {
+                // Adaptive never puts a window with a fixed size in a pane.
+                let tiled = windows.filter { $0.constraints.isResizable && $0.constraints.isMovable }
+                floating.formUnion(ids.subtracting(tiled.map(\.id)))
+                // It places a window that is alone without a pane, and the user can resize that
+                // window. Save it where it is.
+                if tiled.count == 1, let lone = tiled.first,
+                   state.placements(in: area, constraints: [lone.id: lone.constraints])
+                    .first(where: { $0.windowID == lone.id })?.frame.approximatelyEquals(lone.frame, tolerance: 2) != true {
+                    state.root = nil
+                    floating.insert(lone.id)
                 }
-                try await actions.pause()
-                guard try desktop(item, from: read(visiting: item.desktop)) == checked else { throw changed }
-                draft[item.desktop] = checked
-            } catch {
-                // Only leave a confirmed destination. Never send another
-                // shortcut after an uncertain arrival, input or topology change.
-                if current, let live = model.workspaceTopology(), map.agrees(with: live, visiting: item.desktop) {
-                    try await visit(origin, from: item.desktop)
+                // Windows can need more room than the display has. Panes that cannot
+                // hold them would stop every restore.
+                if state.root != nil, BentoConstraintSolver().solve(state: state, in: area,
+                    constraints: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.constraints) })) == nil {
+                    guard local else { return nil }
+                    automatic.formUnion(state.root?.windowIDs ?? [])
+                    state.root = nil
                 }
-                throw error
+                if state.root?.windowIDs.isEmpty != false {
+                    // Keep the mode and one empty pane.
+                    state.root = .vacant(UUID())
+                    state.metrics = .init(paneGap: owner.paneGap(configured: model.paneGapForLayout))
+                }
+                session = .bento(state)
             }
-            try await visit(origin, from: item.desktop)
-            try await settle()
+            // A visit arranges a new window. One that has no pane after that keeps its place.
+            guard local || ids.subtracting(SavedLayoutCaptureSelection.members(of: session)).isSubset(of: floating)
+            else { return nil }
         }
-        try await actions.pause()
-        let last = try read()
-        guard first.inventory.revision < last.inventory.revision else { throw changed }
-        var checkedIDs = Set<WindowID>()
-        for item in map.items {
-            guard let captured = draft[item.desktop],
-                  checkedIDs.isDisjoint(with: captured.ids) else { throw changed }
-            checkedIDs.formUnion(captured.ids)
-            if let refreshed = try desktop(item, from: last) {
-                guard captured == refreshed else { throw changed }
-            } else {
-                // A visited window can become a visit-only row again after
-                // leaving. Require the very same numbered members.
-                let ids = Set(last.windows.filter {
-                    $0.displayID == item.desktop.displayID && model.isWorkspaceLayoutWindow($0)
-                        && last.desktop?.windowMembership[$0.id] == [item.desktop.spaceID]
-                }.map(\.id))
-                let verified = ids.union(last.unresolvedPickerSpaces.filter { $0.value == item.desktop.spaceID }.keys)
-                guard pending.contains(item), !verified.isEmpty, verified == captured.ids else { throw changed }
-            }
+        func capture(_ session: SavedLayoutSession) -> (document: SavedLayoutDocument, windows: [String: WindowID])? {
+            let result = try? SavedLayoutCaptureSelection.captureWithWindows(name: "Workspace", session: session, windows: windows,
+                                                                             checked: ids, workArea: area)
+            return result?.windows.count == ids.count ? result : nil
         }
-        guard model.workspaceBindingsAreCurrent(checkedIDs, asOf: first.bindingRevision, visits: provisional),
-              current else { throw changed }
-        return draft
+        // Panes that cannot be written still have windows with places.
+        guard let saved = capture(session) ?? (local ? capture(.manual) : nil) else { return nil }
+        // Another app can have exchanged two windows in their panes. The places on the screen count.
+        let seen = saved.document.mode == .bento ? SavedLayoutPlanner.matches(saved.document, in: area, windows: windows) : [:]
+        let places = seen.count == ids.count ? seen : saved.windows
+        let floats = saved.document.floats.map(\.slot)
+        return Desktop(mode: .init(saved: saved.document.mode), document: saved.document, windows: places,
+                       automaticFloats: floats.isEmpty ? nil : Set(floats.filter { places[$0].map(automatic.contains) == true }))
+    }
+}
+
+extension SavedLayoutSlot {
+    /// The app that a workspace saves for this window, in lowercase.
+    var app: String? { bundleIdentifier?.lowercased() }
+    /// The same app as its window spelled it.
+    var bundleIdentifier: String? { if case let .app(app)? = prefer.first { app } else { nil } }
+}
+
+private extension BTRect {
+    /// The same window inside the display. A window can stand partly or fully outside.
+    func kept(in area: BTRect) -> BTRect {
+        guard intersection(area) == nil else { return self }
+        return clamped(to: area, minimumSize: .init(width: 0, height: 0))
     }
 }
 

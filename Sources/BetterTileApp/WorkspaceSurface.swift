@@ -121,22 +121,27 @@ extension SettingsWindowChrome {
 
 /// Only explicit confirmations and forms use a modal panel.
 @MainActor final class WorkspaceDialogPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { answer == nil }
     override var canBecomeMain: Bool { false }
-    override func cancelOperation(_ sender: Any?) { finish(.cancel) }
+    override func cancelOperation(_ sender: Any?) {
+        if answer == nil { finish(.cancel) }
+    }
     func finish(_ response: NSApplication.ModalResponse) {
-        if NSApp.modalWindow === self {
+        if let answer {
+            answer(response)
+        } else if NSApp.modalWindow === self {
             NSApp.stopModal(withCode: response)
         }
     }
 
-    private weak var prompt: WorkspacePrompt?
+    let prompt: WorkspacePrompt
+    private let answer: ((NSApplication.ModalResponse) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
         // The hosting view is not always first responder in a nonactivating
         // panel. Handle plain arrows here and leave field editing to AppKit.
         if event.type == .keyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
-           !(firstResponder is NSTextView), let prompt, prompt.choices.count > 1 {
+           !(firstResponder is NSTextView), prompt.choices.count > 1 {
             switch event.specialKey {
             case .downArrow: prompt.selection = min(prompt.selection + 1, prompt.choices.count - 1); return
             case .upArrow: prompt.selection = max(prompt.selection - 1, 0); return
@@ -146,7 +151,8 @@ extension SettingsWindowChrome {
         super.sendEvent(event)
     }
 
-    init(prompt: WorkspacePrompt) {
+    init(prompt: WorkspacePrompt, answer: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        self.answer = answer
         self.prompt = prompt
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = prompt.title
@@ -157,10 +163,13 @@ extension SettingsWindowChrome {
         isOpaque = false
         isMovableByWindowBackground = true
         hasShadow = true
-        level = .modalPanel
+        level = answer == nil ? .modalPanel : .floating
         collectionBehavior = [.transient, .ignoresCycle]
         animationBehavior = .none
-        let host = NSHostingView(rootView: WorkspaceForm(prompt: prompt)
+        if answer != nil { collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary]) }
+        let host = NSHostingView(rootView: WorkspaceForm(prompt: prompt, modal: answer == nil)
+            // The offer never becomes key. Its main button keeps its color.
+            .environment(\.controlActiveState, .key)
             .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 20)))
         let size = host.fittingSize
         host.sizingOptions = []
@@ -186,6 +195,7 @@ extension SettingsWindowChrome {
     var alternative: String?
     var dismissible = true
     var cancelLabel = "Cancel"
+    var dontAskAgain = false
     var destructive = false
     var canSubmit = true
     var name: String?
@@ -248,8 +258,8 @@ extension SettingsWindowChrome {
         return name == nil || ((nameOptional || !trimmedName.isEmpty) && nameProblem == nil)
     }
 
-    func makePanel() -> WorkspaceDialogPanel {
-        let window = WorkspaceDialogPanel(prompt: self)
+    func makePanel(answer: ((NSApplication.ModalResponse) -> Void)? = nil) -> WorkspaceDialogPanel {
+        let window = WorkspaceDialogPanel(prompt: self, answer: answer)
         panel = window
         return window
     }
@@ -257,6 +267,7 @@ extension SettingsWindowChrome {
 
 private struct WorkspaceForm: View {
     @Bindable var prompt: WorkspacePrompt
+    let modal: Bool
     @FocusState private var editing: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
@@ -286,7 +297,7 @@ private struct WorkspaceForm: View {
             }
             if prompt.name != nil {
                 VStack(alignment: .leading, spacing: 6) {
-                    let label = prompt.nameOptional ? "Workspace name (optional)" : "Workspace name"
+                    let label = prompt.nameOptional ? "Desktop name (optional)" : "Desktop name"
                     HStack {
                         Text(label).foregroundStyle(.primary.opacity(0.86))
                         Spacer()
@@ -324,9 +335,14 @@ private struct WorkspaceForm: View {
                 }
             }
             prompt.accessory
+            if !modal {
+                Toggle("Don’t ask when BetterTile opens", isOn: $prompt.dontAskAgain)
+                    .toggleStyle(.checkbox).allowsWindowActivationEvents(true)
+            }
             HStack(spacing: 10) {
                 if prompt.dismissible {
-                    Button(prompt.cancelLabel) { prompt.panel?.finish(.cancel) }.keyboardShortcut(.cancelAction)
+                    Button(prompt.cancelLabel) { prompt.panel?.finish(.cancel) }
+                        .keyboardShortcut(modal ? .cancelAction : nil)
                 }
                 Spacer()
                 if let alternative = prompt.alternative {
@@ -337,9 +353,9 @@ private struct WorkspaceForm: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(prompt.destructive ? .red : .accentColor)
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(modal ? .defaultAction : nil)
                 .disabled(!prompt.isValid)
-            }.controlSize(.large)
+            }.controlSize(.large).allowsWindowActivationEvents(true)
         }
         .padding(22)
         .frame(width: prompt.alternative == nil ? 430 : 480)

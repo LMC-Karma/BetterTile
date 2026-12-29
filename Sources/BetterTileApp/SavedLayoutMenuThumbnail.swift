@@ -80,9 +80,11 @@ enum SavedLayoutMenuThumbnailMetrics {
 /// bitmaps, not the full icon set.
 @MainActor final class SavedLayoutMenuIconCache {
     static let shared = SavedLayoutMenuIconCache()
+    /// The larger icons of `LayoutPicture` in Settings.
+    static let pictures = SavedLayoutMenuIconCache(points: 32, pixelSizes: [32, 64])
     static let defaultCapacity = 64
     /// 16 and 32 px use the app's own small icon art. 20 and 40 px match the largest icon at 1x and 2x.
-    static let pixelSizes = [16, 20, 32, 40]
+    nonisolated static let pixelSizes = [16, 20, 32, 40]
 
     struct Key: Hashable {
         var bundleID: String
@@ -92,6 +94,8 @@ enum SavedLayoutMenuThumbnailMetrics {
     }
 
     let capacity: Int
+    private let points: CGFloat
+    private let pixelSizes: [Int]
     private let locate: @MainActor (String) -> URL?
     private let modificationDate: @MainActor (URL) -> Date?
     private let load: @MainActor (URL) -> NSImage?
@@ -102,10 +106,13 @@ enum SavedLayoutMenuThumbnailMetrics {
     var count: Int { images.count }
 
     init(capacity: Int = defaultCapacity,
+         points: CGFloat = SavedLayoutMenuThumbnailMetrics.maximumIcon, pixelSizes: [Int] = pixelSizes,
          locate: @escaping @MainActor (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
          modificationDate: @escaping @MainActor (URL) -> Date? = { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate },
          load: @escaping @MainActor (URL) -> NSImage? = { NSWorkspace.shared.icon(forFile: $0.path) }) {
         self.capacity = max(1, capacity)
+        self.points = points
+        self.pixelSizes = pixelSizes
         self.locate = locate
         self.modificationDate = modificationDate
         self.load = load
@@ -125,7 +132,7 @@ enum SavedLayoutMenuThumbnailMetrics {
         // An older version of the same app in the same appearance is stale.
         remove { $0.bundleID == bundleID && $0.dark == dark }
         guard let source = load(url) else { return nil }
-        let image = Self.smallCopy(of: source, dark: dark)
+        let image = Self.smallCopy(of: source, dark: dark, points: points, pixelSizes: pixelSizes)
         images[key] = image; order.append(key)
         while order.count > capacity { images[order.removeFirst()] = nil }
         return image
@@ -137,8 +144,8 @@ enum SavedLayoutMenuThumbnailMetrics {
     }
 
     /// Draws the icon in the given appearance, so an icon with dark art keeps it.
-    static func smallCopy(of source: NSImage, dark: Bool = false) -> NSImage {
-        let points = SavedLayoutMenuThumbnailMetrics.maximumIcon
+    static func smallCopy(of source: NSImage, dark: Bool = false,
+                          points: CGFloat = SavedLayoutMenuThumbnailMetrics.maximumIcon, pixelSizes: [Int] = pixelSizes) -> NSImage {
         let image = NSImage(size: NSSize(width: points, height: points))
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
         for pixels in pixelSizes {
@@ -166,7 +173,7 @@ extension EnvironmentValues {
     @Entry var savedLayoutMenuIcons: SavedLayoutMenuIconCache? = nil
 }
 
-/// The menu style of `SavedLayoutThumbnail`: every pane with a preference shows its icon when it fits.
+/// The small picture of a layout in a menu: every pane with a preference shows its icon when it fits.
 struct SavedLayoutMenuThumbnail: View {
     let document: SavedLayoutDocument
     @Environment(\.savedLayoutMenuIcons) private var suppliedIcons

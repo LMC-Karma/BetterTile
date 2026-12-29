@@ -82,6 +82,11 @@ struct SavedLayoutResize {
         set { messageStatus = newValue.map { .init(text: $0, kind: .info) } }
     }
     func reportFailure(_ text: String) { messageStatus = .init(text: text, kind: .bad) }
+    /// Why a save from the desktop did not start.
+    func reportRefusal(_ action: String, _ reason: String) {
+        guard reason != BetterTileModel.saveCancelled else { message = reason; return }
+        reportFailure("Couldn’t \(action): \(reason) Nothing was saved.")
+    }
     var selectedPane: String?
     var selectedRectangle: String?
     /// Feedback for the canvas status line, including individual canvas edits.
@@ -266,9 +271,22 @@ struct SavedLayoutResize {
         load(source, importing: source == rejectedURL ? rejectedWasImported : url == nil)
     }
 
+    private func libraryProblem(_ source: URL) -> String? {
+        do { _ = try SavedLayoutValidator.decode(files.read(source)); return nil } catch {
+            return (error as? SavedLayoutValidationError)?.issues.first?.message ?? error.localizedDescription
+        }
+    }
+
     /// A failed import/reload retains both the exact submitted bytes and the last valid model.
     @discardableResult func load(_ source: URL, importing: Bool = false) -> Bool {
         let isImport = importing || !files.owns(source)
+        if !isImport, document != nil, source != url, let problem = libraryProblem(source) {
+            // The open layout stays as it is. The card of the other one then says that nobody can read it.
+            let name = entryDocuments[source]?.name ?? source.lastPathComponent
+            refreshLibrary()
+            reportFailure("Couldn’t open “\(name)”. \(problem) The open layout is unchanged.")
+            return false
+        }
         do {
             if isImport {
                 protectedSourceURLs.insert(source.resolvingSymlinksInPath())
@@ -399,11 +417,29 @@ struct SavedLayoutResize {
         }
     }
 
+    /// What the page showed when the user chose an action. The windows can need a moment to come
+    /// back before a capture, and the user can go on meanwhile.
+    struct Moment: Equatable {
+        fileprivate let url: URL?, source: Data?
+        fileprivate let target: URL?, baseline: Data?
+    }
+
+    /// - Parameter libraryURL: The file to update. Nil for the one that is open.
+    func moment(updating libraryURL: URL? = nil) -> Moment {
+        .init(url: url, source: draft.source, target: libraryURL ?? url,
+              baseline: libraryURL == nil ? (hasInvalidSource ? nil : baseline) : libraryURL.flatMap { entryBytes[$0] })
+    }
+
+    /// Whether the open layout is still the one of that moment, without a newer edit.
+    func isUnchanged(since moment: Moment) -> Bool { url == moment.url && draft.source == moment.source }
+
     /// Replaces the arrangement after validation and a coordinated byte check; failures keep the draft.
-    @discardableResult func updateFromCurrentDesktop(_ captured: SavedLayoutDocument, libraryURL: URL? = nil) -> Bool {
-        let destination = libraryURL ?? url
-        let expected = libraryURL.flatMap { entryBytes[$0] } ?? (libraryURL == nil ? baseline : nil)
-        guard let url = destination, let baseline = expected, libraryURL != nil || !hasInvalidSource else { return false }
+    /// - Parameter chosen: The moment when the user confirmed the update. Another layout that is open now stays open.
+    @discardableResult func updateFromCurrentDesktop(_ captured: SavedLayoutDocument, libraryURL: URL? = nil, chosen: Moment? = nil,
+                                                     groups: ([AppPreference]) -> [String] = { _ in [] },
+                                                     appName: (String) -> String? = { _ in nil }) -> Bool {
+        let chosen = chosen ?? moment(updating: libraryURL)
+        guard let url = chosen.target, let baseline = chosen.baseline else { return false }
         do {
             let original = try SavedLayoutValidator.decode(baseline)
             let current = try files.read(url)
@@ -412,14 +448,33 @@ struct SavedLayoutResize {
             }
             _ = try SavedLayoutValidator.decode(current)
             let replacement = try SavedLayoutUpdateMapping.updating(original, from: captured)
+            let changes = SavedLayoutUpdateMapping.changes(from: original, captured, to: replacement, groups: groups)
+            func sentence(_ found: [String], _ one: String, _ several: String) -> String {
+                var names = [String]()
+                for name in found where !names.contains(name) { names.append(name) }
+                return names.isEmpty ? "" : " " + ListFormatter.localizedString(byJoining: names) + (names.count == 1 ? one : several)
+            }
+            func names(_ apps: [String]) -> [String] { apps.map { appName($0) ?? "An app" } }
+            let note = sentence(names(changes.closed), " isn’t open here, so its pane is gone.", " aren’t open here, so their panes are gone.")
+                + sentence(names(changes.gone), " has no pane any more, because this desktop has fewer panes.", " have no pane any more, because this desktop has fewer panes.")
+                + sentence(changes.ignored.compactMap(appName), " was not added, because each pane keeps its apps.", " were not added, because each pane keeps its apps.")
             let bytes = try encodeLayout(replacement)
             try files.save(bytes, to: url, expected: baseline)
             let retained = Set(original.slots.filter { replacement.slots.contains($0) }.map(\.id))
             positions.retain(retained, for: url.lastPathComponent)
+            // The user can open this layout meanwhile. Without an edit the page shows the update.
+            let isOpen = self.url == url
+            guard isUnchanged(since: chosen) || isOpen && draft.source == baseline else {
+                // Save writes the newer edit over this update. That is what the user sees then.
+                if isOpen { self.baseline = bytes }
+                refreshLibrary()
+                message = "Updated “\(replacement.name)” from the current desktop." + note + (isOpen ? " Your newer edit is still open and isn’t saved yet." : "")
+                return true
+            }
             draft.update(bytes); self.url = url; self.baseline = bytes; sourceURL = url
             selectedPane = nil; selectedRectangle = nil
             resetHistory(); refreshLibrary()
-            message = "Updated from the current desktop. No windows were changed."
+            message = "Updated from the current desktop." + note
             return true
         } catch {
             reportFailure("Couldn’t update: \(error.localizedDescription) Your draft was kept.")

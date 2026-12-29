@@ -49,6 +49,14 @@ struct SavedLayoutPreferenceIcon: View {
     }
 }
 
+/// A full pane takes no more preferences, because validation rejects them.
+enum SavedLayoutPreferenceLimit {
+    static let notice = "Limit of \(SavedLayoutValidator.maximumPreferences) reached"
+    static func isReached(by preferences: [AppPreference]) -> Bool {
+        preferences.count >= SavedLayoutValidator.maximumPreferences
+    }
+}
+
 /// The first preference names a pane. Two secondary icons fit; the count covers the rest.
 struct SavedLayoutPreferenceLabel: View {
     let preferences: [AppPreference]
@@ -91,6 +99,8 @@ struct SavedLayoutPanePreferences: View {
     var onDone: () -> Void = {}
     @State private var adding = false
     private var preferences: [AppPreference] { editor.document?.slots.first { $0.id == slotID }?.prefer ?? [] }
+    private static let visibleRows = 6
+    private static let rowHeight: CGFloat = 48
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -99,7 +109,14 @@ struct SavedLayoutPanePreferences: View {
                 Spacer()
                 Button("Done", action: onDone)
             }
-            Text("Preferences, in order").font(SettingsFont.caption).foregroundStyle(.secondary)
+            if preferences.count > 1 {
+                HStack {
+                    Text("\(preferences.count) preferences, in order")
+                    Spacer()
+                    if preferences.count > Self.visibleRows { Text("Scroll to see all") }
+                }
+                .font(SettingsFont.caption).foregroundStyle(.secondary)
+            }
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(preferences.enumerated()), id: \.offset) { index, preference in
@@ -110,18 +127,24 @@ struct SavedLayoutPanePreferences: View {
                             .frame(maxWidth: .infinity, minHeight: 72)
                     }
                 }
-            }.frame(height: min(252, max(72, CGFloat(preferences.count) * 48)))
+            }.frame(height: max(72, CGFloat(min(Self.visibleRows, preferences.count)) * Self.rowHeight))
             HStack {
                 Button { adding.toggle() } label: { Label("Add preference", systemImage: "plus") }
+                    .disabled(SavedLayoutPreferenceLimit.isReached(by: preferences))
                     .popover(isPresented: $adding, arrowEdge: .bottom) {
                         PanePreferenceApplicationPicker(groups: groups, selected: preferences,
                             installedApplications: paletteSource.installed, runningApplications: paletteSource.running, recentApplications: paletteSource.recent,
                             onAdd: { editor.addPreference($0, to: slotID) }, onDone: { adding = false })
                     }
                 Spacer()
+                if SavedLayoutPreferenceLimit.isReached(by: preferences) {
+                    Text(SavedLayoutPreferenceLimit.notice).font(SettingsFont.caption).foregroundStyle(.secondary)
+                }
             }
-            Text("The first available preference wins. Other preferences can still fill this pane.")
-                .font(SettingsFont.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if preferences.count > 1 {
+                Text("Apply looks for open windows in this order. If another pane needs a window, Apply can use the next app here.")
+                    .font(SettingsFont.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16).frame(width: 340).font(SettingsFont.body)
     }
@@ -129,10 +152,12 @@ struct SavedLayoutPanePreferences: View {
     private func preferenceRow(_ preference: AppPreference, index: Int) -> some View {
         let presentation = SavedLayoutPreferencePresentation(preference, applications: applications, groups: groups)
         return HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                .help("Drag to reorder")
-                .draggable(slotID + ":" + String(index))
-            Text("\(index + 1)").font(SettingsFont.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 14)
+            if preferences.count > 1 {
+                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                    .help("Drag to reorder")
+                    .draggable(slotID + ":" + String(index))
+                Text("\(index + 1)").font(SettingsFont.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 14)
+            }
             SavedLayoutPreferenceIcon(presentation: presentation)
             VStack(alignment: .leading, spacing: 2) {
                 Text(presentation.title).lineLimit(2).foregroundStyle(presentation.unavailable ? Color.secondary : .primary)
@@ -141,7 +166,7 @@ struct SavedLayoutPanePreferences: View {
             Button { editor.removePreference(at: index, from: slotID) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless).help("Remove " + presentation.title)
         }
-        .frame(minHeight: 48).contentShape(Rectangle())
+        .frame(minHeight: Self.rowHeight).contentShape(Rectangle())
         .dropDestination(for: String.self) { values, _ in
             guard let value = values.first, value.hasPrefix(slotID + ":"),
                   let source = Int(value.dropFirst(slotID.count + 1)) else { return false }

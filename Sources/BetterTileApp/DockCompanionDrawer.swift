@@ -778,18 +778,29 @@ struct DockButtonStyle: ButtonStyle {
         return true
     }
 
-    /// Call when the drawer closes. Drops the rows and the focus callback.
-    func reset() {
-        showsField = false
-        queries.removeAll()
-        section = nil
+    /// Keep the last section and its filtered rows in the fading view.
+    /// A drawer that opens during the fade gets its own search state.
+    func endPresentation(animated: Bool) -> DockDrawerSearch {
+        guard animated, section != nil else { reset(); return self }
+        releaseIndex()
+        return DockDrawerSearch()
+    }
+
+    private func releaseIndex() {
         field = nil
         focus = nil
+        queries.removeAll()
         windowIDs = []
         windowText = []
         workspaceText = []
         layoutText = []
         modeText = []
+    }
+
+    func reset() {
+        releaseIndex()
+        showsField = false
+        section = nil
         if !query.isEmpty { query = "" }
         if matches != nil { matches = nil }
         if selection != nil { selection = nil }

@@ -4,9 +4,9 @@
 import Foundation
 
 /// Assignment policy only. SavedLayoutPlanner fits the resulting session afterward.
-/// `SavedLayoutPlanner.plan` is the only caller. It validates the document and rejects
-/// duplicate window IDs first, so every slot has one pane or rectangle and the lookups
-/// below always find their key.
+/// `SavedLayoutPlanner` is the only caller. It validates the document first, and no window
+/// ID comes twice, so every slot has one pane or rectangle and the lookups below always
+/// find their key.
 struct SavedLayoutFill {
     var assignments: [String: WindowID] = [:]
     var reasons: [String: SavedLayoutSlotReason] = [:]
@@ -19,7 +19,8 @@ struct SavedLayoutFill {
     init(document: SavedLayoutDocument, bounds: BTRect, windows: [SavedLayoutEligibleWindow],
          appGroups: AppGroupsDocument, resolvedBundleIDs: [AppGroupEntry: String],
          choices: [String: WindowID], preferredFrames: [String: NormalizedRect],
-         currentSession: SavedLayoutSession?) throws {
+         currentSession: SavedLayoutSession?, extraTabsStayWith earlier: Set<WindowID>? = nil,
+         extraTabsInFront: Set<WindowID> = []) throws {
         orderedWindows = windows.sorted { $0.frontRank != $1.frontRank ? $0.frontRank < $1.frontRank : $0.id < $1.id }
         let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
         let preferences = Dictionary(uniqueKeysWithValues: document.slots.map {
@@ -68,12 +69,17 @@ struct SavedLayoutFill {
             let positions = preferredSlotOrder.indices.filter { group.slots.contains(preferredSlotOrder[$0]) }
             for (position, slot) in zip(positions, group.slots) { preferredSlotOrder[position] = slot }
         }
+        // All tabs of a pane have the same place. Two windows of one app keep their order there.
+        var tabOrder: [WindowID: Int] = [:]
+        if case let .tabbed(current) = currentSession {
+            for id in current.panes.flatMap(\.tabs) { tabOrder[id] = tabOrder.count }
+        }
         // Step 1 is one global preferred-only assignment. Current membership cannot
         // reserve a lower-ranked match ahead of a better preference elsewhere.
         let preferred = SavedLayoutPositionMatching.assign(
             slots: document.slots.filter { assignments[$0.id] == nil },
             windows: windows.filter { !claimed.contains($0.id) }, targets: targets, in: bounds,
-            preferences: preferences, slotOrder: preferredSlotOrder)
+            preferences: preferences, slotOrder: preferredSlotOrder, windowOrder: tabOrder)
         for (slot, id) in preferred {
             assignments[slot] = id; claimed.insert(id)
             reasons[slot] = .preferred(rank: preferences[slot]!.firstIndex {
@@ -149,7 +155,25 @@ struct SavedLayoutFill {
             }
             // A captured group without slots is a saved empty pane. Like `.empty`,
             // it stays empty and cannot receive an extra tab, even when it is nearest.
-            let groups = document.groups.filter { !$0.slots.isEmpty }
+            var groups = document.groups.filter { !$0.slots.isEmpty }
+            var mates: [WindowID] = []
+            if case let .tabbed(previous) = currentSession { mates = previous.pane(containing: window.id)?.tabs ?? [] }
+            // Restore leaves it in its pane. That is the one with most of its tabs from there. A window
+            // that came for the layout opened in any pane, so it does not count.
+            if let earlier {
+                mates.removeAll { !earlier.contains($0) }
+                let present = groups.filter { group in
+                    let saved = group.slots.compactMap { assignments[$0] }.filter(earlier.contains)
+                    return saved.filter(mates.contains).count * 2 > saved.count
+                }
+                if !present.isEmpty { groups = present } else if !assignments.values.contains(where: mates.contains) {
+                    // Every saved tab of its pane was closed. The place of the pane is the same.
+                    let same = groups.filter {
+                        SavedLayoutPositionMatching.distance(window, to: paneFrames[$0.slots[0]]!, in: bounds) < 1e-3
+                    }
+                    if !same.isEmpty { groups = same }
+                }
+            }
             func nearestGroup(_ candidates: [SavedLayoutGroup]) -> SavedLayoutGroup? {
                 candidates.min {
                     let a = SavedLayoutPositionMatching.distance(window, to: paneFrames[$0.slots[0]]!, in: bounds)
@@ -164,8 +188,6 @@ struct SavedLayoutFill {
             let listed = groups.filter { group in group.slots.contains { slot in
                 preferences[slot]!.contains { $0.caseInsensitiveCompare(window.bundleID) == .orderedSame }
             } }
-            var mates: [WindowID] = []
-            if case let .tabbed(previous) = currentSession { mates = previous.pane(containing: window.id)?.tabs ?? [] }
             let counts = groups.map { group in (tabs[group.id] ?? []).filter { mates.contains($0) }.count }
             let most = counts.max() ?? 0
             let tabMates = zip(groups, counts).filter { $0.1 == most && most > 0 }.map(\.0)
@@ -180,18 +202,22 @@ struct SavedLayoutFill {
             }
             tabs[group.id, default: []].append(window.id)
             let isKnownFrontmost = window.id == orderedWindows.first?.id && window.frontRank != .max
-            if isKnownFrontmost || selectedTabs[group.id] == nil { selectedTabs[group.id] = window.id }
+            if isKnownFrontmost || selectedTabs[group.id] == nil || extraTabsInFront.contains(window.id) { selectedTabs[group.id] = window.id }
             extras[window.id] = .tab(groupID: group.id, reason: reason)
         }
         for group in document.groups {
             let slotOrder = Dictionary(uniqueKeysWithValues: group.slots.enumerated().compactMap { index, slot in
                 assignments[slot].map { ($0, index) }
             })
+            // The saved tabs keep their order. Extra ones follow in the order that they have,
+            // and new ones come last, front to back.
             tabs[group.id]?.sort {
-                let a = byID[$0]!.frontRank, b = byID[$1]!.frontRank
-                if a != b { return a < b }
                 let x = slotOrder[$0] ?? .max, y = slotOrder[$1] ?? .max
-                return x != y ? x < y : $0 < $1
+                if x != y { return x < y }
+                let p = tabOrder[$0] ?? .max, q = tabOrder[$1] ?? .max
+                if p != q { return p < q }
+                let a = byID[$0]!.frontRank, b = byID[$1]!.frontRank
+                return a != b ? a < b : $0 < $1
             }
         }
     }

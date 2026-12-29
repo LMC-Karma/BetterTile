@@ -3,6 +3,7 @@
 
 import AppKit
 import BetterTileCore
+import BetterTileTestSupport
 import SwiftUI
 import Testing
 @testable import BetterTileApp
@@ -336,20 +337,33 @@ import Testing
     @MainActor private final class Window {
         let screen = DisplayID(rawValue: "external")
         let desktop = NativeSpaceID(rawValue: 8)
-        let foreground = SettingsForeground()
+        let clock = ManualClock()
+        let foreground: SettingsForeground
+        var covered = true
         var current: SettingsForeground.Snapshot?
         var repairs: [BTRect] = []
         let frame = BTRect(x: -900, y: 200, width: 600, height: 450)
 
         init() {
+            foreground = SettingsForeground(clock: clock.clock)
             current = .init(number: 41, display: screen, space: desktop, frame: frame)
             foreground.read = { [weak self] in self?.current }
-            foreground.repair = { [weak self] in self?.repairs.append($0) }
+            foreground.isCovered = { [weak self] _ in self?.covered == true }
+            foreground.repair = { [weak self] frame in
+                self?.covered = false
+                self?.repairs.append(frame)
+            }
             foreground.selected()
         }
 
         func place(_ frame: BTRect? = nil) {
             foreground.willPlace([Placement(windowID: WindowID(rawValue: "fixture"), frame: frame ?? self.frame)])
+        }
+
+        func selectAnotherApp() {
+            foreground.selectionInput = { _ in true }
+            foreground.otherAppActivated()
+            foreground.selectionInput = { _ in false }
         }
 
         func leave() {
@@ -371,6 +385,13 @@ import Testing
             await withCheckedContinuation { continuation in
                 DispatchQueue.main.async { continuation.resume() }
             }
+        }
+
+        func advance(by duration: Duration) async {
+            await drain()
+            clock.advance(by: duration)
+            await drain()
+            await drain()
         }
     }
 
@@ -406,7 +427,7 @@ import Testing
         w.returnToSettings()
         switch change {
         case "click": w.foreground.clickedOutside()
-        case "activation": w.foreground.otherAppActivated()
+        case "activation": w.selectAnotherApp()
         case "close": w.current = nil
         case "instance": w.current?.number = 42
         case "display": w.current?.display = .init(rawValue: "main")
@@ -423,7 +444,7 @@ import Testing
     func anotherAppCanOwnTheReturnToTheSettingsDesktop(_ timing: String) async {
         let w = Window()
         w.foreground.changingSpace()
-        if timing == "departure" { w.foreground.otherAppActivated() }
+        if timing == "departure" { w.selectAnotherApp() }
         w.current?.isOnActiveSpace = false
         w.current?.isKey = false
         w.current?.space = .init(rawValue: 9)
@@ -431,18 +452,18 @@ import Testing
         if timing == "before" {
             w.current?.isOnActiveSpace = true
             w.current?.space = w.desktop
-            w.foreground.otherAppActivated()
+            w.selectAnotherApp()
         }
         w.foreground.changingSpace()
         if timing == "during" || timing == "selected again" {
-            w.foreground.otherAppActivated()
+            w.selectAnotherApp()
             // The workspace notification and the stabilization task can
             // both report the start of the same transition.
             w.foreground.changingSpace()
         }
         w.current?.isOnActiveSpace = true
         w.current?.space = w.desktop
-        if timing == "late" { w.foreground.otherAppActivated() }
+        if timing == "late" { w.selectAnotherApp() }
         if timing == "selected again" {
             w.current?.isKey = true
             w.foreground.selected()
@@ -451,6 +472,27 @@ import Testing
         await w.drain()
         #expect(w.foreground.protectsSettings == (timing == "departure" || timing == "selected again"))
         #expect(w.repairs == (timing == "departure" ? [w.frame] : []))
+    }
+
+    /// macOS can activate a normal app while the desktop slides back, even without a click or app switch.
+    @Test(arguments: ["before notice", "during switch", "after settlement", "after first check"])
+    func aPassiveActivationDoesNotBurySettingsOnReturn(_ phase: String) async {
+        let w = Window()
+        w.leave()
+        w.current?.space = w.desktop
+        w.current?.isOnActiveSpace = true
+        if phase == "before notice" { w.foreground.otherAppActivated() }
+        w.foreground.changingSpace()
+        if phase == "during switch" { w.foreground.otherAppActivated() }
+        w.foreground.settled()
+        if phase == "after settlement" { w.foreground.otherAppActivated() }
+        if phase == "after first check" {
+            await w.advance(by: .milliseconds(175))
+            w.covered = true
+            w.foreground.otherAppActivated()
+        }
+        await w.advance(by: .milliseconds(550))
+        #expect(w.foreground.protectsSettings && !w.covered)
     }
 
     @Test func unknownSpaceNeverPromotesAnInactiveWindow() async {
@@ -467,8 +509,8 @@ import Testing
         #expect(!w.foreground.protectsSettings)
     }
 
-    @Test(arguments: LayoutMode.availableModes)
-    func desktopSettlementPreservesSettingsWithoutRefocusingThePreviousApp(_ mode: LayoutMode) async throws {
+    @Test(arguments: LayoutMode.availableModes, [false, true])
+    func desktopSettlementPreservesSettingsWithoutRefocusingThePreviousApp(_ mode: LayoutMode, activates: Bool) async throws {
         let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
         let display = system.mainDisplay
         let here = NativeSpaceID(rawValue: 3), other = NativeSpaceID(rawValue: 4)
@@ -483,25 +525,232 @@ import Testing
         let w = Window()
         w.current = .init(number: 50, display: display.id, space: here, frame: display.visibleFrame)
         model.settingsForeground.read = { w.current }
-        model.settingsForeground.repair = { w.repairs.append($0) }
+        model.settingsForeground.isCovered = { _ in w.covered }
+        model.settingsForeground.repair = { w.covered = false; w.repairs.append($0) }
         model.settingsForeground.selected()
+        let center = NotificationCenter()
+        model.installWorkspaceTriggers(center: NotificationCenter(), workspaceCenter: center)
         for space in [other, here] {
             w.current?.isKey = false
             w.current?.isOnActiveSpace = space == here
             w.current?.space = space
             system.desktopObservation?.currentSpaceByDisplay[display.id] = space
-            model.beginActiveSpaceStabilization()
+            center.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+            if activates {
+                let app = StubRunningApplication(processIdentifier: 123_456, launchDate: nil)
+                center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+                            userInfo: [NSWorkspace.applicationUserInfoKey: app])
+            }
+            try #require(await system.waitFor { model.isStabilizingSpace })
             try #require(await system.waitFor { !model.isStabilizingSpace })
             #expect(model.settingsForeground.protectsSettings == (space == here))
         }
         try #require(await waitFor { !w.repairs.isEmpty })
+        w.covered = true
+        await system.advance(by: .milliseconds(600))
+        #expect(!w.covered)
         #expect(system.focusRequests.isEmpty)
         #expect(system.applicationActivations.isEmpty)
         model.settingsForeground.clickedOutside()
         #expect(!model.settingsForeground.protectsSettings)
     }
-}
 
-extension SettingsForegroundTests {
+    @Test func aTemporaryPopoverDoesNotCancelTheLaterOrderCheck() async {
+        let w = Window()
+        w.leave()
+        w.returnToSettings()
+        await w.drain()
+        w.covered = true
+        w.current?.canOrder = false
+        await w.advance(by: .milliseconds(160))
+        #expect(w.covered)
+        w.current?.canOrder = true
+        await w.advance(by: .milliseconds(300))
+        #expect(!w.covered)
+    }
 
+    @Test func selectingADesktopWhileSettingsIsStillKeyCanPrecedeDeparture() async {
+        let w = Window()
+        w.covered = false
+        w.foreground.clickedOutside()
+        #expect(!w.foreground.protectsSettings)
+        w.leave()
+        w.covered = true
+        w.returnToSettings()
+        await w.advance(by: .milliseconds(500))
+        #expect(!w.covered && w.repairs == [w.frame])
+    }
+
+    @Test func aPassiveActivationCanPrecedeTheDepartureNotification() async {
+        let w = Window()
+        w.current?.isKey = false
+        w.foreground.otherAppActivated()
+        #expect(!w.foreground.protectsSettings)
+        w.leave()
+        w.returnToSettings()
+        await w.advance(by: .milliseconds(500))
+        #expect(!w.covered)
+    }
+
+    @Test func aPassiveActivationJustAfterTheSlideCanStillReorderWindows() async {
+        let w = Window()
+        w.leave()
+        w.returnToSettings()
+        await w.advance(by: .milliseconds(570))
+        w.covered = true
+        w.foreground.otherAppActivated()
+        await w.drain()
+        #expect(!w.covered)
+        await w.advance(by: .seconds(2))
+        w.covered = true
+        w.foreground.otherAppActivated()
+        await w.drain()
+        #expect(w.covered && !w.foreground.protectsSettings)
+    }
+
+    /// Model the WindowServer order separately from the desktop notification.
+    /// No click, selection or activation follows the return.
+    @Test(arguments: ["ordinary", "covered later", "second notice", "late visibility", "rapid return", "became key"])
+    func settingsStaysAboveWindowsOnAnUnattendedReturn(_ arrival: String) async throws {
+        let w = Window()
+        if arrival == "rapid return" {
+            // The model cancels the first settlement to handle the next switch.
+            w.foreground.changingSpace()
+            w.current?.isOnActiveSpace = false
+            w.current?.isKey = false
+            w.current?.space = .init(rawValue: 9)
+        } else {
+            w.leave()
+        }
+        if arrival == "late visibility" {
+            w.foreground.changingSpace()
+            w.current?.space = w.desktop
+            w.foreground.settled()
+            await w.drain()
+            #expect(w.repairs.isEmpty)
+            w.current?.isOnActiveSpace = true
+        } else {
+            w.returnToSettings()
+        }
+        if arrival == "second notice" {
+            w.foreground.changingSpace()
+            w.foreground.settled()
+        } else if arrival == "became key" {
+            w.current?.isKey = true
+            w.covered = false
+            w.foreground.selected()
+        }
+        await w.drain()
+        if arrival == "covered later" || arrival == "became key" {
+            try #require(!w.covered)
+            await w.advance(by: .milliseconds(200))
+            w.covered = true
+        }
+        await w.advance(by: .milliseconds(600))
+        #expect(!w.covered, "Settings stayed behind the other windows")
+        #expect(w.foreground.protectsSettings)
+        #expect(w.repairs.count == (arrival == "covered later" ? 2 : 1))
+        #expect(w.clock.pendingSleepCount == 0)
+        w.covered = true
+        await w.advance(by: .seconds(3))
+        #expect(w.covered)
+    }
+
+    @Test(arguments: ["click", "activation", "modal", "new desktop", "instance", "display", "unknown", "close", "teardown"])
+    func aLateOrderCheckMustStillBelongToSettings(_ change: String) async throws {
+        let w = Window()
+        w.leave()
+        w.returnToSettings()
+        await w.drain()
+        try #require(w.repairs == [w.frame])
+        w.covered = true
+        switch change {
+        case "click": w.foreground.clickedOutside()
+        case "activation": w.selectAnotherApp()
+        case "modal": w.current?.canOrder = false
+        case "new desktop": w.leave()
+        case "instance": w.current?.number = 42
+        case "display": w.current?.display = .init(rawValue: "different")
+        case "unknown": w.current?.space = nil
+        case "close": w.current = nil
+        default: w.foreground.clear()
+        }
+        await w.advance(by: .seconds(1))
+        #expect(w.covered)
+        #expect(w.repairs == [w.frame])
+        #expect(w.clock.pendingSleepCount == 0)
+    }
+
+    @Test(arguments: ["click", "activation", "click before settlement", "activation before settlement"])
+    func aChoiceWhileSettingsIsStillOffscreenCancelsTheReturn(_ action: String) async {
+        let w = Window()
+        w.leave()
+        w.foreground.changingSpace()
+        w.current?.space = w.desktop
+        if action == "activation before settlement" { w.selectAnotherApp() }
+        if action == "click before settlement" { w.foreground.clickedOutside() }
+        w.foreground.settled()
+        if action == "click" { w.foreground.clickedOutside() }
+        if action == "activation" { w.selectAnotherApp() }
+        w.current?.isOnActiveSpace = true
+        await w.advance(by: .seconds(1))
+        #expect(w.repairs.isEmpty)
+        #expect(w.covered)
+        #expect(w.clock.pendingSleepCount == 0)
+    }
+
+    @Test(arguments: ["early key", "old desktop", "unknown desktop", "moved"])
+    func waitForTheOriginalDesktopBeforeOrderingSettings(_ timing: String) async {
+        let w = Window()
+        w.leave()
+        w.foreground.changingSpace()
+        w.current?.isOnActiveSpace = true
+        if timing == "early key" || timing == "moved" {
+            w.current?.isKey = true
+            w.foreground.selected()
+        }
+        if timing == "unknown desktop" { w.current?.space = nil }
+        w.foreground.settled()
+        await w.advance(by: .milliseconds(200))
+        #expect(w.repairs.isEmpty)
+        if timing != "moved" { w.current?.space = w.desktop }
+        await w.advance(by: .milliseconds(300))
+        #expect(w.repairs == (timing == "moved" ? [] : [w.frame]))
+        #expect(w.foreground.protectsSettings)
+    }
+
+    @Test(arguments: ["top left", "top right", "bottom left", "bottom right"])
+    func aTileCanCoverSettingsBesideTheCenterGap(_ tile: String) async {
+        let w = Window()
+        w.leave()
+        w.returnToSettings()
+        await w.drain()
+        let frame = w.frame
+        let tileFrame = BTRect(
+            x: tile.hasSuffix("left") ? frame.minX : frame.midX + 6,
+            y: tile.hasPrefix("top") ? frame.minY : frame.midY + 6,
+            width: frame.size.width / 2 - 6, height: frame.size.height / 2 - 6)
+        w.foreground.isCovered = { [weak w] area in
+            w?.covered == true && tileFrame.contains(area.center)
+        }
+        w.covered = true
+        await w.advance(by: .milliseconds(500))
+        #expect(!w.covered)
+        #expect(w.repairs == [frame, frame])
+    }
+
+    @Test func windowsCanFinishOrderingInMoreThanOneBatch() async {
+        let w = Window()
+        w.leave()
+        w.returnToSettings()
+        await w.drain()
+        for _ in 1...2 {
+            #expect(!w.covered)
+            w.covered = true
+            await w.advance(by: .milliseconds(250))
+        }
+        #expect(!w.covered)
+        #expect(w.repairs.count == 3)
+        #expect(w.clock.pendingSleepCount == 0)
+    }
 }
