@@ -56,16 +56,26 @@ Save and Restore have their own progress screen. It appears even if you
 choose **Never** for **Result pills** in General. New installations show
 result pills for problems only. Your saved choice stays in effect.
 
-When BetterTile can keep the blurred background in place, it covers the
-display. Otherwise you see a smaller notice while macOS changes desktops.
-Small displays, **Reduce Transparency**, **Increase Contrast** and turning
-off Liquid Glass also use the smaller notice.
+When you see the full progress screen, its blurred background is an
+illustration. BetterTile takes no picture of your desktop. On macOS 26 and
+27 it can keep the screen still while desktops move. If BetterTile cannot
+verify the [temporary layer](SECURITY_DISCLOSURES.md#save-and-restore-progress-panel),
+it shows a smaller card during desktop switches. Small displays, **Reduce
+Transparency**, **Increase Contrast** and turning off Liquid Glass also use
+the smaller card.
 
-Click the background to see your windows. This first click only uncovers
-the desktop. The smaller progress notice lets clicks through. BetterTile
-also uncovers the desktop when it needs your input or waits two seconds
-for an app to open a window. The command keeps running. The background
-stays out of the way for the rest of that command. Press Escape to stop.
+- **Press Escape to stop** Save or Restore. BetterTile uncovers your
+  windows before it tries to return to your desktop. Windows already
+  placed and apps already opened stay in place. If macOS blocks Escape,
+  choose **Cancel** in Workspaces.
+- **Click the background to keep going** with your windows visible. The
+  first click only uncovers the desktop. The smaller progress card lets
+  clicks through.
+
+BetterTile also uncovers the desktop when it needs your input, after two
+seconds waiting for an app to open a window, or after eight seconds without
+a change on the temporary layer. These limits affect only the cover. The
+command continues and the background stays out of the way.
 
 The highlighted mark shows the current desktop. BetterTile can visit a
 desktop again. The icons show its apps when BetterTile knows them. A smaller

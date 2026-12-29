@@ -22,10 +22,12 @@ public struct SetupProgress: Equatable, Sendable {
     public let isOpeningApplication: Bool
     public let isWaitingForUser: Bool
     public let maySwitchDesktops: Bool
+    public let canStopWithEscape: Bool
 
     public init(operation: Operation, desktop: Int? = nil, total: Int? = nil,
                 workspaceName: String? = nil, applications: [String] = [], activeApplication: String? = nil,
-                isOpeningApplication: Bool = false, isWaitingForUser: Bool = false, maySwitchDesktops: Bool = false) {
+                isOpeningApplication: Bool = false, isWaitingForUser: Bool = false, maySwitchDesktops: Bool = false,
+                canStopWithEscape: Bool = true) {
         self.operation = operation
         var seen: Set<String> = []
         self.applications = applications.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
@@ -35,6 +37,7 @@ public struct SetupProgress: Equatable, Sendable {
         self.isOpeningApplication = isOpeningApplication && self.activeApplication != nil
         self.isWaitingForUser = isWaitingForUser
         self.maySwitchDesktops = maySwitchDesktops
+        self.canStopWithEscape = canStopWithEscape
         if let desktop, let total, desktop > 0, desktop <= total {
             self.desktop = desktop
             self.total = total
@@ -81,9 +84,14 @@ public struct SetupProgress: Equatable, Sendable {
 
     /// Keep the panel independent of the current text, icon count and desktop.
     static let cardSize = CGSize(width: 392, height: 300)
+    static func fitsBackdrop(_ size: CGSize) -> Bool { size.width >= 520 && size.height >= 400 }
+
+    static func fitsAppCard(in area: BTRect) -> Bool {
+        area.size.width >= 448 && area.size.height >= 355
+    }
 
     func frame(in area: BTRect, stalled: Bool = false) -> BTRect {
-        let compact = isWaitingForUser || stalled || area.size.width < 448 || area.size.height < 355
+        let compact = isWaitingForUser || stalled || !Self.fitsAppCard(in: area)
         let size = compact ? CGSize(width: 328, height: 194) : Self.cardSize
         let y = isWaitingForUser || stalled ? area.minY + 18 : area.midY - size.height / 2
         return BTRect(x: floor(area.midX - size.width / 2), y: floor(y), width: size.width, height: size.height)
@@ -103,6 +111,7 @@ final class SetupProgressView: NSView {
     private let track = CAShapeLayer()
     private let marker = CAShapeLayer()
     private var progress: SetupProgress?
+    var operation: SetupProgress.Operation? { progress?.operation }
     private(set) var completed = false
     private(set) var issueView: SetupIssueView?
     private let loadIcon: SetupApplicationStrip.LoadIcon?
@@ -243,7 +252,7 @@ final class SetupProgressView: NSView {
     override func rightMouseDown(with event: NSEvent) { revealWindows() }
     override func otherMouseDown(with event: NSEvent) { revealWindows() }
 
-    private func revealWindows() {
+    func revealWindows() {
         guard showsBackdrop else { return }
         revealed = true
         refreshAppearance()
@@ -282,7 +291,7 @@ final class SetupProgressView: NSView {
             compactTimer?.cancel()
             compactTimer = nil
         }
-        if setup.isWaitingForUser && showsBackdrop { revealed = true }
+        if showsBackdrop && (setup.isWaitingForUser || !setup.canStopWithEscape) { revealed = true }
         progress = setup
         workArea = work
         displayFrame = CoordinateConverter.toAppKit(display ?? work, mainScreenFrame: main)
@@ -304,8 +313,9 @@ final class SetupProgressView: NSView {
         issueView = content
         addSubview(content)
         for view in [titleLabel, statusLabel, detailLabel, artwork] { view.isHidden = true }
-        // Never put the backdrop back over an app prompt or a user's click.
-        revealed = revealed || progress.isWaitingForUser || stalled
+        // The command's Escape handler has stopped. Keep the missed apps and
+        // Details visible without obscuring the window that receives typing.
+        revealed = true
         stalled = false
         self.progress = .init(operation: progress.operation)
         refreshAppearance()
@@ -345,8 +355,8 @@ final class SetupProgressView: NSView {
         let wide = card.size == SetupProgress.cardSize
         // A public all-Spaces panel still slides with the desktop. Use the
         // smaller card throughout travel if the panel could not be pinned.
-        let canCover = !setup.maySwitchDesktops || fixedDuringTravel || completed || issueView != nil
-        let cover = canCover && wide && !step.isEmpty && !revealed && displayFrame.width >= 520 && displayFrame.height >= 400
+        let canCover = setup.canStopWithEscape && (!setup.maySwitchDesktops || fixedDuringTravel)
+        let cover = canCover && wide && !step.isEmpty && !revealed && SetupProgress.fitsBackdrop(displayFrame.size)
             && PopupGlass.showsGlass(overlayAppearance, options: surface.displayOptions())
         if wide != showsAppCard || cover != showsBackdrop {
             showsAppCard = wide
@@ -384,14 +394,15 @@ final class SetupProgressView: NSView {
             requestFrame?(preferred, cover)
         }
         needsLayout = true
-        // A desktop can take several seconds to settle. Time alone is
-        // only a reason to uncover an app that may need user input.
-        if !wide || completed || issueView != nil || !setup.isOpeningApplication {
+        // A launch can hide an app's own prompt. Also retire an unchanged
+        // full-screen layer if progress stops. Neither timer cancels the command.
+        if !wide || completed || issueView != nil || !(setup.isOpeningApplication || (cover && fixedDuringTravel)) {
             compactTimer?.cancel()
             compactTimer = nil
         } else if compactTimer == nil {
+            let limit = Duration.seconds(setup.isOpeningApplication ? 2 : 8)
             compactTimer = Task { @MainActor [weak self, clock] in
-                guard (try? await clock.sleep(for: .seconds(2))) != nil, !Task.isCancelled, let self else { return }
+                guard (try? await clock.sleep(for: limit)) != nil, !Task.isCancelled, let self else { return }
                 if showsBackdrop { revealed = true }
                 stalled = true
                 refreshAppearance()

@@ -4086,20 +4086,23 @@ an Apply that the user starts uses it too:
   `SetupApplicationStrip` resolves up to seven icons per row on a background
   executor. It can retain the preceding row on the same display. A change
   of command, display or input state clears the rows. The desktop map tells
-  the controller whether a trip is possible. A public all-Spaces panel slides
-  with the desktop, so it shows a smaller card during those commands.
-  In the [local Debug experiment](SECURITY_DISCLOSURES.md#temporary-setup-panel-in-local-debug-builds),
-  a verified `SetupPanelSession` keeps one disposable panel in place through
-  the trip and result. Losing the attachment retires that panel. The ordinary
-  panel takes over without retrying on every step.
-  Clicking the illustration uncovers the windows for the rest of the command.
-  The smaller progress panel passes clicks through. An input wait or two
-  seconds waiting for an app to open a window also uncovers the windows.
-  Moving a window or switching desktops alone never starts this timer.
-  Escape, sleep and session interruption dismiss the cover immediately.
-  The timer affects only the panel. An incomplete command can show its reason,
-  missed apps and a Details button in the same panel. A quick command can
-  show the result directly without covering the work area.
+  the controller whether a trip is possible. An ordinary AppKit panel
+  slides with the desktop. On macOS 26 and 27,
+  [WindowCoordinator](../Sources/BetterTileMacOS/SetupPanelSession.swift)
+  can attach one new panel to a temporary layer for Save or Restore.
+  `SetupPanelSession` owns the panel and the layer until dismissal. It
+  checks membership before reuse and after a move. The
+  [disclosure](SECURITY_DISCLOSURES.md#save-and-restore-progress-panel)
+  lists the limits and off switches. A failed Escape listener or secure
+  input prevents the cover. The Workspaces page still offers Cancel.
+- If attachment fails, the ordinary panel shows a smaller card for the
+  trip and the result. A click, an input wait, a two-second wait for a
+  new app window or eight seconds of unchanged progress on the layer
+  retires the cover. The same view moves to the ordinary panel. Progress
+  continues without another attempt to cover the desktop. Escape, sleep
+  and session interruption hide the panel immediately. Success turns the
+  arrows into a checkmark. An incomplete result shows missed apps and
+  Details on a smaller card. A quick command can skip straight to the card.
 - Workspaces reads the selected desktop's summary from the saved setup.
   The linked Saved Layout has its own **Preview…** action. It shares the
   Desktop Bar's Apply confirmation and plan checks. A changed link or

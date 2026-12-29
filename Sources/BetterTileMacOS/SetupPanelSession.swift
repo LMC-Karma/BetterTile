@@ -31,38 +31,74 @@ import BetterTileCore
     isolated deinit { close() }
 }
 
-#if DEBUG && (BETTERTILE_LOCAL_SETUP_LAYER || BETTERTILE_TEST_HOOKS)
-/// The local experiment has no general window or desktop operations.
-/// Tests inject these operations without loading SkyLight or ordering a window.
+/// Only the coordinator supplies live operations. Tests never need a WindowServer layer.
 @MainActor struct SetupLayerOperations {
+    let ownsPanel: (NSPanel, CGWindowID) -> Bool
     let create: () -> UInt64
     let show: (UInt64) -> Void
     let attach: (UInt64, CGWindowID) -> Void
     let verify: (UInt64, CGWindowID) -> Bool
     let destroy: (UInt64) -> Void
 
+    /// Takes ownership of the disposable panel, even if it never becomes visible.
     func open(panel: NSPanel, number: CGWindowID, desktops: Set<UInt64>) -> SetupPanelSession? {
-        guard number != 0, !desktops.isEmpty else { return nil }
+        guard number != 0, number != .max, !desktops.isEmpty, ownsPanel(panel, number) else {
+            panel.close()
+            return nil
+        }
         let id = create()
         // Never show, hide or destroy a managed Space, even on an invalid reply.
-        guard id != 0, id != .max, !desktops.contains(id) else { return nil }
+        guard id > 0, id != UInt64(UInt32.max), id <= UInt64(Int64.max), !desktops.contains(id) else {
+            panel.close()
+            return nil
+        }
         let session = SetupPanelSession(panel: panel, verify: { verify(id, number) }, release: { destroy(id) })
         show(id)
+        // Check identity again at the only call that can move a window.
+        guard ownsPanel(panel, number) else { session.close(); return nil }
         attach(id, number)
         guard session.isAttached() else { session.close(); return nil }
         return session
     }
-}
-#endif
 
-#if DEBUG && BETTERTILE_LOCAL_SETUP_LAYER
-/// Opt-in only for the approved local macOS 26 and 27 Debug experiment.
-/// See docs/SECURITY_DISCLOSURES.md. Release does not compile this bridge.
+    static func allowed(on major: Int, privateAPIsDisabled: Bool, panelLayerDisabled: Bool) -> Bool {
+        (major == 26 || major == 27) && !privateAPIsDisabled && !panelLayerDisabled
+    }
+
+    /// Require a complete, internally consistent list, including each display's current Space.
+    /// The panel needs every managed ID, even ones outside the user's regular desktop order.
+    static func managedIDs(from displays: [[String: Any]]) -> Set<UInt64>? {
+        guard !displays.isEmpty else { return nil }
+        var aliases: [String: DisplayID] = [:]
+        for display in displays {
+            guard let name = display["Display Identifier"] as? String, !name.isEmpty, aliases[name] == nil else { return nil }
+            aliases[name] = DisplayID(rawValue: name)
+        }
+        guard let topology = NativeDesktopObservationParser.topology(
+            from: displays, expectedDisplayIDs: Set(aliases.values), displayAliases: aliases
+        ) else { return nil }
+        return Set(topology.knownSpacesByDisplay.values.flatMap { $0.map(\.rawValue) })
+    }
+}
+
+/// The only writable SkyLight integration. See the scope and fallback in
+/// docs/SECURITY_DISCLOSURES.md and the maintainer decision in issue #375.
 extension WindowCoordinator {
-    static func makeLocalSetupSession(_ frame: CGRect) -> SetupPanelSession? {
-        guard !UserDefaults.standard.bool(forKey: "disablePrivateAPIs"),
-              [26, 27].contains(ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
-              let api = LocalSetupAPI.shared, let desktops = api.desktops() else { return nil }
+    private static var allowsSetupLayer: Bool {
+        SetupLayerOperations.allowed(
+            on: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+            privateAPIsDisabled: UserDefaults.standard.bool(forKey: "disablePrivateAPIs"),
+            panelLayerDisabled: UserDefaults.standard.bool(forKey: "disableSetupPanelLayer")
+        )
+    }
+
+    static func makeSetupSession(_ frame: CGRect) -> SetupPanelSession? {
+        guard allowsSetupLayer, !frame.isEmpty, frame.isFiniteForSetup,
+              let api = SetupPanelAPI.shared else { return nil }
+        let connection = api.current()
+        guard connection > 0,
+              let screens = api.managed(connection)?.takeRetainedValue() as? [[String: Any]],
+              let desktops = SetupLayerOperations.managedIDs(from: screens) else { return nil }
 
         // Order a new, transparent, click-through panel first. AppKit can
         // assign a window number before WindowServer knows that window.
@@ -80,42 +116,54 @@ extension WindowCoordinator {
         panel.orderFrontRegardless()
         panel.displayIfNeeded()
         CATransaction.flush()
-        guard let number = CGWindowID(exactly: panel.windowNumber), number != 0,
-              NSApp.window(withWindowNumber: panel.windowNumber) === panel,
-              let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]],
-              info.count == 1, info[0][kCGWindowOwnerPID as String] as? Int32 == getpid() else {
+        guard let number = CGWindowID(exactly: panel.windowNumber) else {
             panel.close()
             return nil
         }
         let ops = SetupLayerOperations(
-            create: { api.create(api.connection, 1, nil) },
+            ownsPanel: { candidate, window in
+                guard candidate === panel, candidate.windowNumber == Int(window),
+                      NSApp.window(withWindowNumber: Int(window)) === candidate,
+                      allowsSetupLayer, api.current() == connection,
+                      let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]],
+                      rows.count == 1, rows[0][kCGWindowNumber as String] as? CGWindowID == window,
+                      rows[0][kCGWindowOwnerPID as String] as? pid_t == getpid() else { return false }
+                return true
+            },
+            create: { api.create(connection, 1, nil) },
             show: { space in
-                api.setLevel(api.connection, space, 0)
-                api.show(api.connection, [NSNumber(value: space)] as CFArray)
+                api.setLevel(connection, space, 0)
+                api.show(connection, [NSNumber(value: space)] as CFArray)
             },
             attach: { space, window in
-                api.place(api.connection, space, [NSNumber(value: window)] as CFArray, 0x7)
+                api.place(connection, space, [NSNumber(value: window)] as CFArray, 0x7)
             },
             verify: { [weak panel] space, window in
                 guard let panel, panel.windowNumber == Int(window),
-                      !UserDefaults.standard.bool(forKey: "disablePrivateAPIs"),
-                      let answer = api.membership(api.connection, 0xf, [NSNumber(value: window)] as CFArray)?.takeRetainedValue(),
+                      NSApp.window(withWindowNumber: Int(window)) === panel,
+                      allowsSetupLayer, api.current() == connection,
+                      let answer = api.membership(connection, 0xf, [NSNumber(value: window)] as CFArray)?.takeRetainedValue(),
                       CFArrayGetCount(answer) == 1 else { return false }
                 let expected = NativeSpaceID(rawValue: space)
                 return NativeDesktopObservationParser.membership(from: answer as NSArray, knownSpaceIDs: [expected]) == [expected]
             },
             destroy: { space in
-                api.hide(api.connection, [NSNumber(value: space)] as CFArray)
-                api.destroy(api.connection, space)
+                // A changed connection no longer owns this ID. Turning the switch off
+                // must still permit teardown on the connection that created the panel.
+                guard api.current() == connection else { return }
+                api.hide(connection, [NSNumber(value: space)] as CFArray)
+                api.destroy(connection, space)
             }
         )
-        let session = ops.open(panel: panel, number: number, desktops: desktops)
-        if session == nil, panel.isVisible { panel.close() }
-        return session
+        return ops.open(panel: panel, number: number, desktops: desktops)
     }
 }
 
-@MainActor private struct LocalSetupAPI {
+private extension CGRect {
+    var isFiniteForSetup: Bool { minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
+}
+
+@MainActor private struct SetupPanelAPI {
     typealias Connection = @convention(c) () -> Int32
     typealias Managed = @convention(c) (Int32) -> Unmanaged<CFArray>?
     typealias Create = @convention(c) (Int32, Int32, CFDictionary?) -> UInt64
@@ -125,8 +173,8 @@ extension WindowCoordinator {
     typealias Membership = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
     typealias Destroy = @convention(c) (Int32, UInt64) -> Void
 
-    static let shared = LocalSetupAPI()
-    let connection: Int32
+    static let shared = SetupPanelAPI()
+    let current: Connection
     let managed: Managed
     let create: Create
     let setLevel: Level
@@ -155,8 +203,7 @@ extension WindowCoordinator {
             dlclose(image)
             return nil
         }
-        connection = current()
-        guard connection > 0 else { dlclose(image); return nil }
+        self.current = current
         self.managed = managed
         self.hide = hide
         self.destroy = destroy
@@ -167,18 +214,4 @@ extension WindowCoordinator {
         self.membership = membership
         // Keep this one image loaded for the lifetime of the shared entry points.
     }
-
-    func desktops() -> Set<UInt64>? {
-        guard let screens = managed(connection)?.takeRetainedValue() as? [[String: Any]], !screens.isEmpty else { return nil }
-        var result = Set<UInt64>()
-        for screen in screens {
-            guard let spaces = screen["Spaces"] as? [[String: Any]], !spaces.isEmpty else { return nil }
-            for space in spaces {
-                guard let id = NativeDesktopObservationParser.spaceID(from: space["id64"]) else { return nil }
-                result.insert(id.rawValue)
-            }
-        }
-        return result
-    }
 }
-#endif

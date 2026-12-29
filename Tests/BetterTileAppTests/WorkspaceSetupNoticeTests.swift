@@ -153,7 +153,7 @@ struct WorkspaceSetupNoticeTests {
         #expect(!world.visits.contains(5))
         // Notes belongs to the other display.
         #expect(seen == SetupProgress(operation: .restore, desktop: 1, total: 2, applications: ["com.example.Mail"],
-                                      maySwitchDesktops: true))
+                                      maySwitchDesktops: true, canStopWithEscape: false))
     }
 
     /// Each app shows once, only with its own desktop, and never by the title of a window. The notice tells which app opens.
@@ -271,8 +271,9 @@ struct WorkspaceSetupNoticeTests {
         world.runtime.presentDialog = { _ in shownBelowQuestion = panel.isShown; return .cancel }
         world.onPause = { [unowned world] in
             guard shownBelowQuestion == nil, panel.isShown else { return }
-            #expect(world.runtime.setupProgress(on: display) == SetupProgress(operation: .save, desktop: 1, total: 1,
-                                                                                    applications: ["com.example.Mail"]))
+            let expected = SetupProgress(operation: .save, desktop: 1, total: 1, applications: ["com.example.Mail"],
+                                         canStopWithEscape: false)
+            #expect(world.runtime.setupProgress(on: display) == expected)
             world.runtime.present(WorkspacePrompt("A question", detail: "", icon: "rectangle.stack", action: "OK"))
             await world.system.advance(by: .milliseconds(250))
             #expect(panel.isShown, "The notice comes back after the answer")
@@ -281,6 +282,85 @@ struct WorkspaceSetupNoticeTests {
         #expect(world.visits.isEmpty && shownAtOnce == false && shownBelowQuestion == false,
                 "\(world.visits) \(String(describing: shownAtOnce)) \(String(describing: shownBelowQuestion))")
         #expect(world.model.lastActionFeedback?.kind == .success && world.runtime.setupProgress(on: display) == nil)
+    }
+
+    /// A denied keyboard listener must leave a usable way to stop.
+    @Test(arguments: [SetupProgress.Operation.save, .restore])
+    func anUnavailableEscapeKeyLeavesCancelVisible(_ operation: SetupProgress.Operation) async throws {
+        let world = try DesktopWorld(mode: .manual)
+        let panel = pill(of: world)
+        defer { world.onPause = nil; world.onVisit = nil; world.close() }
+        world.add("Mail", on: 1)
+        world.add("Notes", on: 2)
+        await world.tour()
+        if operation == .restore { try #require(await world.save() == nil) }
+        world.model.savedLayoutApplier?.observesKeyboard = true
+        world.runtime.observeEscape = { _ in nil }
+        var stopped = false
+        let cancel = { [unowned world] in
+            guard !stopped, panel.isShown, let view = panel.contentView as? SetupProgressView,
+                  view.operation == operation, !view.completed else { return }
+            stopped = true
+            #expect(!view.showsBackdrop && panel.ignoresMouseEvents)
+            #expect(view.detailLabel.stringValue == "Choose Cancel in Workspaces to stop.")
+            world.runtime.cancelSetup()
+            #expect(!panel.isShown)
+        }
+        world.onVisit = { _ in cancel() }
+        world.onPause = { cancel() }
+        let problem = operation == .save ? await world.save() : await world.restore()
+        #expect(stopped)
+        #expect(problem?.hasPrefix(operation == .save ? "Save cancelled." : "Restore cancelled.") == true)
+    }
+
+    /// Exercise the actual command's Escape handler with a disposable panel. A trip
+    /// back to the starting desktop must never put the cover back on screen.
+    @Test(arguments: [SetupProgress.Operation.save, .restore])
+    func escapeRetiresTheSetupLayerBeforeReturning(_ operation: SetupProgress.Operation) async throws {
+        let world = try DesktopWorld(mode: .manual)
+        defer { world.onPause = nil; world.onVisit = nil; world.close() }
+        world.add("Mail", on: 1)
+        world.add("Notes", on: 2)
+        await world.tour()
+        var opens = 0, closes = 0
+        var press: (@MainActor () -> Void)?
+        var cover: PillPanel?
+        world.model.savedLayoutApplier?.observesKeyboard = true
+        world.runtime.observeEscape = { handler in press = handler; return { press = nil } }
+        world.model.resultPillFactory = { [clock = world.model.clock] in
+            let ordinary = PillPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: true)
+            let controller = ResultPillController(panel: ordinary, clock: clock, reduceMotion: { true },
+                                                  displayOptions: { (false, false) })
+            controller.makeSetupSession = { frame in
+                let panel = PillPanel(contentRect: OffscreenTestWindows.windowFrame(frame),
+                                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+                panel.isReleasedWhenClosed = false
+                panel.orderFrontRegardless()
+                cover = panel
+                opens += 1
+                return SetupPanelSession(panel: panel, verify: { true }, release: { closes += 1 })
+            }
+            return controller
+        }
+        if operation == .restore { try #require(await world.save() == nil) }
+        let previous = opens
+        var stopped = false
+        let stopOnDisplay = {
+            guard !stopped, opens > previous, let cover, cover.isShown,
+                  let view = cover.contentView as? SetupProgressView, view.showsBackdrop, !view.completed,
+                  let escape = press else { return }
+            stopped = true
+            escape()
+            #expect(!cover.isShown && cover.contentView == nil && closes == opens)
+        }
+        world.onVisit = { _ in stopOnDisplay() }
+        world.onPause = { stopOnDisplay() }
+        let result = operation == .save ? await world.save() : await world.restore()
+        #expect(stopped && press == nil)
+        #expect(result?.hasPrefix(operation == .save ? "Save cancelled." : "Restore cancelled.") == true)
+        #expect(opens == previous + 1)
+        #expect(closes == opens && cover?.isShown == false)
     }
 
     /// Escape comes before the notice. The way back takes longer than its delay, but nothing shows any more.

@@ -182,6 +182,7 @@ import os
     var passwordFieldIsActive: Bool { secureInputEnabled() }
     /// The second line of the notice. macOS keeps every key from BetterTile while a password field is active, also Escape.
     var progressDetail: String {
+        if setupNotice != nil && stopWatchingEscape == nil { return "Choose Cancel in Workspaces to stop." }
         if passwordFieldIsActive { return "BetterTile goes on by itself." }
         return (model.savedLayoutApplier?.waitingName.map { "\($0) comes next. " } ?? "") + "Press Escape to stop."
     }
@@ -241,7 +242,8 @@ import os
                      activeApplication: isStopping ? nil : place?.activeApplication,
                      isOpeningApplication: !isStopping && place?.isOpeningApplication == true,
                      isWaitingForUser: setupNotice.waitsForUser || preparationWaitsForPassword,
-                     maySwitchDesktops: setupNotice.maySwitchDesktops)
+                     maySwitchDesktops: setupNotice.maySwitchDesktops,
+                     canStopWithEscape: stopWatchingEscape != nil && !passwordFieldIsActive)
     }
 
     /// Before the first desktop, a password field can hold up the command.
@@ -331,8 +333,8 @@ import os
     /// What Apply uses to bring windows. Tests replace it.
     lazy var applyActions: () -> WorkspaceRestoration.Actions = { [unowned self] in .init(runtime: self) }
     lazy var applyLauncher: () -> any PaneApplicationLaunching = { [unowned self] in model.setupApplicationLauncher }
-    /// Starts to watch Escape, and returns the call that ends it.
-    var observeEscape: (@escaping @MainActor () -> Void) -> () -> Void = EscapeKeyWatch.start
+    /// A missing observer leaves the desktop visible and points to Cancel.
+    var observeEscape: (@escaping @MainActor () -> Void) -> (() -> Void)? = EscapeKeyWatch.start
     private var setupModes: [WorkspaceID: WorkspaceDefaultMode] = [:]
     private static let setupLaunchKey = "BetterTileSavedSetupApprovals"
     private static let setupTimeKey = "BetterTileSavedSetupTime"

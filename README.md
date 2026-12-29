@@ -298,10 +298,14 @@ Window geometry and configuration stay on your Mac. BetterTile has no
 advertising, behavioral tracking, or sale of user data. It explains
 Accessibility permission before requesting it.
 
-Public Apple APIs move and resize windows. A small, documented set of reviewed,
-read-only private observations improves window identity, minimum-size handling,
-Spaces, and Stage Manager behavior. Each observation is validated and has a
-public fallback. BetterTile uses no code injection or SIP workaround.
+BetterTile moves and resizes your windows through public Apple APIs.
+It uses [private observations](docs/SECURITY_DISCLOSURES.md#private-window-observations)
+to identify windows, check minimum sizes and work with Spaces and Stage Manager.
+On macOS 26 and 27, **Save Current Setup** and **Restore Setup** can use a
+[temporary layer](docs/SECURITY_DISCLOSURES.md#save-and-restore-progress-panel)
+to keep their progress screen still while desktops move. Only BetterTile's
+own panel goes on this layer. It takes no screenshot and adds no permission.
+BetterTile uses no code injection or SIP workaround.
 
 The Dock uses a public macOS extension point to load BetterTile's Dock tile
 plug-in. It can show Classic or Ice Blue on the pinned icon while BetterTile is
@@ -531,7 +535,13 @@ submits nothing by itself. Read [Private by default](#private-by-default), the
 
 ### Can I turn off the private APIs?
 
-You can turn off the [private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
+To keep desktop lookup and turn off only the temporary layer, follow the
+[progress panel instructions](SECURITY.md#private-apis). Save and Restore
+then show a small card during desktop switches.
+
+The broader switch below turns off the layer and the
+[private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
+Commands that need a verified desktop then become unavailable.
 Some public calls still use undocumented system names, including Enhanced
 accessibility. The
 [API reference](docs/API_REFERENCE.md#switch-for-private-capabilities)
@@ -543,8 +553,8 @@ Quit BetterTile and run this command.
 defaults write com.lmckarma.BetterTile disablePrivateAPIs -bool true
 ```
 
-Then open BetterTile again. The affected behavior uses the public fallbacks.
-To turn them back on:
+Open BetterTile again. To restore automatic use, run the following command
+and relaunch BetterTile.
 
 ```sh
 defaults delete com.lmckarma.BetterTile disablePrivateAPIs

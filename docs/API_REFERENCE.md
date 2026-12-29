@@ -17,7 +17,7 @@ before proposing a new interface.
 | Move, resize or focus a window | [Accessibility and application control](#accessibility-and-application-control) | [Window numbers and minimum sizes](#private-symbols-in-release-builds), [Enhanced accessibility and full screen](#undocumented-names-behind-public-calls) |
 | Follow Spaces and display changes | [Window order, displays and desktops](#window-order-displays-and-desktops) | [Space membership and Stage Manager](#private-symbols-in-release-builds) |
 | Switch windows or create a desktop | [Shortcuts and pointer input](#shortcuts-and-pointer-input) | [Mission Control identifiers, desktop shortcuts and shortcut handling](#undocumented-names-behind-public-calls) |
-| Restore a saved setup | [Storage and preferences](#storage), [launching apps](#nsworkspace-and-other-applications) | [Space membership](#private-symbols-in-release-builds) |
+| Save or restore a setup | [Storage and preferences](#storage), [launching apps](#nsworkspace-and-other-applications), [progress](#panels-drawing-and-animation) | [Space membership](#private-symbols-in-release-builds), [temporary panel layer](#save-and-restore-progress-panel) |
 | Show pictures or animate a snap | [Screen Recording](#still-pictures-and-screen-recording), [panels and rendering](#panels-drawing-and-animation) | [Exact identity](#private-symbols-in-release-builds) |
 | Draw the Desktop Bar | [Appearance and animation](#appearance-graphics-and-motion) | [Desktop order](#private-symbols-in-release-builds), [Dock position](#undocumented-names-behind-public-calls) |
 | Set the app icon | [Dock tile plug-in and Finder](#app-icon-and-dock-tile) | [Finder conventions](#other-system-conventions) |
@@ -68,7 +68,8 @@ defaults write com.lmckarma.BetterTile disablePrivateAPIs -bool true
 
 BetterTile reads the switch at launch for exact window identity, Space
 observation, Stage Manager groups and the minimum-size attributes. Glide
-also checks it during use.
+and the [Save and Restore progress panel](#save-and-restore-progress-panel)
+also check it during use.
 **Copy Diagnostics** reports only whether the switch is set.
 
 To restore automatic use, remove the key with
@@ -76,6 +77,9 @@ To restore automatic use, remove the key with
 
 With the switch on, BetterTile makes these changes.
 
+- Save and Restore cannot create a temporary layer. To turn off only
+  the layer, set `disableSetupPanelLayer` and relaunch. See the
+  [panel switch](../SECURITY.md#private-apis).
 - Windows are matched by process and frame instead of an exact number.
 - Glide uses Instant.
 - Tabbed shows no shared curtain. Unsafe order repairs do not run.
@@ -94,7 +98,9 @@ macOS permission or public extension setting.
 
 ### Private symbols in release builds
 
-These read-only observations have maintainer approval in
+The [progress panel](#save-and-restore-progress-panel) has separate approval
+for six private calls that make changes. The following read-only
+observations have maintainer approval in
 [issue #32](https://github.com/LMC-Karma/BetterTile/issues/32) and in
 [Where the Space observation is used](SECURITY_DISCLOSURES.md#where-the-space-observation-is-used),
 which lists each feature, when it reads and why.
@@ -128,18 +134,24 @@ cover a missing desktop observation during a user request.
 cover desktops with only minimized, always-on-top or recently closed windows.
 They also check that an unreadable window list preserves the setup and Undo.
 
-All four are read only. Window numbers, Space IDs and Accessibility hashes stay
+The four observations above are read only. Window numbers, Space IDs and Accessibility hashes stay
 in memory with the owning process and its launch. Logs record availability
 and one fallback reason. They never record titles, identifiers, desktop
 topology or Stage Manager contents.
 
-### Local Debug setup panel
+### Save and Restore progress panel
 
-The [approved experiment](SECURITY_DISCLOSURES.md#temporary-setup-panel-in-local-debug-builds)
-requires `DEBUG`, `BETTERTILE_LOCAL_SETUP_LAYER` and macOS 26 or 27.
+The [approved layer](SECURITY_DISCLOSURES.md#save-and-restore-progress-panel)
+is available in standard Debug and Release on macOS 26 and 27. Only
+**Save Current Setup** and **Restore Setup** can request it.
 [SetupPanelSession](../Sources/BetterTileMacOS/SetupPanelSession.swift)
-loads all nine SkyLight symbols at runtime before the first call.
-The private API switch and a missing symbol both select AppKit.
+resolves all nine SkyLight symbols at runtime, including cleanup. It uses
+`CGWindowListCopyWindowInfo` for just the new panel's number and owner.
+It checks both off switches, the connection and the AppKit window identity
+before creating the layer and before attaching. A failed check or missing
+symbol selects the compact AppKit card during desktop travel. The card also
+handles the result. A click, input wait or stalled step can retire a working
+layer early. No screen capture or new permission is required.
 
 | Calls | Purpose and limit |
 | --- | --- |
@@ -147,7 +159,7 @@ The private API switch and a missing symbol both select AppKit.
 | `SLSSpaceCreate`, `SLSSpaceSetAbsoluteLevel`, `SLSShowSpaces` | Create a type 1 non-user Space, set level 0 and show only the new layer. |
 | `SLSSpaceAddWindowsAndRemoveFromSpaces` | Attach only the fresh BetterTile panel, after checking the AppKit object and process ID. The mask is `0x7`. |
 | `SLSCopySpacesForWindows` | With mask `0xf`, require exactly one membership for the panel and match the new layer ID. |
-| `SLSHideSpaces`, `SLSSpaceDestroy` | Hide and destroy the new layer after ordering the panel out, including when verification fails. |
+| `SLSHideSpaces`, `SLSSpaceDestroy` | After ordering the panel out, retire only this layer on its original connection, including when verification fails. |
 
 ### Undocumented names behind public calls
 
@@ -525,7 +537,10 @@ audio stream. BetterTile rechecks permission and discards late results.
   `vImageBoxConvolve_ARGB8888`. A drawing failure leaves a solid background.
   The panel never asks for focus. A click reveals the windows underneath.
   A smaller AppKit panel shows progress during desktop travel unless the
-  [local test](#local-debug-setup-panel) verifies a fixed panel.
+  [progress layer](#save-and-restore-progress-panel) verifies a fixed panel.
+  If [the Escape listener](../Sources/BetterTileMacOS/ShortSessionTap.swift)
+  fails to start or secure input blocks Escape, Save and Restore keep
+  the desktop visible. The existing **Cancel** button remains available.
   [Incomplete results](../Sources/BetterTileMacOS/SetupIssueView.swift)
   use the command's app names, icons and in-memory reasons. None of these
   views takes a screen image or changes a system animation setting.
@@ -662,7 +677,8 @@ older values for migration.
 | `BetterTileWindowThumbnails`, `BetterTileOtherDesktopPictures` | Window Previews request and scope | [WindowPreviewAccess.swift](../Sources/BetterTileApp/WindowPreviewAccess.swift) |
 | `BetterTileGlideVisibleSceneV2` | Glide approval | [BetterTileModel.swift](../Sources/BetterTileApp/BetterTileModel.swift) |
 | `BetterTileRestoreOnLaunch`, `BetterTileSavedSetupApprovals`, `BetterTileSavedSetupTime` | Offer a saved setup at launch. A missing value, `ask` or `last` enables the offer. `off` disables it. Only a click starts Restore. The separate app approvals let an unchanged save reopen missing apps. The time shows how old the save is | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift), [WorkspaceSetup.swift](../Sources/BetterTileApp/WorkspaceSetup.swift) |
-| `disablePrivateAPIs` | [Switch for private observations](#switch-for-private-capabilities). Absent means use validated features when available. | [WindowObservationSupport.swift](../Sources/BetterTileMacOS/WindowObservationSupport.swift) |
+| `disablePrivateAPIs` | [Switch for private observations and the progress layer](#switch-for-private-capabilities). Absent means use validated features when available. | [WindowObservationSupport.swift](../Sources/BetterTileMacOS/WindowObservationSupport.swift), [SetupPanelSession.swift](../Sources/BetterTileMacOS/SetupPanelSession.swift) |
+| `disableSetupPanelLayer` | Use the smaller card for desktop travel without turning off desktop lookup. Absent means use the layer where supported. | [SetupPanelSession.swift](../Sources/BetterTileMacOS/SetupPanelSession.swift) |
 | `BetterTileKeepWorkspaces`, `BetterTileDockCompanion` | Workspace persistence and Desktop Bar choices | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
 | `BetterTileDesktopBarDisplay`, `BetterTileDesktopBarFinish`, `BetterTileDesktopBarOverflow`, `BetterTileDesktopBarPlacement`, `BetterTileDesktopBarSize`, `BetterTileDesktopBarStayVisible`, `BetterTileDesktopBarStyle`, `BetterTileFoldDesktopBar`, `BetterTileMatchDockSize`, `BetterTileShowBarChevron` | Desktop Bar position, material, browsing, visibility and controls | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |
 | `BetterTileShowDockWindowPreviews`, `BetterTileDockPreviewAxis`, `BetterTileDockPreviewSize`, `BetterTileDockPreviewStyle` | Dock preview behavior and presentation | [WorkspaceRuntime.swift](../Sources/BetterTileApp/WorkspaceRuntime.swift) |

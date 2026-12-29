@@ -63,13 +63,13 @@ final class ShortSessionTap: @unchecked Sendable {
 /// keys to the monitors of other apps while it switches desktops or drags a
 /// window. Every key goes on unchanged, and only Escape is reported.
 public enum EscapeKeyWatch {
-    /// - Returns: The call that ends it.
-    public static func start(_ pressed: @escaping @MainActor () -> Void) -> () -> Void {
+    /// - Returns: The call that ends it, or nil if macOS refused the tap.
+    public static func start(_ pressed: @escaping @MainActor () -> Void) -> (() -> Void)? {
         let tap = ShortSessionTap([.keyDown]) { _, event in
             if event.getIntegerValueField(.keyboardEventKeycode) == 53 { Task { @MainActor in pressed() } }
             return true
         }
-        _ = tap.start()
+        guard tap.start() else { return nil }
         return tap.stop
     }
 }

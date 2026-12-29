@@ -156,12 +156,29 @@ invalid value uses the public fallback and never stops BetterTile from
 launching. The approved list, validation, and fallbacks are in
 [Private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
 
-The maintainer also approved a [temporary Save and Restore panel](docs/SECURITY_DISCLOSURES.md#temporary-setup-panel-in-local-debug-builds)
-for a limited local Debug test. It can create and remove a private
-WindowServer layer for one BetterTile panel. Standard Debug and Release
-builds exclude this experiment. The same private API switch disables it.
+The maintainer separately approved a [Save and Restore progress panel](docs/SECURITY_DISCLOSURES.md#save-and-restore-progress-panel)
+for standard builds on macOS 26 and 27. During desktop switches, BetterTile
+can create a temporary WindowServer layer, attach one new BetterTile panel
+and remove the layer. These private calls never target your desktops or other
+windows. The progress screen uses a blurred illustration. It takes no screen
+image and needs no new permission.
 
-The `disablePrivateAPIs` switch turns off these private observations.
+A macOS change could make the panel move, stay on screen or crash BetterTile.
+If BetterTile cannot verify the layer, it uses a small AppKit card. To use
+that card during desktop switches and keep desktop lookup available, quit
+BetterTile, run this command and reopen it.
+
+```sh
+defaults write com.lmckarma.BetterTile disableSetupPanelLayer -bool true
+```
+
+To restore automatic use, run
+`defaults delete com.lmckarma.BetterTile disableSetupPanelLayer` and relaunch.
+
+The broader `disablePrivateAPIs` switch turns off both the observations
+and the progress layer. Workspaces and Saved Layouts then cannot run
+commands that require verified desktops.
+
 Some public calls still use undocumented names.
 For example, the Enhanced accessibility setting controls whether BetterTile
 restores an app's `AXEnhancedUserInterface` attribute after moving a window.

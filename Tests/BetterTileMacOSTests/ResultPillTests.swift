@@ -34,6 +34,8 @@ func resultPillIgnoresPreviousDismissalCompletion(hideBetweenResults: Bool) {
 final class ResultPillTestPanel: NSPanel {
     private(set) var isPresented = false
     private(set) var orders = 0
+    private(set) var closes = 0
+    override func close() { closes += 1; isPresented = false }
 
     override var isVisible: Bool { isPresented }
     override func orderFrontRegardless() { isPresented = true; orders += 1 }
@@ -570,7 +572,8 @@ func setupShowsMissedAppsAndDetailsInTheSamePanel(_ hasProgress: Bool) throws {
     let result = try #require(view.issueView)
     #expect(!view.completed && !panel.ignoresMouseEvents)
     #expect(!hasProgress || view === first)
-    #expect(view.showsBackdrop == hasProgress && panel.orders == 1)
+    #expect(!view.showsBackdrop && panel.orders == 1)
+    #expect(panel.frame.size == SetupProgress.cardSize)
     #expect(view.arrows.animationKeys()?.isEmpty != false)
     #expect(result.summary.stringValue == "Notes · Mail")
     #expect(result.strip.identifiers == ["com.example.Notes", "com.example.Mail"])
@@ -686,30 +689,221 @@ func theSetupCardUsesLessRoomDuringQuestionsAndOnNarrowDisplays() throws {
     #expect(!view.showsAppCard && view.strip.identifiers.isEmpty)
 }
 
-#if DEBUG && (BETTERTILE_LOCAL_SETUP_LAYER || BETTERTILE_TEST_HOOKS)
-@MainActor @Test(.macOSTestApplication, arguments: [UInt64(0), .max, 45, 92, 93])
+@MainActor @Test(.macOSTestApplication)
+func setupPanelFactoryIsOnlyAttachedToTheAppController() {
+    // Check the wiring without calling the factory or ordering a real window.
+    let app = ResultPillController()
+    let fake = ResultPillController(panel: ResultPillTestPanel())
+    #expect(app.makeSetupSession != nil)
+    #expect(fake.makeSetupSession == nil)
+}
+
+@MainActor @Test(.macOSTestApplication)
+func setupPanelSkipsTheLayerWithoutAFullScreenCover() {
+    let panel = ResultPillTestPanel()
+    var options: PopupGlass.DisplayOptions = (false, false)
+    let controller = ResultPillController(panel: panel, displayOptions: { options })
+    defer { controller.hide() }
+    var calls = 0
+    controller.makeSetupSession = { _ in calls += 1; return nil }
+    let area = layoutPillDisplay().visibleFrame
+    func show(in work: BTRect, waiting: Bool = false, travel: Bool = true, escape: Bool = true) {
+        let setup = SetupProgress(operation: .restore, isWaitingForUser: waiting,
+                                  maySwitchDesktops: travel, canStopWithEscape: escape)
+        controller.show(.progress("Checking desktops…", detail: "", setup: setup), in: work)
+    }
+    for travel in [true, false] {
+        show(in: area, travel: travel, escape: false)
+        #expect(!controller.coversDesktop && panel.ignoresMouseEvents)
+        controller.hide()
+    }
+    show(in: area, waiting: true)
+    controller.hide()
+    show(in: area, travel: false)
+    controller.hide()
+    show(in: .init(x: 0, y: 0, width: 490, height: 390))
+    controller.hide()
+    options = (true, false)
+    show(in: area)
+    controller.hide()
+    options = (false, true)
+    show(in: area)
+    controller.hide()
+    #expect(calls == 0)
+    options = (false, false)
+    let prior = calls
+    show(in: area)
+    show(in: area)
+    #expect(calls == prior + 1)
+    #expect(panel.isPresented && panel.ignoresMouseEvents && !controller.coversDesktop)
+}
+
+@MainActor @Test(.macOSTestApplication, .timeLimit(.minutes(1)), arguments: [true, false])
+func setupPanelReleasesAStalledCoverAndKeepsTheCommandVisible(_ opening: Bool) async throws {
+    let panel = ResultPillTestPanel()
+    let clock = ManualClock()
+    let controller = ResultPillController(panel: panel, clock: clock.clock, reduceMotion: { true },
+                                          displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let fresh = ResultPillTestPanel()
+    fresh.isReleasedWhenClosed = false
+    var closed = 0, opened = 0
+    controller.makeSetupSession = { _ in
+        opened += 1
+        fresh.orderFrontRegardless()
+        return SetupPanelSession(panel: fresh, verify: { true }, release: { closed += 1 })
+    }
+    let work = layoutPillDisplay().visibleFrame
+    let step = SetupProgress(operation: .restore, applications: ["com.example.Notes"], activeApplication: "com.example.Notes",
+                             isOpeningApplication: opening, maySwitchDesktops: true)
+    let travel = ResultPillFeedback.progress("Restoring…", detail: "", setup: step)
+    controller.show(travel, in: work)
+    try #require(controller.coversDesktop && !fresh.ignoresMouseEvents)
+    try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(3)))
+    clock.advance(by: .seconds(opening ? 1 : 7))
+    controller.show(travel, in: work)
+    #expect(controller.coversDesktop)
+    clock.advance(by: .seconds(1))
+    guard await waitUntil({ closed == 1 }) else { return }
+    #expect(!fresh.isPresented && !controller.coversDesktop)
+    #expect(panel.isPresented && panel.ignoresMouseEvents && controller.isShowingSetup)
+    controller.show(travel, in: work)
+    #expect(opened == 1 && !controller.coversDesktop)
+    controller.show(.success("Setup restored."), in: work, finishingSetup: .restore)
+    #expect((panel.contentView as? SetupProgressView)?.completed == true)
+    #expect(!controller.coversDesktop && panel.ignoresMouseEvents)
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: ["click", "input", "appearance", "lost after move", "incomplete", "unavailable"])
+func setupPanelHandsTheResultToTheCardWithoutCoveringAgain(_ reason: String) throws {
+    let ordinary = ResultPillTestPanel(), temporary = ResultPillTestPanel()
+    let controller = ResultPillController(panel: ordinary, reduceMotion: { true }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    var attempts = 0, closed = 0
+    var detectsMove = false
+    controller.makeSetupSession = { _ in
+        attempts += 1
+        if reason == "unavailable" { return nil }
+        temporary.orderFrontRegardless()
+        return SetupPanelSession(panel: temporary, verify: {
+            !detectsMove || temporary.frame.minX < 2000
+        }, release: { closed += 1 })
+    }
+    var area = layoutPillDisplay().visibleFrame
+    func update(wait: Bool = false) {
+        let step = SetupProgress(operation: .restore, isWaitingForUser: wait, maySwitchDesktops: true)
+        controller.show(.progress("Checking desktops…", detail: "", setup: step), in: area)
+    }
+    update()
+    if reason != "unavailable" { try #require(controller.coversDesktop && temporary.isPresented) }
+    switch reason {
+    case "click": (temporary.contentView as? SetupProgressView)?.revealWindows()
+    case "input": update(wait: true)
+    case "appearance": controller.overlayAppearance = OverlayAppearance(useLiquidGlass: false)
+    case "lost after move":
+        detectsMove = true
+        area.origin.x = 2300
+        update()
+    case "incomplete":
+        let issue = SetupIssue(operation: .restore, reason: "Notes did not open.",
+                               missedApplications: [("com.example.Notes", "Notes")], details: pillActions()[1])
+        controller.show(.failure(title: "Restore incomplete", detail: issue.reason), in: area, setupIssue: issue)
+    default: break
+    }
+    try #require(ordinary.isPresented && !temporary.isPresented && !controller.coversDesktop)
+    let card = try #require(ordinary.contentView as? SetupProgressView)
+    #expect(!card.fixedDuringTravel && !card.showsBackdrop)
+    if reason == "incomplete" {
+        #expect(!ordinary.ignoresMouseEvents && card.issueView?.summary.stringValue == "Notes")
+    } else {
+        #expect(ordinary.ignoresMouseEvents)
+        update()
+        controller.show(.success("Setup restored."), in: area, finishingSetup: .restore)
+        #expect(card.completed && !card.showsBackdrop && ordinary.ignoresMouseEvents)
+    }
+    #expect(ordinary.frame.size == SetupProgress.cardSize)
+    #expect(attempts == 1)
+    #expect(closed == (reason == "unavailable" ? 0 : 1))
+}
+
+@MainActor @Test
+func setupPanelRequiresAnApprovedSystemAndTwoEnabledSwitches() {
+    for version in [25, 26, 27, 28] {
+        for global in [true, false] {
+            for local in [true, false] {
+                let allowed = SetupLayerOperations.allowed(on: version, privateAPIsDisabled: global, panelLayerDisabled: local)
+                #expect(allowed == ([26, 27].contains(version) && !global && !local))
+            }
+        }
+    }
+}
+
+@MainActor @Test
+func setupPanelProtectsEveryManagedSpaceAndRejectsPartialMaps() {
+    let first: [String: Any] = ["Display Identifier": "Main", "Current Space": ["id64": 1],
+                                "Spaces": [["id64": 1, "type": 0], ["id64": 2, "type": 4]]]
+    var second: [String: Any] = ["Display Identifier": "External", "Current Space": ["id64": 3],
+                                 "Spaces": [["id64": 3, "type": 0], ["id64": 9, "type": 7]]]
+    #expect(SetupLayerOperations.managedIDs(from: [first, second]) == [1, 2, 3, 9])
+    #expect(SetupLayerOperations.managedIDs(from: []) == nil)
+    #expect(SetupLayerOperations.managedIDs(from: [first, first]) == nil)
+    #expect(SetupLayerOperations.managedIDs(from: [first, [:]]) == nil)
+    second["Current Space"] = ["id64": 7]
+    #expect(SetupLayerOperations.managedIDs(from: [first, second]) == nil)
+    second["Current Space"] = ["id64": true]
+    #expect(SetupLayerOperations.managedIDs(from: [first, second]) == nil)
+    second["Current Space"] = ["id64": 3]
+    second["Spaces"] = [["id64": 3, "type": 0], ["id64": 3, "type": 0]]
+    #expect(SetupLayerOperations.managedIDs(from: [first, second]) == nil)
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: ["zero", "invalid", "missing map", "unowned", "changed"])
+func setupPanelNeverAttachesAnUnverifiedWindow(_ reason: String) {
+    let panel = ResultPillTestPanel()
+    var events = [String]()
+    let ops = SetupLayerOperations(
+        ownsPanel: { _, _ in
+            events.append("check")
+            return reason == "changed" && events.count == 1
+        },
+        create: { events.append("create"); return 10 },
+        show: { _ in events.append("show") },
+        attach: { _, _ in events.append("attach") },
+        verify: { _, _ in events.append("verify"); return true },
+        destroy: { _ in events.append("destroy") }
+    )
+    let window: CGWindowID = reason == "zero" ? 0 : reason == "invalid" ? .max : 11
+    let session = ops.open(panel: panel, number: window, desktops: reason == "missing map" ? [] : [1, 2])
+    #expect(session == nil && panel.closes == 1)
+    switch reason {
+    case "unowned": #expect(events == ["check"])
+    case "changed": #expect(events == ["check", "create", "show", "check", "destroy"])
+    default: #expect(events.isEmpty)
+    }
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: [UInt64(0), .max, UInt64(UInt32.max), 45, 92, 93])
 func setupPanelSessionOwnsOnlyANewLayer(_ reply: UInt64) {
     let panel = ResultPillTestPanel()
     panel.isReleasedWhenClosed = false
     let log = PillLog()
     let ops = SetupLayerOperations(
+        ownsPanel: { $0 === panel && $1 == 19 },
         create: { reply },
         show: { log.entries.append("show \($0)") },
         attach: { log.entries.append("attach \($1) to \($0)") },
         verify: { log.entries.append("verify \($1) on \($0)"); return reply == 93 },
         destroy: { log.entries.append("destroy \($0)") }
     )
-    #expect(ops.open(panel: panel, number: 0, desktops: [45]) == nil)
-    #expect(ops.open(panel: panel, number: 19, desktops: []) == nil)
     let session = ops.open(panel: panel, number: 19, desktops: [45])
     #expect((session != nil) == (reply == 93))
     session?.close()
     session?.close()
+    #expect(panel.closes == 1)
     #expect(session?.isAttached() != true)
     let expected = ["show \(reply)", "attach 19 to \(reply)", "verify 19 on \(reply)", "destroy \(reply)"]
     #expect(log.entries == ([92, 93].contains(reply) ? expected : []))
 }
-#endif
 
 @MainActor @Test(.macOSTestApplication, arguments: ["hide", "lost", "finish", "lost at finish", "new command", "pill"])
 func setupPanelSessionEndsOnceAndNeverOwnsAnotherNotice(_ reason: String) throws {

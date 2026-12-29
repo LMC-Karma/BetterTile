@@ -14,7 +14,7 @@ to the public and private interfaces they use.
 - [Desktop Workspaces](#desktop-workspaces)
 - [Window motion and focus](#window-motion-and-focus)
 - [Debug arrival diagnostics](#debug-arrival-diagnostics)
-- [Temporary setup panel in local Debug builds](#temporary-setup-panel-in-local-debug-builds)
+- [Save and Restore progress panel](#save-and-restore-progress-panel)
 - [Private window observations](#private-window-observations)
 - [Undocumented inputs to public calls](#undocumented-inputs-to-public-calls)
 - [Network disclosure](#network-disclosure)
@@ -115,10 +115,11 @@ or open windows to make this image. It leaves the macOS animation and
 accessibility settings unchanged. The first click reveals the windows
 without clicking a hidden control. The smaller progress notice passes
 clicks through. BetterTile uses it during a desktop switch unless the
-[local Debug test](#temporary-setup-panel-in-local-debug-builds) can hold
-the cover in place. Waiting for user input or waiting two seconds for an
-app to open a window uncovers the desktop for the rest of the command.
-BetterTile hides progress for its own questions.
+[temporary layer](#save-and-restore-progress-panel) can hold the cover
+in place. A wait for user input, two seconds waiting for an app to open a
+window or eight seconds of unchanged progress on that layer uncovers the
+desktop for the rest of the command. BetterTile hides progress for its
+own questions.
 
 An incomplete result can show missed app names and icons from the last
 restore attempt. **Details** opens Workspaces. The overlay adds no stored
@@ -691,7 +692,8 @@ They do not start a capture or change permission.
     pointer then goes back. These are public Quartz events (`CGEvent`) and need no permission
     beyond Accessibility. BetterTile reads the desktop of the window with the read-only
     functions under [Where the Space observation is used](#where-the-space-observation-is-used).
-    No private function moves a window or switches a desktop.
+    No private function moves another app's window or switches a user desktop.
+    The [progress panel](#save-and-restore-progress-panel) has its own layer.
   - *Checks.* The window must be in front at the exact point, in an ordinary read
     of the window under it. Before it presses the button,
     BetterTile makes the checks before each step that are listed above. It reads the
@@ -751,10 +753,9 @@ They do not start a capture or change permission.
     Escape and keeps nothing. The tap also runs while a chosen command waits: for
     a desktop switch of the user to end, or for the Window Switcher or a question
     to close. Escape then drops that command. The tap ends with the wait or the
-    command. One notice at the
-    bottom of the display says what BetterTile does and that Escape stops it.
-    macOS sends no Escape while a password field is active, so the notice then
-    says that BetterTile goes on by itself.
+    command. A password field can block Escape. If macOS refuses the tap,
+    Save and Restore leave the desktop visible and direct the user to
+    **Cancel** in Workspaces. The fallback adds no input listener.
   - If Focus mode is on, BetterTile ends it first, because it minimizes windows.
     **Save Current Layout**, **Update from Current Desktop** and an automatic
     Apply do this too, on their own desktop. They do it without the steps above,
@@ -910,50 +911,81 @@ ownership, overlap, unsettled frames, and retry failure or degradation.
 Failure messages contain no system error text and use zero elapsed milliseconds.
 Regression tests use the same callback with a fake clock.
 
-## Temporary setup panel in local Debug builds
+## Save and Restore progress panel
 
-On 2026-12-28 the maintainer approved a written design for a local test.
-Approval is limited to the original test installations and is separate
-from approval for the read-only Space checks. It covers only a new
-BetterTile progress panel for **Save Current Setup** or **Restore Setup**.
-It requires both `DEBUG` and `BETTERTILE_LOCAL_SETUP_LAYER` on macOS 26 or 27. Standard
-Debug and Release builds exclude the private implementation. No project
-setting enables it. Distribution or wider use needs a new decision.
+**Decision.** The maintainer approved a local Debug test on 2026-12-28.
+On 2026-12-29 the maintainer separately approved the
+[design for standard builds](https://github.com/LMC-Karma/BetterTile/issues/375)
+for **Save Current Setup** and **Restore Setup**. The limit is one new
+BetterTile panel on macOS 26 or 27. This includes the directly distributed
+Release build. The Dock plug-in has no part in it. The read-only desktop
+checks have a [separate approval](#private-window-observations).
 
-On macOS 27.0.1 the public panel moved during a desktop switch in
-all 24 tested AppKit configurations. A higher window level did not
-prevent the slide. The test keeps the illustration,
-arrows and app icons in place without changing macOS animation settings.
+**Benefit and alternative.** On macOS 27.0.1 the panel slid with the
+desktop in all 24 public AppKit configurations tested. A temporary
+WindowServer layer keeps the illustration, arrows and icons in place while
+macOS switches desktops. BetterTile leaves system animations alone.
 
-- **Scope.** `WindowCoordinator` creates a transparent, click-through
-  panel. It verifies the window number, AppKit object and owning process.
-  The [private bridge](../Sources/BetterTileMacOS/SetupPanelSession.swift)
-  creates a temporary non-user Space at level zero. It attaches only that
-  panel and checks its membership. It never targets an existing desktop,
-  another window or the current Space. It does not turn off desktop motion.
-  The [API reference](API_REFERENCE.md#local-debug-setup-panel) lists each call.
-- **Data.** The window number, desktop IDs and temporary ID stay in memory.
-  The test adds no title or pixel reads, keystrokes, permission, dependency,
-  network request, privileged service, injection or system preference change.
-- **Failure and control.** `disablePrivateAPIs` disables the experiment.
-  The bridge resolves all functions, including cleanup, before use. It
-  rejects an unreadable desktop list, zero, a sentinel or an ID that
-  belongs to a managed Space. A failed or lost attachment discards the
-  panel. AppKit shows the smaller notice while desktops change. The next
-  update or result checks membership again. Escape, lock, sleep, a change
-  of session, shutdown or dismissal orders out the panel. Cleanup hides
-  and destroys only the private layer created for this command.
-- **Risk.** A macOS change could move or hide the panel, leave it in the
-  way or crash the test app. The private calls have no compatibility
-  guarantee. Quit the test app and use a standard build to remove this
-  code path. Recheck attachment and cleanup after each macOS update.
-- **Checks.** Fake panels cover invalid IDs, failed and lost attachments,
-  repeat commands, cancellation and cleanup. With the switch off, signed
-  local probes on macOS 26.6.2 and 27.0.1 created no layer. With it on,
-  both probes verified attachment and closed two invisible panels without
-  taking focus. On macOS 27.0.1 the Save and Restore panels stayed in place
-  through desktop changes. On macOS 26.6.2 the test covered panel
-  attachment and cleanup without switching desktops or running Save or Restore.
+**Scope.** [WindowCoordinator](../Sources/BetterTileMacOS/SetupPanelSession.swift)
+resolves all [nine SkyLight functions](API_REFERENCE.md#save-and-restore-progress-panel),
+including cleanup, before it creates a layer. Three calls read the connection,
+managed Spaces and panel membership. The other six create a non-user Space,
+set its level, show it, attach the panel, hide it and destroy it. These calls
+do not switch a user desktop or move another app's window.
+
+- Check the desktop map, including each display's current Space. Reject
+  invalid layer IDs and any ID already in the map. Never hide or destroy
+  a rejected ID.
+- Start with a transparent, nonactivating panel that passes clicks through.
+  Check its window number, AppKit object, process ID and the connection
+  before creating the layer and again before attaching the panel. Require
+  exactly one membership, on the new layer, before showing the cover.
+- Check membership on progress updates, after a move and before the result.
+  On failure, discard the panel and use a smaller AppKit card. Never retry
+  the layer on each step. A missing symbol, an unsupported macOS version
+  or either off switch also selects the card during desktop travel.
+  Save and Restore require the Escape listener to start before requesting
+  the cover. Secure input also prevents a new cover.
+- Order the panel out before cleanup. Hide and destroy the layer once,
+  only on the connection that created it. Dismiss on Escape, replacement,
+  sleep, session interruption, shutdown or the end of the result.
+
+**Data.** The layer uses Space IDs, the connection ID, the panel's window
+number and the owning process ID in memory. The background is an
+illustration. The layer reads no window titles or contents, takes no screen
+image and saves or sends nothing. It adds no permission, dependency,
+privileged process or change to signing.
+
+**Recovery.** A click uncovers the desktop without clicking through to a
+hidden window. Escape cancels the command and removes the cover before the
+return trip. A password field can block Escape. Use **Cancel** in Workspaces
+in that case. A wait for input, two seconds waiting for an app window or
+eight seconds of unchanged progress on the layer also reveals the desktop
+without cancelling the command. An incomplete result uses a smaller card
+with Details. The [panel switch](../SECURITY.md#private-apis)
+`disableSetupPanelLayer` keeps desktop lookup available. The broader
+`disablePrivateAPIs` switch also disables that lookup.
+
+**Remaining risk.** Apple can change a private function without notice.
+A changed calling convention can crash BetterTile even when the symbol is
+present. A changed reply could misidentify a window or Space. The cover
+could move or remain visible. The timers and Escape need a responsive app.
+If the cover stays up, quit BetterTile, use Force Quit if necessary and
+disable the layer before relaunching. Recheck attachment, travel and cleanup
+after macOS updates. A new macOS major version needs a separate decision.
+
+**Checks.** Tests use fake panels for invalid IDs, loss of ownership,
+failed and lost attachments, timeouts, Escape, a missing Escape listener,
+replacement and cleanup. Signed probes on macOS 26.6.2 and 27.0.1 verified
+attachment, progress, completion and cleanup without taking focus. Each
+off switch prevented layer creation. On macOS 27.0.1 the Save and Restore
+panels stayed in place across six desktop switches. No movement or
+disappearance occurred in 205 Save samples or 391 Restore samples.
+A test lookup with a missing cleanup symbol selected the smaller card
+through both checkmarks.
+After forced termination of a test process, its transparent window disappeared
+and a new panel attached and closed normally. These probes do not run a
+complete Save or Restore. The macOS 26.6.2 probe did not switch desktops.
 
 ## Private window observations
 
@@ -973,8 +1005,10 @@ and never prevents launch.
 
 macOS has no public way to ask which desktops a display has, which one is
 current or which desktop holds a window. BetterTile asks WindowServer with
-three private functions. All calls are in one file,
+three private functions in
 [NativeDesktopObservationProvider.swift](../Sources/BetterTileMacOS/NativeDesktopObservationProvider.swift).
+The [progress panel](#save-and-restore-progress-panel) also uses these
+functions to check its own connection, layer and window.
 
 | Function | What it returns |
 | --- | --- |

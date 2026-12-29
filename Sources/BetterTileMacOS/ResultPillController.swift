@@ -257,7 +257,7 @@ public final class ResultPillController {
 
     public var overlayAppearance = OverlayAppearance() {
         didSet {
-            (panel.contentView as? OverlayGlassView)?.overlayAppearance = overlayAppearance
+            pillContent.overlayAppearance = overlayAppearance
             (panel.contentView as? SetupProgressView)?.overlayAppearance = overlayAppearance
         }
     }
@@ -304,9 +304,7 @@ public final class ResultPillController {
             backing: .buffered,
             defer: true
         ), loadApplicationIcon: SetupApplicationStrip.installedIcon)
-#if DEBUG && BETTERTILE_LOCAL_SETUP_LAYER
-        makeSetupSession = WindowCoordinator.makeLocalSetupSession
-#endif
+        makeSetupSession = WindowCoordinator.makeSetupSession
     }
 
     init(panel: NSPanel, clock: BetterTileClock = .live,
@@ -349,7 +347,7 @@ public final class ResultPillController {
                      allowsFollowUp: @escaping @MainActor () -> Bool = { true }) {
         let interval = Self.signposter.beginInterval("showResultPill")
         defer { Self.signposter.endInterval("showResultPill", interval) }
-        guard let mainFrame = NSScreen.screens.first?.frame else { return }
+        guard let mainFrame = NSScreen.screens.first?.frame else { hide(); return }
         dismissalTask?.cancel()
         presentationID = UUID()
         visibleKind = feedback.kind
@@ -447,15 +445,17 @@ public final class ResultPillController {
                               work: BTRect, main: CGRect, display: BTRect? = nil) {
         // A Space may temporarily report the panel as offscreen. The command,
         // not this transient visibility, owns the panel and the turn.
-        var continues = showsProgress && isShowingSetup
+        var continues = showsProgress && (panel.contentView as? SetupProgressView)?.operation == setup.operation
         let starting = !continues
         if let session = setupSession, starting || !session.isAttached() {
             restorePillContent()
             continues = false
         }
-        if starting, setup.maySwitchDesktops, !step.isEmpty, work.size.width >= 448, work.size.height >= 355,
+        let fullFrame = CoordinateConverter.toAppKit(display ?? work, mainScreenFrame: main)
+        if starting, setup.maySwitchDesktops, !step.isEmpty, setup.canStopWithEscape, !setup.isWaitingForUser,
+           SetupProgress.fitsAppCard(in: work), SetupProgress.fitsBackdrop(fullFrame.size),
            PopupGlass.showsGlass(overlayAppearance, options: displayOptions()),
-           let session = makeSetupSession?(CoordinateConverter.toAppKit(display ?? work, mainScreenFrame: main)) {
+           let session = makeSetupSession?(fullFrame) {
             ordinaryPanel.orderOut(nil)
             restorePillContent()
             setupSession = session
@@ -470,18 +470,37 @@ public final class ResultPillController {
             showActions([])
             view = SetupProgressView(clock: clock, reduceMotion: reduceMotion,
                                      displayOptions: displayOptions, loadIcon: loadApplicationIcon)
-            view.requestFrame = { [weak self, weak panel = self.panel, weak view] frame, coversDesktop in
-                guard let panel, let view, panel.contentView === view else { return }
-                let passClicks = (!coversDesktop || self?.carryShielded == true) && view.issueView == nil
+            view.requestFrame = { [weak self, weak view] frame, coversDesktop in
+                guard let self, let view, self.panel.contentView === view else { return }
+                // A click, a prompt or a stall retires the layer. Keep the same
+                // view so the next update cannot cover the user's windows again.
+                let returning = !coversDesktop && self.setupSession != nil
+                if returning, let session = self.setupSession {
+                    self.setupSession = nil
+                    view.fixedDuringTravel = false
+                    session.close()
+                    self.ordinaryPanel.collectionBehavior = behavior
+                    self.ordinaryPanel.contentView = view
+                }
+                let panel = self.panel
+                let passClicks = (!coversDesktop || self.carryShielded) && view.issueView == nil
                 if panel.hasShadow == coversDesktop { panel.hasShadow = !coversDesktop }
                 if panel.ignoresMouseEvents != passClicks { panel.ignoresMouseEvents = passClicks }
                 if panel.frame != frame { panel.setFrame(frame, display: true) }
+                if returning {
+                    panel.alphaValue = 1
+                    panel.orderFrontRegardless()
+                }
             }
             view.overlayAppearance = overlayAppearance
             panel.contentView = view
         }
         view.fixedDuringTravel = setupSession != nil
+        let previousFrame = panel.frame
         view.update(setup, step: step, detail: detail, work: work, main: main, display: display)
+        if let session = setupSession, session.panel.frame != previousFrame, !session.isAttached() {
+            view.revealWindows()
+        }
         if !continues {
             panel.alphaValue = 1
             view.fadeInContents()
@@ -551,13 +570,14 @@ public final class ResultPillController {
     }
 
     private func restorePillContent() {
-        guard let setup = panel.contentView as? SetupProgressView else { return }
-        setup.stop()
+        let setup = panel.contentView as? SetupProgressView
+        setup?.stop()
         if let session = setupSession {
-            session.close()
             setupSession = nil
+            session.close()
             return
         }
+        guard setup != nil else { return }
         panel.ignoresMouseEvents = true
         panel.hasShadow = true
         panel.contentView = pillContent
