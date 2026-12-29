@@ -207,6 +207,8 @@
     if(block){
       select(block.id)
       dock.scrollIntoView({behavior:'instant',block:'start'})
+      // On a phone the carousel can be in view too. The linked demo plays until it leaves the screen.
+      if(!reduce.matches)chosen=active
       viewport()
     }
   }
@@ -227,7 +229,7 @@
       light?.cancel()
       if(centered && chosen!==centered)centered.pause()
       for(const {card} of groups)if(card && chosen!==card)card.pause()
-      if(autoplay)active.pause()
+      if(autoplay){active.pause();chosen=null}
       autoplay=false
     }
   })
