@@ -416,7 +416,11 @@ struct WorkspaceSettingsPage: View {
                 if runtime.model.hasAccessibilityPermission { desktopPictures.disabled(setup.busy) }
             }
             SettingsRow("Ask to Restore on Launch", caption: launchDetail) {
-                Toggle("Ask to Restore on Launch", isOn: Binding(get: { setup.restoreOnLaunch }, set: runtime.setRestoreOnLaunch))
+                // Swift 6.3.3 crashes when the bound method is passed directly to Binding.
+                Toggle("Ask to Restore on Launch", isOn: Binding(
+                    get: { setup.restoreOnLaunch },
+                    set: { runtime.setRestoreOnLaunch($0) }
+                ))
                     .labelsHidden().toggleStyle(.switch)
                     .disabled(setup.busy || (!setup.restoreOnLaunch && (setup.unreadable || !setup.hasExplicitSave)))
             }
