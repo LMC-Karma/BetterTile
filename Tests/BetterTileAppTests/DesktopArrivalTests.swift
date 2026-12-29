@@ -156,14 +156,17 @@ import Testing
         let applier = try #require(world.model.savedLayoutApplier)
         #expect(world.model.applySavedLayoutAction(file, display: world.screen.id))
         #expect(applier.waitingRequest == .apply && !applier.isBusy)
-        for _ in 0..<6 { await world.system.advance(by: .milliseconds(50)) }
-        #expect(applier.waitingRequest == nil && (applier.isBusy || applier.lastRun != nil))
+        // The final desktop check can wake at exactly 300 ms. Observe its result at that deadline.
+        #expect(await world.system.waitFor(timeout: .milliseconds(300)) {
+            applier.waitingRequest == nil && (applier.isBusy || applier.lastRun != nil)
+        })
         await world.finishCommand()
         #expect(applier.lastRun?.result.placed == 2)
         #expect(begin(.save(nil), in: world) == nil)
         #expect(applier.waitingRequest == .setup && !world.runtime.setup.busy)
-        for _ in 0..<6 { await world.system.advance(by: .milliseconds(50)) }
-        #expect(applier.waitingRequest == nil && (world.runtime.setup.busy || !world.saved.isEmpty))
+        #expect(await world.system.waitFor(timeout: .milliseconds(300)) {
+            applier.waitingRequest == nil && (world.runtime.setup.busy || !world.saved.isEmpty)
+        })
         await world.finishCommand()
         #expect(!world.saved.isEmpty)
     }
