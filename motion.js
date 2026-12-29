@@ -39,7 +39,7 @@
   const running = new Map()
   const outside = new Set()
   const accents = document.querySelectorAll(
-    '.hero .action, .screen .caption, .library h2, .library .directory, .trust-head, ' +
+    '.hero .action, .screen .caption, .library h2, .library .directory, .group-head, .card, .trust-head, ' +
     '.facts > div, #install-title, .steps > li, .faq-head, .closing-icon, #closing-title'
   )
   function watchScroll() {
@@ -70,7 +70,7 @@
     entering.forEach(({target:node, boundingClientRect:rect, rootBounds}, i) => {
       const direction = rect.top + rect.height/2 < (rootBounds?.top ?? 0) + (rootBounds?.height ?? innerHeight)/2 ? -1 : 1
       const icon = node.matches('.closing-icon')
-      const small = node.matches('.directory, .action, .caption')
+      const small = node.matches('.directory, .action, .caption, .card')
       const distance = direction * (small ? 12 : 19)
       const lift = 'cubic-bezier(.21,.6,.31,1)'
       const land = 'cubic-bezier(.4,0,.32,1)'

@@ -79,6 +79,7 @@
     clearTimeout(timer)
     timer = setTimeout(() => {
       if (drag?.active) return
+      measure() // a resize can move the slides before the observer below reports it
       const index = target ?? nearest()
       if (target!==null && Math.abs(rail.scrollLeft-points[index])>2) {
         rail.scrollTo({left:points[index],behavior:'instant'})
@@ -191,11 +192,23 @@
   land(0)
   if (!followLink()) go(0,true)
   window.addEventListener('hashchange',followLink)
-  let width = rail.clientWidth
-  new ResizeObserver(() => {
-    if (width===rail.clientWidth) return
-    width = rail.clientWidth
+  // Styles that arrive late can resize the slides while the rail keeps its width. They also move the
+  // whole page, so follow the link in the address once more, unless the visitor has already moved.
+  let unstyled = rail.scrollWidth<=rail.clientWidth
+  for (const type of ['wheel','touchstart','pointerdown','keydown']) {
+    window.addEventListener(type,() => { unstyled = false },{once:true,passive:true,capture:true})
+  }
+  const layout = () => [rail.clientWidth, rail.scrollWidth, slides[0].offsetWidth].join()
+  let size = layout()
+  const resized = new ResizeObserver(() => {
+    if (size===layout()) return
+    size = layout()
     measure()
     go(target ?? current,true)
-  }).observe(rail)
+    if (unstyled && rail.scrollWidth>rail.clientWidth) {
+      unstyled = false
+      window.dispatchEvent(new Event('hashchange')) // script.js follows links to the main player
+    }
+  })
+  for (const box of [rail, ...slides]) resized.observe(box)
 })()

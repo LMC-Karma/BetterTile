@@ -14,9 +14,10 @@ npm run dev       # preview at http://127.0.0.1:4188/
 - Edit the home page in `index.html` and `home.css`. The other pages also
   use the base styles in `styles.css`. The hand-written `404.html` uses
   absolute URLs because Pages serves it for any missing path.
-- `script.js` handles the menu, demo selection and video playback.
-  `carousel.js` moves between the seven feature demos and tracks progress
-  from each video. `motion.js` handles the headline, scroll effects and FAQ.
+- `script.js` handles the menu, demo selection and video playback. It also
+  plays the feature cards of a section one after the other. `carousel.js`
+  moves between the ten feature demos and tracks progress from each video.
+  `motion.js` handles the headline, scroll effects and FAQ.
   Check that only the visible demo plays, pausing stops progress, and
   reduced motion keeps demos paused until the visitor starts playback.
 - Product facts for the build: `content.mjs`. Brand page markup: `render.mjs`.

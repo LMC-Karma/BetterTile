@@ -45,6 +45,31 @@
   }
   let active=$('video',screen), chosen=null, autoplay=!reduce.matches
   let centered=null, pausedSlide=null
+  // The demo cards below the carousel play one after the other while their section is on the screen.
+  const groups=all('.cards').map(node=>({videos:all('video',node),card:null,held:false}))
+  const groupOf=v=>groups.find(group=>group.videos.includes(v))
+  const onScreen=v=>{
+    const r=v.getBoundingClientRect()
+    return Math.min(innerHeight,r.bottom)-Math.max(78,r.top)>=Math.min(r.height,innerHeight-78)*.6
+  }
+  // True when a card plays, so nothing else does.
+  function playCards(){
+    let playing=false
+    for(const group of groups){
+      const shown=group.videos.filter(onScreen)
+      if(playing || !shown.length || reduce.matches || group.held){
+        if(group.card && !group.card.paused)group.card.pause()
+        if(!shown.length){group.card=null;group.held=false}
+        continue
+      }
+      const {card}=group
+      if(!card || !shown.includes(card)){card?.pause();group.card=shown[0]}
+      else if(card.ended){group.card=shown[(shown.indexOf(card)+1)%shown.length];group.card.currentTime=0}
+      if(group.card.paused)start(group.card)
+      playing=true
+    }
+    return playing
+  }
   // The rail reports only a settled slide. The player owns all play/pause
   // decisions so the overview and the feature can never compete for playback.
   $('#slides')?.addEventListener('centerchange',event=>{
@@ -77,10 +102,13 @@
   function toggle(v){
     autoplay=false
     if(v===centered)pausedSlide=v.paused?null:v
+    const group=groupOf(v)
+    if(group){group.held=!v.paused;group.card=v}
     if(v.paused){chosen=v;start(v)}
     else{chosen=null;v.pause()}
   }
   function viewport(){
+    hush()
     if(document.hidden){videos.forEach(v=>v.pause());return}
     if(chosen&&(chosen.ended||!visible(chosen))){chosen.pause();chosen=null}
     if(chosen){if(chosen.paused)start(chosen);return}
@@ -93,7 +121,7 @@
       }
       if(!centered.paused)centered.pause()
     }
-    if(!autoplay)return
+    if(playCards() || !autoplay)return
     const r=active.getBoundingClientRect()
     const area=Math.min(innerHeight,r.bottom)-Math.max(78,r.top)
     if(area>Math.min(130,r.height*.42)){
@@ -103,12 +131,30 @@
   videos.forEach(v=>{
     const btn=button(v)
     v.controls=false;btn.hidden=false
+    if(groupOf(v)){v.loop=false;v.addEventListener('ended',viewport)}
     for(const e of ['play','pause'])v.addEventListener(e,()=>sync(v))
     btn.addEventListener('click',()=>toggle(v))
     v.addEventListener('click',()=>toggle(v))
     sync(v)
   })
   toolbar.addEventListener('click',()=>toggle(active))
+  // Only the overview has sound. It starts muted, and a press on this button is the only way to turn
+  // sound on. Leaving the overview, the page or the tab mutes it again, so scrolling back stays silent.
+  const tour=$('#tour video'), sound=$('.sound')
+  const syncSound=()=>{
+    sound.dataset.state=tour.muted?'off':'on'
+    sound.setAttribute('aria-label',tour.muted?'Turn sound on':'Turn sound off')
+  }
+  const hush=()=>{if(!tour.muted&&(document.hidden||tour!==active||!visible(tour)))tour.muted=true}
+  sound.addEventListener('click',()=>{
+    tour.muted=!tour.muted
+    if(!tour.muted&&tour.paused)toggle(tour)
+    syncSound() // loading the film drops a waiting volumechange event
+  })
+  tour.addEventListener('volumechange',syncSound)
+  tour.addEventListener('pause',hush)
+  document.addEventListener('visibilitychange',hush)
+  sound.hidden=false;syncSound()
   function indicator(){
     const selected=$('.picker [aria-pressed=true]'),slider=$('.picker i')
     slider.hidden=!selected
@@ -132,7 +178,7 @@
     if(!block)return
     const next=$('video',block), changed=next!==active
     if(changed){active.pause();chosen=null}
-    active=next
+    active=next;hush()
     for(const panel of panels)panel.inert=panel!==block
     for(const b of choices)b.setAttribute('aria-pressed',String(b.dataset.pick===key))
     indicator();sync(next)
@@ -161,6 +207,8 @@
     if(block){
       select(block.id)
       dock.scrollIntoView({behavior:'instant',block:'start'})
+      // On a phone the carousel can be in view too. The linked demo plays until it leaves the screen.
+      if(!reduce.matches)chosen=active
       viewport()
     }
   }
@@ -180,7 +228,8 @@
     if(reduce.matches){
       light?.cancel()
       if(centered && chosen!==centered)centered.pause()
-      if(autoplay)active.pause()
+      for(const {card} of groups)if(card && chosen!==card)card.pause()
+      if(autoplay){active.pause();chosen=null}
       autoplay=false
     }
   })
