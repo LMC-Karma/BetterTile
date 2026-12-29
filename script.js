@@ -187,15 +187,17 @@
         glow()
         const glyph=$('.picker [aria-pressed=true] svg')
         if(!reduce.matches){
-          const mid={linked:'translateX(2px)',adaptive:'scale(1.11)',wheel:'rotate(45deg)',tabbed:'translateY(-3px)',tour:'scale(1.1)'}
+          const mid={linked:'translateX(2px)',adaptive:'scale(1.11)',wheel:'rotate(45deg)',tabbed:'translateY(-3px)',tour:'scale(1.1)',workspaces:'rotate(90deg)'}
+          const end={wheel:'rotate(90deg)',workspaces:'rotate(180deg)'}
           glyph.getAnimations().forEach(a=>a.cancel())
-          glyph.animate([{transform:'none'},{transform:mid[key],offset:.45},{transform:key==='wheel'?'rotate(90deg)':'none'}],{duration:420,easing:'ease-in-out'})
+          glyph.animate([{transform:'none'},{transform:mid[key],offset:.45},{transform:end[key]??'none'}],{duration:420,easing:'ease-in-out'})
         }
       }
       autoplay=false;chosen=next
-      if(!visible(next)||dock.getBoundingClientRect().top<74){
-        dock.scrollIntoView({behavior:'instant',block:'start'})
-        toolbar.focus({preventScroll:true})
+      // The play button sits below the film on small screens.
+      const bottom=Math.max(next.getBoundingClientRect().bottom,button(next).getBoundingClientRect().bottom)
+      if(dock.getBoundingClientRect().top<78 || bottom>innerHeight){
+        dock.scrollIntoView({behavior:visible(next)?'auto':'instant',block:'start'})
       }
       start(next)
     }

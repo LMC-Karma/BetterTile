@@ -91,18 +91,24 @@ for (const tag of videos) {
 }
 assert(/<article id="tour">\s*<figure/.test(html),'Overview leads the demo player');
 const choices = [...html.matchAll(/data-pick="([^"]+)"/g)].map(match => match[1]);
-assert.deepEqual(choices, ['tour','linked','adaptive','tabbed','wheel'], 'Overview and four demo choices');
+assert.deepEqual(choices, ['tour','linked','adaptive','tabbed','wheel','workspaces'], 'Restore follows Wheel in the main player');
+const targets = [...html.matchAll(/<button [^>]*data-pick="[^"]+"[^>]*aria-controls="([^"]+)"/g)].map(match => match[1]);
+assert.deepEqual(targets, choices, 'Each demo button controls its own panel');
 const panels = [...html.matchAll(/<article id="([^"]+)"><figure/g)].map(match => match[1]);
 assert.deepEqual(panels, choices, 'Each choice has a demo in the player');
 const slides = [...html.matchAll(/<article id="([^"]+)" class="feature slide"/g)].map(match => match[1]);
 const dots = [...html.matchAll(/class="rail-dot"[^>]*aria-controls="([^"]+)"/g)].map(match => match[1]);
-assert.equal(slides.length, 10, 'Ten feature demos');
+assert.equal(slides.length, 9, 'Nine feature demos');
+const positions = [...html.matchAll(/aria-roledescription="slide" aria-label="([^"]+)"/g)].map(match => match[1]);
+assert.deepEqual(positions, slides.map((_,i) => `${i+1} of ${slides.length}`), 'Slide positions match the feature carousel');
 assert.deepEqual(dots, slides, 'Each progress dot targets its slide in order');
 const cards = [...html.matchAll(/<article id="([^"]+)" class="feature card(?: card-lead)?"/g)].map(match => match[1]);
 assert.equal(cards.length, 8, 'Eight demo cards');
 assert.equal(new Set([...choices, ...slides, ...cards]).size, videos.length, 'All demos have distinct targets');
 assert(html.includes('aria-label="Play carousel"'), 'Playback control for the carousel');
 assert(html.includes('<source src="assets/media/overview.mp4"'),'The tour is the overview video');
+const restore = html.match(/<article id="workspaces">([\s\S]*?)<\/article>/)?.[1] || '';
+assert(restore.includes('id="restore"') && restore.includes('src="assets/media/workspaces.mp4"'), 'Both Workspaces links lead to the Restore demo');
 // Phones (600 px and narrower) get the small -phone encode; the desktop file stays the fallback after it.
 for (const [, inner] of html.matchAll(/<video\b[^>]*>([\s\S]*?)<\/video>/g)) {
   const sources = [...inner.matchAll(/<source\b[^>]*>/g)].map(([tag]) => tag);
@@ -123,7 +129,7 @@ for (const file of ['index.html','acknowledgements.html']) assert((await read(fi
 assert((await read('404.html')).includes(`href="${SITE}privacy.html"`),'404.html links the privacy notice');
 assert((await read('sitemap.xml')).includes(`<loc>${SITE}privacy.html</loc>`),'Sitemap lists the privacy notice');
 // The app README on main links these anchors and GIFs.
-for (const id of ['overview','features','bento','adaptive','linked','snapping','saved-layouts','workspaces','tabbed','wheel','keyboard','more','window-switcher','dock-previews','desktop-bar','focus-effects','glide','shortcuts','install','privacy','faq'])
+for (const id of ['overview','features','bento','adaptive','linked','snapping','saved-layouts','workspaces','restore','tabbed','wheel','keyboard','more','window-switcher','dock-previews','desktop-bar','focus-effects','glide','shortcuts','install','privacy','faq'])
   assert.equal((html.match(new RegExp(`\\sid="${id}"`,'g'))||[]).length,1,`Anchor #${id}`);
 for (const stem of gifs) await access(`assets/media/gifs/bettertile-${stem}.gif`);
 assert.deepEqual((await readdir('assets/media/gifs')).sort(),gifs.map(stem=>`bettertile-${stem}.gif`).sort(),'Only the GIFs the app README links are published');
