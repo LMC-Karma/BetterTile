@@ -157,7 +157,7 @@ launching. The approved list, validation, and fallbacks are in
 [Private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
 
 The maintainer also approved a [temporary Save and Restore panel](docs/SECURITY_DISCLOSURES.md#temporary-setup-panel-in-local-debug-builds)
-for a local Debug test on two Macs. It can create and remove a private
+for a limited local Debug test. It can create and remove a private
 WindowServer layer for one BetterTile panel. Standard Debug and Release
 builds exclude this experiment. The same private API switch disables it.
 

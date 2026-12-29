@@ -14,7 +14,7 @@
 - After:
 - Checks run and results:
 - Tests kept (name the bug each one catches), or "none":
-- Live checks on a Mac (Mac model, macOS version, displays/Spaces), or "not run":
+- Live checks (macOS versions and behavior tested, or "not run"):
 - What could not be checked and why:
 
 ## Limits
@@ -31,3 +31,5 @@ handling. Record each disclosure in
 [docs/SECURITY_DISCLOSURES.md](../docs/SECURITY_DISCLOSURES.md). Write `None` or name each affected area and link its required design
 discussion, approval, test evidence, and disclosure. Also report changes to
 private APIs, licensing or provenance, updates, and architecture.
+
+<!-- Keep any agent credit to one short line with the tool name. Omit model lists. -->

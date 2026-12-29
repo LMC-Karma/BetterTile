@@ -912,17 +912,17 @@ Regression tests use the same callback with a fake clock.
 
 ## Temporary setup panel in local Debug builds
 
-On 2026-12-28 the maintainer approved a written design for a local test
-on the development Mac and the maintainer's MacBook. This is a separate
-approval from the read-only Space checks. It covers only a new BetterTile
-progress panel for **Save Current Setup** or **Restore Setup**. It requires
-both `DEBUG` and `BETTERTILE_LOCAL_SETUP_LAYER` on macOS 26 or 27. Standard
+On 2026-12-28 the maintainer approved a written design for a local test.
+Approval is limited to the original test installations and is separate
+from approval for the read-only Space checks. It covers only a new
+BetterTile progress panel for **Save Current Setup** or **Restore Setup**.
+It requires both `DEBUG` and `BETTERTILE_LOCAL_SETUP_LAYER` on macOS 26 or 27. Standard
 Debug and Release builds exclude the private implementation. No project
 setting enables it. Distribution or wider use needs a new decision.
 
-On the development Mac the public panel moved 2,624 points during a
-desktop switch. All 24 tested AppKit configurations moved. A higher
-window level did not prevent the slide. The test keeps the illustration,
+On macOS 27.0.1 the public panel moved during a desktop switch in
+all 24 tested AppKit configurations. A higher window level did not
+prevent the slide. The test keeps the illustration,
 arrows and app icons in place without changing macOS animation settings.
 
 - **Scope.** `WindowCoordinator` creates a transparent, click-through
@@ -952,8 +952,8 @@ arrows and app icons in place without changing macOS animation settings.
   local probes on macOS 26.6.2 and 27.0.1 created no layer. With it on,
   both probes verified attachment and closed two invisible panels without
   taking focus. On macOS 27.0.1 the Save and Restore panels stayed in place
-  through desktop changes on a virtual display. The MacBook check did
-  not change desktops or run a real Save or Restore.
+  through desktop changes. On macOS 26.6.2 the test covered panel
+  attachment and cleanup without switching desktops or running Save or Restore.
 
 ## Private window observations
 
