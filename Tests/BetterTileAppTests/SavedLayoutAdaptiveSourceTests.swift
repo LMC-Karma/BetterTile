@@ -112,10 +112,11 @@ import Testing
         }
         if target == .bento { world.model.setActiveMode(.bento, on: world.screen.id) }
         await world.settle()
-        let taken = try #require(mail), known = try #require(known(world))
-        try #require(known.isPlaced == (kind == .alone) && known.floating == (kind == .alone ? [] : [taken])
-            && known.automatic == (kind == .withoutRoom ? [taken] : []), "\(known)")
-        let scene = Scene(world: world, applier: applier, mail: taken, notes: notes, before: world.frames, known: known)
+        let taken = try #require(mail)
+        let sourceState = try #require(known(world))
+        try #require(sourceState.isPlaced == (kind == .alone) && sourceState.floating == (kind == .alone ? [] : [taken])
+            && sourceState.automatic == (kind == .withoutRoom ? [taken] : []), "\(sourceState)")
+        let scene = Scene(world: world, applier: applier, mail: taken, notes: notes, before: world.frames, known: sourceState)
         guard isApplied else { return scene }
         let run = try await world.apply(target == .bento ? DesktopWorld.columns("Mail", "Notes") : DesktopWorld.halves("Mail", "Notes"))
         try #require(run.result.placed == 2 && world.place(taken) == 1 && applier.canUndo, "\(run.presentation.message)")
