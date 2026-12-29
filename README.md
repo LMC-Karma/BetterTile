@@ -31,11 +31,6 @@
 </p>
 
 <p align="center">
-  <strong>This page describes the next release.</strong> The latest download, 0.7.4, does not yet have Desktop
-  Workspaces,<br> Window Switcher, Desktop Bar, Window Previews, Glide, focus effects, Layout Wheel presets or the Features page.
-</p>
-
-<p align="center">
   <a href="https://github.com/LMC-Karma/BetterTile/releases/latest"><img src="https://img.shields.io/github/v/release/LMC-Karma/BetterTile?include_prereleases&label=release" alt="Latest release"></a>
   <a href="https://github.com/LMC-Karma/BetterTile/actions/workflows/ci.yml"><img src="https://github.com/LMC-Karma/BetterTile/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="#what-you-need"><img src="https://img.shields.io/badge/platform-macOS%2026%2B-lightgrey.svg" alt="macOS 26 or later"></a>
@@ -119,13 +114,18 @@
   Cross-display tab dragging is unavailable.
 </p>
 
-<h3 align="center" id="saved-layouts">Saved Layouts</h3>
+<h3 align="center" id="saved-layouts">Workspaces and Saved Layouts</h3>
 
 <p align="center">
-  Save a desktop's arrangement and bring it back with one click. <strong>Undo Apply</strong> puts the windows back.<br>
-  Each pane can prefer apps or an <strong>App Group</strong>. Bind a layout to a set of displays to apply it when they connect.<br>
-  <em>Next release:</em> Apply also brings windows from other desktops and opens an app that is closed.<br>
-  <a href="docs/SAVED_LAYOUTS.md#desktop-workspaces">Desktop Workspaces</a> lets you name a Space, set its default and remember a different arrangement.
+  In <a href="docs/SAVED_LAYOUTS.md#desktop-workspaces">Workspaces</a>, choose <strong>Save Current Setup</strong> to remember the apps, positions and mode on each desktop.<br>
+  <strong>Restore Setup</strong> brings those windows back across your displays. Each app decides which documents to reopen.<br>
+  With <strong>Ask to Restore on Launch</strong> enabled, BetterTile waits for you to choose <strong>Restore</strong> or <strong>Not Now</strong>.
+</p>
+
+<p align="center">
+  Use <a href="docs/SAVED_LAYOUTS.md#apply">Saved Layouts</a> for an arrangement you can reuse on any desktop.<br>
+  <strong>Apply</strong> can open apps and bring windows from another desktop. <strong>Undo Apply</strong> puts moved windows back.<br>
+  Choose preferred apps or an <strong>App Group</strong> for each pane. Link a layout to a set of displays to apply it when they connect.
 </p>
 
 <p align="center">
@@ -330,14 +330,13 @@ Read the [privacy notice](https://lmc-karma.github.io/BetterTile/privacy.html)
 for how the website, the app, and bug reports handle data. Read
 [Security and privacy](SECURITY.md) for the policy and vulnerability
 reporting, and [Security disclosures](docs/SECURITY_DISCLOSURES.md) for the
-input scope, network disclosure, private observations, and fallback behavior.
+input scope, network disclosure, private APIs and fallback behavior.
 
 ## Known limits
 
-These come from macOS or from the design. There is no setting that changes them.
-
-- **Windows stay on their desktop.** BetterTile does not move windows between
-  macOS desktops.
+- **Moving windows between desktops needs desktop shortcuts.** Restore Setup
+  and Apply use your macOS Mission Control shortcuts. With **Use desktop
+  shortcuts** off, BetterTile leaves windows on their current desktop.
 - **Tabbed needs Stage Manager off.** With Stage Manager on, dragging a group
   moves only its front window.
 - **Tab groups last until you quit.** Pane assignments, followed Saved Layouts
@@ -348,9 +347,6 @@ These come from macOS or from the design. There is no setting that changes them.
 
 ## Troubleshooting
 
-Find what you see, then try the answer. Entries marked *Next release* are about
-features that 0.7.4 does not have.
-
 ### Known problems, not fixed yet
 
 - **The pinned icon still shows the old style after I choose Dark.** The Dock
@@ -358,20 +354,20 @@ features that 0.7.4 does not have.
   once. If the icon stays, remove a custom icon that you set in Finder, and open
   or delete other copies of BetterTile. Details are in the [Dock tile plug-in
   disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
-- **A quick second click on the Desktop Bar does nothing.** *Next release.* While
+- **A quick second click on the Desktop Bar does nothing.** While
   macOS slides to the new desktop, the bar moves away with the old one. Click
   again when the slide ends.
-- **BetterTile does not switch to another desktop.** *Next release.* It presses the
+- **BetterTile does not switch to another desktop.** It presses the
   macOS shortcuts **Move left a space** and **Move right a space** for you. If they
   are off, the message has a button that opens Keyboard Settings. Turn them on
   under **Keyboard Shortcuts › Mission Control**. With several displays, keep the
   pointer on the display that you want to switch. A remote-desktop or
   virtual-machine app in front can take these keys for itself. Click another app
   first.
-- **The switch passes other desktops.** *Next release.* With one display, turn on
+- **The switch passes other desktops.** With one display, turn on
   **Switch to Desktop 1** and the others in the same list. BetterTile then goes
   there directly.
-- **A shortcut stops before the window moves.** *Next release.* With Glide on, the
+- **A shortcut stops before the window moves.** With Glide on, the
   action stops if the window changes size just as you press the shortcut. Press it
   again.
 
@@ -382,7 +378,7 @@ features that 0.7.4 does not have.
   Data Access**), remove BetterTile with **−**. Then open BetterTile, choose
   **Request Access…** in Setup and turn it on again. This also helps after an
   update from 0.6.3 or older.
-- **I see icons but no window pictures.** *Next release.* Pictures need Screen
+- **I see icons but no window pictures.** Pictures need Screen
   Recording access and **Enable Window Previews…** in Settings → Window Previews.
   If macOS asks you to reopen BetterTile, do that first.
 
@@ -401,11 +397,11 @@ features that 0.7.4 does not have.
 - **A double-click on a title bar does not maximize.** BetterTile does this only
   when the double-click action in System Settings → Desktop & Dock is
   **Do Nothing**. Otherwise macOS handles it.
-- **A glow appears around a window after I move it.** *Next release.* This is the
+- **A glow appears around a window after I move it.** This is the
   focus halo. Change it in Settings → Window Layout → Focus effects.
-- **My other displays turn dark.** *Next release.* Turn off **Dim other displays**
+- **My other displays turn dark.** Turn off **Dim other displays**
   in the same place.
-- **Windows jump instead of gliding.** *Next release.* **Instant** is the default.
+- **Windows jump instead of gliding.** **Instant** is the default.
   Glide needs Screen Recording access.
 
 ### Shortcuts and mouse
@@ -417,17 +413,17 @@ features that 0.7.4 does not have.
   BetterTile cannot see every other app's shortcuts. Choose different keys.
 - **Middle-click stopped working in other apps.** The **Middle click** trigger of
   the Layout Wheel reserves that button. Turn the trigger off.
-- **⌘ Tab opens the macOS switcher.** *Next release.* macOS keeps the keys in a
+- **⌘ Tab opens the macOS switcher.** macOS keeps the keys in a
   password field, while you hold a window by its title bar, and while a desktop
   takes more than two seconds to settle.
 
 ### Desktops
 
-- **Saved Layouts or Workspaces?** *Next release.* **Save Current Layout** keeps
+- **Saved Layouts or Workspaces?** **Save Current Layout** keeps
   the windows of one desktop as a layout that you can apply again on any desktop.
   **Save Current Setup** in Workspaces keeps all desktops at once. **Restore
   Setup** reopens the apps and restores the positions and modes.
-- **Restore Setup or a layout did not bring everything back.** *Next release.* A short note
+- **Restore Setup or a layout did not bring everything back.** A short note
   names what was left out and why. Apps decide which documents they reopen. To
   move a window to another desktop, BetterTile needs **Use desktop shortcuts** in
   Desktop Bar settings and the shortcuts under **Mission Control** in the macOS
@@ -458,8 +454,8 @@ check that page for current details.
 - **[AeroSpace](https://github.com/nikitabobko/AeroSpace).** An i3-like tiling
   window manager. It uses its own virtual workspaces, not macOS Spaces, and a
   plain-text configuration and command line. Pick it for keyboard-first tiling
-  that you script. BetterTile works with native Spaces, uses a menu-bar app
-  and Settings, and does not move windows between desktops.
+  that you script. BetterTile works with native Spaces and lets you manage
+  desktops from the menu bar and Settings.
 - **[Magnet](https://magnet.crowdcafe.com/) and [Moom](https://manytricks.com/moom/).**
   Magnet snaps windows into tiles by dragging, shortcuts, or the menu bar, and it
   is on the Mac App Store. Moom offers a pop-up palette, custom actions, and
