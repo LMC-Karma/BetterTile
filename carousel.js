@@ -192,7 +192,12 @@
   land(0)
   if (!followLink()) go(0,true)
   window.addEventListener('hashchange',followLink)
-  // Styles that arrive late can resize the slides while the rail keeps its width.
+  // Styles that arrive late can resize the slides while the rail keeps its width. They also move the
+  // whole page, so follow the link in the address once more, unless the visitor has already moved.
+  let unstyled = rail.scrollWidth<=rail.clientWidth
+  for (const type of ['wheel','touchstart','pointerdown','keydown']) {
+    window.addEventListener(type,() => { unstyled = false },{once:true,passive:true,capture:true})
+  }
   const layout = () => [rail.clientWidth, rail.scrollWidth, slides[0].offsetWidth].join()
   let size = layout()
   const resized = new ResizeObserver(() => {
@@ -200,6 +205,10 @@
     size = layout()
     measure()
     go(target ?? current,true)
+    if (unstyled && rail.scrollWidth>rail.clientWidth) {
+      unstyled = false
+      window.dispatchEvent(new Event('hashchange')) // script.js follows links to the main player
+    }
   })
   for (const box of [rail, ...slides]) resized.observe(box)
 })()
