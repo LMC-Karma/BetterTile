@@ -430,7 +430,8 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
             }
         }
         let visible = windows.filter {
-            !offscreenWindowIDs.contains($0.id) && applicationHoldsUntil[$0.processIdentifier] == nil
+            !offscreenWindowIDs.contains($0.id) && !keptClosedWindowIDs.contains($0.id)
+                && applicationHoldsUntil[$0.processIdentifier] == nil
         }
         let returned = classifyUsingNativeCache(visible)
         unreadOnScreenWindowIDs = omittedButOnScreenWindowIDs
@@ -476,10 +477,9 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
     var pickerBindingRevision: UInt64 = 0
     var pickerVisitSpaces: [WindowID: NativeSpaceID] = [:]
     var unreadVisibleApplicationBundles: [String] = []
+    var unreadApplicationsOnlyOnScreen: Set<String> = []
     var unlocatedPickerBundles: Set<String> = []
     var omittedPickerProcesses: Set<Int32> = []
-    var workspaceSheetBundle: String?
-    func hasWorkspaceSheet(in bundle: String) -> Bool { workspaceSheetBundle == bundle }
     /// Simulate an ordinary WindowServer row with no AX window. Only
     /// Restore's checked sweep looks for this difference during placement.
     var omittedVisibleBundles: [String] = []
@@ -491,6 +491,30 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
         return windows
     }
     var unresolvedPickerSpaces: [WindowID: NativeSpaceID] = [:]
+    /// The apps of windows that a read left out.
+    var applicationBundles: [WindowID: String] = [:]
+    func applicationBundle(of window: WindowID) -> String? { applicationBundles[window] }
+    /// Windows that their applications closed but keep. A complete sweep never
+    /// returns them. A read of other desktops does, until their desktop shows.
+    var keptClosedWindowIDs: Set<WindowID> = []
+    private(set) var closedWindowIDs: Set<WindowID> = []
+    func keepsClosedWorkspaceWindow(processIdentifier: Int32, launchDate: Date) -> Bool {
+        windows.contains { $0.processIdentifier == processIdentifier && closedWindowIDs.contains($0.id) }
+    }
+    var suspectedClosedWindowIDs: Set<WindowID> = []
+    /// The application no longer answers for its closed windows. Only their desktop is known.
+    var closedWindowsAnswer = true
+    private var closedOnce: Set<WindowID> = []
+    /// The first look only notes a closed window, as in the real window system.
+    func confirmClosedWindows() {
+        let found = keptClosedWindowIDs.filter(showsClosed)
+        closedWindowIDs.formUnion(found.intersection(closedOnce))
+        closedOnce = found
+    }
+    private func showsClosed(_ id: WindowID) -> Bool {
+        guard keptClosedWindowIDs.contains(id), let desktop = desktopObservation else { return false }
+        return desktop.windowMembership[id].map { !$0.isDisjoint(with: desktop.currentSpaceByDisplay.values) } == true
+    }
     var minimizedMembership: [WindowID: Set<NativeSpaceID>] = [:]
     func desktopForRestoring(_ ids: Set<WindowID>, in desktop: NativeDesktopObservation) -> NativeDesktopObservation {
         var supplemental = desktop
@@ -510,7 +534,11 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
 
     func pickerWindows(includeRemote: Bool, app: String?) throws -> [WindowSnapshot] {
         lastPickerScope = (includeRemote, app)
-        return try visibleWindows()
+        let visible = try visibleWindows()
+        guard includeRemote else { return visible }
+        return visible + windows.filter {
+            closedWindowsAnswer && keptClosedWindowIDs.contains($0.id) && !closedWindowIDs.contains($0.id) && !showsClosed($0.id)
+        }
     }
 
     func withPickerWindow(_ id: WindowID, asOf revision: UInt64, remote: Bool,
@@ -816,6 +844,7 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
         if let physicalSpace { desktopObservation?.currentSpaceByDisplay[mainDisplay.id] = physicalSpace }
         return desktopObservation
     }
+    func desktopMotion(checking departures: DesktopDepartureCheck?) -> [DisplayID: NativeDesktopMotion]? { [:] }
     func observeApplicationEnforcedMinimum(
         windowID: WindowID,
         requested: BTRect,

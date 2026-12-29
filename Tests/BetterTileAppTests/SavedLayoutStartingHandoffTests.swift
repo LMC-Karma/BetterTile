@@ -8,7 +8,7 @@ import Testing
 struct SavedLayoutStartingHandoffTests {
 
     @Test(arguments: [false, true])
-    func outsideApplyRefusesFastSettingsStartupAndPreservesRunAndUndo(wheel: Bool) async throws {
+    func outsideApplyFollowsAFastSettingsStartupAndKeepsItsUndo(wheel: Bool) async throws {
         let f = try SavedLayoutActionFixture(); defer { f.close() }
         let applier = try #require(f.model.savedLayoutApplier)
         let session = SavedLayoutApplySession(applier: applier)
@@ -17,7 +17,6 @@ struct SavedLayoutStartingHandoffTests {
         defer { applier.didFinish = originalFinish }
         var attempted = false
         var accepted: Bool?
-        var reason: String?
         let wheelTarget = try #require(f.model.captureLayoutWheelTarget())
         var originalRun: Date?
         var writesAtFinish: [WindowID: Int]?
@@ -32,20 +31,18 @@ struct SavedLayoutStartingHandoffTests {
             } else {
                 accepted = f.model.applySavedLayoutAction(f.url.lastPathComponent)
             }
-            reason = f.model.savedLayoutActions.message
         }
         session.apply(document: f.document, displayID: f.other.id)
         try await waitForSavedLayoutState("The Apply tasks did not finish startup.") {
-            attempted && !session.isStarting && !applier.isBusy && applier.lastRun != nil
+            attempted && !session.isStarting && !applier.isBusy && applier.lastRun?.date != originalRun
         }
         #expect(attempted)
-        if !wheel { #expect(accepted == false) }
-        #expect(reason == "Another layout is applying. Try again when it finishes.")
-        #expect(applier.lastRun?.date == originalRun)
+        if !wheel { #expect(accepted == true) }
+        #expect(f.model.statusMessage == nil && f.model.savedLayoutActions.message == nil)
+        #expect(applier.lastRun?.presentation.title.contains("already arranged") == true)
         #expect(f.system.frameWriteCounts == writesAtFinish)
-        #expect(session.canUndo)
-        guard session.canUndo else { return }
-        session.undo()
+        #expect(applier.canUndo)
+        applier.startUndo(displayID: f.other.id)
         try await waitForSavedLayoutState("Undo did not restore the original windows.") {
             !applier.isBusy && !applier.canUndo
         }

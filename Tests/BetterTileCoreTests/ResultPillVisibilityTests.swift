@@ -8,13 +8,18 @@ struct ResultPillVisibilityTests {
         return object["resultPills"] as? String
     }
 
-    /// A configuration saved before this setting existed keeps today's pills.
-    @Test func missingKeyDecodesAsAlways() throws {
-        let legacy = try ConfigurationStore.decode(Data(#"{"schemaVersion":12,"showDockIcon":true}"#.utf8))
-        #expect(legacy.resultPills == .always)
-        #expect(legacy.showDockIcon)
-        let older = try ConfigurationStore.decode(Data(#"{"schemaVersion":11}"#.utf8))
-        #expect(older.resultPills == .always)
+    @Test(arguments: [11, 12]) func missingKeyDecodesAsProblemsOnly(schema: Int) throws {
+        let decoded = try ConfigurationStore.decode(Data(#"{"schemaVersion":\#(schema),"showDockIcon":true}"#.utf8))
+        #expect(decoded.resultPills == .problemsOnly)
+        #expect(decoded.showDockIcon)
     }
 
+    /// A stored choice stays, including the earlier default, and keeps its saved spelling.
+    @Test(arguments: [
+        (ResultPillVisibility.always, "always"), (.problemsOnly, "problemsOnly"), (.never, "never"),
+    ]) func storedValueSurvivesDecodeAndEncode(value: ResultPillVisibility, stored: String) throws {
+        let decoded = try ConfigurationStore.decode(Data(#"{"schemaVersion":12,"resultPills":"\#(stored)"}"#.utf8))
+        #expect(decoded.resultPills == value)
+        #expect(try storedValue(decoded) == stored)
+    }
 }

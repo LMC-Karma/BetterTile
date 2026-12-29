@@ -13,6 +13,16 @@ public struct SavedLayoutDesktop: Hashable, Sendable {
 public enum SavedLayoutIssueKind: Equatable, Sendable {
     case notInstalled, notRunning, severalWindows, onAnotherDesktop
     case couldNotFit, fixedSize, stopped, stillMoving, other
+    /// Something on another desktop is not as it was before.
+    case elsewhere
+
+    /// The other windows have their places, and the user has nothing to do.
+    public var isNote: Bool {
+        switch self {
+        case .couldNotFit, .fixedSize, .notInstalled, .notRunning, .onAnotherDesktop: true
+        case .severalWindows, .stopped, .stillMoving, .other, .elsewhere: false
+        }
+    }
 }
 
 public struct SavedLayoutApplyIssue: Equatable, Sendable {
@@ -107,7 +117,9 @@ public struct SavedLayoutApplyResult: Equatable, Sendable {
             title = reasons.isEmpty ? "\(name) applied" : "\(name) applied with \(reasons.count) \(reasons.count == 1 ? "issue" : "issues")"
         }
         let message = summary + (reasons.isEmpty ? "" : ". " + reasons.map(\.message).joined(separator: " "))
-        let pillDetail = placedCount == 0 ? reasons.first.map { summary + ". " + $0.message } ?? summary : summary
+        // The first reason says why. A window that is somewhere else now is never left out.
+        let told = reasons.prefix(1) + reasons.dropFirst().filter { $0.kind == .elsewhere }
+        let pillDetail = placedCount == 0 && !told.isEmpty ? summary + ". " + told.map(\.message).joined(separator: " ") : summary
         let badges = outcomes.mapValues { outcome -> SavedLayoutResultPresentation.Slot in
             switch outcome {
             case .placed: .init(outcome: outcome, text: "Placed", detail: "Placed")

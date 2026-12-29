@@ -94,17 +94,22 @@ import Testing
         #expect(try Data(contentsOf: url) == bytes)
     }
 
-    @Test func updateRefusesPinnedRunAndDisconnectedPick() async throws {
+    @Test func updateIsPossibleAfterApply() async throws {
         let f = F(); defer { f.close() }
-        let url = try save(f); f.refresh()
+        addWindows(f); let url = try save(f); f.refresh()
         f.page.apply(f.document); try await f.finish()
-        let bytes = try Data(contentsOf: url)
+        try #require(f.session.canUndo && f.page.canUpdate)
         f.page.request(.updateFromDesktop)
         f.page.confirmUpdate()
-        #expect(f.editor.message == "Finish or undo this layout’s Apply before updating it.")
-        #expect(f.session.canUndo)
-        #expect(try Data(contentsOf: url) == bytes)
-        f.session.reset()
+        #expect(f.editor.message == "Updated from the current desktop.")
+        #expect(f.editor.url == url && f.editor.document?.mode == .manual)
+        #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test func updateRefusesADisconnectedDisplay() throws {
+        let f = F(); defer { f.close() }
+        let url = try save(f); f.refresh()
+        let bytes = try Data(contentsOf: url)
         f.page.pickDisplay(F.b.id); f.live.removeAll { $0.id == F.b.id }; f.refresh()
         f.page.request(.updateFromDesktop)
         f.page.confirmUpdate()
@@ -221,5 +226,42 @@ extension SavedLayoutPageActionTests {
         #expect(f.editor.undoStack.map(\.document) == undo && f.editor.redoStack.map(\.document) == redo)
         #expect(try Data(contentsOf: target) == targetBytes)
         #expect(f.system.frameWriteCounts.isEmpty)
+    }
+
+    /// Each card has its own Apply. It opens that layout and applies it.
+    @Test func theApplyOfACardAppliesThatLayout() async throws {
+        let f = F(); defer { f.close() }
+        addWindows(f)
+        let first = try save(f)
+        f.editor.newLayout()
+        f.editor.edit { $0 = .init(name: "Second", mode: .bento, layout: .slot("a"), slots: [.init(id: "a", bundleID: "org.example.Alpha")]) }
+        #expect(f.editor.save(as: "Second"))
+        let second = try #require(f.editor.url)
+        try #require(first != second && f.editor.load(first))
+        f.refresh()
+        let document = try SavedLayoutValidator.decode(f.editor.files.read(second))
+        #expect(f.page.canApplyCard(document, selected: false))
+        f.page.applyCard(second)
+        #expect(f.editor.selectedLibraryURL == second && f.starts == [F.a.id])
+        #expect(!f.page.canApplyCard(document, selected: false), "One Apply at a time")
+        try await f.finish()
+        // The open layout applies what the page shows.
+        f.page.applyCard(second)
+        #expect(f.starts.count == 2)
+    }
+
+    /// Unsaved edits of the open layout are not lost for an Apply of another card.
+    @Test func theApplyOfACardAsksAboutUnsavedEdits() throws {
+        let f = F(); defer { f.close() }
+        addWindows(f)
+        let first = try save(f)
+        f.editor.newLayout()
+        f.editor.edit { $0 = .init(name: "Second", mode: .bento, layout: .slot("a"), slots: [.init(id: "a", bundleID: "org.example.Alpha")]) }
+        #expect(f.editor.save(as: "Second"))
+        f.refresh()
+        f.editor.edit { $0.slots[0].prefer = [.app("org.example.Beta")] }
+        try #require(f.editor.isDirty)
+        f.page.applyCard(first)
+        #expect(f.starts.isEmpty && f.editor.selectedLibraryURL != first && f.editor.isDirty)
     }
 }

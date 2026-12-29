@@ -1078,62 +1078,6 @@ final class SavedLayoutStageAnchorView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 }
 
-/// A small picture of a layout: panes or window rectangles inside a radius-8 frame.
-/// Settings uses the default style. The menu bar picker uses `.menu`, which fits an app icon in every pane.
-struct SavedLayoutThumbnail: View {
-    enum Style { case settings, menu }
-
-    let document: SavedLayoutDocument
-    var style: Style = .settings
-    /// The open layout's card draws its panes in the accent colour.
-    var isSelected = false
-
-    var body: some View {
-        switch style {
-        case .settings: settingsBody
-        case .menu: SavedLayoutMenuThumbnail(document: document)
-        }
-    }
-
-    @ViewBuilder private var settingsBody: some View {
-        let icons = Dictionary(uniqueKeysWithValues: Set(document.slots.flatMap { $0.prefer.compactMap { preference -> String? in if case let .app(id) = preference { id } else { nil } } }).map { id in
-            let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
-                .map { NSWorkspace.shared.icon(forFile: $0.path) }
-            return (id, icon)
-        })
-        Canvas { context, size in
-            let leaves = document.layout.map { SavedLayoutCanvas.leaves($0) } ?? []
-            let panes = leaves.map { leaf in
-                (leaf.rect, SavedLayoutCanvas.slotIDs(in: leaf.node, document: document).first)
-            } + (document.windows + document.floats).map { ($0.rect, Optional($0.slot)) }
-            for (rect, slot) in panes {
-                let frame = CGRect(x: rect.x * size.width + 2, y: rect.y * size.height + 2,
-                                   width: max(1, rect.width * size.width - 4), height: max(1, rect.height * size.height - 4))
-                context.fill(Path(roundedRect: frame, cornerRadius: SavedLayoutMetrics.chipRadius),
-                             with: .color(isSelected ? Color.accentColor : SettingsColor.text3))
-                if let slot, let first = document.slots.first(where: { $0.id == slot })?.prefer.first {
-                    let icon: NSImage? = switch first {
-                    case let .app(bundle): icons[bundle] ?? nil
-                    case .group: NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)
-                    }
-                    if let icon {
-                    let edge = min(SettingsSpacing.s5, min(frame.width, frame.height) - SettingsSpacing.s1)
-                    if edge >= SettingsSpacing.s2 {
-                        context.draw(Image(nsImage: icon), in: CGRect(x: frame.midX - edge / 2, y: frame.midY - edge / 2,
-                                                                     width: edge, height: edge))
-                    }
-                    }
-                }
-            }
-        }
-        .padding(2)
-        // A recessed well in the thumbnail radius, as the card's picture.
-        .background(SettingsColor.well, in: RoundedRectangle.settings(SettingsRadius.thumbnail))
-        .overlay(RoundedRectangle.settings(SettingsRadius.thumbnail).strokeBorder(SettingsColor.controlBorder.opacity(0.4), lineWidth: 0.5))
-        .accessibilityHidden(true)
-    }
-}
-
 /// A plan or result badge: radius 4, tinted by kind.
 struct SavedLayoutPaneBadgeLabel: View {
     let badge: SavedLayoutPaneBadge

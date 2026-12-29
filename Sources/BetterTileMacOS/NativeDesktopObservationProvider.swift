@@ -86,7 +86,7 @@ enum NativeDesktopObservationParser {
         return membership
     }
 
-    private static func spaceID(from rawValue: Any?) -> NativeSpaceID? {
+    static func spaceID(from rawValue: Any?) -> NativeSpaceID? {
         guard let number = rawValue as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID()
         else { return nil }
@@ -213,6 +213,17 @@ final class NativeDesktopObservationProvider {
         }
         observation.windowMembership = membership
         return observation
+    }
+
+    /// The desktops of one window right now. Empty means that macOS places it
+    /// on no desktop. Nil means unknown.
+    func desktops(of number: CGWindowID, in desktop: NativeDesktopObservation) -> Set<NativeSpaceID>? {
+        guard let mainConnectionID, let copySpacesForWindows, number != 0,
+              let values = copySpacesForWindows(mainConnectionID(), 0x7, [NSNumber(value: number)] as CFArray)?
+                .takeRetainedValue() else { return nil }
+        return NativeDesktopObservationParser.membership(
+            from: values as NSArray, knownSpaceIDs: desktop.knownSpacesByDisplay.values.reduce(into: []) { $0.formUnion($1) }
+        )
     }
 
     /// A picker already knows the exact number and the one ordinary Space

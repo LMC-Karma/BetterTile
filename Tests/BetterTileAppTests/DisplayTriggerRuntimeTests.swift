@@ -704,8 +704,7 @@ import Testing
             h.feedback.count == 1
         }
         let feedback = try #require(h.feedback.first)
-        #expect(feedback.detail?.contains("Some windows could not be restored") == true)
-        #expect(feedback.detail?.contains("Repair Layout") == true)
+        #expect(feedback.detail?.contains("Undo puts them back") == true)
         #expect(feedback.displayID == h.second.id && feedback.automatic && feedback.isApply && feedback.offersUndo)
         #expect(h.runtime.runs["studio.json"]?.date == run.date)
         h.runtime.sessionBecameActive()

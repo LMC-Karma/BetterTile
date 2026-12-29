@@ -19,7 +19,7 @@ struct SavedLayoutNewSetup {
 }
 
 enum SavedLayoutEditorAction {
-    case new(SavedLayoutNewSetup), open(URL), importFile(URL), reload(URL)
+    case new(SavedLayoutNewSetup), open(URL, applying: Bool = false), importFile(URL), reload(URL)
     case mode(LayoutMode), preset(TabbedPreset), capture, updateFromDesktop, updateFromFile(URL), cancelDraft
 
     var allowedDuringApply: Bool {

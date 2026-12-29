@@ -367,7 +367,7 @@ extension SavedLayoutV2ApplyTests {
         await applier.undoLastApply()
         #expect(h.system.windows.map(\.frame) != before)
         #expect(applier.hasUndo && applier.canUndo)
-        #expect(applier.message == "Music could not be restored. Try Undo again.")
+        #expect(applier.message == "Music didn’t go back to its place.")
         #expect(applier.message != "Previous window frames restored.")
         #expect(applier.message?.contains("not installed") == false)
         h.system.failedFrameWriteNumbers = [:]
@@ -387,7 +387,8 @@ extension SavedLayoutV2ApplyTests {
         _ = await applier.apply(h.document())
         let previous = model.savedLayoutSessions(), writes = h.system.frameWriteCounts, raises = h.system.raiseRequests.count
         let manual = BTRect(x: 25, y: 30, width: 600, height: 400)
-        let commit = applier.commit
+        let commit = applier.commit, pause = applier.pause
+        applier.pause = { _ in throw CancellationError() } // One try only.
         applier.commit = { plan, desktop, snapshot, valid in
             h.system.windows[0].frame = manual
             return await commit(plan, desktop, snapshot, valid)
@@ -395,11 +396,11 @@ extension SavedLayoutV2ApplyTests {
         var document = h.document(); document.name = "Different"; document.mode = .manual
         document.layout = nil; document.windows = [.init(slot: "slot", rect: .init(x: 0, y: 0, width: 0.5, height: 1))]
         let result = await applier.apply(document)
-        #expect(result.placed == 0 && result.issues.map(\.message) == ["A window moved while applying. Try again."])
+        #expect(result.placed == 0 && result.issues.map(\.message) == ["A window kept moving, so nothing was changed."])
         #expect(h.system.windows[0].frame == manual)
         #expect(h.system.frameWriteCounts == writes && h.system.raiseRequests.count == raises)
         #expect(model.savedLayoutSessions() == previous && applier.hasUndo)
-        applier.commit = commit
+        applier.commit = commit; applier.pause = pause
         await applier.undoLastApply()
         #expect(h.system.windows[0].frame == original)
         #expect(model.activeMode(for: h.system.mainDisplay.id) == .manual)

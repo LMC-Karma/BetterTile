@@ -32,6 +32,9 @@ public struct WorkspaceCatalog: Sendable {
         /// when a desktop is rearranged or appears on a different display.
         public internal(set) var usesDesktopNumber = false
         public var customName: String? { usesDesktopNumber ? nil : name }
+        public func hasName(_ other: String) -> Bool {
+            name.compare(other, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
         public var remindAtSignIn: Bool
         /// A new session inherits the app default when no override is saved.
         public var defaultMode: WorkspaceDefaultMode?

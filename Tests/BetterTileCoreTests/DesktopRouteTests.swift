@@ -32,7 +32,7 @@ import Testing
         #expect(route(to: c, in: mixed) == nil, "A Space belongs to one display")
     }
 
-    @Test func aRouteAgreesOnlyAtItsTwoEndsWithNothingElseChanged() throws {
+    @Test func aRouteAgreesOnlyAtItsStopsWithNothingElseChanged() throws {
         let path = try #require(route(to: c, in: topology))
         var arrived = topology
         arrived.currentSpaceByDisplay[display] = c
@@ -41,7 +41,14 @@ import Testing
         #expect(!path.agrees(with: topology, at: c) && !path.agrees(with: arrived, at: a))
         var between = topology
         between.currentSpaceByDisplay[display] = full
-        #expect(!path.agrees(with: between, at: full))
+        #expect(path.stops == [a, full, c] && path.agrees(with: between, at: full))
+        #expect(path.crossesFullScreen)
+        between.fullscreenSpaceIDs = []
+        between.currentSpaceByDisplay[display] = a
+        #expect(route(to: c, in: between)?.crossesFullScreen == false)
+        between = topology
+        between.currentSpaceByDisplay[display] = full
+        #expect(!path.agrees(with: between, at: d), "A desktop of another display is no stop")
         let changes: [(inout NativeDesktopObservation) -> Void] = [
             { $0.desktopOrder[display] = [c, full, a] },
             { $0.knownSpacesByDisplay[display]?.remove(full) },

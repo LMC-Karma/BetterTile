@@ -28,6 +28,34 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     public private(set) var unlocatedPickerBundles = Set<String>()
     /// Current-picker evidence only. It never supplies application windows.
     public private(set) var omittedPickerProcesses = Set<pid_t>()
+    private var unreachableWindows = UnreachableWindows()
+    /// Windows that their applications closed but keep. They still have a
+    /// desktop, so only this set tells them from the open windows there.
+    public var closedWindowIDs: Set<WindowID> {
+        Set(unreachableWindows.closed.keys.compactMap {
+            identities.registeredWindow(application: $0.application, number: $0.number)
+                ?? identities.reservedVisit(application: $0.application, number: $0.number)
+        })
+    }
+    /// The caller knows that the desktops have settled since the last complete
+    /// read. Read each new window again, because that read took some time.
+    public func confirmClosedWindows() {
+        let windows = unreachableWindows.unconfirmed
+        guard !windows.isEmpty, let server = targetedWindowServerIndex(ids: Set(windows.map(\.number))),
+              let desktop = nativeDesktopProvider.observation(displays: displays(), exactWindowIDs: [:]) else { return }
+        unreachableWindows.confirmClosed { key, space in
+            desktop.currentSpaceByDisplay.values.contains(space)
+                && server.isOffscreenWindow(key.number, processIdentifier: key.application.processIdentifier)
+                && nativeDesktopProvider.desktops(of: key.number, in: desktop) == [space]
+        }
+    }
+    public func applicationBundle(of window: WindowID) -> String? { metadata.applicationKeys[window] }
+    /// Windows that looked closed when their desktop showed last. A save looks at that desktop again.
+    public var suspectedClosedWindowIDs: Set<WindowID> {
+        Set(unreachableWindows.suspects.keys.compactMap { identities.registeredWindow(application: $0.application, number: $0.number) })
+    }
+    /// The numbers of these windows and of windows on no desktop, from the last picker read.
+    public var unreachableWindowNumbers: Set<CGWindowID> { unreachableWindows.numbers }
     /// Supplement only the picker observation. A visit cannot contribute a
     /// window or a membership to a layout, placement or recovery snapshot.
     public var pickerVisitSpaces: [WindowID: NativeSpaceID] { pickerVisits.mapValues(\.space) }
@@ -64,6 +92,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         var instance: ApplicationLaunchInstance
         /// Kept because a process that quit can no longer report it.
         var bundleIdentifier: String? = nil
+        /// See `hasShownWorkspaceWindow(processIdentifier:launchDate:)`. A new launch gets a new record.
+        var hasShownWorkspaceWindow = false
         // Launch Services supplies no date for some command-line launches.
         // Keep AppKit's process identity for these launches only.
         var undatedApplication: NSRunningApplication?
@@ -267,8 +297,10 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         unresolvedPickerSpaces.removeAll()
         unlocatedPickerBundles.removeAll()
         omittedPickerProcesses.removeAll()
+        unreachableWindows.removeAll()
         unreadOnScreenWindowIDs.removeAll()
         unreadVisibleApplicationBundles.removeAll()
+        unreadApplicationsOnlyOnScreen.removeAll()
         snapshotCache.invalidate()
         snapshotGeneration &+= 1
         nativeObservationGeneration = nil
@@ -468,49 +500,12 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// Empty when the list or the exact window identities are not available.
     public private(set) var unreadOnScreenWindowIDs: Set<WindowID> = []
     public private(set) var unreadVisibleApplicationBundles = [String]()
-
-    /// Only explain an already refused setup operation. A sheet can be a
-    /// separate on-screen window but appear only as a child in Accessibility.
-    /// Never use this diagnosis to remove a window from the completeness check.
-    public func hasWorkspaceSheet(in bundle: String) -> Bool {
-        guard !bundle.isEmpty, unreadVisibleApplicationBundles.contains(bundle),
-              let windows = snapshotCache.snapshots else { return false }
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.04
-        for window in windows where window.bundleIdentifier == bundle {
-            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { break }
-            let pid = window.processIdentifier
-            guard !Self.isUnresponsive(pid), let launch = launchRecords[pid]?.instance,
-                  identities.records[window.id]?.application == launch,
-                  let element = elements[window.id], Self.processIdentifier(of: element) == pid else { continue }
-            if Self.hasAttachedSheet(element, deadline: deadline) { return true }
-        }
-        return false
-    }
-
-    static func hasAttachedSheet(_ parent: AXUIElement, deadline: TimeInterval) -> Bool {
-        func read(_ element: AXUIElement, _ call: () -> AXError) -> Bool {
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            guard remaining > 0, !Task.isCancelled,
-                  AXUIElementSetMessagingTimeout(element, Float(remaining)) == .success else { return false }
-            defer { AXUIElementSetMessagingTimeout(element, 0) }
-            return gatedCall(element, call) == .success
-        }
-        var raw: CFArray?
-        guard read(parent, {
-            AXUIElementCopyAttributeValues(parent, kAXChildrenAttribute as CFString, 0, 16, &raw)
-        }), let children = raw as? [AXUIElement] else { return false }
-        let pid = processIdentifier(of: parent)
-        guard pid > 0 else { return false }
-        for child in children.prefix(16) where processIdentifier(of: child) == pid {
-            var role: CFTypeRef?
-            if read(child, { AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role) }),
-               role as? String == kAXSheetRole { return true }
-        }
-        return false
-    }
+    /// A subset of the unread apps, verified by the same full picker sweep.
+    public private(set) var unreadApplicationsOnlyOnScreen = Set<String>()
 
     /// Windows seen by an earlier sweep, kept in memory only. Saved Layouts uses them to say that an
-    /// app's window is on another desktop. Nothing here is persisted or used to move a window.
+    /// app's window is on another desktop, and the Workspaces page for its icons. Nothing here is persisted
+    /// or used to move a window.
     public func knownWindows() -> [WindowSnapshot] {
         metadata.knownSnapshots.values.filter { identities.records[$0.id] != nil }
     }
@@ -549,6 +544,43 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard let recordedLaunch, let expected = recordedLaunch.launchToken,
               isHidden(), launchToken() == expected else { return nil }
         return recordedLaunch.instance
+    }
+
+    /// Whether a complete inventory already saw a regular window of exactly this launch. The window can be closed now.
+    /// An app that did not show one can still be preparing it. False also means unknown, and true authorizes nothing.
+    public func hasShownWorkspaceWindow(processIdentifier: Int32, launchDate: Date) -> Bool {
+        currentLaunch(processIdentifier, launchDate)?.hasShownWorkspaceWindow == true
+    }
+
+    /// A window can still be listed after two observations on its desktop
+    /// confirmed that it closed. Only the same launch can own that window.
+    public func keepsClosedWorkspaceWindow(processIdentifier: Int32, launchDate: Date) -> Bool {
+        guard !unreachableWindows.closed.isEmpty, let record = currentLaunch(processIdentifier, launchDate) else { return false }
+        return unreachableWindows.hasClosedWindow(of: record.instance)
+    }
+
+    private func currentLaunch(_ pid: Int32, _ date: Date) -> LaunchRecord? {
+        guard let record = launchRecords[pid], record.launchToken == date.timeIntervalSinceReferenceDate.bitPattern,
+              let app = runningApplicationLookup(pid),
+              record.matches(app, token: app.launchDate?.timeIntervalSinceReferenceDate.bitPattern) else { return nil }
+        return record
+    }
+
+    /// - Parameters:
+    ///   - windows: What the inventory returned: on screen, on a desktop that shows, and with the windows of several desktops floating.
+    ///   - candidates: The regular windows that it read, each with the launch that answered.
+    func noteShownWorkspaceWindows(_ windows: [WindowSnapshot], candidates: [WindowID: ApplicationLaunchInstance]) {
+        guard !candidates.isEmpty else { return }
+        for window in windows where !window.isFloating {
+            guard let launch = candidates[window.id], launchRecords[launch.processIdentifier]?.instance == launch else { continue }
+            launchRecords[launch.processIdentifier]?.hasShownWorkspaceWindow = true
+        }
+    }
+
+    /// A splash window or a dialog can come before the first window. A question without an answer is no sign of a regular one.
+    static func isRegularWorkspaceWindow(_ window: WindowSnapshot, verdict: PopupWindowClassifier.Verdict?, answersState: Bool) -> Bool {
+        answersState && verdict == .window && window.isEligible && !window.isFloating
+            && window.constraints.isResizable && window.constraints.settabilitySource == .reported
     }
 
     public func visibleWindows() throws -> [WindowSnapshot] {
@@ -615,6 +647,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         defer { Self.signposter.endInterval("completeSweep", interval) }
         try ensurePermission()
         unlocatedPickerBundles.removeAll(keepingCapacity: true)
+        unreadApplicationsOnlyOnScreen.removeAll(keepingCapacity: true)
+        unreachableWindows.beginSweep()
         // Even an app-scoped refresh can authorize process activation.
         let checkVisible = verifyOccupants || includeRemote
         let windowServer = windowServerIndex(collectVisits: includeRemote && exactWindowIDResolver.isAvailable,
@@ -626,10 +660,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         var refreshedElements: [WindowID: AXUIElement] = [:]
         var observedApplications: [ApplicationLaunchInstance: Set<CFHashCode>] = [:]
         var incompleteLaunches = Set<ApplicationLaunchInstance>()
-        if includeRemote { pickerCandidates(windowServer?.visitCandidates ?? []) }
         let visitPIDs = Set(windowServer?.visitCandidates.map(\.processIdentifier) ?? [])
         var pickerApplications: [ApplicationLaunchInstance: NSRunningApplication] = [:]
         var pickerReferences: [ApplicationLaunchInstance: [CGWindowID: AXUIElement]] = [:]
+        // Applications that reported a window without its exact number.
+        var unnumberedLaunches = Set<ApplicationLaunchInstance>()
         let heldBefore = unreadableApplicationHolds
         unreadableApplicationHolds.removeAll()
         let prepared = ApplicationInventorySweep.prepare(
@@ -662,6 +697,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let applications = prepared.applications
         let previousHolds = prepared.previousHolds
         var lateOnScreen: [(candidate: LateOnScreenRecheck.Candidate, element: AXUIElement)] = []
+        // Only for a launch that did not show a regular window before.
+        var firstRegularWindows: [WindowID: ApplicationLaunchInstance] = [:]
         unreadableApplicationHolds = ApplicationInventorySweep.run(
             applications,
             processIdentifier: \.processIdentifier,
@@ -696,8 +733,16 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     for: pid, owner: Self.processIdentifier(of:), number: exactWindowIDResolver.windowID(for:)
                 )
             }
-            observedApplications[applicationInstance] = Set(windows.map { CFHash($0) })
+            let listed = Set(windows.map { CFHash($0) })
+            observedApplications[applicationInstance] = listed
+            // A window without a number could be the known one that looks missing.
+            if pickerReferences[applicationInstance] != nil || identities.records.values.contains(where: {
+                $0.application == applicationInstance && $0.accessibilityHashes.isDisjoint(with: listed)
+            }), windows.contains(where: { exactWindowIDResolver.windowID(for: $0) == nil }) {
+                unnumberedLaunches.insert(applicationInstance)
+            }
             for window in windows {
+                var answersState = true
                 guard let snapshot = snapshot(
                     window,
                     application: applicationInstance,
@@ -711,7 +756,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                         if windowServer?.needsVisibleRead(number, processIdentifier: pid) != false {
                             incompleteLaunches.insert(applicationInstance)
                         }
-                    }
+                    },
+                    unansweredState: { answersState = false }
                 ) else { continue }
                 if let observed {
                     observed(snapshot)
@@ -720,6 +766,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     if snapshot.isMinimized, !snapshot.isFullScreen {
                         refreshedElements[snapshot.id] = window
                     }
+                }
+                // Without the WindowServer list nothing proves that a window is on screen.
+                if windowServer != nil, launchRecords[pid]?.hasShownWorkspaceWindow == false,
+                   Self.isRegularWorkspaceWindow(snapshot, verdict: metadata.popupVerdicts[snapshot.id], answersState: answersState) {
+                    firstRegularWindows[snapshot.id] = applicationInstance
                 }
                 let isFirstSeen = metadata.knownSnapshots[snapshot.id] == nil
                 metadata.knownSnapshots[snapshot.id] = snapshot
@@ -789,11 +840,47 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         nativeObservationGeneration = nil
         let desktop = nativeDesktopObservation()
         let classified = desktop?.windowsOnCurrentSpaces(sorted) ?? sorted
+        if let desktop, let windowServer {
+            unreachableWindows.see(identities.records.values.compactMap { record in
+                guard let number = record.exactWindowID, !incompleteLaunches.contains(record.application),
+                      !unnumberedLaunches.contains(record.application),
+                      let listed = observedApplications[record.application] else { return nil }
+                return .init(key: .init(application: record.application, number: number),
+                             isListed: !listed.isDisjoint(with: record.accessibilityHashes)
+                                || metadata.minimizedWindowIDs.contains(record.windowID),
+                             isOffScreen: windowServer.isOffscreenWindow(number, processIdentifier: record.application.processIdentifier),
+                             spaces: desktop.windowMembership[record.windowID] ?? [])
+            }, showing: Set(desktop.currentSpaceByDisplay.values))
+            unreachableWindows.forget { identities.registeredWindow(application: $0.application, number: $0.number) == nil }
+        }
         if includeRemote, let observed, let desktop, let windowServer {
             // AXWindows can omit every window on an inactive desktop. Only the
             // picker needs these reads. Reuse this sweep's launch and display
             // evidence, and never add an omitted window to the layout cache.
+            unreachableWindows.update(
+                rows: windowServer.visitCandidates, showing: Set(desktop.currentSpaceByDisplay.values),
+                covers: { previewApp == nil || pickerApplications[$0] != nil },
+                launch: { row in
+                    guard let launch = launchRecords[row.processIdentifier]?.instance,
+                          let app = pickerApplications[launch], !app.isHidden, !app.isTerminated else { return nil }
+                    return launch
+                }, lists: { key in
+                    guard let id = identities.registeredWindow(application: key.application, number: key.number),
+                          let record = identities.records[id] else { return false }
+                    return metadata.minimizedWindowIDs.contains(id)
+                        || observedApplications[key.application]?.isDisjoint(with: record.accessibilityHashes) == false
+                }, answers: { launch in
+                    pickerReferences[launch] != nil && !unnumberedLaunches.contains(launch) && !incompleteLaunches.contains(launch)
+                }, desktops: { key in
+                    // This sweep has already read the desktops of the known windows.
+                    identities.registeredWindow(application: key.application, number: key.number)
+                        .flatMap { desktop.windowMembership[$0] } ?? nativeDesktopProvider.desktops(of: key.number, in: desktop)
+                }
+            )
+            let candidates = windowServer.visitCandidates.filter { !unreachableWindows.numbers.contains($0.windowID) }
+            pickerCandidates(candidates)
             let omitted = identities.records.values.filter { record in
+                if let number = record.exactWindowID, unreachableWindows.numbers.contains(number) { return false }
                 if let previewApp, launchRecords[record.application.processIdentifier]?.bundleIdentifier != previewApp {
                     return false
                 }
@@ -812,10 +899,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     observed(window)
                 }
             }
-            discoverPickerWindows(windowServer.visitCandidates, applications: pickerApplications,
+            discoverPickerWindows(candidates, applications: pickerApplications,
                                   references: pickerReferences, focusOnly: focusOnly, desktop: desktop, observed: observed)
         }
         snapshotCache.recordFullSweep(classified)
+        noteShownWorkspaceWindows(classified, candidates: firstRegularWindows)
         let returnedIDs = Set(classified.map(\.id))
         #if DEBUG
         if ArrivalTrace.shared.isEnabled {
@@ -845,6 +933,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         // Preserve the public picker if the server read failed. Save and
         // Restore cannot treat an unverified list as a complete desktop.
         if checkVisible && windowServer == nil { unreadVisibleApplicationBundles.append("") }
+        if includeRemote, previewApp == nil, let windowServer, !unreadVisibleApplicationBundles.isEmpty {
+            let unread = Set(unreadVisibleApplicationBundles)
+            var bundles = [pid_t: String]()
+            for app in applications {
+                if let bundle = app.bundleIdentifier, unread.contains(bundle) { bundles[app.processIdentifier] = bundle }
+            }
+            unreadApplicationsOnlyOnScreen = windowServer.onlyOnScreen(in: bundles)
+        }
         unreadOnScreenWindowIDs = windowServer.map { index in
             Set(identities.records.values.compactMap { record in
                 guard !returnedIDs.contains(record.windowID),
@@ -857,27 +953,72 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return classified
     }
 
-    /// AXWindows alone can omit windows on inactive desktops. Reopening
-    /// needs an empty AX list and no ordinary WindowServer window anywhere.
-    public static func confirmsWindowlessProcess(_ pid: pid_t) -> Bool {
+    /// The caller checks the running launch and its installed bundle before this read.
+    /// AXWindows can omit other desktops, so WindowServer must also report no window.
+    public static func confirmsWindowlessProcess(_ pid: pid_t, verifiedBundleIdentifier: String? = nil,
+                                                unreachable: Set<CGWindowID> = []) -> Bool {
         guard pid > 0, AXIsProcessTrusted(), !isUnresponsive(pid) else { return false }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, defaultMessagingTimeout)
-        var count = 0
-        guard gatedCall(app, {
-            AXUIElementGetAttributeValueCount(app, kAXWindowsAttribute as CFString, &count)
-        }) == .success, count == 0 else { return false }
-        let records = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
-        return hasNoOrdinaryWindows(pid, in: records as? [NSDictionary])
+        // The extra Finder checks share the original read timeout.
+        let deadline = ProcessInfo.processInfo.systemUptime + TimeInterval(defaultMessagingTimeout)
+        func read(_ element: AXUIElement, _ call: () -> AXError) -> Bool {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0, !Task.isCancelled,
+                  AXUIElementSetMessagingTimeout(element, Float(remaining)) == .success else { return false }
+            defer { AXUIElementSetMessagingTimeout(element, 0) }
+            return gatedCall(element, call) == .success
+        }
+        return confirmsWindowlessProcess(pid, verifiedBundleIdentifier: verifiedBundleIdentifier, unreachable: unreachable, count: {
+            var count = -1
+            guard read(app, {
+                AXUIElementGetAttributeValueCount(app, kAXWindowsAttribute as CFString, &count)
+            }) else { return nil }
+            return count
+        }, windows: { () -> [AXUIElement]? in
+            // Ask for one extra entry to catch a window arriving after the count.
+            var raw: CFArray?
+            guard read(app, { AXUIElementCopyAttributeValues(app, kAXWindowsAttribute as CFString, 0, 2, &raw) }),
+                  let entries = raw as? [AnyObject],
+                  entries.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) else { return nil }
+            return entries.map { unsafeDowncast($0, to: AXUIElement.self) }
+        }, owner: processIdentifier(of:), role: { element in
+            var raw: CFTypeRef?
+            guard read(element, { AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &raw) }) else { return nil }
+            return raw as? String
+        }, records: {
+            CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary]
+        })
     }
 
-    static func hasNoOrdinaryWindows(_ pid: pid_t, in records: [NSDictionary]?) -> Bool {
+    static func confirmsWindowlessProcess<Window>(
+        _ pid: pid_t, verifiedBundleIdentifier: String?, unreachable: Set<CGWindowID> = [],
+        count: () -> Int?, windows: () -> [Window]?, owner: (Window) -> pid_t, role: (Window) -> String?,
+        records: () -> [NSDictionary]?
+    ) -> Bool {
+        guard let initial = count() else { return false }
+        if initial != 0 {
+            // Finder reports the desktop itself as one scroll area. A changed
+            // list or an unanswered question cannot establish that it is alone.
+            guard verifiedBundleIdentifier == "com.apple.finder", initial == 1,
+                  let entries = windows(), entries.count == 1, let desktop = entries.first,
+                  owner(desktop) == pid, role(desktop) == kAXScrollAreaRole, count() == initial else { return false }
+        }
+        return hasNoOrdinaryWindows(pid, in: records(), unreachable: unreachable)
+    }
+
+    /// Every application also has layer-zero strips for its menu bar. Only a
+    /// row with the size of a window counts, and a row without one can be any.
+    static func hasNoOrdinaryWindows(_ pid: pid_t, in records: [NSDictionary]?, unreachable: Set<CGWindowID> = []) -> Bool {
         guard let records, !records.isEmpty else { return false }
         return records.allSatisfy { record in
             guard let owner = record[kCGWindowOwnerPID] as? NSNumber else { return false }
             if owner.int32Value != pid { return true }
             guard let layer = record[kCGWindowLayer] as? NSNumber else { return false }
-            return layer.intValue != 0
+            if layer.intValue != 0 { return true }
+            if let number = record[kCGWindowNumber] as? NSNumber, unreachable.contains(number.uint32Value) { return true }
+            guard let bounds = record[kCGWindowBounds] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds)
+            else { return false }
+            return !WindowServerRecord.hasWindowSize(BTRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height))
         }
     }
 
@@ -1003,7 +1144,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
               let desktop = nativeDesktopProvider.observation(displays: displays(), exactWindowIDs: numbers),
               let index = windowServerIndex(collectVisits: true, checkVisible: true),
               index.confirmsActivation(of: pid, onScreen: Set(onScreen.compactMap { numbers[$0] }),
-                                       offScreen: Set(offScreen.compactMap { numbers[$0] })),
+                                       offScreen: Set(offScreen.compactMap { numbers[$0] }),
+                                       unreachable: unreachableWindows.numbers),
               !app.isTerminated, !app.isHidden else { return nil }
         return desktop
     }
@@ -1506,6 +1648,50 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// Mission Control needs only the display topology, never a window sweep.
     public func navigationTopology(displays: [DisplaySnapshot]) -> NativeDesktopObservation? {
         nativeDesktopProvider.observation(displays: displays, exactWindowIDs: [:])
+    }
+
+    /// Empty when every desktop matches the screen. Nil when macOS did not
+    /// answer or the desktop changed between reads. Never reads window names.
+    public func desktopMotion(checking departures: DesktopDepartureCheck?) -> [DisplayID: NativeDesktopMotion]? {
+        guard let desktop = nativeDesktopProvider.observation(displays: displays(), exactWindowIDs: [:]),
+              let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [NSDictionary] else { departures?.reset(); return nil }
+        let overlays = OverlayPanel.openNumbers
+        let records = Self.windowServerRecords(from: info, defaultOnscreen: true)
+        let motion = desktop.motion(ofWindowsOnScreen: records.compactMap { record in
+            guard record.layer == 0, !overlays.contains(record.windowID) else { return nil }
+            return nativeDesktopProvider.desktops(of: record.windowID, in: desktop).flatMap { $0.isEmpty ? nil : $0 }
+        })
+        guard motion.values.contains(.unclear) else { departures?.reset(); return motion }
+        guard let live = refreshNativeDesktopObservation(),
+              live.currentSpaceByDisplay == desktop.currentSpaceByDisplay else { departures?.reset(); return nil }
+        // A player above normal level is still on screen. A window minimized before launch has
+        // no minimize event, but its Accessibility snapshot says why it is absent.
+        let onScreen = Set(records.map(\.windowID)), closed = closedWindowIDs
+        func missing(_ id: WindowID) -> Bool {
+            guard !closed.contains(id), metadata.knownSnapshots[id]?.isMinimized != true,
+                  let number = identities.exactWindowID(for: id) else { return false }
+            return !onScreen.contains(number)
+        }
+        let ignored = departures?.recheck(motion, on: live, missing: missing, omitted: omittedByOwners) ?? []
+        return live.checkingForDepartures(motion) { !ignored.contains($0) && missing($0) }
+    }
+
+    /// Read just the window references of the missing windows' owners. An unreadable
+    /// launch or an unknown reference never counts as evidence that a window closed.
+    private func omittedByOwners(_ missing: Set<WindowID>) -> Bool {
+        let numbers = Set(missing.compactMap { identities.exactWindowID(for: $0) })
+        guard numbers.count == missing.count, let server = targetedWindowServerIndex(ids: numbers) else { return false }
+        return identities.omits(missing, in: server) { owner in
+            let pid = owner.processIdentifier
+            guard !Self.isUnresponsive(pid), unreadableApplicationHolds[pid] == nil,
+                  let app = runningApplicationLookup(pid), !app.isHidden,
+                  let launch = launchRecords[pid], launch.instance == owner,
+                  launch.matches(app, token: app.launchDate?.timeIntervalSinceReferenceDate.bitPattern),
+                  let windows: [AXUIElement] = value(kAXWindowsAttribute, from: makeApplicationElement(pid: pid)),
+                  !app.isTerminated, windows.allSatisfy({ Self.processIdentifier(of: $0) == pid }) else { return nil }
+            return Set(windows.map { CFHash($0) })
+        }
     }
 
     /// Returns nil whenever the native topology is unavailable or rejected.
@@ -2585,6 +2771,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         var title: String
         var subrole: String?
         var minimumSizes: [BTSize]
+        /// False when the application left open whether the window is minimized or full screen.
+        var answersState = true
 
         var windowFrame: BTRect? {
             guard role == kAXWindowRole, size.width > 20, size.height > 20 else { return nil }
@@ -2639,7 +2827,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         application: ApplicationLaunchInstance,
         bundleIdentifier: String?,
         displays availableDisplays: [SnapshotDisplay],
-        unreadable: () -> Void = {}
+        unreadable: () -> Void = {},
+        unansweredState: () -> Void = {}
     ) -> WindowSnapshot? {
         #if DEBUG
         var traceID: WindowID?
@@ -2658,12 +2847,19 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         guard let (attributes, frame, display) = Self.snapshotGeometry(
             snapshotAttributes(element), displays: availableDisplays, unreadable: unreadable
         ) else { return nil }
+        if !attributes.answersState { unansweredState() }
+        let number = exactWindowIDResolver.windowID(for: element)
         let id = identities.resolve(
             application: application,
             accessibilityHash: CFHash(element),
-            exactWindowID: exactWindowIDResolver.windowID(for: element),
+            exactWindowID: number,
             pickerReference: element
         )
+        // A later visit to another desktop must find it open again.
+        if let number, unreachableWindows.needsLook(number, of: application),
+           windowServerPresence(for: [id])?[id]?.isOnScreen == true {
+            unreachableWindows.reopened(number, of: application)
+        }
         #if DEBUG
         if ArrivalTrace.shared.isEnabled {
             traceID = id
@@ -2804,19 +3000,21 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
               ),
               let size: CGSize = axValue(kAXSizeAttribute, from: element, type: .cgSize)
         else { return nil }
+        let minimized: Bool? = value(kAXMinimizedAttribute, from: element), fullScreen: Bool? = value("AXFullScreen", from: element)
         return SnapshotAttributes(
             role: role,
             position: position,
             size: size,
-            minimized: value(kAXMinimizedAttribute, from: element) ?? false,
-            fullScreen: value("AXFullScreen", from: element) ?? false,
+            minimized: minimized ?? false,
+            fullScreen: fullScreen ?? false,
             title: value(kAXTitleAttribute, from: element) ?? "",
             subrole: value(kAXSubroleAttribute, from: element),
             minimumSizes: privateAPIsDisabled ? [] : ["AXMinSize", "AXMinimumSize"].compactMap {
                 (axValue($0, from: element, type: .cgSize) as CGSize?).map {
                     BTSize(width: $0.width, height: $0.height)
                 }
-            }
+            },
+            answersState: minimized != nil && fullScreen != nil
         )
     }
 
@@ -2860,15 +3058,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             guard let size: CGSize = decodedAXValue(raw, type: .cgSize) else { return nil }
             return BTSize(width: size.width, height: size.height)
         }
+        let minimized = values[3] as? Bool, fullScreen = values[4] as? Bool
         return SnapshotAttributes(
             role: role,
             position: position,
             size: size,
-            minimized: values[3] as? Bool ?? false,
-            fullScreen: values[4] as? Bool ?? false,
+            minimized: minimized ?? false,
+            fullScreen: fullScreen ?? false,
             title: values[5] as? String ?? "",
             subrole: values[6] as? String,
-            minimumSizes: minimumSizes
+            minimumSizes: minimumSizes,
+            answersState: minimized != nil && fullScreen != nil
         )
     }
 
@@ -2880,6 +3080,22 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     private func refreshElement(for windowID: WindowID) -> AXUIElement? {
         _ = try? visibleWindows()
         return elements[windowID]
+    }
+
+    /// Points of the title bar that move this window and press nothing.
+    func titleBarHandles(of id: WindowID) -> [BTPoint] {
+        guard let element = elements[id] ?? refreshElement(for: id), let window = titleBarFrame(of: element) else { return [] }
+        let buttons = [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute].compactMap { attribute -> BTRect? in
+            guard let raw: CFTypeRef = value(attribute, from: element), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+            return titleBarFrame(of: unsafeDowncast(raw, to: AXUIElement.self))
+        }
+        return WindowCarry.handles(window: window, buttons: buttons)
+    }
+
+    private func titleBarFrame(of element: AXUIElement) -> BTRect? {
+        guard let position: CGPoint = axValue(kAXPositionAttribute, from: element, type: .cgPoint),
+              let size: CGSize = axValue(kAXSizeAttribute, from: element, type: .cgSize), size.width > 0, size.height > 0 else { return nil }
+        return BTRect(x: position.x, y: position.y, width: size.width, height: size.height)
     }
 
     public func window(at point: BTPoint) throws -> WindowSnapshot? {
@@ -3092,7 +3308,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             kCGNullWindowID
         ) as? [NSDictionary] else { return nil }
         let records = Self.windowServerRecords(from: info, defaultOnscreen: false, readVisibleAlpha: checkVisible)
-        return WindowServerIndex(records: records, collectVisits: collectVisits)
+        return WindowServerIndex(records: records, collectVisits: collectVisits, sourceCount: info.count)
     }
 
     private func targetedWindowServerIndex(ids: Set<CGWindowID>) -> WindowServerIndex? {

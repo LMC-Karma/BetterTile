@@ -263,6 +263,75 @@ import Testing
 
     // MARK: Honest text
 
+    /// Each reason for a failed visit names what the user can change.
+    @Test func adviceNamesWhatTheUserCanChange() {
+        func advice(_ shortcuts: Bool = true, _ modifiers: NSEvent.ModifierFlags = [], steps: Bool = true, displays: Int = 1,
+                    password: Bool = false) -> String {
+            WorkspaceRuntime.VisitObstacle(secureInput: password, shortcuts: shortcuts, modifiers: modifiers, stepsAreOn: steps, displays: displays).advice
+        }
+        #expect(advice(false, .control, steps: false) == "Turn on Use desktop shortcuts in Window Switcher settings.")
+        #expect(advice(false, .control, steps: false, password: true) == "Finish with the password field, then try again.")
+        #expect(advice(true, .control, steps: false).hasPrefix("Release the modifier keys"))
+        #expect(advice(steps: false).hasPrefix("Turn on “Move left a space” and “Move right a space” in Keyboard Settings"))
+        #expect(advice(displays: 2).hasPrefix("Keep the pointer on that display"))
+        #expect(advice().hasPrefix("Try again without typing or clicking"))
+        #expect(SwitchingSettings.barCaption(shortcuts: true).hasSuffix("Click to switch to it."))
+        #expect(SwitchingSettings.barCaption(shortcuts: false).contains("if it has an open window"))
+    }
+
+    @Test func theStepsInSystemSettingsFitOnThePill() throws {
+        let guide = SwitchingSettings.shortcutGuide
+        #expect(guide(true, []) == nil)
+        for (steps, missing, words) in [(false, [2, 3], "“Move right a space”"), (true, [8], "“Switch to Desktop 8”."),
+                                        (true, [16, 15], "“Switch to Desktop 16” and the others")] {
+            let pill = try #require(guide(steps, missing))
+            let detail = try #require(pill.detail)
+            #expect(detail.contains(words) && ResultPillLayout.detailFits(detail) && ResultPillLayout.titleFits(pill.message), "\(detail)")
+            #expect(pill.actions.map(\.title) == ["Done"] && pill.dismissDelay > 20)
+            #expect(NSImage(systemSymbolName: pill.symbolName + ".circle.fill", accessibilityDescription: nil) != nil)
+        }
+    }
+
+    @Test func aMissingShortcutNamesItsKeys() {
+        let caption = SwitchingSettings.missingShortcutCaption
+        #expect(caption([]) == nil)
+        #expect(caption([8])?.hasPrefix("macOS has no Control-8 for Desktop 8, so") == true)
+        #expect(caption([10])?.hasPrefix("macOS has no Control-0 for Desktop 10,") == true)
+        #expect(caption([12])?.hasPrefix("macOS has no Control-Option-2 for Desktop 12, so") == true)
+        #expect(caption([6, 8])?.contains("shortcuts for Desktops 6 and 8, so") == true)
+        #expect(caption([2, 4, 5, 6, 9, 11])?.contains("shortcuts for Desktops 2, 4 to 6, 9 and 11, so") == true)
+    }
+
+    /// Turning the setting off stops a visit that travels by shortcut.
+    @Test func turningOffDesktopShortcutsStopsATravellingVisit() async throws {
+        let f = try SavedLayoutActionFixture()
+        defer { f.close() }
+        let runtime = WorkspaceRuntime(model: f.model, defaults: MemoryDefaults(), panels: panels(),
+                                       secureInputEnabled: { false })
+        defer { runtime.stop() }
+        let here = NativeSpaceID(rawValue: 2), remote = NativeSpaceID(rawValue: 3)
+        f.system.desktopObservation?.knownSpacesByDisplay[f.other.id] = [here, remote]
+        f.system.desktopObservation?.desktopOrder[f.other.id] = [here, remote]
+        runtime.visitInputIsQuiet = { _ in true }
+        var steps = 0
+        runtime.makeDesktopTravel = { _ in
+            .init(status: { _, _ in .pending }, step: { _, _, _, _ in
+                steps += 1
+                return .posted(remote, .init(before: .init(down: 0, up: 0, modifiers: 0)))
+            })
+        }
+        let observation = try #require(f.model.desktopBarTopology(displays: f.system.availableDisplays))
+        let drawn = try #require(DesktopBarSnapshot(display: f.other, observation: observation,
+            bindings: runtime.bindings, sessions: [], thumbnails: false))
+        runtime.visitDesktop(remote, from: drawn)
+        for _ in 0..<200 where steps == 0 { await Task.yield() }
+        #expect(steps == 1 && runtime.continuitySettings(on: f.other.id) == nil)
+        runtime.setDesktopShortcuts(false)
+        for _ in 0..<200 where runtime.continuitySettings(on: f.other.id) == nil { await Task.yield() }
+        #expect(runtime.continuitySettings(on: f.other.id) != nil, "The visit did not stop")
+        #expect(f.model.lastActionFeedback == nil)
+    }
+
     // MARK: Reset to Default
 
     @Test func resetToDefaultKeepsTheShortcutPermissionsAndWorkspaces() throws {
@@ -286,6 +355,7 @@ import Testing
 
         runtime.setSwitcherDisplay(.main)
         runtime.setIncludeOtherDesktops(false)
+        runtime.setDesktopShortcuts(false)
         runtime.setSwitcherStyle(.list)
         runtime.setSwitcherSize(.large)
         runtime.setDockHover(true)

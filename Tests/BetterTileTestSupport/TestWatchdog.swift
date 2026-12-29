@@ -11,6 +11,7 @@ import Foundation
 /// - It keeps one block queued on the main thread and one detached task on Swift's cooperative pool. When either
 ///   waits `responsivenessLimit` seconds, it names the running tests and writes one `sample`, whose main-thread
 ///   stack shows what holds the main actor. It reports again when the block or task finally runs.
+/// Set `BETTERTILE_TEST_DISABLE_SAMPLING=1` to keep these reports without collecting stacks.
 public enum TestWatchdog {
     private struct Running {
         var name: String
@@ -170,6 +171,10 @@ public enum TestWatchdog {
 
     /// Writes one second of `sample` for this process: every thread's stack, including a blocked main thread.
     private static func writeSample() {
+        guard ProcessInfo.processInfo.environment["BETTERTILE_TEST_DISABLE_SAMPLING"] != "1" else {
+            write("Test watchdog: process sampling is disabled.\n")
+            return
+        }
         let path = NSTemporaryDirectory() + "bettertile-test-stall-\(getpid()).txt"
         var pid: pid_t = 0
         let arguments = ["/usr/bin/sample", "\(getpid())", "1", "-mayDie", "-file", path]

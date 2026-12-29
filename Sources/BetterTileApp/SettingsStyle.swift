@@ -682,9 +682,8 @@ struct SettingsSeparator: View {
 /// VoiceOver names the control with the row title (the control's title element) and reads the caption as its hint.
 /// A button keeps its own label.
 ///
-/// The control is centred on the label by default. A row whose caption grows with the chosen value, such as
-/// Result pills, sets `controlAlignment: .top` and passes that text as `valueCaption`: the control then stays
-/// level with the title while the text under it changes.
+/// The control is centred on the label by default. A row can set
+/// `controlAlignment: .top` to keep it level with the title as the caption grows.
 struct SettingsRow<Control: View>: View {
     private let title: String
     private let searchTitle: String
@@ -776,6 +775,23 @@ struct HelpText: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, SettingsMetrics.rowInset)
+    }
+}
+
+/// Help text with a link to another page. A link inside the text wraps with it, which a button beside it does not.
+struct SettingsPageLink: View {
+    private let text: LocalizedStringKey
+    private let open: () -> Void
+
+    init(_ text: LocalizedStringKey, open: @escaping () -> Void) {
+        self.text = text
+        self.open = open
+    }
+
+    var body: some View {
+        Text(text)
+            .font(SettingsFont.caption).foregroundStyle(SettingsColor.text2)
+            .environment(\.openURL, OpenURLAction { _ in open(); return .handled })
     }
 }
 
@@ -1382,6 +1398,14 @@ extension View {
 }
 
 // MARK: - Status
+
+extension NSApplication {
+    /// The second click of a double click. The first one can have started a command, or put another button under the pointer.
+    var isRepeatedClick: Bool {
+        guard let event = currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type) else { return false }
+        return event.clickCount > 1
+    }
+}
 
 /// A tinted message with one main action and an optional plain secondary action, such as Dismiss.
 /// A 22 pt solid symbol carries the state. It sits at the top of the page it affects, or directly

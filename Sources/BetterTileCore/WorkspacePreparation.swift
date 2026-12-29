@@ -60,8 +60,10 @@ public struct WorkspaceSetupMap: Equatable, Sendable {
     public let screens: [DisplaySnapshot]
     public let items: [Item]
     public let navigation: [DisplayID: DesktopNavigation]
+    /// Displays that stay in a full-screen app. Save and Restore leave them as they are.
+    public let excluded: Set<DisplayID>
 
-    public init?(screens: [DisplaySnapshot], observation: NativeDesktopObservation) {
+    public init?(screens: [DisplaySnapshot], observation: NativeDesktopObservation, leaving excluded: Set<DisplayID> = []) {
         guard !screens.isEmpty, Set(screens.map(\.id)).count == screens.count,
               Set(screens.map(\.id)) == Set(observation.currentSpaceByDisplay.keys),
               Set(observation.knownSpacesByDisplay.keys) == Set(observation.currentSpaceByDisplay.keys)
@@ -71,8 +73,9 @@ public struct WorkspaceSetupMap: Equatable, Sendable {
         var proofs = [DisplayID: DesktopNavigation]()
         for (index, screen) in screens.enumerated() {
             guard let uuid = screen.persistentIdentifier.flatMap(UUID.init(uuidString:)),
-                  seen.insert(uuid).inserted, !screen.visibleFrame.isEmpty,
-                  let proof = DesktopNavigation(observation, display: screen.id) else { return nil }
+                  seen.insert(uuid).inserted, !screen.visibleFrame.isEmpty else { return nil }
+            guard !excluded.contains(screen.id) else { continue }
+            guard let proof = DesktopNavigation(observation, display: screen.id) else { return nil }
             proofs[screen.id] = proof
             for (number, space) in proof.order.enumerated() {
                 items.append(Item(desktop: .init(displayID: screen.id, spaceID: space),
@@ -82,6 +85,7 @@ public struct WorkspaceSetupMap: Equatable, Sendable {
         self.screens = screens
         self.items = items
         self.navigation = proofs
+        self.excluded = excluded
     }
 
     /// AppKit's main screen follows the key window during a desktop switch.
@@ -97,7 +101,7 @@ public struct WorkspaceSetupMap: Equatable, Sendable {
     /// Visiting one display cannot change the order or current desktop on
     /// any of its neighbours.
     public func agrees(with observation: NativeDesktopObservation, visiting desktop: SavedLayoutDesktop? = nil) -> Bool {
-        guard let fresh = WorkspaceSetupMap(screens: screens, observation: observation), items == fresh.items else {
+        guard let fresh = WorkspaceSetupMap(screens: screens, observation: observation, leaving: excluded), items == fresh.items else {
             return false
         }
         if let desktop {

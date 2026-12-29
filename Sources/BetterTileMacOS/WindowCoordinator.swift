@@ -598,6 +598,15 @@ public final class WindowCoordinator {
         }
     }
 
+    /// Where the windows of a running Apply or Undo stood before. A window that the user left mostly past
+    /// the edge can go back there while its title bar shows.
+    public var earlierFrames: [WindowID: BTRect] = [:]
+
+    /// Where the user's pointer was before Restore needed another display, and where Restore put it.
+    var pointerHome: (home: BTPoint, place: BTPoint)?
+    /// The app that gave the keyboard to BetterTile during Save, Restore or Apply.
+    var keyboardOwners: [KeyboardOwner] = []
+
     /// The frames the most recent committed placement started from. A
     /// follow-up write in the same user action records undo history against
     /// these, not against the frames the first write left.
@@ -615,6 +624,14 @@ public final class WindowCoordinator {
     /// Verifies a completed system-driven reflow and retries only windows
     /// whose Accessibility frames did not settle at the requested values.
     /// Two points allow observed fractional-frame readback differences.
+    ///
+    /// - Parameters:
+    ///   - accepts: Also settles a window whose frame passes this test
+    ///     (requested, actual) and stays the same after another write.
+    ///   - onSettledFrame: Reports each exact or stable frame on each check.
+    ///     A peer may still need a retry. The group can still fail.
+    ///   - onAcceptedSizes: Reports the actual frames that passed this test
+    ///     when the whole group settled. Recovery can recognize them by window ID.
     public func settleAuthoritativePlacements(
         _ placements: [Placement],
         since ownedGenerations: [WindowID: UInt64]? = nil,
@@ -625,6 +642,9 @@ public final class WindowCoordinator {
         revalidateBeforeEachWrite: Bool = false,
         didRetry: ([WindowID: UInt64]) -> Void = { _ in },
         onFailure: ((SettlementFailure) -> Void)? = nil,
+        accepts: (BTRect, BTRect) -> Bool = { _, _ in false },
+        onSettledFrame: (WindowID, BTRect) -> Void = { _, _ in },
+        onAcceptedSizes: ([WindowID: BTRect]) -> Void = { _ in },
         validating isCurrent: () -> Bool = { true }
     ) async -> WindowMutationOutcome {
         let unsettled = "One or more windows did not settle at the requested frame."
@@ -633,6 +653,7 @@ public final class WindowCoordinator {
         var terminalGenerations = ownedGenerations ?? Dictionary(uniqueKeysWithValues: windowIDs.map {
             ($0, mutationGeneration(for: $0))
         })
+        var previousFrames: [WindowID: BTRect] = [:]
         for attempt in 0...retryLimit {
             do {
                 try await clock.sleep(for: retryDelay)
@@ -662,11 +683,21 @@ public final class WindowCoordinator {
                 onFailure?(.ownership)
                 return .failed(reason: "The desktop changed before settlement.")
             }
-            let pending = placements.filter {
-                actualFrames[$0.windowID]?.approximatelyEquals($0.frame, tolerance: tolerance) != true
+            var kept: [WindowID: BTRect] = [:]
+            let pending = placements.filter { placement in
+                guard let frame = actualFrames[placement.windowID] else { return true }
+                if !frame.approximatelyEquals(placement.frame, tolerance: tolerance) {
+                    guard accepts(placement.frame, frame),
+                          previousFrames[placement.windowID]?.approximatelyEquals(frame, tolerance: 0.5) == true else { return true }
+                    kept[placement.windowID] = placement.frame
+                }
+                onSettledFrame(placement.windowID, frame)
+                return false
             }
+            previousFrames = actualFrames
             if pending.isEmpty {
-                let tiledFrames = actualFrames.filter { !floatingWindowIDs.contains($0.key) }
+                // A kept size can reach over its pane. That is the size its app chose.
+                let tiledFrames = actualFrames.merging(kept) { $1 }.filter { !floatingWindowIDs.contains($0.key) }
                 #if DEBUG
                 if arrivalTrace.isEnabled, BentoLayoutVerifier.overlappingWindowIDs(tiledFrames).isEmpty {
                     arrivalTrace.settled(frames: actualFrames)
@@ -677,6 +708,7 @@ public final class WindowCoordinator {
                     onFailure?(.overlap)
                     return .failed(reason: unsettled)
                 }
+                if !kept.isEmpty { onAcceptedSizes(actualFrames.filter { kept[$0.key] != nil }) }
                 return .applied
             }
             guard attempt < retryLimit else {
@@ -1318,9 +1350,11 @@ public final class WindowCoordinator {
     private func apply(
         _ frame: BTRect,
         to windowID: WindowID,
-        knownCurrentFrame: BTRect? = nil
+        knownCurrentFrame: BTRect? = nil,
+        onRollbackWrite: ((WindowID, UInt64) -> Void)? = nil
     ) throws {
         let generation = allocateGeneration(for: windowID)
+        onRollbackWrite?(windowID, generation)
         guard generations[windowID] == generation else { return }
         expect(frame, for: windowID, generation: generation)
         do {
@@ -1382,7 +1416,9 @@ public final class WindowCoordinator {
             // screen to grab.
             if let display = displays[displayDestinations[placement.windowID]
                 ?? (isDropSource ? destination?.displayID ?? snapshot.displayID : snapshot.displayID)],
-               !PlacementBounds.isReachable(placement.frame, in: display.visibleFrame) {
+               !PlacementBounds.isReachable(placement.frame, in: display.visibleFrame),
+               earlierFrames[placement.windowID] != placement.frame
+                   || !PlacementBounds.isHistoryRestoreReachable(placement.frame, in: displays.values.map(\.frame)) {
                 throw WindowSystemError.operationFailed(
                     "A window would have been placed off screen."
                 )
@@ -1403,6 +1439,7 @@ public final class WindowCoordinator {
         transfer: DropDestination? = nil,
         validating isCurrent: (() -> Bool)? = nil,
         rollbackValidating canRestore: (() -> Bool)? = nil,
+        onRollbackWrite: ((WindowID, UInt64) -> Void)? = nil,
         revalidateBeforeEachWrite: Bool = false,
         onFinalValidationFailure: (() -> Void)? = nil
     ) throws {
@@ -1548,7 +1585,7 @@ public final class WindowCoordinator {
                         throw DegradedApplyError(message: "A window or desktop changed before the previous layout could be fully restored. Use Repair Layout.")
                     }
                     do {
-                        try apply(frame, to: id, knownCurrentFrame: actualFrames[id])
+                        try apply(frame, to: id, knownCurrentFrame: actualFrames[id], onRollbackWrite: onRollbackWrite)
                     } catch {
                         rollbackWriteFailureGenerations[id, default: 0] &+= 1
                         rollbackFailures.append(id)
@@ -1780,10 +1817,11 @@ public final class WindowCoordinator {
 
     /// A stepped frame accepted for a Tabbed placement is this placement's
     /// result too. Its events are expected; other near frames are not.
-    private func expectSteppedFrames(_ placements: [Placement], actual: [WindowID: BTRect], allowsGrowth: Bool) {
+    private func expectSteppedFrames(_ placements: [Placement], actual: [WindowID: BTRect], allowsGrowth: Bool, keepingSizes: Bool) {
         for placement in placements {
             guard let frame = actual[placement.windowID],
-                  SteppedSizeAcceptance.evaluate(requested: placement.frame, actual: frame, allowsGrowth: allowsGrowth) == .stepped,
+                  SteppedSizeAcceptance.evaluate(requested: placement.frame, actual: frame, allowsGrowth: allowsGrowth) == .stepped
+                    || (keepingSizes && SteppedSizeAcceptance.keepsPlace(requested: placement.frame, actual: frame)),
                   let generation = generations[placement.windowID] else { continue }
             expect(frame, for: placement.windowID, generation: generation)
         }
@@ -1861,13 +1899,20 @@ extension WindowCoordinator {
     ///   crossed to another display. It is restored to this display anyway.
     /// - Parameter steppedWindowIDs: Windows known to resize in steps. Each
     ///   counts as restored within one step of its frame.
+    /// - Parameter sent: The frames this request asked for. An app that has not
+    ///   answered yet can still show its old frame. Its window is written too,
+    ///   so that the late answer does not have the last word.
+    /// - Parameter awaitsReplies: Keep checking for the whole recovery period
+    ///   while such an answer can still arrive.
     /// - Parameter ignoresRequestCancellation: A separate desktop-owner predicate
     ///   authorizes restoring a cancelled request. Every write still checks it.
     public func restoreTabbedFrames(
         _ frames: [WindowID: BTRect], required: Set<WindowID>, on displayID: DisplayID,
         exempting draggedWindowID: WindowID? = nil, displayDestinations: [WindowID: DisplayID] = [:],
         steppedWindowIDs: Set<WindowID> = [],
+        sent: [WindowID: BTRect] = [:], awaitsReplies: Bool = false,
         onRollbackFailure: (@MainActor () -> Void)? = nil,
+        onRollbackWrite: (@MainActor (WindowID, UInt64) -> Void)? = nil,
         ignoresRequestCancellation: Bool = false,
         isCurrent: @MainActor () -> Bool
     ) async -> WindowMutationOutcome {
@@ -1904,8 +1949,18 @@ extension WindowCoordinator {
             }
             return degraded
         }
+        // An app can answer with the place first or with the size first.
+        let unanswered = Set(sent.compactMap { id, target -> WindowID? in
+            guard let old = frames[id], let now = current[id] else { return nil }
+            let hasOldPlace = SteppedSizeAcceptance.keepsPlace(requested: old, actual: now)
+                && !SteppedSizeAcceptance.keepsPlace(requested: old, actual: target)
+            let hasOldSize = Self.hasSize(of: old, now)
+                && !Self.hasSize(of: old, target)
+            return hasOldPlace || hasOldSize ? id : nil
+        })
         let changes = frames.compactMap { id, frame -> Placement? in
-            guard let existing = current[id], !existing.approximatelyEquals(frame, tolerance: 1) else { return nil }
+            guard let existing = current[id],
+                  unanswered.contains(id) || !existing.approximatelyEquals(frame, tolerance: 1) else { return nil }
             return Placement(windowID: id, frame: frame)
         }.sorted { $0.windowID < $1.windowID }
         if !changes.isEmpty { willPlaceWindows?(changes) }
@@ -1913,7 +1968,8 @@ extension WindowCoordinator {
             for placement in changes {
                 guard isCurrent(), (ignoresRequestCancellation || !Task.isCancelled) else { break }
                 let id = placement.windowID
-                do { try apply(placement.frame, to: id, knownCurrentFrame: current[id]) }
+                // A frame that can still change is no known frame. Its window gets the full write.
+                do { try apply(placement.frame, to: id, knownCurrentFrame: unanswered.contains(id) ? nil : current[id], onRollbackWrite: onRollbackWrite) }
                 catch { rollbackWriteFailureGenerations[id, default: 0] &+= 1; failedWrite = true }
             }
         }
@@ -1926,8 +1982,16 @@ extension WindowCoordinator {
                 return restored.contains { $0.id == id && $0.isEligible
                     && ($0.displayID == (displayDestinations[id] ?? displayID) || $0.id == draggedWindowID)
                     && Self.isRestored($0.frame, to: frame, stepped: steppedWindowIDs.contains(id)) }
-            }) { return .applied }
-            observedMismatch = true
+            }) {
+                // A background tab is best effort: it gets the rest of the time, but it never fails the rollback.
+                let background = Set(sent.keys).intersection(current.keys).subtracting(required)
+                func backgroundIsBack() -> Bool {
+                    ((try? self.snapshots(ids: background)) ?? []).allSatisfy { window in
+                        frames[window.id].map { Self.isRestored(window.frame, to: $0, stepped: steppedWindowIDs.contains(window.id)) } ?? true
+                    }
+                }
+                if attempt == 3 || !awaitsReplies || unanswered.isEmpty && backgroundIsBack() { return .applied }
+            } else { observedMismatch = true }
             guard attempt < 3 else { break }
             do {
                 if ignoresRequestCancellation {
@@ -1953,6 +2017,8 @@ extension WindowCoordinator {
     /// - Parameter acceptsSteppedGrowth: Also accept a window that settles up
     ///   to one resize step larger than requested, once it held that size for
     ///   the refusal delay. The caller then fits the panes to it.
+    /// - Parameter acceptsKeptSizes: Accept any size that a window keeps at
+    ///   the requested place for the refusal delay.
     /// - Parameter onApplied: Receives the required windows' accepted frames
     ///   when the placement applies.
     /// - Parameter steppedWindowIDs: Windows known to resize in steps. A
@@ -1962,6 +2028,9 @@ extension WindowCoordinator {
     ///   another display during the gesture.
     /// - Parameter onRollbackFailure: Reports incomplete recovery separately
     ///   from cancellation that hands placement to newer work.
+    /// - Parameter onRollbackWrite: Receives the mutation generation of each
+    ///   rollback write, just before the write. `rollbackValidating` can then
+    ///   tell this rollback from a later write.
     public func applyTabbed(
         placements allPlacements: [Placement],
         rollbackFrames: [WindowID: BTRect]? = nil,
@@ -1978,10 +2047,12 @@ extension WindowCoordinator {
         displayDestinations: [WindowID: DisplayID] = [:],
         onSizeMismatch: (@MainActor (WindowID, BTRect, BTRect, BTRect) -> Void)? = nil,
         acceptsSteppedGrowth: Bool = false,
+        acceptsKeptSizes: Bool = false,
         onApplied: (@MainActor ([WindowID: BTRect]) -> Void)? = nil,
         steppedWindowIDs: Set<WindowID> = [],
         onRollbackFailure: (@MainActor () -> Void)? = nil,
         rollbackValidating canRestore: (@MainActor () -> Bool)? = nil,
+        onRollbackWrite: (@MainActor (WindowID, UInt64) -> Void)? = nil,
         revalidateBeforeEachWrite: Bool = false,
         onFinalValidationFailure: (() -> Void)? = nil,
         isCurrent: @MainActor () -> Bool
@@ -2054,6 +2125,9 @@ extension WindowCoordinator {
                 : .degraded(reason: "The desktop changed before Tabbed could restore its windows.")
         }
         var touched = false
+        // The writes that an app can still answer after a cancellation.
+        var sent: [WindowID: BTRect] = [:]
+        var awaitsReplies = true
         do {
             let changed = placements.filter { !(currentFrames[$0.windowID]?.approximatelyEquals($0.frame, tolerance: 0.5) ?? false) }
             touched = !changed.isEmpty || !changedBestEffort.isEmpty
@@ -2069,13 +2143,18 @@ extension WindowCoordinator {
                 try withoutActuallyEscaping(isCurrent) { validation in
                     try applyAtomically(changed, rollbackFrames: baseline, currentFrames: currentFrames,
                                         validating: { validation() && !Task.isCancelled }, rollbackValidating: canRestore,
+                                        onRollbackWrite: onRollbackWrite,
                                         revalidateBeforeEachWrite: revalidateBeforeEachWrite, onFinalValidationFailure: onFinalValidationFailure)
                 }
+                // A batch that stops has already written the old frames back.
+                for placement in changed { sent[placement.windowID] = placement.frame }
                 for placement in changedBestEffort {
                     guard isCurrent(), !Task.isCancelled else {
                         throw WindowSystemError.operationFailed("The desktop changed during Tabbed placement.")
                     }
-                    try? apply(placement.frame, to: placement.windowID, knownCurrentFrame: bestEffortCurrent[placement.windowID])
+                    if (try? apply(placement.frame, to: placement.windowID, knownCurrentFrame: bestEffortCurrent[placement.windowID])) != nil {
+                        sent[placement.windowID] = placement.frame
+                    }
                 }
             } }
             // Focus is requested only when it can change something. A raise
@@ -2159,7 +2238,10 @@ extension WindowCoordinator {
                             || frame.size.height > placement.frame.size.height + 2
                         return previousSamples[placement.windowID]?.approximatelyEquals(frame, tolerance: 0.5) == true
                             && (!grew || refusalCanSettle(attempt))
-                    case .rejected: return false
+                    case .rejected:
+                        return acceptsKeptSizes && refusalCanSettle(attempt)
+                            && SteppedSizeAcceptance.keepsPlace(requested: placement.frame, actual: frame)
+                            && previousSamples[placement.windowID]?.approximatelyEquals(frame, tolerance: 0.5) == true
                     }
                 }
                 previousSamples = actual
@@ -2186,7 +2268,7 @@ extension WindowCoordinator {
                         try await clock.sleep(for: .milliseconds(50))
                         continue
                     }
-                    expectSteppedFrames(placements, actual: actual, allowsGrowth: acceptsSteppedGrowth)
+                    expectSteppedFrames(placements, actual: actual, allowsGrowth: acceptsSteppedGrowth, keepingSizes: acceptsKeptSizes)
                     onApplied?(actual)
                     return .applied
                 }
@@ -2194,7 +2276,7 @@ extension WindowCoordinator {
                     // The window was raised and its frame accepted. A focus
                     // that never arrives is left to the focus observer.
                     if attempt == 11 {
-                        expectSteppedFrames(placements, actual: actual, allowsGrowth: acceptsSteppedGrowth)
+                        expectSteppedFrames(placements, actual: actual, allowsGrowth: acceptsSteppedGrowth, keepingSizes: acceptsKeptSizes)
                         onApplied?(actual)
                         return .applied
                     }
@@ -2218,6 +2300,8 @@ extension WindowCoordinator {
                 if settled { break }
                 try await clock.sleep(for: .milliseconds(50))
             }
+            // Every app had the refusal delay to answer.
+            awaitsReplies = false
             throw WindowSystemError.operationFailed("A window did not accept its Tabbed size. Choose a larger pane or try Repair Layout.")
         } catch {
             if error is DegradedApplyError { onRollbackFailure?() }
@@ -2229,7 +2313,8 @@ extension WindowCoordinator {
             let restoration = await restoreTabbedFrames(
                 baseline.merging(bestEffortBaseline) { before, _ in before }, required: ids.union(rollbackRequired ?? []),
                 on: participantDisplayID, exempting: destination?.sourceWindowID, displayDestinations: baselineDisplays, steppedWindowIDs: steppedWindowIDs,
-                onRollbackFailure: onRollbackFailure, ignoresRequestCancellation: canRestore != nil,
+                sent: canRestore == nil ? [:] : sent, awaitsReplies: awaitsReplies,
+                onRollbackFailure: onRollbackFailure, onRollbackWrite: onRollbackWrite, ignoresRequestCancellation: canRestore != nil,
                 isCurrent: { canRestore?() ?? isCurrent() })
             guard canRestore?() ?? isCurrent(), (canRestore != nil || !Task.isCancelled) else {
                 if !restoration.isApplied, !Task.isCancelled, !(error is CancellationError) { onRollbackFailure?() }
@@ -2258,6 +2343,10 @@ extension WindowCoordinator {
             if failed { onRollbackFailure?() }
             return failed ? .degraded(reason: "Tabbed could not fully restore the previous arrangement. Use Repair Layout or switch to Manual.") : .failed(reason: error.localizedDescription)
         }
+    }
+
+    private static func hasSize(of frame: BTRect, _ actual: BTRect) -> Bool {
+        abs(actual.size.width - frame.size.width) <= 2 && abs(actual.size.height - frame.size.height) <= 2
     }
 
     /// A window that resizes in steps lands within one step of its old frame.

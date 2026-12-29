@@ -90,6 +90,12 @@ public struct BTRect: Codable, Hashable, Sendable {
         return BTRect(x: x, y: y, width: width, height: height)
     }
 
+    /// The same size, moved inside `bounds`. A larger rectangle starts at the top left corner.
+    public func moved(into bounds: BTRect) -> BTRect {
+        BTRect(x: max(bounds.minX, min(minX, bounds.maxX - size.width)), y: max(bounds.minY, min(minY, bounds.maxY - size.height)),
+               width: size.width, height: size.height)
+    }
+
     public func approximatelyEquals(_ other: BTRect, tolerance: Double = 1) -> Bool {
         abs(minX - other.minX) <= tolerance
             && abs(minY - other.minY) <= tolerance

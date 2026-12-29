@@ -21,11 +21,13 @@ struct FullWorkspaceSetupTests {
         var system: FakeAppWindowSystem { app.system }
         var url: URL { app.root.appendingPathComponent("Workspaces.json") }
         var visits = [NativeSpaceID]()
-        var prompts = [String]()
+        var prompts = [String](), titles = [String]()
 
         init() throws {
             app = try SavedLayoutActionFixture(system: makeManualWindowSystem(drivingPolicyDeadlines: true))
             app.model.configuration.defaultLayoutMode = .manual
+            app.model.primaryButtonIsPressed = { false }
+            app.model.savedLayoutApplier?.observesKeyboard = false
             system.availableDisplays[0].persistentIdentifier = firstUUID.uuidString
             system.availableDisplays[1].persistentIdentifier = secondUUID.uuidString
             system.desktopObservation?.desktopOrder = [system.mainDisplay.id: [primary], app.other.id: [secondary, extra]]
@@ -52,16 +54,39 @@ struct FullWorkspaceSetupTests {
             system.desktopObservation?.windowMembership[added.id] = [space]
         }
 
-        func launchActions() -> WorkspaceLaunchReview.Actions {
-            .init(now: { [instant = system.clock.now] in instant })
+        func addApp(_ number: Int, on space: NativeSpaceID) {
+            var added = system.windows[0]
+            added.id = .init(rawValue: "\(70 + number):2:1")
+            added.processIdentifier = Int32(70 + number)
+            added.bundleIdentifier = "com.example.App\(number)"
+            system.windows.append(added)
+            system.desktopObservation?.windowMembership[added.id] = [space]
+        }
+
+        func session(on space: NativeSpaceID) -> LayoutSession? {
+            app.model.desktopBarSessions(on: app.other.id).first { $0.nativeSpaceID == space }
+        }
+
+        /// - Parameter answers: False if BetterTile knows the window, but no app
+        ///   returns it. True if only the window server knows it, as before the first visit.
+        func addClosedWindow(on space: NativeSpaceID, answers: Bool = true) -> WindowID {
+            let id = WindowID(rawValue: "68:2:closed")
+            let membership = system.desktopObservation?.windowMembership ?? [:]
+            addWindow(on: space)
+            system.windows[system.windows.count - 1].id = id
+            system.desktopObservation?.windowMembership = membership.merging([id: [space]]) { $1 }
+            if answers { system.pickerVisitSpaces[id] = space }
+            system.pickerBindingRevision = 1
+            system.closedWindowsAnswer = answers
+            system.keptClosedWindowIDs.insert(id)
+            return id
         }
 
         func actions(_ runtime: WorkspaceRuntime) -> WorkspaceRestoration.Actions {
             var result = WorkspaceRestoration.Actions(runtime: runtime)
             result.inputIsQuiet = { _ in true }
             result.pause = { await Task.yield() }
-            result.present = { [self] prompt in prompts.append(prompt.action); return .alertSecondButtonReturn }
-            result.match = { _, _, _, _ in Issue.record("Unexpected matching dialog"); return nil }
+            result.present = { [self] prompt in prompts.append(prompt.action); titles.append(prompt.title); return .alertSecondButtonReturn }
             result.visit = { [self] from, space, stamp, _ in
                 #expect(system.desktopObservation?.currentSpace(on: from.displayID) == from.spaceID)
                 visits.append(space)
@@ -84,6 +109,8 @@ struct FullWorkspaceSetupTests {
                                              actions: { custom ?? self.actions(runtime) }, launcher: launcher)
             try #require(problem == nil, "\(problem ?? "")")
             for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
+            // Adaptive waits on the clock for the size of each window.
+            if runtime.setup.busy { _ = await system.waitFor { !runtime.setup.busy } }
             try #require(!runtime.setup.busy, "Expected completion")
         }
 
@@ -93,611 +120,9 @@ struct FullWorkspaceSetupTests {
         }
     }
 
-    @Test(arguments: ["absent", "number", "unknown", "last"])
-    func restoreOnLaunchDefaultsFailClosed(_ source: String) {
-        let defaults = MemoryDefaults()
-        let key = "BetterTileRestoreOnLaunch"
-        switch source {
-        case "number": defaults.set(1, forKey: key)
-        case "unknown": defaults.set("always", forKey: key)
-        case "last": defaults.set("last", forKey: key)
-        default: break
-        }
-        #expect(RestoreOnLaunch.choiceWhileUnreadable(defaults) == .off)
-        #expect(RestoreOnLaunch.read(defaults) == .off)
-    }
-
-    @Test(arguments: [false, true], [false, true])
-    func launchAsksOnceAndOnlyRestoreStartsTheSavedOperation(login: Bool, accept: Bool) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        f.addWindow(on: f.primary)
-        let saved = f.system.windows
-        let source = f.launch()
-        try await f.save(source)
-        source.setRestoreOnLaunch(.ask)
-        let contents = try Data(contentsOf: f.url)
-        for i in f.system.windows.indices { f.system.windows[i].frame.origin.y += 75 }
-        let atLaunch = f.system.windows
-        let runtime = f.launch()
-        let launcher = Launcher()
-        var observations = 0
-        var prompts = 0
-        var starts = 0
-        var actions = f.launchActions()
-        actions.pause = { _ in observations += 1 }
-        actions.inputIsQuiet = { _ in true }
-        actions.offer = { current, prompt in
-            prompts += 1
-            #expect(current === runtime && observations == 2)
-            #expect(prompt.action == "Restore" && prompt.cancelLabel == "Not Now")
-            #expect(prompt.detail.contains("2 displays · 3 desktops · 2 windows"))
-            #expect(!prompt.detail.contains("Private title"))
-            #expect(f.system.windows == atLaunch && f.system.frameWriteCounts.isEmpty)
-            #expect(current.reviewLaunch(launchedAtLogin: !login) == nil)
-            return accept ? .alertFirstButtonReturn : .cancel
-        }
-        actions.restore = { current, approval in
-            starts += 1
-            return current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                                      actions: { f.actions(current) }, launcher: launcher)
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: login, actions: actions))
-        #expect(runtime.reviewLaunch(launchedAtLogin: login) == nil)
-        await task.value
-        for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
-        #expect(!runtime.setup.busy && runtime.setup.problem == nil)
-        #expect(prompts == 1 && starts == (accept ? 1 : 0))
-        #expect(f.system.windows == (accept ? saved : atLaunch))
-        #expect(f.system.frameWriteCounts.count == (accept ? 2 : 0))
-        #expect(launcher.attempts.isEmpty && launcher.reopens.isEmpty && f.prompts.isEmpty && f.visits.isEmpty)
-        #expect(try Data(contentsOf: f.url) == contents)
-        #expect(runtime.setup.restoreOnLaunch == .ask)
-        runtime.resumeBindings()
-        #expect(runtime.reviewLaunch(launchedAtLogin: !login) == nil)
-    }
-
+    /// A replacement during an app activation must stop the restore on arrival.
     @Test(arguments: [false, true])
-    func restoreLastRequiresOptInAndUsesOnlyTheLatestExplicitSave(login: Bool) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let last = RestoreOnLaunch.last
-        let source = f.launch()
-        source.setRestoreOnLaunch(last)
-        #expect(source.setup.restoreOnLaunch == .off)
-        f.addWindow(on: f.primary)
-        try await f.save(source)
-        #expect(source.setup.restoreOnLaunch == .off)
-        source.setRestoreOnLaunch(last)
-        #expect(f.defaults.string(forKey: "BetterTileRestoreOnLaunch") == "last")
-        #expect(f.launch().setup.restoreOnLaunch == last)
-        for i in f.system.windows.indices { f.system.windows[i].frame.origin.y += 23 }
-        try await f.save(source)
-        let saved = f.system.windows
-        let contents = try Data(contentsOf: f.url)
-        for i in f.system.windows.indices { f.system.windows[i].frame.origin.y += 40 }
-        source.finishBeforeQuit()
-        let runtime = f.launch()
-        #expect(runtime.setup.restoreOnLaunch == last)
-        let launcher = Launcher()
-        var observations = 0
-        var starts = 0
-        var activity: [TimeInterval] = []
-        var actions = f.launchActions()
-        actions.pause = { _ in observations += 1 }
-        actions.inputIsQuiet = { activity.append($0); return true }
-        actions.offer = { _, _ in Issue.record("Opt-in skips the initial offer"); return .cancel }
-        actions.restore = { current, approval in
-            starts += 1
-            #expect(observations == 2 && !activity.isEmpty && activity.allSatisfy { $0 == approval.acceptedAt })
-            #expect(current === runtime && current.reviewLaunch(launchedAtLogin: !login) == nil)
-            return current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                                      actions: { f.actions(current) }, launcher: launcher)
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: login, actions: actions))
-        #expect(runtime.reviewLaunch(launchedAtLogin: !login) == nil)
-        await task.value
-        for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
-        #expect(!runtime.setup.busy && runtime.setup.problem == nil)
-        #expect(starts == 1 && f.system.windows == saved)
-        #expect(!runtime.launchNeedsReview)
-        #expect(f.system.frameWriteCounts.count == 2 && f.visits.isEmpty && f.prompts.isEmpty)
-        #expect(launcher.attempts.isEmpty && launcher.reopens.isEmpty)
-        #expect(try Data(contentsOf: f.url) == contents)
-        runtime.resumeBindings()
-        #expect(runtime.reviewLaunch(launchedAtLogin: login) == nil)
-    }
-
-    @Test(arguments: ["ask", "last"], [false, true])
-    func launchNeedsSeparateApprovalBeforeOpeningOrReopeningAnApp(mode: String, running: Bool) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let saved = f.launch()
-        try await f.save(saved)
-        saved.setRestoreOnLaunch(try #require(RestoreOnLaunch(rawValue: mode)))
-        let missing = f.system.windows.removeFirst()
-        let bundle = try #require(missing.bundleIdentifier)
-        f.system.desktopObservation?.windowMembership[missing.id] = nil
-        let root = f.app.root
-        f.app.model.savedLayoutApplier?.application = {
-            ApplicationChoice(bundleIdentifier: $0, name: "Editor", url: root.appendingPathComponent("Editor.app"))
-        }
-        let launcher = Launcher()
-        if running {
-            launcher.processes[bundle] = .init(processIdentifier: missing.processIdentifier,
-                                               launchDate: Date(timeIntervalSinceReferenceDate: 9))
-            launcher.canReopen = true
-        }
-        let runtime = f.launch()
-        var actions = f.launchActions()
-        actions.pause = { _ in }
-        actions.inputIsQuiet = { _ in true }
-        var offers = 0
-        actions.offer = { _, _ in offers += 1; return .alertFirstButtonReturn }
-        actions.restore = { current, approval in
-            var restore = f.actions(current)
-            restore.launchDisplay = { f.app.other.id }
-            return current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                                      actions: { restore }, launcher: launcher)
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: false, actions: actions))
-        await task.value
-        for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
-        #expect(!runtime.setup.busy && offers == (mode == "ask" ? 1 : 0))
-        #expect(f.prompts == ["Open & Review"])
-        #expect(launcher.attempts.isEmpty && launcher.reopens.isEmpty)
-        #expect(f.system.frameWriteCounts.isEmpty && f.visits.isEmpty)
-    }
-
-    @Test(arguments: [false, true], ["ready", "timeout", "takeover", "disabled"])
-    func launchAllowsWindowsToSettleBeforeStartingItsTwoObservations(automatic: Bool, condition: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let saved = f.launch()
-        try await f.save(saved)
-        saved.setRestoreOnLaunch(automatic ? .last : .ask)
-        let runtime = f.launch()
-        f.app.model.beginActiveSpaceStabilization()
-        try #require(f.app.model.isStabilizingSpace)
-        var pauses = 0, prompts = 0, starts = 0
-        var actions = f.launchActions()
-        actions.inputIsQuiet = { _ in condition != "takeover" || pauses < 2 }
-        actions.pause = { _ in
-            pauses += 1
-            if condition == "disabled" && pauses == 2 { runtime.setRestoreOnLaunch(.off) }
-            if condition == "ready" && pauses == 4 {
-                await f.system.advance(by: .milliseconds(350))
-                try #require(await f.system.waitFor { !f.app.model.isStabilizingSpace })
-            }
-        }
-        actions.offer = { _, _ in prompts += 1; return .cancel }
-        actions.restore = { _, _ in starts += 1; return nil }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: true, actions: actions))
-        await task.value
-        #expect(prompts == (condition == "ready" && !automatic ? 1 : 0))
-        #expect(starts == (condition == "ready" && automatic ? 1 : 0))
-        #expect(pauses == (condition == "ready" ? 5 : condition == "timeout" ? 12 : 2))
-        if condition == "timeout" {
-            #expect(f.app.model.statusMessage?.contains("didn’t settle") == true)
-            #expect(f.app.model.lastActionFeedback?.message == "Restore skipped")
-        }
-        #expect(runtime.reviewLaunch(launchedAtLogin: false, actions: actions) == nil)
-        #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty)
-    }
-
-    @Test(arguments: [false, true], ["second pause", "last check", "short pause", "just in time"])
-    func launchMustOfferOrStartAnAutomaticRestoreBeforeSixSeconds(automatic: Bool, timing: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let saved = f.launch()
-        try await f.save(saved)
-        saved.setRestoreOnLaunch(automatic ? .last : .ask)
-        let runtime = f.launch()
-        let clock = ManualClock()
-        let deadline = clock.now.advanced(by: .seconds(6))
-        let timely = timing == "just in time"
-        var pauses = 0, offers = 0, starts = 0
-        var actions = f.launchActions()
-        actions.now = { clock.now }
-        actions.pause = { wake in
-            pauses += 1
-            #expect(wake == min(clock.now + .milliseconds(500), deadline))
-            clock.advance(by: clock.now.duration(to: wake))
-            if pauses == 1 && timing == "short pause" { clock.advance(by: .milliseconds(5300)) }
-            if pauses == 2 && timing == "second pause" { clock.advance(by: .milliseconds(5001)) }
-        }
-        var checks = 0
-        actions.inputIsQuiet = { _ in
-            // The second check after the second pause comes before the offer.
-            if pauses == 2 { checks += 1 }
-            if checks == 2 {
-                if timing == "last check" { clock.advance(by: .seconds(5)) }
-                if timely { clock.advance(by: .milliseconds(4999)) }
-            }
-            return true
-        }
-        actions.offer = { _, _ in
-            offers += 1
-            #expect(clock.now < deadline)
-            // The deadline limits presentation, not the time the user takes to answer.
-            clock.advance(by: .seconds(10))
-            return .alertFirstButtonReturn
-        }
-        actions.restore = { _, approval in
-            starts += 1
-            #expect(approval.choice == (automatic ? .last : .ask))
-            #expect(automatic ? clock.now < deadline : clock.now > deadline)
-            return nil
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: false, actions: actions))
-        await task.value
-        #expect(pauses == 2)
-        #expect(offers == (timely && !automatic ? 1 : 0))
-        #expect(starts == (timely ? 1 : 0))
-        if !timely {
-            #expect(clock.now >= deadline)
-            #expect(runtime.model.statusMessage?.contains("didn’t settle") == true)
-            #expect(!runtime.setup.busy && !runtime.launchNeedsReview)
-            #expect(f.visits.isEmpty && f.prompts.isEmpty && f.system.frameWriteCounts.isEmpty)
-        }
-    }
-
-    private static func bindingEntries(_ runtime: WorkspaceRuntime) -> [WorkspaceCatalog.Entry] {
-        runtime.bindings.catalog.entries
-    }
-
-    private static func bindingDesktops(_ runtime: WorkspaceRuntime) -> [WorkspaceID: SavedLayoutDesktop?] {
-        Dictionary(uniqueKeysWithValues: runtime.bindings.catalog.entries.map { ($0.id, runtime.bindings.desktop(for: $0.id)) })
-    }
-
-    /// The approval is checked when the click or launch queues the restore.
-    /// The queued task must check it again before it binds desktops, marks
-    /// a start or moves a window.
-    @Test(arguments: ["consent", "mode", "persistence", "interrupted", "generation",
-                      "reviewed mode", "reviewed persistence", "reviewed generation"])
-    func aLaunchApprovalThatChangesWhileTheRestoreIsQueuedNeverStartsIt(_ change: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let consentKey = "BetterTileRestoreLastSetup"
-        let modeKey = "BetterTileRestoreOnLaunch"
-        let markerKey = "BetterTileLaunchRestoreInProgress"
-        let keepKey = "BetterTileKeepWorkspaces"
-        let reviewed = change.hasPrefix("reviewed")
-        let source = f.launch()
-        try await f.save(source)
-        source.setRestoreOnLaunch(reviewed ? .ask : .last)
-        let contents = try Data(contentsOf: f.url)
-        f.system.windows[0].frame.origin.y += 35
-        let moved = f.system.windows
-        let runtime = f.launch()
-        let clock = ManualClock()
-        let launcher = Launcher()
-        var offers = 0, starts = 0, queued = false, markerSeen = false
-        var revision = 0
-        var entries: [WorkspaceCatalog.Entry] = []
-        var desktops: [WorkspaceID: SavedLayoutDesktop?] = [:]
-        var actions = f.launchActions()
-        actions.now = { clock.now }
-        actions.pause = { _ in clock.advance(by: .milliseconds(500)) }
-        actions.inputIsQuiet = { _ in true }
-        actions.offer = { _, _ in offers += 1; return .alertFirstButtonReturn }
-        actions.restore = { current, approval in
-            starts += 1
-            revision = current.setup.revision
-            entries = Self.bindingEntries(current)
-            desktops = Self.bindingDesktops(current)
-            var restore = f.actions(current)
-            restore.inputIsQuiet = { _ in
-                // A forced marker is the change itself. Any other marker
-                // means the queued task recorded an unattended start.
-                if change != "interrupted", f.defaults.object(forKey: markerKey) != nil { markerSeen = true }
-                return true
-            }
-            let error = current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                                           actions: { restore }, launcher: launcher)
-            #expect(error == nil, "The approval was valid when the restore was queued")
-            guard error == nil else { return error }
-            // The task is queued but has not run.
-            #expect(current.setup.busy && f.system.frameWriteCounts.isEmpty)
-            #expect(Self.bindingEntries(current) == entries && Self.bindingDesktops(current) == desktops)
-            #expect(f.defaults.object(forKey: markerKey) == nil)
-            queued = true
-            switch change {
-            case "consent": f.defaults.removeObject(forKey: consentKey)
-            case "mode", "reviewed mode": f.defaults.set(reviewed ? "off" : "ask", forKey: modeKey)
-            case "persistence", "reviewed persistence": f.defaults.removeObject(forKey: keepKey)
-            case "interrupted": RestoreOnLaunch.markStarted(in: f.defaults)
-            case "generation", "reviewed generation": f.app.model.beginActiveSpaceStabilization()
-            default: Issue.record("Unknown change \(change)")
-            }
-            return nil
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: false, actions: actions))
-        await task.value
-        for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
-        #expect(!runtime.setup.busy && starts == 1 && queued)
-        #expect(offers == (reviewed ? 1 : 0))
-        // Nothing was placed, visited, opened or reopened.
-        #expect(f.system.windows == moved && f.system.frameWriteCounts.isEmpty)
-        #expect(f.visits.isEmpty && f.prompts.isEmpty)
-        #expect(launcher.attempts.isEmpty && launcher.reopens.isEmpty)
-        #expect(Self.bindingEntries(runtime) == entries && Self.bindingDesktops(runtime) == desktops)
-        #expect(runtime.setup.revision == revision)
-        #expect(!markerSeen)
-        #expect(try Data(contentsOf: f.url) == contents)
-        switch change {
-        case "interrupted":
-            // The forced interruption must survive for the next launch to review.
-            #expect(f.defaults.object(forKey: markerKey) != nil)
-            #expect(runtime.launchNeedsReview)
-        case "consent":
-            #expect(f.defaults.object(forKey: consentKey) == nil)
-            #expect(f.defaults.object(forKey: markerKey) == nil)
-        case "mode", "reviewed mode":
-            #expect(f.defaults.string(forKey: modeKey) != "last")
-            #expect(f.defaults.object(forKey: markerKey) == nil)
-        case "persistence", "reviewed persistence":
-            #expect(!f.defaults.bool(forKey: keepKey))
-            #expect(f.defaults.object(forKey: markerKey) == nil)
-        default:
-            #expect(f.defaults.object(forKey: markerKey) == nil)
-        }
-    }
-
-    @Test(arguments: [false, true])
-    func onlyAnExplicitSaveRenewsRestoreLastWithoutAWarning(explicit: Bool) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let runtime = f.launch()
-        try await f.save(runtime)
-        runtime.setRestoreOnLaunch(.last)
-        let original = runtime.setup.saveID
-        let desktop = SavedLayoutDesktop(displayID: f.app.other.id, spaceID: f.secondary)
-        let workspace = try #require(runtime.bindings.entry(for: desktop)?.id)
-        f.system.windows[0].frame.origin.x += 64
-        if explicit { try await f.save(runtime) }
-        else { try #require(runtime.remember(workspace, on: desktop)) }
-        #expect(runtime.setup.saveID != original)
-        #expect(runtime.setup.restoreOnLaunch == (explicit ? .last : .off))
-        #expect(runtime.setup.problem == (explicit ? nil : "Restore Last turned off because the saved setup changed."))
-        #expect(f.launch().setup.restoreOnLaunch == runtime.setup.restoreOnLaunch)
-    }
-
-    @Test(arguments: ["reload", "relaunch", "changed", "deleted"])
-    func aFailedReadSuspendsRestoreLastWithoutErasingAValidConsent(_ recovery: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let first = f.launch()
-        try await f.save(first)
-        first.setRestoreOnLaunch(.last)
-        RestoreOnLaunch.markStarted(in: f.defaults)
-        let original = try Data(contentsOf: f.url)
-        let consent = try #require(f.defaults.object(forKey: "BetterTileRestoreLastSetup") as? NSDictionary)
-        try Data("incomplete".utf8).write(to: f.url)
-        let waiting = f.launch()
-        #expect(waiting.setup.restoreOnLaunch == .off)
-        #expect(!waiting.setup.hasExplicitSave && waiting.setup.problem?.contains("couldn’t read") == true)
-        #expect(waiting.setup.choiceWhileUnreadable == .last)
-        #expect(waiting.reviewLaunch(launchedAtLogin: true, actions: f.launchActions()) == nil)
-        #expect(f.defaults.object(forKey: "BetterTileRestoreOnLaunch") as? String == "last")
-        #expect((f.defaults.object(forKey: "BetterTileRestoreLastSetup") as? NSDictionary) == consent)
-        #expect(f.defaults.object(forKey: "BetterTileLaunchRestoreInProgress") != nil)
-        if recovery == "deleted" {
-            try FileManager.default.removeItem(at: f.url)
-        } else {
-            try original.write(to: f.url)
-            if recovery == "changed" {
-                let store = WorkspaceStore(url: f.url)
-                var records = store.load()
-                let index = try #require(records.firstIndex { $0.checkpoint == nil })
-                records[index].setupMode = .adaptive
-                try #require(store.save(records))
-            }
-        }
-        if recovery == "reload" { #expect(waiting.reloadSetupIfChanged() == nil) }
-        let next = recovery == "reload" ? waiting : f.launch()
-        #expect(next.setup.choiceWhileUnreadable == nil)
-        if recovery == "changed" || recovery == "deleted" {
-            #expect(next.setup.restoreOnLaunch == .off)
-            #expect(f.defaults.object(forKey: "BetterTileRestoreLastSetup") == nil)
-        } else {
-            #expect(next.setup.restoreOnLaunch == .last && next.setup.saveID == first.setup.saveID)
-            #expect(next.launchNeedsReview)
-        }
-        #expect(f.system.frameWriteCounts.isEmpty && f.visits.isEmpty && f.prompts.isEmpty)
-    }
-
-    @Test(arguments: ["replaced", "reload", "forget", "off", "failed save", "name", "legacy value"])
-    func restoreLastIsBoundToTheSavedContentAndClearedOnForget(_ change: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let runtime = f.launch()
-        try await f.save(runtime)
-        runtime.setRestoreOnLaunch(.last)
-        let before = try Data(contentsOf: f.url)
-        let store = WorkspaceStore(url: f.url)
-        var records = store.load()
-        switch change {
-        case "replaced", "reload":
-            let empty = try #require(records.firstIndex { $0.checkpoint == nil })
-            records[empty].setupMode = .adaptive
-            try #require(store.save(records))
-            if change == "reload" {
-                #expect(runtime.reloadSetupIfChanged() == nil)
-                #expect(runtime.setup.restoreOnLaunch == .off)
-                #expect(runtime.setup.problem == "Restore Last turned off because the saved setup changed.")
-                try before.write(to: f.url)
-            }
-        case "failed save":
-            var blocked = f.actions(runtime)
-            blocked.inputIsQuiet = { _ in false }
-            #expect(runtime.beginSetup(.save(nil), revision: runtime.setup.revision, actions: { blocked }) != nil)
-            #expect(try Data(contentsOf: f.url) == before)
-        case "name":
-            records[0].name = "Changed name"
-            try #require(store.save(records))
-        case "forget":
-            #expect(runtime.setPersistence(false))
-            try await f.save(runtime)
-        case "off", "legacy value":
-            runtime.setRestoreOnLaunch(.off)
-            if change == "legacy value" { f.defaults.set("last", forKey: "BetterTileRestoreOnLaunch") }
-        default: break
-        }
-        let after = f.launch()
-        let shouldKeep = change == "name" || change == "failed save"
-        #expect(after.setup.restoreOnLaunch == (shouldKeep ? .last : .off))
-        let notice = "Restore Last turned off because the saved setup changed."
-        #expect(after.setup.problem == (change == "replaced" ? notice : nil))
-        if !shouldKeep {
-            #expect(f.defaults.object(forKey: "BetterTileRestoreLastSetup") == nil)
-            #expect(after.reviewLaunch(launchedAtLogin: false) == nil)
-        }
-        #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty)
-    }
-
-    @Test func restoreLastLeavesAWindowOnAnotherDesktopAlone() async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let saved = f.launch()
-        try await f.save(saved)
-        saved.setRestoreOnLaunch(.last)
-        f.system.desktopObservation?.windowMembership[f.system.windows[0].id] = [f.extra]
-        let atLaunch = f.system.windows
-        let runtime = f.launch()
-        let launcher = Launcher()
-        var actions = f.launchActions()
-        actions.pause = { _ in }
-        actions.inputIsQuiet = { _ in true }
-        actions.offer = { _, _ in Issue.record("Unexpected initial question"); return .cancel }
-        actions.restore = { current, approval in
-            current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                               actions: { f.actions(current) }, launcher: launcher)
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: true, actions: actions))
-        await task.value
-        for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
-        #expect(!runtime.setup.busy && runtime.setup.problem != nil)
-        #expect(!runtime.launchNeedsReview, "A finished restore with notes was not interrupted")
-        #expect(f.system.windows == atLaunch && f.system.frameWriteCounts.isEmpty)
-        #expect(f.visits.isEmpty && f.prompts.isEmpty && launcher.attempts.isEmpty && launcher.reopens.isEmpty)
-    }
-
-    /// After an unfinished Restore Last, the next normal launch must ask.
-    /// Not Now leaves every window, app, file and the marker unchanged.
-    private func expectNextLaunchAsks(_ f: Fixture, launcher: Launcher) async throws {
-        let windows = f.system.windows
-        let writes = f.system.frameWriteCounts
-        let attempts = launcher.attempts
-        let contents = try Data(contentsOf: f.url)
-        let restarted = f.launch()
-        #expect(restarted.setup.restoreOnLaunch == .last)
-        #expect(restarted.launchNeedsReview)
-        var actions = f.launchActions()
-        actions.pause = { _ in }
-        actions.inputIsQuiet = { _ in true }
-        var offers = 0
-        actions.offer = { current, prompt in
-            offers += 1
-            #expect(current === restarted)
-            #expect(prompt.action == "Restore" && prompt.cancelLabel == "Not Now")
-            return .cancel
-        }
-        actions.restore = { _, _ in Issue.record("An unfinished restore must not restart unattended"); return nil }
-        let task = try #require(restarted.reviewLaunch(launchedAtLogin: false, actions: actions))
-        await task.value
-        #expect(offers == 1 && !restarted.setup.busy)
-        #expect(f.system.windows == windows && f.system.frameWriteCounts == writes)
-        #expect(launcher.attempts == attempts && launcher.reopens.isEmpty)
-        #expect(try Data(contentsOf: f.url) == contents)
-        #expect(restarted.launchNeedsReview)
-    }
-
-    @Test(arguments: ["input", "cancel"])
-    func restoreLastInterruptedBetweenDisplaysAsksUntilARestoreFinishes(_ interruption: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        f.addWindow(on: f.primary)
-        let source = f.launch()
-        try await f.save(source)
-        source.setRestoreOnLaunch(.last)
-        let saved = f.system.windows
-        for i in f.system.windows.indices { f.system.windows[i].frame.origin.y += 35 }
-        let atLaunch = f.system.windows
-        let runtime = f.launch()
-        #expect(runtime.setup.restoreOnLaunch == .last && !runtime.launchNeedsReview)
-        let applier = try #require(f.app.model.savedLayoutApplier)
-        let finish = applier.didFinish
-        let launcher = Launcher()
-        var applied = 0
-        var typed = false
-        var actions = f.launchActions()
-        actions.pause = { _ in }
-        actions.inputIsQuiet = { _ in true }
-        actions.offer = { _, _ in Issue.record("Restore Last skips the first offer"); return .cancel }
-        actions.restore = { current, approval in
-            var restore = f.actions(current)
-            restore.inputIsQuiet = { _ in !typed }
-            // The first display's layout transaction has ended. The
-            // other display has not been checked or written yet.
-            applier.didFinish = {
-                finish()
-                applied += 1
-                guard applied == 1 else { return }
-                if interruption == "cancel" { current.cancelSetup() } else { typed = true }
-            }
-            return current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                                      actions: { restore }, launcher: launcher)
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: false, actions: actions))
-        await task.value
-        for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
-        applier.didFinish = finish
-        try #require(!runtime.setup.busy)
-        #expect(applied == 1 && runtime.setup.problem != nil)
-        let written = Set(f.system.frameWriteCounts.keys)
-        #expect(written.count == 1)
-        for (index, window) in f.system.windows.enumerated() {
-            #expect(window == (written.contains(window.id) ? saved[index] : atLaunch[index]))
-        }
-        #expect(launcher.attempts.isEmpty && f.prompts.isEmpty && f.visits.isEmpty)
-        #expect(runtime.launchNeedsReview)
-        try await expectNextLaunchAsks(f, launcher: launcher)
-
-        // Only a fully successful restore clears the marker.
-        let resumed = f.launch()
-        var accepted = f.launchActions()
-        accepted.pause = { _ in }
-        accepted.inputIsQuiet = { _ in true }
-        var offers = 0
-        accepted.offer = { _, prompt in
-            offers += 1
-            #expect(prompt.action == "Restore")
-            return .alertFirstButtonReturn
-        }
-        accepted.restore = { current, approval in
-            current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                               actions: { f.actions(current) }, launcher: launcher)
-        }
-        let again = try #require(resumed.reviewLaunch(launchedAtLogin: false, actions: accepted))
-        await again.value
-        for _ in 0..<5000 where resumed.setup.busy { await Task.yield() }
-        #expect(!resumed.setup.busy && resumed.setup.problem == nil, "\(resumed.setup.problem ?? "")")
-        #expect(offers == 1 && f.system.windows == saved)
-        #expect(!resumed.launchNeedsReview)
-        let next = f.launch()
-        var starts = 0
-        accepted.offer = { _, _ in Issue.record("A finished restore needs no new offer"); return .cancel }
-        accepted.restore = { _, _ in starts += 1; return nil }
-        let last = try #require(next.reviewLaunch(launchedAtLogin: false, actions: accepted))
-        await last.value
-        #expect(starts == 1 && launcher.attempts.isEmpty)
-    }
-
-    /// Restore Last visits the desktop of a saved window by the model's real
-    /// route. A setup replaced on the way must stop the restore on arrival.
-    @Test(arguments: [false, true])
-    func restoreLastStopsAfterAVisitWhenTheSavedSetupChanged(replaced: Bool) async throws {
+    func restoreStopsAfterAVisitWhenTheSavedSetupChanged(replaced: Bool) async throws {
         let f = try Fixture()
         defer { f.app.close() }
         let other = f.app.other.id
@@ -708,12 +133,10 @@ struct FullWorkspaceSetupTests {
         let home = f.system.windows[1]
         let source = f.launch()
         try await f.save(source)
-        source.setRestoreOnLaunch(.last)
         let saved = f.system.windows
         for i in f.system.windows.indices { f.system.windows[i].frame.origin.y += 35 }
         let atLaunch = f.system.windows
         let runtime = f.launch()
-        try #require(runtime.setup.restoreOnLaunch == .last && !runtime.launchNeedsReview)
 
         // A valid replacement written by something other than this runtime.
         let store = WorkspaceStore(url: f.url)
@@ -733,27 +156,16 @@ struct FullWorkspaceSetupTests {
         let launcher = Launcher()
         var entryApprovals: [Bool] = []
         var approvedAfterVisit: Bool?
-        var actions = f.launchActions()
-        actions.pause = { _ in }
-        actions.inputIsQuiet = { _ in true }
-        actions.offer = { _, _ in Issue.record("Restore Last skips the first offer"); return .cancel }
-        actions.restore = { current, approval in
-            var restore = f.actions(current)
-            restore.visit = { from, to, since, approved in
-                f.visits.append(to)
-                entryApprovals.append(approved())
-                let arrival = await f.app.model.navigateWorkspace(from: from, to: to, started: since,
-                                                                 inputIsQuiet: { _ in true }, authorized: approved)
-                approvedAfterVisit = approved()
-                return arrival
-            }
-            return current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                                      actions: { restore }, launcher: launcher)
+        var restore = f.actions(runtime)
+        restore.visit = { from, to, since, approved in
+            f.visits.append(to)
+            entryApprovals.append(approved())
+            let arrival = await f.app.model.navigateWorkspace(from: from, to: to, started: since,
+                                                             travel: .init(inputIsQuiet: { _ in true }), authorized: approved)
+            approvedAfterVisit = approved()
+            return arrival
         }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: false, actions: actions))
-        await task.value
-        for _ in 0..<5000 where runtime.setup.busy { await Task.yield() }
-        try #require(!runtime.setup.busy)
+        try await f.run(.restore, on: runtime, actions: restore, launcher: launcher)
 
         #expect(f.prompts.isEmpty && launcher.attempts.isEmpty && launcher.reopens.isEmpty)
         if replaced {
@@ -763,214 +175,13 @@ struct FullWorkspaceSetupTests {
             #expect(f.visits == [f.extra] && entryApprovals == [true] && approvedAfterVisit == false)
             #expect(runtime.setup.problem != nil)
             #expect(f.system.frameWriteCounts.isEmpty && f.system.windows == atLaunch)
-            // The unfinished Restore Last keeps its recovery marker.
-            #expect(runtime.launchNeedsReview)
-            #expect(f.defaults.object(forKey: "BetterTileLaunchRestoreInProgress") != nil)
         } else {
             #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
             #expect(f.system.applicationActivations == [saved[0].processIdentifier, home.processIdentifier])
             #expect(f.visits == [f.extra, f.secondary] && entryApprovals == [true, true])
             #expect(f.system.desktopObservation?.currentSpace(on: other) == f.secondary)
             #expect(f.system.windows == saved)
-            #expect(!runtime.launchNeedsReview)
         }
-    }
-
-    @Test(arguments: ["approved", "extra field", "interrupted", "missing proof", "bad setup type"])
-    func restoreLastDoesNotAcquireNewLaunchAuthority(_ reason: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let source = f.launch()
-        try await f.save(source)
-        source.setRestoreOnLaunch(.last)
-        // An explicit resave keeps the choice.
-        try await f.save(source)
-        let key = "BetterTileRestoreLastSetup", id = try #require(source.setup.saveID)
-        switch reason {
-        case "extra field": f.defaults.set(["setup": id, "other": true] as [String: Any], forKey: key)
-        case "interrupted": RestoreOnLaunch.markStarted(in: f.defaults)
-        case "missing proof": f.defaults.removeObject(forKey: key)
-        case "bad setup type": f.defaults.set(["setup": 1], forKey: key)
-        default: break
-        }
-        let runtime = f.launch()
-        var offers = 0, starts = 0
-        var actions = f.launchActions()
-        actions.pause = { _ in }
-        actions.inputIsQuiet = { _ in true }
-        actions.offer = { _, _ in offers += 1; return .cancel }
-        actions.restore = { _, _ in starts += 1; return nil }
-        let task = runtime.reviewLaunch(launchedAtLogin: false, actions: actions)
-        await task?.value
-        let rejected = reason == "missing proof" || reason == "bad setup type"
-        #expect((task == nil) == rejected)
-        #expect(runtime.setup.restoreOnLaunch == (rejected ? .off : .last))
-        #expect(offers == (reason == "interrupted" ? 1 : 0))
-        #expect(starts == (reason == "approved" || reason == "extra field" ? 1 : 0))
-        #expect(f.system.frameWriteCounts.isEmpty && f.visits.isEmpty)
-    }
-
-    @Test(arguments: ["off", "last", "empty", "earlier", "corrupt", "deleted", "disabled", "busy",
-                      "permission", "--preview-workspaces", "--diagnostic-menu-bar-update-dot", "--fixture"])
-    func launchNeedsAnEligibleExplicitSaveAndAnIdleNormalStart(_ cause: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let source = f.launch()
-        source.setRestoreOnLaunch(.ask)
-        #expect(source.setup.restoreOnLaunch == .off)
-        try await f.save(source)
-        if cause != "off" { source.setRestoreOnLaunch(.ask) }
-        switch cause {
-        case "last": f.defaults.set("last", forKey: "BetterTileRestoreOnLaunch")
-        case "disabled": f.defaults.removeObject(forKey: "BetterTileKeepWorkspaces")
-        case "corrupt": try Data("bad".utf8).write(to: f.url)
-        case "deleted": try FileManager.default.removeItem(at: f.url)
-        case "empty", "earlier":
-            let store = WorkspaceStore(url: f.url)
-            var records = store.load()
-            for i in records.indices { records[i].setupMode = nil }
-            try #require(store.save(cause == "empty" ? [] : records))
-        default: break
-        }
-        let runtime = f.launch()
-        if cause == "busy" { runtime.setup.busy = true }
-        if cause == "permission" { f.app.model.hasAccessibilityPermission = false }
-        if cause == "earlier" { #expect(runtime.setup.summary != nil && !runtime.setup.hasExplicitSave) }
-        var actions = f.launchActions()
-        actions.pause = { _ in Issue.record("Unexpected launch timer"); throw CancellationError() }
-        actions.offer = { _, _ in Issue.record("Unexpected offer"); return .cancel }
-        let task = runtime.reviewLaunch(launchedAtLogin: false, arguments: [cause], actions: actions)
-        #expect(task == nil)
-        await task?.value
-        runtime.setup.busy = false
-        #expect(runtime.reviewLaunch(launchedAtLogin: false, actions: actions) == nil)
-        #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty && f.visits.isEmpty)
-    }
-
-    @Test(arguments: ["input", "settings", "busy", "stop", "changed file", "lost access", "unknown display",
-                      "unsteady", "changed revision", "preference", "stale then stable"], [false, true])
-    func launchStopsOnTakeoverOrStaleEvidenceBeforeAsking(_ reason: String, automatic: Bool) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let saved = f.launch()
-        try await f.save(saved)
-        saved.setRestoreOnLaunch(automatic ? .last : .ask)
-        let runtime = f.launch()
-        var observations = 0
-        var offers = 0
-        var starts = 0
-        var actions = f.launchActions()
-        actions.pause = { _ in
-            observations += 1
-            switch reason {
-            case "settings": runtime.cancelLaunchOffer()
-            case "busy": runtime.setup.busy = true
-            case "stop": runtime.stop(preservingDesktops: true)
-            case "changed file": try Data("changed".utf8).write(to: f.url)
-            case "lost access": f.app.model.hasAccessibilityPermission = false
-            case "unknown display": f.system.availableDisplays[0].persistentIdentifier = nil
-            case "changed revision": runtime.setup.revision += 1
-            case "unsteady", "stale then stable":
-                if reason == "unsteady" || observations == 2 {
-                    let display = f.app.other.id
-                    f.system.desktopObservation?.currentSpaceByDisplay[display] = observations.isMultiple(of: 2)
-                        ? f.extra : f.secondary
-                }
-            case "preference": runtime.setRestoreOnLaunch(.off)
-            default: break
-            }
-        }
-        actions.inputIsQuiet = { _ in reason != "input" || observations < 2 }
-        actions.offer = { _, _ in offers += 1; return .cancel }
-        actions.restore = { _, _ in starts += 1; return nil }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: false, actions: actions))
-        await task.value
-        #expect(offers == (!automatic && reason == "stale then stable" ? 1 : 0))
-        #expect(starts == (automatic && reason == "stale then stable" ? 1 : 0))
-        if reason == "stale then stable" { #expect(observations == 3) }
-        if reason == "busy" && automatic {
-            #expect(runtime.model.statusMessage == "Restore skipped because another action was in progress.")
-        }
-        if reason == "input" && automatic {
-            #expect(runtime.model.statusMessage == "Restore skipped because of input or a secure field.")
-            #expect(runtime.model.lastActionFeedback?.message == "Restore skipped")
-        }
-        if reason == "lost access" && automatic {
-            #expect(runtime.model.statusMessage == "Restore skipped because Accessibility access is off.")
-        }
-        if reason == "unsteady" || reason == "unknown display" {
-            #expect(observations == 12)
-            #expect(runtime.model.statusMessage?.contains("didn’t settle") == true)
-        }
-        #expect(runtime.reviewLaunch(launchedAtLogin: true, actions: actions) == nil)
-        #expect(f.visits.isEmpty && f.prompts.isEmpty && f.system.frameWriteCounts.isEmpty)
-    }
-
-    @Test(arguments: ["input", "late input", "busy", "revision", "file", "reload", "current space",
-                      "screen order", "scale", "permission", "workspace off", "setting off", "reset", "cancel",
-                      "change to last"])
-    func launchAcceptanceChecksTheSameSetupAndDisplaysAfterTheModalPanel(_ change: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let saved = f.launch()
-        try await f.save(saved)
-        saved.setRestoreOnLaunch(.ask)
-        let runtime = f.launch()
-        f.system.windows[0].frame.origin.y += 60
-        let original = f.system.windows
-        let launcher = Launcher()
-        var actions = f.launchActions()
-        var offers = 0
-        var started: [TimeInterval] = []
-        actions.pause = { _ in }
-        actions.inputIsQuiet = { since in
-            started.append(since)
-            return change != "input" || offers == 0
-        }
-        actions.offer = { current, _ in
-            offers += 1
-            switch change {
-            case "busy": current.setup.busy = true
-            case "revision": current.setup.revision += 1
-            case "file", "reload":
-                let other = WorkspaceStore(url: f.url)
-                var records = other.load()
-                records[0].name = "Changed setup"
-                #expect(other.save(records))
-                if change == "reload" { #expect(current.reloadSetupIfChanged() == nil) }
-            case "current space": f.system.desktopObservation?.currentSpaceByDisplay[f.app.other.id] = f.extra
-            case "screen order": f.system.availableDisplays.reverse()
-            case "scale": f.system.availableDisplays[0].scaleFactor += 1
-            case "permission": f.app.model.hasAccessibilityPermission = false
-            case "workspace off": #expect(current.setPersistence(false))
-            case "setting off": current.setRestoreOnLaunch(.off)
-            case "change to last": current.setRestoreOnLaunch(.last)
-            case "reset": f.defaults.removeObject(forKey: "BetterTileKeepWorkspaces")
-            case "cancel": current.cancelLaunchOffer()
-            default: break
-            }
-            return .alertFirstButtonReturn
-        }
-        actions.restore = { current, approval in
-            var restore = f.actions(current)
-            var checks = 0
-            restore.inputIsQuiet = { stamp in
-                #expect(stamp == approval.acceptedAt && stamp == started.last)
-                checks += 1
-                return change != "late input" || checks == 1
-            }
-            let problem = current.beginSetup(.restore, revision: approval.revision, launch: approval,
-                                             actions: { restore }, launcher: launcher)
-            #expect(problem != nil)
-            return problem
-        }
-        let task = try #require(runtime.reviewLaunch(launchedAtLogin: true, actions: actions))
-        await task.value
-        #expect(offers == 1)
-        if change == "input" || change == "late input" { #expect(started.last != started.first) }
-        #expect(!runtime.setup.busy || change == "busy")
-        #expect(launcher.attempts.isEmpty && launcher.reopens.isEmpty && f.prompts.isEmpty && f.visits.isEmpty)
-        #expect(f.system.windows == original && f.system.frameWriteCounts.isEmpty)
     }
 
     @Test func aFailedForgetKeepsTheOfferUntilAConfirmedForgetRemovesIt() async throws {
@@ -978,26 +189,29 @@ struct FullWorkspaceSetupTests {
         defer { f.app.close() }
         let runtime = f.launch()
         try await f.save(runtime)
-        runtime.setRestoreOnLaunch(.ask)
+        runtime.setRestoreOnLaunch(false)
         let saved = try Data(contentsOf: f.url)
         try Data("different".utf8).write(to: f.url)
         #expect(!runtime.setPersistence(false))
-        #expect(runtime.setup.restoreOnLaunch == .ask && runtime.keepsWorkspaces)
-        #expect(f.defaults.string(forKey: "BetterTileRestoreOnLaunch") == "ask")
+        #expect(!runtime.setup.restoreOnLaunch && runtime.keepsWorkspaces)
+        #expect(f.defaults.string(forKey: "BetterTileRestoreOnLaunch") == "off")
         try saved.write(to: f.url)
         #expect(runtime.setPersistence(false))
         #expect(f.defaults.object(forKey: "BetterTileRestoreOnLaunch") == nil)
-        #expect(!runtime.keepsWorkspaces && runtime.setup.restoreOnLaunch == .off)
+        #expect(!runtime.keepsWorkspaces && !runtime.setup.restoreOnLaunch)
         try await f.save(runtime)
-        #expect(f.launch().setup.restoreOnLaunch == .off)
+        #expect(f.launch().setup.restoreOnLaunch)
     }
 
     @MainActor private final class Launcher: PaneApplicationLaunching {
         var attempts = [String]()
         var processes = [String: PaneApplicationInstance]()
         var onLaunch: (String) -> Void = { _ in }
+        var noLaunchReply = false
         var reopens = [String]()
         var canReopen = false
+        var hidden = Set<String>()
+        func isHidden(_ app: ApplicationChoice) -> Bool { hidden.contains(app.id) }
         var cancelAfterRequest = false
         func setupOpening(for app: ApplicationChoice) -> SetupAppOpening? {
             guard let instance = processes[app.id] else { return .start }
@@ -1020,189 +234,14 @@ struct FullWorkspaceSetupTests {
         }
         func launch(_ app: ApplicationChoice) async throws -> PaneApplicationInstance {
             attempts.append(app.id)
+            if noLaunchReply {
+                _ = try await ApplicationReopenCompletion.open(timeout: 10, wait: { _ in }) { _ in }
+            }
             let process = PaneApplicationInstance(processIdentifier: app.id == "com.example.Test" ? 42 : 68,
                                                   launchDate: Date(timeIntervalSinceReferenceDate: 12))
             processes[app.id] = process
             onLaunch(app.id)
             return process
-        }
-    }
-
-    @Test(arguments: ["focused", "no owner", "fallback", "hidden", "no window", "popup", "stale owner", "disconnected", "other desktop", "not visible"])
-    func onlyAConfirmedKeyWindowCanIdentifyTheLaunchDisplay(_ state: String) throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        let system = f.system
-        switch state {
-        case "no owner": system.frontmostIsUnknown = true
-        case "fallback": system.focusedWindowIsFallback = true
-        case "hidden": system.windows[0].isHidden = true
-        case "no window": system.focusedWindowIsDesktop = true
-        case "popup": system.transientPopupIDs = [system.windows[0].id]
-        case "stale owner": system.frontmostOverride = system.windows[0].processIdentifier + 1
-        case "disconnected": system.availableDisplays.removeLast()
-        case "other desktop": system.desktopObservation?.windowMembership[system.windows[0].id] = [f.extra]
-        case "not visible": system.offscreenWindowIDs.insert(system.windows[0].id)
-        default: break
-        }
-        #expect(f.app.model.workspaceLaunchDisplay() == (state == "focused" ? f.app.other.id : nil))
-        #expect(system.frameWriteCounts.isEmpty)
-    }
-
-    @Test(arguments: ["other display", "no provider", "unknown", "changed", "focused", "misplaced", "started"])
-    func aCurrentDesktopNeedsLaunchFocusOnItsDisplay(_ condition: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        f.addWindow(on: f.primary)
-        let runtime = f.launch()
-        try await f.save(runtime)
-        let missing = f.system.windows.removeFirst()
-        let bundle = try #require(missing.bundleIdentifier)
-        f.system.desktopObservation?.windowMembership[missing.id] = nil
-        let original = f.system.windows[0]
-        f.system.windows[0].frame.origin.y += 45
-        let root = f.app.root
-        f.app.model.savedLayoutApplier?.application = { id in
-            ApplicationChoice(bundleIdentifier: id, name: "Editor", url: root.appendingPathComponent("Editor.app"))
-        }
-        var actions = f.actions(runtime)
-        let launcher = Launcher()
-        var checks = 0
-        actions.launchDisplay = {
-            checks += 1
-            if condition == "started", checks == 2 {
-                launcher.processes[bundle] = .init(processIdentifier: 42, launchDate: Date(timeIntervalSinceReferenceDate: 9))
-            }
-            if condition == "unknown" { return nil }
-            if condition == "other display" || (condition == "changed" && checks > 1) {
-                return f.system.mainDisplay.id
-            }
-            return f.app.other.id
-        }
-        if condition == "no provider" { actions.launchDisplay = nil }
-        var waits = 0
-        actions.pause = { waits += 1 }
-        launcher.onLaunch = { _ in
-            var window = missing
-            if condition != "focused" {
-                window.displayID = f.system.mainDisplay.id
-                window.frame.origin.x = 100
-            }
-            f.system.windows.append(window)
-            f.system.desktopObservation?.windowMembership[window.id] = [condition == "focused" ? f.secondary : f.primary]
-        }
-        try await f.run(.restore, on: runtime, actions: actions, launcher: launcher)
-        #expect(f.system.windows[0] == original)
-        #expect(f.visits.isEmpty && f.prompts.isEmpty && launcher.reopens.isEmpty)
-        if condition == "focused" {
-            #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
-            #expect(launcher.attempts == [bundle] && checks >= 2)
-            return
-        }
-        let reason = try #require(runtime.setup.problem)
-        if condition == "started" {
-            #expect(checks == 2 && launcher.attempts.isEmpty && waits == 0)
-            #expect(f.system.frameWriteCounts[missing.id] == nil)
-            return
-        }
-        #expect(reason.contains("Editor") && reason.contains("Display 2"), "\(reason)")
-        #expect(f.system.frameWriteCounts[missing.id] == nil)
-        if condition == "misplaced" {
-            #expect(reason.contains("opened on Display 1"), "\(reason)")
-            #expect(launcher.attempts == [bundle])
-            #expect(waits == 1)
-        } else {
-            #expect(launcher.attempts.isEmpty && waits == 0)
-            if condition == "changed" { #expect(checks >= 2) }
-        }
-    }
-
-    @Test(arguments: ["ready", "no window", "unverified", "changed process", "existing window", "window appeared",
-                      "during focus", "cancel window", "cancel inventory", "cancel request"])
-    func setupReopensOneVerifiedWindowlessProcessOnlyOnce(_ condition: String) async throws {
-        let f = try Fixture()
-        defer { f.app.close() }
-        f.addWindow(on: f.extra)
-        let other = f.system.windows.removeFirst()
-        f.system.desktopObservation?.windowMembership[other.id] = nil
-        let runtime = f.launch()
-        try await f.save(runtime)
-        f.visits.removeAll()
-        let original = try #require(f.system.windows.first)
-        let bundle = try #require(original.bundleIdentifier)
-        f.system.windows = []
-        f.system.desktopObservation?.windowMembership = [:]
-        let root = f.app.root
-        f.app.model.savedLayoutApplier?.application = { id in
-            ApplicationChoice(bundleIdentifier: id, name: "Notes", url: root.appendingPathComponent("Notes.app"))
-        }
-        let launcher = Launcher()
-        launcher.canReopen = condition != "unverified"
-        launcher.cancelAfterRequest = condition == "cancel request"
-        launcher.processes[bundle] = .init(processIdentifier: original.processIdentifier,
-                                           launchDate: Date(timeIntervalSinceReferenceDate: 9))
-        if condition == "existing window" {
-            var minimized = original
-            minimized.isMinimized = true
-            f.system.windows = [minimized]
-            f.system.desktopObservation?.windowMembership[minimized.id] = [f.secondary]
-        }
-        var actions = f.actions(runtime)
-        if condition == "during focus" {
-            actions.launchDisplay = {
-                launcher.canReopen = false
-                return f.app.other.id
-            }
-        }
-        let visit = actions.visit
-        actions.visit = { from, to, since, approved in
-            let result = await visit(from, to, since, approved)
-            if condition == "changed process" {
-                launcher.processes[bundle] = .init(processIdentifier: original.processIdentifier,
-                                                   launchDate: Date(timeIntervalSinceReferenceDate: 34))
-            }
-            if condition == "window appeared" {
-                f.system.windows = [original]
-                f.system.desktopObservation?.windowMembership[original.id] = [f.extra]
-            }
-            return result
-        }
-        var samples = 0
-        actions.pause = {
-            samples += 1
-            if (condition == "cancel window" && samples == 1) || (condition == "cancel inventory" && samples == 5) {
-                throw CancellationError()
-            }
-            if samples == 3 && ["ready", "cancel inventory"].contains(condition) {
-                var window = original
-                window.frame.origin.x += 55
-                f.system.windows = [window]
-                f.system.desktopObservation?.windowMembership[window.id] = [f.extra]
-            }
-        }
-        try await f.run(.restore, on: runtime, actions: actions, launcher: launcher)
-        #expect(launcher.attempts.isEmpty && f.prompts.isEmpty)
-        if condition == "during focus" { #expect(!launcher.canReopen && samples == 0) }
-        let cancelled = condition.hasPrefix("cancel ")
-        #expect(launcher.reopens == (["ready", "no window"].contains(condition) || cancelled ? [bundle] : []))
-        if condition == "cancel request" {
-            #expect(runtime.setup.problem?.hasPrefix("Restore cancelled.") == true)
-            #expect(runtime.setup.problem?.contains("Check Notes") == true)
-            #expect(runtime.setup.problem?.contains("1 app opened") == false && samples == 0)
-        } else if cancelled {
-            #expect(runtime.setup.problem == "Restore cancelled. 1 app opened.")
-            #expect(samples == (condition == "cancel window" ? 1 : 5))
-        }
-        if condition == "ready" {
-            #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
-            #expect(f.system.windows == [original])
-            #expect(samples >= 4)
-        } else {
-            #expect(runtime.setup.problem != nil && f.system.frameWriteCounts.isEmpty)
-            if ["no window", "unverified"].contains(condition) {
-                #expect(runtime.setup.problem?.contains("Notes") == true)
-                #expect(runtime.setup.problem?.contains("Desktop 2") == true)
-            }
         }
     }
 
@@ -1235,15 +274,20 @@ struct FullWorkspaceSetupTests {
         try await f.run(.restore, on: runtime, actions: actions)
         if event == "empty start" {
             #expect(f.visits == [fourth, f.extra, f.secondary])
+            #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
             #expect(f.system.desktopObservation?.currentSpaceByDisplay == [main: fourth, other: f.secondary])
-            let problem = try #require(runtime.setup.problem)
-            #expect(problem.contains("empty desktop") && problem.contains("4 desktops restored"), "\(problem)")
+            #expect(f.app.model.statusMessage?.contains("couldn’t return to Display 1 — Desktop 1, where you started") == true,
+                    "\(f.app.model.statusMessage ?? "")")
             return
         }
         let finished = event == "both"
         #expect((runtime.setup.problem == nil) == finished, "\(runtime.setup.problem ?? "")")
         #expect(f.visits == (finished ? [fourth, f.primary, f.extra, f.secondary] : [fourth, f.primary]))
-        if event == "cancel" { #expect(runtime.setup.problem?.hasPrefix("Restore cancelled.") == true) }
+        if event == "cancel" {
+            #expect(runtime.setup.problem?.hasPrefix("Restore cancelled.") == true)
+            let notice = WorkspaceSettingsPage.notice(runtime.setup.problem ?? "", after: runtime.setup.failed)
+            #expect(notice.kind == .warning && notice.title == "Restore cancelled" && notice.message?.contains("cancelled") != true, "Escape is no failure")
+        }
         #expect(f.system.desktopObservation?.currentSpaceByDisplay == [main: f.primary, other: f.secondary])
         #expect(f.prompts.isEmpty)
     }
@@ -1282,7 +326,7 @@ struct FullWorkspaceSetupTests {
         try await f.save(runtime)
     }
 
-    @Test(arguments: ["delayed", "no window", "changed file", "edited before launch"])
+    @Test(arguments: ["delayed", "no window", "no reply", "changed file", "edited before launch"])
     func reopensOnlyTheSavedAppsAndStaysUntilTheirWindowsAreReady(_ condition: String) async throws {
         let f = try Fixture()
         defer { f.app.close() }
@@ -1304,10 +348,10 @@ struct FullWorkspaceSetupTests {
             ApplicationChoice(bundleIdentifier: bundle, name: bundle, url: root.appendingPathComponent("\(bundle).app"))
         }
         let launcher = Launcher()
+        launcher.noLaunchReply = condition == "no reply"
         var pending: String?
         var samples = 0
         var actions = f.actions(runtime)
-        actions.launchDisplay = { f.app.other.id }
         let visit = actions.visit
         actions.visit = { from, to, since, approved in
             #expect(pending == nil)
@@ -1317,6 +361,7 @@ struct FullWorkspaceSetupTests {
             }
             return arrival
         }
+        runtime.canStepToDesktop = { _ in true }
         launcher.onLaunch = { bundle in
             #expect(pending == nil)
             pending = bundle
@@ -1326,6 +371,7 @@ struct FullWorkspaceSetupTests {
             guard let bundle = pending else { return }
             let target = bundle == "com.example.Test" ? f.secondary : f.extra
             #expect(f.system.desktopObservation?.currentSpace(on: f.app.other.id) == target)
+            #expect(runtime.setup.progress == "Opening \(bundle)…")
             samples += 1
             if samples == 2, condition != "no window", var window = original.first(where: { $0.bundleIdentifier == bundle }) {
                 window.frame.origin.y += 50
@@ -1343,11 +389,28 @@ struct FullWorkspaceSetupTests {
             #expect(f.system.windows.sorted { $0.id < $1.id } == original.sorted { $0.id < $1.id })
             #expect(f.system.desktopObservation?.currentSpace(on: f.app.other.id) == f.secondary)
         case "edited before launch":
-            #expect(launcher.attempts.isEmpty && f.prompts == ["Open & Review"])
+            #expect(launcher.attempts.isEmpty && f.prompts == ["Restore"])
+            #expect(f.titles == ["Restore these desktops?"], "The question at launch has other words.")
             #expect(f.visits.isEmpty && f.system.frameWriteCounts.isEmpty)
+        case "no window":
+            // One app without a window does not keep the others closed.
+            #expect(launcher.attempts.count == 2 && f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty)
+            #expect(runtime.setup.problem == "No windows were restored. BetterTile couldn’t open windows of com.example.Test and com.example.Notes.",
+                    "\(runtime.setup.problem ?? "")")
+            #expect(f.system.desktopObservation?.currentSpace(on: f.app.other.id) == f.secondary, "Back where it started")
+        case "no reply":
+            let setupLauncher = try #require(f.app.model.setupApplicationLauncher as? WorkspacePaneApplicationLauncher)
+            #expect(setupLauncher.launchTimeout == 10)
+            #expect(launcher.attempts.count == 2 && Set(launcher.attempts).count == 2 && launcher.reopens.isEmpty)
+            #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty)
+            let message = try #require(runtime.setup.problem)
+            #expect(message.contains("com.example.Test") && message.contains("com.example.Notes"))
+            #expect(message.contains("may still open"), "\(message)")
+            #expect(f.system.desktopObservation?.currentSpace(on: f.app.other.id) == f.secondary)
         default:
             #expect(runtime.setup.problem != nil)
-            #expect(launcher.attempts.count == 1 && f.system.frameWriteCounts.isEmpty)
+            #expect(launcher.attempts == ["com.example.Notes"])
+            #expect(f.system.frameWriteCounts.keys.allSatisfy { id in f.system.windows.first { $0.id == id }?.bundleIdentifier == "com.example.Notes" })
             #expect(f.prompts.isEmpty)
         }
     }
@@ -1358,18 +421,15 @@ struct FullWorkspaceSetupTests {
         defer { f.app.close() }
         let runtime = f.launch()
         try await f.save(runtime)
-        runtime.setRestoreOnLaunch(.last)
         let saved = try Data(contentsOf: f.url)
         try Data("incomplete".utf8).write(to: f.url)
         #expect(runtime.reloadSetupIfChanged() != nil)
-        #expect(runtime.setup.choiceWhileUnreadable == .last)
-        #expect(runtime.setup.restoreOnLaunch == .off && runtime.setup.hasExplicitSave)
-        #expect(runtime.reviewLaunch(launchedAtLogin: false, actions: f.launchActions()) == nil)
-        if turnOff { runtime.setRestoreOnLaunch(.off) }
+        #expect(runtime.setup.unreadable && runtime.setup.restoreOnLaunch)
+        if turnOff { runtime.setRestoreOnLaunch(false) }
         try saved.write(to: f.url)
         #expect(runtime.reloadSetupIfChanged() == nil)
-        #expect(runtime.setup.choiceWhileUnreadable == nil)
-        let expected: RestoreOnLaunch = turnOff ? .off : .last
+        #expect(!runtime.setup.unreadable)
+        let expected = !turnOff
         #expect(runtime.setup.restoreOnLaunch == expected)
         #expect(f.launch().setup.restoreOnLaunch == expected)
         #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty && f.visits.isEmpty)
@@ -1456,6 +516,7 @@ struct FullWorkspaceSetupTests {
         #expect(f.app.model.activeMode(for: display) == .bento)
         try await f.run(.restore, on: runtime)
         #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(runtime.setup.outcome == "Setup restored on 3 desktops.", "\(runtime.setup.outcome ?? "")")
         #expect(f.app.model.activeMode(for: display) == .manual)
         let inactive = f.app.model.desktopBarSessions(on: f.app.other.id).first { $0.nativeSpaceID == f.extra }
         #expect(inactive?.mode == .manual)
@@ -1464,6 +525,163 @@ struct FullWorkspaceSetupTests {
         #expect(runtime.perform(.useMode, for: saved) == nil)
         #expect(f.app.model.activeMode(for: display) == .bento)
         #expect(f.system.frameWriteCounts.isEmpty && f.visits.isEmpty && f.prompts.isEmpty)
+    }
+
+    /// An app that did not answer can have a window on any desktop. A window that
+    /// the read missed on screen can only be on a desktop that shows.
+    @Test(arguments: ["no answer", "no desktop", "missed on screen", "excluded app"])
+    func anIncompleteReadKeepsTheModeOfAnEmptyDesktop(read: String) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        let unread = f.system.windows[0]
+        f.system.windows = []
+        f.system.desktopObservation?.windowMembership = [:]
+        let runtime = f.launch()
+        try await f.save(runtime)
+        f.app.model.applyStartingMode(.bento)
+        switch read {
+        case "no answer": f.system.unreadVisibleApplicationBundles = ["com.example.Radio"]
+        case "missed on screen":
+            f.system.windows = [unread]
+            f.system.offscreenWindowIDs = [unread.id]
+            f.system.omittedButOnScreenWindowIDs = [unread.id]
+        default: f.system.unlocatedPickerBundles = ["com.example.Radio"]
+        }
+        if read == "excluded app" { f.app.model.configuration.applicationRules.set(.ignoreEverywhere, for: "com.example.Radio") }
+        try await f.run(.restore, on: runtime)
+        let all = "BetterTile couldn’t confirm that Display 1 — Desktop 1, Display 2 — Desktop 1, and Display 2 — Desktop 2 are empty, "
+            + "so it didn’t restore their modes."
+        let status = switch read {
+        case "missed on screen": "Setup restored on 1 desktop. BetterTile couldn’t confirm that Display 1 — Desktop 1 and Display 2 — Desktop 1 "
+            + "are empty, so it didn’t restore their modes."
+        case "excluded app": "Setup restored on 3 desktops."
+        default: "Nothing was restored. " + all
+        }
+        #expect(f.app.model.statusMessage == status, "\(f.app.model.statusMessage ?? "")")
+        // "Only problems" hides a success pill.
+        let kind: ResultPillFeedback.Kind = switch read {
+        case "missed on screen": .warning
+        case "excluded app": .success
+        default: .failure
+        }
+        #expect(f.app.model.lastActionFeedback?.kind == kind)
+        #expect(f.app.model.activeMode(for: f.system.mainDisplay.id) == (read == "excluded app" ? .manual : .bento))
+        #expect(f.session(on: f.extra)?.mode == (read == "excluded app" || read == "missed on screen" ? .manual : nil))
+    }
+
+    @Test func anUnvisitedEmptyDesktopUsesItsOwnDefaultWithoutWaiting() async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.system.windows = []
+        f.system.desktopObservation?.windowMembership = [:]
+        let runtime = f.launch()
+        let settings = try #require(runtime.continuitySettings(on: f.app.other.id, selecting: f.extra))
+        settings.defaultMode = .adaptive
+        try #require(runtime.saveContinuity(settings, name: "Focus", defaultFile: nil) == nil)
+        try await f.save(runtime)
+        try #require(f.session(on: f.extra) == nil && f.app.model.configuration.defaultLayoutMode == .manual)
+        let record = try #require(WorkspaceStore(url: f.url).load().first { $0.reservation?.position == 2 })
+        try #require(record.setupMode == .adaptive && record.defaultMode == .adaptive)
+        f.system.unresolvedPickerSpaces[.init(rawValue: "missing")] = f.extra
+        var actions = f.actions(runtime)
+        actions.wait = { _ in Issue.record("A matching mode needs no pause") }
+        try await f.run(.restore, on: runtime, actions: actions)
+        #expect(runtime.setup.outcome == "Setup restored on 3 desktops.")
+        #expect(f.session(on: f.extra) == nil && f.visits.isEmpty && f.system.frameWriteCounts.isEmpty)
+    }
+
+    /// All three desktops need a mode change. The last window read is
+    /// incomplete just as Restore finishes returning to the starting desktop.
+    @Test(arguments: ["answers", "window opens", "still missing", "cancel", "user returns", "display removed"])
+    func oneRecheckForAllEmptyDesktops(_ event: String) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        let window = f.system.windows[0]
+        f.system.windows = []
+        f.system.desktopObservation?.windowMembership = [:]
+        let runtime = f.launch()
+        try await f.save(runtime)
+        let original = try Data(contentsOf: f.url)
+        f.app.model.applyStartingMode(.bento)
+        f.system.unlocatedPickerBundles = ["com.example.Reader"]
+        var waits = [Duration]()
+        var actions = f.actions(runtime)
+        actions.inputIsQuiet = { _ in event != "user returns" || waits.isEmpty }
+        actions.wait = { delay in
+            waits.append(delay)
+            if event != "still missing" { f.system.unlocatedPickerBundles = [] }
+            if event == "window opens" {
+                f.system.windows = [window]
+                f.system.desktopObservation?.windowMembership[window.id] = [f.secondary]
+            }
+            if event == "cancel" { runtime.cancelSetup() }
+            if event == "display removed" { f.system.availableDisplays.removeLast() }
+            await Task.yield()
+        }
+        try await f.run(.restore, on: runtime, actions: actions)
+        #expect(waits.count == 1 && waits.allSatisfy { $0 > .zero && $0 <= .milliseconds(100) })
+        let changed = event == "answers" || event == "window opens"
+        #expect(f.app.model.activeMode(for: f.system.mainDisplay.id) == (changed ? .manual : .bento))
+        #expect(f.app.model.activeMode(for: f.app.other.id) == (event == "answers" ? .manual : .bento))
+        #expect(f.session(on: f.extra)?.mode == (changed ? .manual : nil))
+        switch event {
+        case "answers": #expect(runtime.setup.outcome == "Setup restored on 3 desktops.")
+        case "window opens":
+            #expect(runtime.setup.outcome?.contains("Display 2 — Desktop 1 was saved empty but has windows now") == true)
+            #expect(f.system.windows == [window])
+        case "cancel": #expect(runtime.setup.problem?.hasPrefix("Restore cancelled.") == true)
+        case "display removed": #expect(runtime.setup.problem?.contains("a display was connected or disconnected") == true)
+        default: #expect(runtime.setup.problem?.contains("couldn’t confirm") == true)
+        }
+        #expect(f.system.frameWriteCounts.isEmpty && f.visits.isEmpty && f.prompts.isEmpty)
+        #expect(try Data(contentsOf: f.url) == original)
+    }
+
+    @Test(arguments: [false, true])
+    func aLongRestoreMessageKeepsNamesAndGroupsConsecutiveDesktopNumbers(named: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        let display = f.system.mainDisplay.id
+        let eight = [f.primary] + (4...10).map { NativeSpaceID(rawValue: UInt64($0)) }
+        f.system.desktopObservation?.desktopOrder[display] = eight
+        f.system.desktopObservation?.knownSpacesByDisplay[display] = Set(eight)
+        f.system.windows = []
+        f.system.desktopObservation?.windowMembership = [:]
+        let runtime = f.launch()
+        let edit = try #require(runtime.continuitySettings(on: display))
+        if named { edit.name = "Research" }
+        try await f.save(runtime, editing: named ? edit : nil)
+        // The warning applies only when Restore still needs to change the mode.
+        f.app.model.applyStartingMode(.bento)
+        f.system.unlocatedPickerBundles = ["com.example.Radio"]
+        try await f.run(.restore, on: runtime)
+        let names = named
+            ? "Display 1 — Research · Desktop 1, Display 1 — Desktops 2–8, and Display 2 — Desktops 1–2"
+            : "Display 1 — Desktops 1–8 and Display 2 — Desktops 1–2"
+        let expected = "Nothing was restored. BetterTile couldn’t confirm that \(names) are empty, so it didn’t restore their modes."
+        #expect(runtime.setup.problem == expected, "\(runtime.setup.problem ?? "")")
+    }
+
+    @Test(arguments: ["missing", "incomplete", "shared"])
+    func anUnknownDesktopOrderKeepsTheModeOfAnEmptyDesktop(order: String) throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.system.windows = []
+        f.system.desktopObservation?.windowMembership = [:]
+        let runtime = f.launch()
+        let desktop = SavedLayoutDesktop(displayID: f.system.mainDisplay.id, spaceID: f.primary)
+        switch order {
+        case "incomplete":
+            f.system.desktopObservation?.desktopOrder[desktop.displayID] = [f.extra]
+        case "shared":
+            f.system.desktopObservation?.knownSpacesByDisplay[f.app.other.id]?.insert(f.primary)
+        default:
+            f.system.desktopObservation?.desktopOrder = [:]
+        }
+        let checked = runtime.restoreEmptyDesktops([desktop: .adaptive])
+        #expect(checked.restored.isEmpty)
+        #expect(checked.gone.isEmpty)
+        #expect(f.app.model.activeMode(for: desktop.displayID) != .bento)
     }
 
     @Test func theAppDefaultLeavesAnExplicitWorkspaceModeAloneEvenWhenItWasTheOldDefault() async throws {
@@ -1480,16 +698,23 @@ struct FullWorkspaceSetupTests {
         #expect(f.system.frameWriteCounts.isEmpty)
     }
 
-    @Test func openingANewWindowOnASavedEmptyDesktopDoesNotMoveItOrApplyItsOldMode() async throws {
+    @Test(arguments: [true, false])
+    func openingANewWindowOnASavedEmptyDesktopDoesNotMoveItOrApplyItsOldMode(knowsDesktop: Bool) async throws {
         let f = try Fixture()
         defer { f.app.close() }
         let runtime = f.launch()
         try await f.save(runtime)
         f.addWindow(on: f.primary)
         let newWindow = f.system.windows[1]
+        if !knowsDesktop { f.system.desktopObservation?.windowMembership[newWindow.id] = nil }
         try await f.run(.restore, on: runtime)
-        #expect(runtime.setup.problem?.contains("no longer empty") == true)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
         #expect(f.system.windows[1] == newWindow && f.system.frameWriteCounts[newWindow.id] == nil)
+        let note = knowsDesktop
+            ? "Display 1 — Desktop 1 was saved empty but has windows now, so BetterTile didn’t restore its mode."
+            : "BetterTile couldn’t confirm that Display 1 — Desktop 1 is empty, so it didn’t restore its mode."
+        #expect(runtime.setup.outcome == "Setup restored on 2 desktops. " + note, "\(runtime.setup.outcome ?? "")")
+        #expect(f.app.model.lastActionFeedback?.kind == (knowsDesktop ? .success : .warning))
     }
 
     @Test func theFirstSessionUsesTheSavedModeBeforeAnyAppDefaultCanMoveWindows() async throws {
@@ -1533,7 +758,7 @@ struct FullWorkspaceSetupTests {
             #expect(runtime.setup.problem == nil)
             #expect(runtime.setup.summary?.contains("1 window") == true)
         } else {
-            #expect(runtime.setup.problem != nil)
+            #expect(runtime.setup.problem?.contains("couldn’t read all windows of com.example.Notes.") == true, "\(runtime.setup.problem ?? "")")
             #expect(try Data(contentsOf: f.url) == before)
             #expect(f.prompts.isEmpty && f.visits.isEmpty)
         }
@@ -1562,89 +787,490 @@ struct FullWorkspaceSetupTests {
         if excluded {
             #expect(runtime.setup.problem == nil)
         } else {
-            #expect(runtime.setup.problem != nil)
+            #expect(runtime.setup.problem?.contains("couldn’t read all windows of com.example.Editor.") == true, "\(runtime.setup.problem ?? "")")
             #expect(try Data(contentsOf: f.url) == original)
         }
-        #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty && f.visits.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty && f.visits == (excluded ? [] : [f.extra, f.secondary, f.extra, f.secondary]),
+                "The app gets a second chance")
     }
 
-    @Test func aKeystrokeDuringPreparationStopsRestore() async throws {
+    /// An app can keep a window that the user closed. From another desktop it
+    /// looks open, and it is gone when a save visits its desktop.
+    @Test(arguments: [true, false], [true, false])
+    func aSaveLeavesOutAClosedWindowThatItsAppKeeps(besideAnOpenWindow: Bool, answers: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        let closed = f.addClosedWindow(on: f.extra, answers: answers)
+        if besideAnOpenWindow {
+            f.addWindow(on: f.extra)
+            f.system.pickerVisitSpaces[try #require(f.system.windows.last).id] = f.extra
+        }
+        let runtime = f.launch()
+        try await f.save(runtime)
+        #expect(f.visits == [f.extra, f.secondary])
+        #expect(f.system.closedWindowIDs == [closed])
+        let saved = WorkspaceStore(url: f.url).load().compactMap(\.checkpoint)
+        #expect(saved.count == (besideAnOpenWindow ? 2 : 1) && saved.allSatisfy { $0.slots.count == 1 })
+        #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty)
+        // The visit answered it. The next save stays where it is.
+        f.visits = []
+        f.system.pickerVisitSpaces = [:]
+        try await f.save(runtime)
+        #expect(f.visits.isEmpty)
+    }
+
+    /// BetterTile knows this window and its app still answers for it, so a
+    /// save could take it without a visit.
+    @Test(arguments: [true, false]) func aKnownWindowThatLookedClosedNeedsAVisit(isClosed: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        let id = try #require(f.system.windows.last).id
+        let runtime = f.launch()
+        try await f.save(runtime)
+        #expect(f.visits.isEmpty, "The control needs no visit")
+        f.system.suspectedClosedWindowIDs = [id]
+        if isClosed { f.system.keptClosedWindowIDs = [id] }
+        var actions = f.actions(runtime)
+        actions.present = { _ in .alertFirstButtonReturn } // The desktop is empty now. Replace its windows.
+        try await f.run(.save(nil), on: runtime, actions: actions)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(Array(f.visits.prefix(2)) == [f.extra, f.secondary])
+        let saved = WorkspaceStore(url: f.url).load().compactMap(\.checkpoint)
+        #expect(saved.count == (isClosed ? 1 : 2), "Only a visit leaves the window out")
+    }
+
+    /// Known, on another desktop and still without an answer after a visit there.
+    @Test(arguments: [true, false]) func aWindowThatNoAppReportsStopsNothing(saving: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        let runtime = f.launch()
+        try await f.save(runtime)
+        f.visits = []
+        f.system.desktopObservation?.windowMembership[.init(rawValue: "68:2:silent")] = [f.extra]
+        try await f.run(saving ? .save(nil) : .restore, on: runtime)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).count == 2)
+        #expect(f.visits == [f.extra, f.secondary] && f.system.frameWriteCounts.isEmpty)
+    }
+
+    @Test(arguments: [true, false]) func aClosedWindowThatItsAppKeepsIsNotAnExtraWindow(answers: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        let runtime = f.launch()
+        try await f.save(runtime)
+        f.visits = []
+        let closed = f.addClosedWindow(on: f.extra, answers: answers)
+        try await f.run(.restore, on: runtime)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(f.system.closedWindowIDs == [closed])
+        #expect(f.visits.first == f.extra && f.visits.last == f.secondary && f.prompts.isEmpty)
+    }
+
+    /// A window without a clear place is named, and the others are saved.
+    @Test(arguments: ["no desktop", "other display"]) func aSaveNamesAWindowWithoutADesktop(_ state: String) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.secondary)
+        let runtime = f.launch()
+        let id = f.system.windows[1].id
+        if state == "no desktop" { f.system.desktopObservation?.windowMembership[id] = [] }
+        else { f.system.windows[1].displayID = f.system.mainDisplay.id }
+        try await f.run(.save(nil), on: runtime)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(f.app.model.statusMessage?.contains("couldn’t tell the desktop of a window of com.example.Notes") == true,
+                "\(f.app.model.statusMessage ?? "")")
+        #expect(f.visits.isEmpty && WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).map(\.slots.count) == [1])
+    }
+
+    /// A small settings window or a seventh window floats beside the panes. It belongs to the setup.
+    @Test(arguments: [LayoutMode.bento, .tabbed], [true, false])
+    func aFloatingWindowIsSavedAndRestoredInItsMode(_ mode: LayoutMode, besideAPane: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.secondary)
+        let slots = f.system.windows.enumerated().map { SavedLayoutSlot(id: "slot-\($0 + 1)", bundleID: $1.bundleIdentifier ?? "") }
+        var layout = SavedLayoutDocument(name: "Floats", mode: mode, layout: .empty, slots: slots)
+        if mode == .tabbed {
+            layout.layout = .group("group-1")
+            layout.groups = [.init(id: "group-1", slots: besideAPane ? ["slot-1"] : [], selected: besideAPane ? "slot-1" : nil)]
+        } else if besideAPane { layout.layout = .slot("slot-1") }
+        for slot in slots.dropFirst(besideAPane ? 1 : 0) {
+            layout.floats.append(.init(slot: slot.id, rect: .init(x: 0.2, y: 0.1, width: 0.3, height: 0.5)))
+        }
+        let applier = try #require(f.app.model.savedLayoutApplier)
+        applier.start(layout, displayID: f.app.other.id)
+        try #require(await f.system.waitFor { applier.lastRun != nil && !applier.isBusy })
+        try #require(applier.lastRun?.result.unplaced == 0, "\(applier.message ?? "")")
+        try await expectFloats(layout.floats.count, in: mode, f)
+    }
+
+    /// Adaptive has six panes. It floats the seventh window itself, and takes it in when a pane closes.
+    @Test func aWindowThatAdaptiveFloatsItselfIsSavedAndRestored() async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        for number in 1...6 { f.addApp(number, on: f.secondary) }
+        f.app.model.applyStartingMode(.bento)
+        try await expectFloats(1, in: .bento, f)
+        let session = try #require(f.session(on: f.secondary))
+        let float = try #require(session.automaticallyFloatingWindowIDs.first, "Restore made it a float of the user")
+        let closing = try #require(f.system.windows.first { $0.id != float })
+        f.system.windows.removeAll { $0.id == closing.id }
+        f.system.desktopObservation?.windowMembership[closing.id] = nil
+        f.system.eventHandler?(.init(kind: .destroyed, windowID: closing.id, processIdentifier: closing.processIdentifier))
+        #expect(await f.system.waitFor { f.session(on: f.secondary)?.bentoState.root?.contains(windowID: float) == true })
+    }
+
+    /// After a relaunch of the apps, every window has a new identity. The seventh
+    /// one still takes a pane when one is free, and a float that fits stays a float.
+    @Test(arguments: [7, 2]) func aFloatKeepsItsReasonAfterTheAppsRelaunch(_ count: Int) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        for number in 1..<count { f.addApp(number, on: f.secondary) }
+        if count == 7 { f.app.model.applyStartingMode(.bento) } else {
+            var layout = SavedLayoutDocument(name: "Float", mode: .bento, layout: .slot("slot-1"), slots: [
+                .init(id: "slot-1", bundleID: f.system.windows[0].bundleIdentifier!), .init(id: "slot-2", bundleID: "com.example.App1")
+            ])
+            layout.floats = [.init(slot: "slot-2", rect: .init(x: 0.2, y: 0.1, width: 0.3, height: 0.5))]
+            let applier = try #require(f.app.model.savedLayoutApplier)
+            applier.start(layout, displayID: f.app.other.id)
+            try #require(await f.system.waitFor { applier.lastRun != nil && !applier.isBusy })
+        }
+        await f.system.advance(by: .milliseconds(700))
+        let runtime = f.launch()
+        try await f.save(runtime)
+        let old = f.system.windows
+        f.system.windows = []
+        f.system.desktopObservation?.windowMembership = [:]
+        for window in old { f.system.eventHandler?(.init(kind: .destroyed, windowID: window.id, processIdentifier: window.processIdentifier)) }
+        await f.system.advance(by: .seconds(2))
+        for var window in old {
+            window.id = .init(rawValue: window.id.rawValue + "1")
+            window.processIdentifier += 500
+            f.system.windows.append(window)
+            f.system.desktopObservation?.windowMembership[window.id] = [f.secondary]
+        }
+        await f.system.advance(by: .seconds(2))
+        var actions = f.actions(runtime)
+        actions.pause = { await f.system.advance(by: .milliseconds(350)) }
+        try await f.run(.restore, on: runtime, actions: actions)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        let session = try #require(f.session(on: f.secondary))
+        #expect(session.bentoState.floatingWindowIDs.count == 1 && session.bentoState.root?.windowIDs.count == count - 1)
+        #expect(session.automaticallyFloatingWindowIDs == (count == 7 ? session.bentoState.floatingWindowIDs : []))
+    }
+
+    /// Adaptive has no pane for a window that is alone, and never one for a window
+    /// with a fixed size. Most desktops look like this, and nothing on them needs arranging.
+    @Test(arguments: [LayoutMode.bento, .tabbed],
+          ["alone", "alone, resized", "beside a fixed size", "only a fixed size", "two and a fixed size"].flatMap { [($0, true), ($0, false)] })
+    func ordinaryDesktopsSaveAndRestoreEveryWindow(_ mode: LayoutMode, desktop: (windows: String, needsVisit: Bool)) async throws {
+        let (windows, needsVisit) = desktop
+        let f = try Fixture()
+        defer { f.app.close() }
+        let space = needsVisit ? f.extra : f.secondary
+        if needsVisit { f.addApp(1, on: space) }
+        else { f.system.windows[0].bundleIdentifier = "com.example.App1" }
+        let first = f.system.windows.count - 1
+        if windows.hasPrefix("two") { f.addApp(2, on: space) }
+        if windows.contains("beside") || windows.hasPrefix("two") { f.addApp(3, on: space) }
+        if windows.contains("fixed") {
+            let last = f.system.windows.count - 1
+            f.system.windows[last].constraints.isResizable = false
+            f.system.windows[last].frame = .init(x: 1300, y: 90, width: 230, height: 408)
+        }
+        let ids = Set(f.system.windows[first...].map(\.id))
+        f.addWindow(on: f.primary) // A window on the other display never counts here.
+        if needsVisit {
+            for id in ids { f.system.pickerVisitSpaces[id] = space }
+            f.system.pickerBindingRevision = 1
+        }
+        f.app.model.applyStartingMode(mode)
+        await f.system.advance(by: .milliseconds(700))
+        if windows == "alone, resized", !needsVisit {
+            f.system.windows[first].frame = .init(x: 1250, y: 120, width: 500, height: 420)
+            f.system.eventHandler?(.init(kind: .resized, windowID: f.system.windows[first].id, processIdentifier: 42))
+            await f.system.advance(by: .milliseconds(700))
+        }
+        let runtime = f.launch()
+        // Adaptive arranges a desktop on arrival. A pause takes the time that it takes in the app.
+        var actions = f.actions(runtime)
+        var pauses = 0
+        actions.pause = { pauses += 1; await f.system.advance(by: .milliseconds(350)) }
+        try await f.run(.save(nil), on: runtime, actions: actions)
+        #expect(runtime.setup.problem == nil && pauses < 10, "\(runtime.setup.problem ?? "") \(pauses)")
+        #expect(f.visits == (needsVisit ? [f.extra, f.secondary] : []))
+        func saved() -> [SavedLayoutDocument] {
+            WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).filter { $0.slots.contains { $0.prefer.first == .app("com.example.App1") } }
+        }
+        let checkpoint = try #require(saved().first)
+        #expect(checkpoint.mode == mode && checkpoint.slots.count == ids.count)
+        let places = f.system.windows.filter { ids.contains($0.id) }.map(\.frame)
+        for index in f.system.windows.indices where ids.contains(f.system.windows[index].id) {
+            f.system.windows[index].frame.origin.x += 35
+        }
+        for _ in 0..<2 {
+            try await f.run(.restore, on: runtime, actions: actions)
+            #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+            await f.system.advance(by: .seconds(2))
+            #expect(f.system.windows.filter { ids.contains($0.id) }.map(\.frame) == places)
+            #expect(f.session(on: space)?.mode == mode && f.prompts.isEmpty)
+        }
+        try await f.run(.save(nil), on: runtime, actions: actions)
+        #expect(saved() == [checkpoint], "A restored setup saves the same way")
+        guard mode == .bento, !needsVisit, windows.hasPrefix("alone") || windows.contains("beside") else { return }
+        // The next window still makes panes for both.
+        f.addApp(4, on: space)
+        let next = try #require(f.system.windows.last)
+        #expect(f.session(on: space)?.bentoState == BentoLayoutState(metrics: .init(paneGap: f.app.model.paneGapForLayout)))
+        f.system.eventHandler?(.init(kind: .created, windowID: next.id, processIdentifier: next.processIdentifier))
+        #expect(await f.system.waitFor { f.session(on: space)?.bentoState.root?.windowIDs.count == 2 })
+    }
+
+    /// Adaptive fills the display again when one of two windows closes. A desktop
+    /// that was in Tabbed before must not save an empty half beside that window.
+    @Test(arguments: ["kept", "gone", "minimized"], [false, true])
+    func aClosedNeighbourLeavesNoEmptyHalf(_ how: String, wasTabbed: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.system.windows[0].bundleIdentifier = "com.example.App1"
+        f.addApp(2, on: f.secondary)
+        let area = f.app.other.visibleFrame
+        for (index, x) in [0.0, 0.5].enumerated() {
+            f.system.windows[index].frame = .init(x: area.minX + x * area.size.width, y: area.minY, width: area.size.width / 2, height: area.size.height)
+        }
+        for mode in wasTabbed ? [LayoutMode.bento, .tabbed, .manual, .bento] : [.bento] {
+            f.app.model.setActiveMode(mode, on: f.app.other.id)
+            await f.system.advance(by: .milliseconds(1500))
+        }
+        try #require(f.session(on: f.secondary)?.bentoState.root?.windowIDs.count == 2)
+        let runtime = f.launch()
+        var actions = f.actions(runtime)
+        actions.pause = { await f.system.advance(by: .milliseconds(350)) }
+        func close(_ index: Int) async {
+            let closed = f.system.windows[index]
+            switch how {
+            case "kept": f.system.keptClosedWindowIDs.insert(closed.id)
+            case "minimized": f.system.windows[index].isMinimized = true
+            default: f.system.windows.remove(at: index)
+            }
+            if how == "gone" { f.system.desktopObservation?.windowMembership[closed.id] = nil }
+            f.system.eventHandler?(.init(kind: how == "minimized" ? .minimized : .destroyed, windowID: closed.id, processIdentifier: closed.processIdentifier))
+            await f.system.advance(by: .seconds(4))
+        }
+        await close(1)
+        let lone = f.system.windows[0]
+        #expect(lone.frame.approximatelyEquals(area, tolerance: 2))
+        let applier = try #require(f.app.model.savedLayoutApplier)
+        let document = try SavedLayoutQuickCapture.document(from: applier.captureSetup(displayID: f.app.other.id), existingNames: [])
+        #expect(document.mode == .bento && document.slots.count == 1 && document.floats.isEmpty)
+        #expect(document.layout == .slot(document.slots[0].id), "One pane: \(String(describing: document.layout))")
+        #expect(document.paneGap == f.app.model.paneGapForLayout)
+        try await f.run(.save(nil), on: runtime, actions: actions)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        f.system.windows[0].frame.origin.x += 40
+        try await f.run(.restore, on: runtime, actions: actions)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(f.system.windows[0].frame == lone.frame, "The window fills the display again")
+        await close(0)
+        #expect(throws: SavedLayoutQuickCapture.NothingToSave.self, "An empty desktop holds no layout") {
+            try SavedLayoutQuickCapture.document(from: applier.captureSetup(displayID: f.app.other.id), existingNames: [])
+        }
+    }
+
+    /// A desktop that did not show since BetterTile started has no mode yet. Its
+    /// default starts on the first visit, so a save must not record Manual for it.
+    @Test(arguments: ["app default", "workspace default", "Manual"]) func aDesktopThatNeverShowedIsSavedInItsMode(_ source: String) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        for number in 1...2 { f.addApp(number, on: f.extra) }
+        if source == "app default" { f.app.model.applyStartingMode(.bento) }
+        await f.system.advance(by: .milliseconds(700))
+        let runtime = f.launch()
+        try #require(f.session(on: f.extra) == nil)
+        if source == "workspace default" {
+            let settings = try #require(runtime.continuitySettings(on: f.app.other.id, selecting: f.extra))
+            settings.name = "Focus"
+            settings.defaultMode = .adaptive
+            #expect(runtime.saveContinuity(settings, name: "Focus", defaultFile: nil) == nil)
+        }
+        var actions = f.actions(runtime)
+        actions.pause = { await f.system.advance(by: .milliseconds(350)) }
+        try await f.run(.save(nil), on: runtime, actions: actions)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        let saved = WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).first { $0.slots.count == 2 }
+        #expect(saved?.mode == (source == "Manual" ? .manual : .bento))
+        #expect(f.visits == (source == "Manual" ? [] : [f.extra, f.secondary]))
+    }
+
+    /// A user who does not stop keeps the Mac, and learns why nothing more happened.
+    @Test(arguments: [true, false]) func aClickDuringSetupIsNamedAsTheReason(saving: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        let runtime = f.launch()
+        try await f.save(runtime)
+        f.system.pickerVisitSpaces[f.system.windows[1].id] = f.extra
+        f.system.pickerBindingRevision = 1
+        f.system.windows[1].frame.origin.x += 30
+        var clicked = false
+        var actions = f.actions(runtime)
+        actions.inputIsQuiet = { _ in !clicked }
+        let visit = actions.visit
+        actions.visit = { from, to, since, approved in
+            let result = await visit(from, to, since, approved)
+            clicked = true
+            return result
+        }
+        try await f.run(saving ? .save(nil) : .restore, on: runtime, actions: actions)
+        let problem = try #require(runtime.setup.problem)
+        #expect(problem.hasPrefix("\(saving ? "Save" : "Restore") stopped because the Mac stayed in use."), "\(problem)")
+        #expect(f.visits == [f.extra], "It never works against the user")
+    }
+
+    private func expectFloats(_ count: Int, in mode: LayoutMode, _ f: Fixture) async throws {
+        await f.system.advance(by: .milliseconds(700))
+        try #require(await f.system.waitFor { f.app.model.canRememberWorkspaceChanges })
+        func floating() -> Set<WindowID> {
+            let session = f.session(on: f.secondary)
+            #expect(session?.mode == mode)
+            return (session?.bentoState.floatingWindowIDs ?? []).union(session?.tabbedState?.floatingWindowIDs ?? [])
+                .union(session?.automaticallyFloatingWindowIDs ?? [])
+        }
+        let floats = floating()
+        try #require(floats.count == count)
+        let runtime = f.launch()
+        try await f.save(runtime)
+        let saved = WorkspaceStore(url: f.url).load().compactMap(\.checkpoint)
+        #expect(saved.map(\.mode) == [mode] && saved.map(\.slots.count) == [f.system.windows.count] && saved.map(\.floats.count) == [count])
+        let index = try #require(f.system.windows.firstIndex { floats.contains($0.id) })
+        let place = f.system.windows[index].frame
+        f.system.windows[index].frame.origin.x += 60
+        try await f.run(.restore, on: runtime)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(f.system.windows[index].frame == place && floating() == floats)
+        #expect(f.prompts.isEmpty && f.visits.isEmpty)
+        try await f.save(runtime)
+        #expect(WorkspaceStore(url: f.url).load().compactMap(\.checkpoint) == saved, "A restored setup saves the same way")
+    }
+
+    /// Closing the only window of an app and restoring is the first thing to try.
+    @Test(arguments: [true, false]) func restoreReopensAnAppWhoseWindowWasClosedButKept(answers: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        let window = try #require(f.system.windows.last)
+        let bundle = try #require(window.bundleIdentifier)
+        let runtime = f.launch()
+        try await f.save(runtime)
+        f.system.keptClosedWindowIDs = [window.id]
+        f.system.closedWindowsAnswer = answers
+        let root = f.app.root
+        f.app.model.savedLayoutApplier?.application = { id in
+            ApplicationChoice(bundleIdentifier: id, name: "Notes", url: root.appendingPathComponent("Notes.app"))
+        }
+        let launcher = Launcher()
+        launcher.canReopen = true
+        launcher.processes[bundle] = .init(processIdentifier: window.processIdentifier,
+                                           launchDate: Date(timeIntervalSinceReferenceDate: 9))
+        launcher.onLaunch = { _ in
+            var next = window
+            next.id = .init(rawValue: "68:2:reopened")
+            f.system.windows.append(next)
+            f.system.desktopObservation?.windowMembership[next.id] = [f.extra]
+        }
+        var actions = f.actions(runtime)
+        try await f.run(.restore, on: runtime, actions: actions, launcher: launcher)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(launcher.reopens == [bundle] && launcher.attempts.isEmpty && f.prompts.isEmpty)
+    }
+
+    @Test func aStoppedSaveNamesItselfAndKeepsTheFirstSaveQuiet() async throws {
         let f = try Fixture()
         defer { f.app.close() }
         let runtime = f.launch()
+        let topology = f.system.desktopObservation
+        f.system.desktopObservation?.windowMembership = [:]
+        try await f.run(.save(nil), on: runtime)
+        #expect(runtime.setup.failed == .save)
+        #expect(runtime.setup.problem?.contains("last save") == false, "Nothing was saved before")
+        f.system.desktopObservation = topology
         try await f.save(runtime)
-        let issue = runtime.beginSetup(.restore, revision: runtime.setup.revision, actions: {
-            let input = ProcessInfo.processInfo.systemUptime // real-time: compare the command and preparation boundaries
-            var actions = f.actions(runtime)
-            actions.inputIsQuiet = { since in since > input }
-            return actions
-        })
-        #expect(issue != nil && !runtime.setup.busy)
-        #expect(f.system.frameWriteCounts.isEmpty && f.visits.isEmpty)
+        #expect(runtime.setup.failed == nil)
+        f.system.desktopObservation?.windowMembership = [:]
+        try await f.run(.save(nil), on: runtime)
+        #expect(runtime.setup.problem?.hasSuffix("Your last save is unchanged.") == true)
+        let notice = WorkspaceSettingsPage.notice(runtime.setup.problem ?? "", after: .save)
+        #expect(notice.kind == .problem && notice.title == "Couldn’t finish saving your setup" && notice.message == runtime.setup.problem)
+        runtime.setup.problem = "Another problem"
+        #expect(runtime.setup.failed == nil, "Try Again belongs to one problem only")
     }
 
-    @Test func protectedInputRefusesSetupBeforeAnyVisitOrStateChange() throws {
+    @Test func setupWaitsForInputBeforeAnyVisitOrStateChange() async throws {
         let f = try Fixture()
         defer { f.app.close() }
         let runtime = f.launch()
         var actions = f.actions(runtime)
         actions.inputIsQuiet = { _ in false }
-        let result = runtime.beginSetup(.save(nil), revision: runtime.setup.revision, actions: { actions })
-        #expect(result?.contains("secure field") == true)
+        try await f.run(.save(nil), on: runtime, actions: actions)
+        #expect(runtime.setup.problem?.contains("Nothing was changed.") == true)
         #expect(!runtime.setup.busy && f.visits.isEmpty && f.prompts.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: f.url.path))
     }
 
-    @Test(arguments: ["extra", "excluded", "window elsewhere", "unfocused", "interrupted"])
-    func aLocalRefusalLeavesOtherDisplaysAvailableUnlessInterrupted(_ condition: String) async throws {
+    /// Something that Restore leaves alone on one display does not stop the other display.
+    @Test(arguments: ["extra", "excluded"]) func whatOneDisplayLeavesOutDoesNotStopTheOther(_ condition: String) async throws {
         let f = try Fixture()
         defer { f.app.close() }
         f.addWindow(on: f.primary)
         let original = f.system.windows[0]
         let runtime = f.launch()
         try await f.save(runtime)
-        let first = try #require(f.system.availableDisplays.first)
-        try #require(first.id == f.system.mainDisplay.id)
         f.system.windows[0].frame.origin.x += 80
-        let notes = f.system.windows[1]
+        var notes = f.system.windows[1]
         let bundle = try #require(notes.bundleIdentifier)
-        let root = f.app.root
-        let launcher = Launcher()
-        var actions = f.actions(runtime)
-        var interruption = false
-        actions.inputIsQuiet = { _ in !interruption }
-        f.app.model.savedLayoutApplier?.application = { id in
-            if condition == "interrupted" && id == bundle { interruption = true }
-            return ApplicationChoice(bundleIdentifier: id, name: "Notes", url: root.appendingPathComponent("Notes.app"))
-        }
-        switch condition {
-        case "extra", "interrupted":
-            var extra = notes
-            extra.id = .init(rawValue: "68:2:4")
-            f.system.windows.append(extra)
-            f.system.desktopObservation?.windowMembership[extra.id] = [f.primary]
-        case "excluded", "unfocused":
-            f.system.windows.removeLast()
-            f.system.desktopObservation?.windowMembership[notes.id] = nil
-            if condition == "excluded" { f.app.model.configuration.applicationRules.set(.ignoreEverywhere, for: bundle) }
-            actions.launchDisplay = { f.app.other.id }
-        default:
-            f.system.windows.removeLast()
-            f.system.desktopObservation?.windowMembership[notes.id] = nil
-            launcher.processes[bundle] = .init(processIdentifier: notes.processIdentifier,
-                                                launchDate: Date(timeIntervalSinceReferenceDate: 12))
-        }
-        try await f.run(.restore, on: runtime, actions: actions, launcher: launcher)
-        let reason = try #require(runtime.setup.problem)
-        #expect(launcher.attempts.isEmpty && launcher.reopens.isEmpty && f.prompts.isEmpty)
-        #expect(f.system.frameWriteCounts[notes.id] == nil)
-        if condition == "interrupted" {
-            #expect(interruption && f.system.frameWriteCounts.isEmpty)
+        if condition == "extra" {
+            notes.id = .init(rawValue: "68:2:4")
+            f.system.windows.append(notes)
+            f.system.desktopObservation?.windowMembership[notes.id] = [f.primary]
         } else {
-            #expect(reason.contains("Display 1") && reason.contains("Notes"), "\(reason)")
-            #expect(reason.contains("2 desktops restored"), "\(reason)")
-            #expect(f.system.windows[0] == original)
+            f.system.windows.removeLast()
+            f.system.desktopObservation?.windowMembership[notes.id] = nil
+            f.app.model.configuration.applicationRules.set(.ignoreEverywhere, for: bundle)
         }
+        let launcher = Launcher()
+        try await f.run(.restore, on: runtime, launcher: launcher)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(f.app.model.statusMessage?.contains("off in Per-App Rules") == (condition == "excluded"))
+        #expect(launcher.attempts.isEmpty && launcher.reopens.isEmpty && f.prompts.isEmpty)
+        #expect(f.system.windows[0] == original && f.system.frameWriteCounts[notes.id] == nil)
+    }
+
+    /// A window that went to another display comes back. A window belongs to the desktop that its display shows.
+    @Test(arguments: [true, false]) func aWindowComesBackFromAnotherDisplay(_ fromAnInactiveDesktop: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.primary)
+        let notes = f.system.windows[1]
+        let runtime = f.launch()
+        try await f.save(runtime)
+        f.system.windows[1].displayID = f.app.other.id
+        f.system.windows[1].frame = .init(x: 1250, y: 90, width: 500, height: 400)
+        f.system.desktopObservation?.windowMembership[notes.id] = [fromAnInactiveDesktop ? f.extra : f.secondary]
+        f.system.frameReadbackTransform = { id, frame in
+            guard id == notes.id, let screen = f.system.availableDisplays.first(where: { ($0.frame.intersection(frame)?.area ?? 0) > frame.area / 2 })
+            else { return frame }
+            let shown = f.system.desktopObservation?.currentSpace(on: screen.id)
+            f.system.desktopObservation?.windowMembership[id] = shown.map { [$0] }
+            return frame
+        }
+        try await f.run(.restore, on: runtime)
+        #expect(runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(f.app.model.statusMessage?.contains("couldn’t") == false, "\(f.app.model.statusMessage ?? "")")
+        #expect(f.system.windows[1] == notes && f.system.desktopObservation?.windowMembership[notes.id] == [f.primary])
+        #expect(f.system.desktopObservation?.currentSpaceByDisplay == [f.system.mainDisplay.id: f.primary, f.app.other.id: f.secondary])
     }
 
     @Test func anUnnamedDesktopCanKeepItsOwnStartingMode() async throws {
@@ -1668,22 +1294,16 @@ struct FullWorkspaceSetupTests {
         #expect(f.visits.isEmpty && f.system.frameWriteCounts.isEmpty)
     }
 
-    @Test func clearingOneDesktopNeedsReviewEvenWhenAnotherDisplayStillHasWindows() async throws {
+    @Test func aClearedDesktopIsSavedAsItIs() async throws {
         let f = try Fixture()
         defer { f.app.close() }
         f.addWindow(on: f.primary)
         let runtime = f.launch()
         try await f.save(runtime)
-        let before = try Data(contentsOf: f.url)
         let removed = f.system.windows.removeLast()
         f.system.desktopObservation?.windowMembership[removed.id] = nil
         try await f.run(.save(nil), on: runtime)
-        #expect(f.prompts == ["Update Setup"])
-        #expect(try Data(contentsOf: f.url) == before)
-        var accepted = f.actions(runtime)
-        accepted.present = { _ in .alertFirstButtonReturn }
-        try await f.run(.save(nil), on: runtime, actions: accepted)
-        #expect(runtime.setup.problem == nil)
+        #expect(f.prompts.isEmpty && runtime.setup.problem == nil)
         #expect(WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).count == 1)
     }
 
@@ -1794,7 +1414,7 @@ struct FullWorkspaceSetupTests {
         #expect(fresh.setup.summary == nil && !fresh.keepsWorkspaces)
         #expect(fresh.setup.problem?.contains("Reload") == true)
         #expect(fresh.reloadSetupIfChanged() == nil)
-        #expect(fresh.setup.summary != nil && fresh.keepsWorkspaces && fresh.setup.restoreOnLaunch == .off)
+        #expect(fresh.setup.summary != nil && fresh.keepsWorkspaces && fresh.setup.restoreOnLaunch)
         #expect(launch().setup.summary != nil)
         #expect(try Data(contentsOf: f.url) == original)
         #expect(f.visits.isEmpty && f.prompts.isEmpty && f.system.frameWriteCounts.isEmpty)
@@ -1820,7 +1440,7 @@ struct FullWorkspaceSetupTests {
         f.system.desktopObservation?.knownSpacesByDisplay[other] = [f.secondary, f.extra]
         for index in f.system.windows.indices { f.system.windows[index].frame.origin.y += 20 }
         try await f.run(.restore, on: runtime)
-        #expect(runtime.setup.problem?.contains("Missing") == true)
+        #expect(runtime.setup.problem == nil && f.app.model.statusMessage?.contains("Missing stays saved.") == true)
         #expect(runtime.bindings.desktop(for: lost) == nil)
         #expect(runtime.bindings.desktop(for: lastID) == survivor)
         #expect(f.system.windows == original)
@@ -1842,7 +1462,6 @@ struct FullWorkspaceSetupTests {
         f.addWindow(on: f.extra)
         let runtime = f.launch()
         try await f.save(runtime)
-        let original = try Data(contentsOf: f.url)
         var remote = f.system.windows.removeLast()
         let id = remote.id
         f.system.desktopObservation?.windowMembership[id] = nil
@@ -1868,16 +1487,77 @@ struct FullWorkspaceSetupTests {
             return await visit(here, next, stamp, approved)
         }
         try await f.run(.save(nil), on: runtime, actions: actions)
-        if result == "recovered" {
+        if ["recovered", "new identity", "missing"].contains(result) {
             #expect(runtime.setup.problem == nil)
             #expect(f.visits == [f.extra, f.secondary])
-            #expect(WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).count == 2)
+            // The visit shows that the window is closed.
+            #expect(WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).count == (result == "missing" ? 1 : 2))
         } else {
-            #expect(runtime.setup.problem != nil)
-            #expect(try Data(contentsOf: f.url) == original)
+            #expect(runtime.setup.problem?.contains("Desktop 2 isn’t saved.") == true, "\(runtime.setup.problem ?? "")")
+            let kept = WorkspaceStore(url: f.url).load().compactMap(\.checkpoint)
+            #expect(kept.contains { $0.slots.map(\.prefer) == [[.app("com.example.Notes")]] })
+            if result == "interrupted" { #expect(kept.count == 2) }
         }
         if result == "empty start" { #expect(f.visits.isEmpty, "A save must not leave a desktop it cannot return to") }
         #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty)
+    }
+
+    /// A save visits a desktop that it could not read. From an empty desktop,
+    /// only a desktop shortcut brings the user back.
+    @Test(arguments: [true, false], [true, false])
+    func aSaveLeavesAnEmptyDesktopOnlyWithAShortcutBack(isOn: Bool, hasShortcut: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        let local = f.system.windows.removeFirst()
+        f.system.desktopObservation?.windowMembership[local.id] = nil
+        // An unread window makes the save visit its desktop.
+        f.system.pickerVisitSpaces[f.system.windows[0].id] = f.extra
+        f.system.pickerBindingRevision = 1
+        let runtime = f.launch()
+        runtime.setDesktopShortcuts(isOn)
+        var routes: [DesktopRoute] = []
+        runtime.canStepToDesktop = { routes.append($0); return hasShortcut }
+        try await f.run(.save(nil), on: runtime)
+        let returns = isOn && hasShortcut
+        #expect(f.visits == (returns ? [f.extra, f.secondary] : []))
+        #expect((runtime.setup.problem == nil) == returns, "\(runtime.setup.problem ?? "")")
+        #expect(routes.allSatisfy { $0.origin.spaceID == f.extra && $0.destination == f.secondary } && routes.isEmpty == !isOn)
+    }
+
+    /// With that macOS setting off, a window at home does not bring its desktop back.
+    @Test(arguments: [true, false]) func aWindowIsAWayBackOnlyWhenMacOSFollowsItsApp(_ follows: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        f.system.pickerVisitSpaces[f.system.windows[1].id] = f.extra
+        f.system.pickerBindingRevision = 1
+        let runtime = f.launch()
+        runtime.readFollowsApplications = { follows }
+        runtime.canStepToDesktop = { _ in false }
+        try await f.run(.save(nil), on: runtime)
+        #expect(f.visits.isEmpty == !follows && (runtime.setup.problem == nil) == follows, "\(runtime.setup.problem ?? "")")
+        // The window is there, so "no window" would be wrong advice.
+        if !follows { #expect(runtime.setup.problem?.contains("There is no way back from there.") == true) }
+    }
+
+    /// "Use desktop shortcuts" also stops visits. A running save is not one.
+    @Test func turningOffDesktopShortcutsLeavesARunningSaveAlone() async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        f.addWindow(on: f.extra)
+        f.system.pickerVisitSpaces[f.system.windows[1].id] = f.extra
+        f.system.pickerBindingRevision = 1
+        let runtime = f.launch()
+        var actions = f.actions(runtime)
+        let visit = actions.visit
+        actions.visit = { from, space, stamp, allowed in
+            runtime.setDesktopShortcuts(false)
+            return await visit(from, space, stamp, allowed)
+        }
+        try await f.run(.save(nil), on: runtime, actions: actions)
+        #expect(!f.visits.isEmpty && runtime.setup.problem == nil, "\(runtime.setup.problem ?? "")")
+        #expect(runtime.setup.summary != nil && !runtime.switching.desktopShortcuts)
     }
 
     @Test func oneActionSavesBothDisplaysAndALaterClickRestoresWithoutDialogs() async throws {
@@ -1905,9 +1585,8 @@ struct FullWorkspaceSetupTests {
         #expect(records.filter { $0.checkpoint == nil && $0.setupMode != nil }.count == 1)
         let json = try String(contentsOf: f.url, encoding: .utf8)
         #expect(!json.contains("Private title") && !json.contains("68:2:") && !json.contains("spaceID"))
-        runtime.setRestoreOnLaunch(.ask)
         let restarted = f.launch()
-        #expect(restarted.setup.restoreOnLaunch == .ask && restarted.setup.summary == runtime.setup.summary)
+        #expect(restarted.setup.restoreOnLaunch && restarted.setup.summary == runtime.setup.summary)
         for index in f.system.windows.indices { f.system.windows[index].frame.origin.y += 90 }
         try await f.run(.restore, on: restarted)
         #expect(restarted.setup.problem == nil, "\(restarted.setup.problem ?? "")")
@@ -1918,10 +1597,10 @@ struct FullWorkspaceSetupTests {
         #expect(restarted.setPersistence(false))
         #expect(f.launch().setup.summary == nil)
         #expect(WorkspaceStore(url: f.url).load().isEmpty)
-        #expect(restarted.setup.restoreOnLaunch == .off)
+        #expect(!restarted.setup.restoreOnLaunch)
     }
 
-    @Test(arguments: ["changed", "missing", "interrupted", "moved", "rebound", "unknown", "write conflict"])
+    @Test(arguments: ["changed", "missing", "interrupted", "unknown", "write conflict"])
     func incompleteSaveKeepsTheLastGoodSetup(_ change: String) async throws {
         let f = try Fixture()
         defer { f.app.close() }
@@ -1935,12 +1614,8 @@ struct FullWorkspaceSetupTests {
         actions.pause = {
             switch change {
             case "changed": f.system.desktopObservation?.desktopOrder[f.app.other.id] = [f.extra, f.secondary]
-            case "missing": f.system.availableDisplays.removeLast()
+            case "missing": f.system.availableDisplays = Array(f.system.availableDisplays.prefix(1))
             case "interrupted": runtime.cancelSetup()
-            case "moved": f.system.windows[0].frame.origin.x += 20
-            case "rebound":
-                f.system.pickerBindingRevision += 1
-                f.system.pickerReboundAt[f.system.windows[0].id] = f.system.pickerBindingRevision
             case "unknown": f.system.desktopObservation?.windowMembership = [:]
             default: try Data("external change".utf8).write(to: f.url)
             }
@@ -2023,7 +1698,9 @@ struct FullWorkspaceSetupTests {
             == original.filter { $0.reservation?.display == f.secondUUID })
         f.system.windows[0].frame.origin.x += 60
         try await f.run(.restore, on: restarted)
-        #expect(restarted.setup.problem?.contains("unavailable") == true)
+        #expect(restarted.setup.problem == nil && f.app.model.statusMessage?.contains("saved. Its display or desktop isn’t here now.") == true
+            || f.app.model.statusMessage?.contains("saved. Their display or desktop isn’t here now.") == true, "\(f.app.model.statusMessage ?? "")")
+        #expect(f.app.model.lastActionFeedback?.kind == .success)
         #expect(f.system.windows[0].frame.origin.x == 90)
         #expect(f.visits.isEmpty && f.prompts.isEmpty)
     }

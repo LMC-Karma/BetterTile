@@ -187,6 +187,25 @@ extension BetterTileModel {
         }
     }
 
+    /// The input since the first step of `travelByShortcut`.
+    var counts = DesktopShortcut.Counts(down: 1, up: 1, modifiers: 0)
+    private(set) var steps: [NativeSpaceID] = []
+
+    /// Each step presses a desktop shortcut, with the real input rule. The
+    /// desktop comes with `arrive`.
+    func travelByShortcut() {
+        runtime.makeDesktopTravel = { [unowned self] _ in
+            let receipt = DesktopStepReceipt(before: .init(down: 0, up: 0, modifiers: 0))
+            return .init(status: { receipt, _ in receipt.status(counts: self.counts, idle: true, ready: true, now: 1) },
+                         step: { route, current, _, _ in
+                             let next = route.next(after: current) ?? route.destination
+                             self.steps.append(next)
+                             return .posted(next, receipt)
+                         })
+        }
+        runtime.visitInputIsQuiet = { _ in true }
+    }
+
     func press() {
         lastInput = ProcessInfo.processInfo.systemUptime // real-time: the runtime stamps each visit with the system uptime
     }
@@ -461,7 +480,7 @@ extension BetterTileModel {
         try #require(await world.settle { !world.questions.isEmpty })
         let question = world.questions[0]
         #expect(question.contains("3 windows, 2 desktops"))
-        #expect(question.contains(saves ? "4 desktops on 2 displays" : "This can open missing apps."))
+        #expect(question.contains(saves ? "4 desktops on 2 displays" : "BetterTile opens missing apps"))
         #expect(world.setups.isEmpty, "Cancel started it")
         // The question keeps its caller. The main queue must still bring a second press.
         var secondPress: String?
@@ -480,7 +499,7 @@ extension BetterTileModel {
         }
         world.commands.perform(command, target)
         #expect(await world.settle { !world.setups.isEmpty })
-        #expect(secondPress == WorkspaceRuntime.busy)
+        #expect(secondPress == WorkspaceRuntime.setupRuns)
         // The answer is for the setup that the question described.
         #expect(world.setups == [(saves ? "save" : "restore") + " 7"])
     }
@@ -566,6 +585,70 @@ extension BetterTileModel {
         #expect(world.model.lastActionFeedback == nil)
     }
 
+    /// A second shortcut puts its modifier keys down first, which ends the
+    /// visit before the shortcut arrives.
+    @Test(arguments: [true, false])
+    func theModifierKeysOfASecondShortcutKeepTheVisitUntilItArrives(_ arrives: Bool) async throws {
+        let world = try CommandWorld()
+        defer { world.close() }
+        world.travelByShortcut()
+        world.commands.perform(.action(.nextDesktop), .shortcut)
+        try #require(await world.settle { world.steps.count == 1 })
+        await world.system.advance(by: .milliseconds(200))
+        try #require(world.runtime.isTravelling)
+        world.counts = .init(down: 1, up: 1, modifiers: 2)
+        world.keysAreDown = true
+        await world.system.advance(by: .milliseconds(200))
+        #expect(world.runtime.isTravelling && world.model.lastActionFeedback == nil)
+        if arrives { world.commands.perform(.action(.nextDesktop), .shortcut) }
+        #expect(world.commands.travelWait == nil)
+        world.keysAreDown = false
+        await world.system.advance(by: .seconds(2))
+        #expect(world.steps == [world.middle] && !world.runtime.isTravelling)
+        // Without the shortcut, the visit failed and says so.
+        #expect((world.model.lastActionFeedback == nil) == arrives)
+    }
+
+    @Test func theSecondPartOfALongVisitCanBeStoppedToo() async throws {
+        let world = try CommandWorld()
+        defer { world.close() }
+        world.travelByShortcut()
+        world.commands.perform(.desktop(3), .shortcut)
+        try #require(await world.settle { world.steps == [world.middle] })
+        world.arrive(world.middle)
+        await world.system.advance(by: .milliseconds(400))
+        try #require(await world.settle { world.steps == [world.middle, world.last] })
+        world.counts = .init(down: 1, up: 1, modifiers: 1)
+        world.keysAreDown = true
+        await world.system.advance(by: .milliseconds(200))
+        #expect(world.runtime.isTravelling)
+        world.commands.perform(.action(.nextDesktop), .shortcut)
+        world.keysAreDown = false
+        await world.system.advance(by: .seconds(1))
+        #expect(world.steps.count == 2 && world.model.lastActionFeedback == nil)
+    }
+
+    /// Desktop 2 settles while the modifier keys are down. Desktop 3 was asked for.
+    @Test func aDesktopOnTheWayDoesNotEndTheVisit() async throws {
+        let world = try CommandWorld()
+        defer { world.close() }
+        world.travelByShortcut()
+        world.commands.perform(.desktop(3), .shortcut)
+        try #require(await world.settle { world.steps == [world.middle] })
+        await world.system.advance(by: .milliseconds(200))
+        world.counts = .init(down: 1, up: 1, modifiers: 1)
+        world.keysAreDown = true
+        await world.system.advance(by: .milliseconds(80))
+        world.arrive(world.middle)
+        await world.system.advance(by: .milliseconds(400))
+        try #require(world.model.workspaceAvailable)
+        #expect(world.runtime.isTravelling && world.model.lastActionFeedback == nil)
+        world.commands.perform(.action(.nextDesktop), .shortcut)
+        world.keysAreDown = false
+        await world.system.advance(by: .seconds(1))
+        #expect(world.steps == [world.middle] && world.model.lastActionFeedback == nil)
+    }
+
     /// A scroll or one key does not stop a move that macOS began. The desktop
     /// arrives after the input rule ended the visit.
     @Test(arguments: [AppCommandSurface.shortcut, .panel, .desktopBar], [true, false])
@@ -593,7 +676,55 @@ extension BetterTileModel {
         world.keysAreDown = false
         // The desktop has 1.5 s from the start of the move.
         await world.system.advance(by: .seconds(2))
-        #expect(world.model.lastActionFeedback?.detail == WorkspaceRuntime.desktopVisitAdvice)
+        #expect(world.model.lastActionFeedback?.detail == world.runtime.desktopVisitAdvice)
+    }
+
+    /// A chosen window's app comes to the front first. macOS reports the new
+    /// desktop only after its slide, so a step before that would be a second move.
+    @Test(arguments: ["slow slide", "slow app", "stays", "slow app stays"]) func aChosenWindowNeverMeetsAStepDuringItsSlide(_ what: String) async throws {
+        let world = try CommandWorld()
+        defer { world.close() }
+        world.openAppsOnOtherDesktops()
+        world.travelByShortcut()
+        world.system.onApplicationActivation = { [unowned world] process in
+            Task {
+                if what.hasPrefix("slow app") {
+                    try? await world.model.clock.sleep(for: .milliseconds(700))
+                    world.system.frontmostOverride = process
+                }
+                try? await world.model.clock.sleep(for: .milliseconds(900))
+                if !what.hasSuffix("stays") { world.arrive(world.middle) }
+            }
+        }
+        let source = try #require(world.model.observeWorkspace())
+        world.runtime.choose(.init(rawValue: "remote-\(world.middle.rawValue)"), from: source)
+        try #require(world.system.applicationActivations.count == 1)
+        for _ in 0..<11 { await world.system.advance(by: .milliseconds(100)) }
+        #expect(world.steps.isEmpty)
+        for _ in 0..<11 { await world.system.advance(by: .milliseconds(100)) }
+        #expect(world.steps == (what.hasSuffix("stays") ? [world.middle] : []))
+    }
+
+    /// The message about a failed visit carries the fix, when there is one.
+    @Test(arguments: [true, false]) func aFailedVisitOffersItsFix(_ usesShortcuts: Bool) async throws {
+        let world = try CommandWorld()
+        defer { world.close() }
+        var opened: [URL] = []
+        world.runtime.openURL = { opened.append($0); return true }
+        world.runtime.readModifiers = { [] }
+        world.runtime.readDesktopStepsAreOn = { false }
+        world.runtime.setDesktopShortcuts(usesShortcuts)
+        // No app has a window on the second desktop.
+        var target = CommandTarget.menu
+        target.display = world.display.id
+        world.commands.perform(.desktop(2), target)
+        for _ in 0..<60 where world.model.lastActionFeedback == nil { await world.system.advance(by: .milliseconds(100)) }
+        let fix = try #require(world.model.lastActionFeedback?.actions.first)
+        #expect(fix.title == (usesShortcuts ? "Keyboard Settings…" : "Turn On"))
+        fix.handler()
+        #expect(world.runtime.switching.desktopShortcuts)
+        #expect(opened == (usesShortcuts ? [SwitchingSettings.keyboardSettingsURL] : []))
+        #expect(world.model.lastActionFeedback?.message == (usesShortcuts ? "Turn on two shortcuts" : "Desktop shortcuts on"))
     }
 
     /// A menu item or a panel button can run while the click is still down.
@@ -661,6 +792,7 @@ extension BetterTileModel {
     func onlyAnExactFocusedWindowReachesADesktopAndNothingMoves(_ focusedThere: Bool) throws {
         let world = try CommandWorld(windows: 1)
         defer { world.close() }
+        world.runtime.setDesktopShortcuts(false)
         let away = world.system.windows[0]
         var sibling = away
         sibling.id = .init(rawValue: "42:1:84")
@@ -678,12 +810,14 @@ extension BetterTileModel {
         #expect(world.system.frameWriteCounts.isEmpty && world.model.lastActionFeedback == nil)
     }
 
-    /// Only a window can bring its desktop.
-    @Test func anEmptyDesktopGivesItsReasonBeforeTheVisit() throws {
+    /// Without desktop shortcuts, only a window can bring its desktop.
+    @Test func anEmptyDesktopNeedsAShortcut() throws {
         let world = try CommandWorld()
         defer { world.close() }
-        #expect(world.commands.reachability(.action(.nextDesktop), .panel) == .no(WorkspaceRuntime.desktopVisitAdvice))
-        #expect(WorkspaceRuntime.desktopVisitAdvice == "This Mac needs a reachable window on the destination. Switch to an empty desktop manually.")
+        #expect(world.commands.reachability(.action(.nextDesktop), .panel) == .unknown)
+        world.runtime.setDesktopShortcuts(false)
+        #expect(world.commands.reachability(.action(.nextDesktop), .panel)
+            == .no("Turn on Use desktop shortcuts in Window Switcher settings."))
     }
 
     // MARK: Menus
@@ -691,6 +825,7 @@ extension BetterTileModel {
     @Test func theDesktopsMenuReadsTheWindowsOnce() throws {
         let world = try CommandWorld()
         defer { world.close() }
+        world.runtime.setDesktopShortcuts(false)
         let display = world.display.id
         for number in 5...7 {
             world.system.desktopObservation?.knownSpacesByDisplay[display]?.insert(.init(rawValue: UInt64(number)))

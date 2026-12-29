@@ -74,6 +74,26 @@ struct WindowIdentityRegistry {
         exactIDs[ExactKey(application: application, exactWindowID: number)]
     }
 
+    /// Only an identified window of this launch can rule out a missing one.
+    /// An unknown Accessibility element could be that window with a new reference.
+    func omits(_ missing: Set<WindowID>, in server: WindowServerIndex,
+               listedBy: (ApplicationLaunchInstance) -> Set<CFHashCode>?) -> Bool {
+        var owners = Set<ApplicationLaunchInstance>()
+        for id in missing {
+            guard let record = records[id], let number = record.exactWindowID,
+                  server.isOffscreenWindow(number, processIdentifier: record.application.processIdentifier) else { return false }
+            owners.insert(record.application)
+        }
+        for owner in owners {
+            guard let hashes = listedBy(owner) else { return false }
+            for hash in hashes {
+                guard let id = windowID(application: owner, accessibilityHash: hash),
+                      exactWindowID(for: id) != nil, !missing.contains(id) else { return false }
+            }
+        }
+        return !owners.isEmpty
+    }
+
     mutating func reserveVisit(application: ApplicationLaunchInstance, number: CGWindowID) -> WindowID? {
         let key = ExactKey(application: application, exactWindowID: number)
         guard number != 0, exactIDs[key] == nil else { return nil }
@@ -82,6 +102,10 @@ struct WindowIdentityRegistry {
         visits[key] = id
         bindingRevision &+= 1
         return id
+    }
+
+    func reservedVisit(application: ApplicationLaunchInstance, number: CGWindowID) -> WindowID? {
+        visits[ExactKey(application: application, exactWindowID: number)]
     }
 
     func matchesVisit(_ id: WindowID, application: ApplicationLaunchInstance, number: CGWindowID,
@@ -342,10 +366,11 @@ struct WindowServerRecord: Equatable {
     /// Both visible and remote lists can contain menu bars, shadows and palettes.
     var isOrdinaryWindow: Bool {
         guard let alpha, alpha > 0, alpha <= 1 else { return false }
-        return windowID != 0 && processIdentifier > 0 && layer == 0
-            && frame.size.width >= 80 && frame.size.height >= 48
+        return windowID != 0 && processIdentifier > 0 && layer == 0 && Self.hasWindowSize(frame)
             && frame.minX.isFinite && frame.minY.isFinite && frame.maxX.isFinite && frame.maxY.isFinite
     }
+
+    static func hasWindowSize(_ frame: BTRect) -> Bool { frame.size.width >= 80 && frame.size.height >= 48 }
 
     func destination(in desktop: NativeDesktopObservation, spaces: Set<NativeSpaceID>?,
                      unlocated: () -> Void = {}) -> SavedLayoutDesktop? {
@@ -365,6 +390,193 @@ struct WindowServerRecord: Equatable {
     }
 }
 
+/// Windows that an application keeps but that nobody can see or reach. The
+/// window server lists them next to the real windows of other desktops.
+///
+/// - On no desktop: the application never showed the window, or it is a tab
+///   behind another tab. Minimized and hidden windows keep their desktop.
+/// - Closed: it is off screen while its desktop shows, and its application
+///   answers without it, in two sweeps. It keeps that desktop, so it looks open
+///   again from any other desktop. Only a visit can tell, and the answer is remembered.
+struct UnreachableWindows {
+    struct Key: Hashable {
+        let application: ApplicationLaunchInstance
+        let number: CGWindowID
+    }
+
+    /// A known window in one sweep.
+    struct Sighting {
+        let key: Key
+        let isListed: Bool
+        let isOffScreen: Bool
+        let spaces: Set<NativeSpaceID>
+    }
+
+    /// The window numbers to leave out of the last sweep.
+    private(set) var numbers = Set<CGWindowID>()
+    private(set) var closed: [Key: NativeSpaceID] = [:]
+    /// Known windows that looked closed while their desktop showed. This never
+    /// leaves a window out. It only says that the desktop needs another look.
+    private(set) var suspects: [Key: NativeSpaceID] = [:]
+    /// What the last sweep found and nobody confirmed yet.
+    private var found: [Key: NativeSpaceID] = [:]
+    /// Found and confirmed once. An app can leave out an open window for a
+    /// moment, so only the second sweep decides. Any other answer starts again.
+    private var once: [Key: NativeSpaceID] = [:]
+    var unconfirmed: Set<Key> { Set(found.filter { closed[$0.key] != $0.value }.keys) }
+
+    /// Old evidence must not survive a sweep that cannot read the desktops.
+    mutating func beginSweep() { found.removeAll(keepingCapacity: true) }
+
+    /// All desktops, for the picker and Desktop Workspaces.
+    ///
+    /// - Parameters:
+    ///   - covers: Whether this sweep reads the application. What is known about the others stays.
+    ///   - launch: The running application of a row, or nil when it is hidden or not covered.
+    ///   - lists: Whether the application reports this window.
+    ///   - answers: Whether the application reported all of its windows with their numbers.
+    ///   - desktops: Empty for no desktop. Nil for unknown, which never leaves a window out.
+    mutating func update(rows: [WindowServerRecord], showing: Set<NativeSpaceID>,
+                         covers: (ApplicationLaunchInstance) -> Bool = { _ in true },
+                         launch: (WindowServerRecord) -> ApplicationLaunchInstance?,
+                         lists: (Key) -> Bool, answers: (ApplicationLaunchInstance) -> Bool,
+                         desktops: (Key) -> Set<NativeSpaceID>?) {
+        numbers.removeAll(keepingCapacity: true)
+        // A covered key without a row was destroyed or is on screen now.
+        var kept = closed.filter { !covers($0.key.application) }
+        var stillOnce = once.filter { !covers($0.key.application) }
+        defer { once = stillOnce }
+        for row in rows {
+            guard let application = launch(row) else { continue }
+            let key = Key(application: application, number: row.windowID)
+            guard !lists(key), let spaces = desktops(key) else { continue }
+            guard let space = spaces.first else { numbers.insert(row.windowID); continue }
+            guard spaces.count == 1 else { continue }
+            if once[key] == space, !showing.contains(space) || answers(application) { stillOnce[key] = space }
+            if showing.contains(space) {
+                if answers(application) { found[key] = space }
+            } else if closed[key] == space {
+                kept[key] = space
+                numbers.insert(row.windowID)
+            }
+        }
+        closed = kept.merging(found.filter { closed[$0.key] == $0.value }) { $1 }
+        numbers.formUnion(closed.keys.map(\.number))
+    }
+
+    /// Every sweep sees the known windows of the desktops that show.
+    mutating func see(_ sightings: [Sighting], showing: Set<NativeSpaceID>) {
+        for window in sightings {
+            guard !window.isListed, window.spaces.count == 1, let space = window.spaces.first else {
+                suspects[window.key] = nil
+                once[window.key] = nil
+                continue
+            }
+            if showing.contains(space) {
+                suspects[window.key] = window.isOffScreen ? space : nil
+                found[window.key] = suspects[window.key]
+            } else if suspects[window.key] != space {
+                suspects[window.key] = nil
+            }
+            if once[window.key] != suspects[window.key] { once[window.key] = nil }
+        }
+    }
+
+    /// Call only after the desktops have settled. During a desktop change, an
+    /// open window can be off screen for a moment, and one sweep can mix two
+    /// desktops. `stillHolds` reads each new window once more.
+    mutating func confirmClosed(_ stillHolds: (Key, NativeSpaceID) -> Bool) {
+        for key in unconfirmed {
+            guard let space = found[key], stillHolds(key, space) else { once[key] = nil; continue }
+            guard once[key] == space else { once[key] = space; continue }
+            once[key] = nil
+            closed[key] = space
+            numbers.insert(key.number)
+        }
+        found.removeAll(keepingCapacity: true)
+    }
+
+    func hasClosedWindow(of application: ApplicationLaunchInstance) -> Bool {
+        closed.keys.contains { $0.application == application }
+    }
+
+    func needsLook(_ number: CGWindowID, of application: ApplicationLaunchInstance) -> Bool {
+        let key = Key(application: application, number: number)
+        return closed[key] != nil || suspects[key] != nil
+    }
+
+    /// The user opened the window again, so its desktop no longer matters.
+    mutating func reopened(_ number: CGWindowID, of application: ApplicationLaunchInstance) {
+        let key = Key(application: application, number: number)
+        closed[key] = nil
+        found[key] = nil
+        once[key] = nil
+        suspects[key] = nil
+        numbers.remove(number)
+    }
+
+    mutating func forget(where isGone: (Key) -> Bool) { suspects = suspects.filter { !isGone($0.key) } }
+
+    mutating func removeAll() { self = .init() }
+}
+
+/// One command can see a closed window before the usual two window sweeps.
+/// A missing window still means a possible switch until its owner omits it
+/// twice on the same desktop. These reads never mark a window as closed.
+@MainActor public final class DesktopDepartureCheck {
+    private struct Pending {
+        let space: NativeSpaceID
+        let windows: Set<WindowID>
+        let since: BetterTileClock.Instant
+        var checked: BetterTileClock.Instant?
+        var confirmed = false
+    }
+    private var pending: [DisplayID: Pending] = [:]
+    private let clock: BetterTileClock
+    private let limit: Duration
+
+    public init(clock: BetterTileClock, limit: Duration) {
+        self.clock = clock
+        self.limit = limit
+    }
+
+    func reset() { pending.removeAll() }
+
+    func recheck(_ motion: [DisplayID: NativeDesktopMotion], on desktop: NativeDesktopObservation,
+                 missing: (WindowID) -> Bool, omitted: (Set<WindowID>) -> Bool) -> Set<WindowID> {
+        let now = clock.now
+        var next: [DisplayID: Pending] = [:], ignored = Set<WindowID>()
+        for (display, state) in motion where state == .unclear {
+            guard let space = desktop.currentSpace(on: display) else { continue }
+            let windows = desktop.exclusiveWindowIDs(on: display).filter(missing)
+            guard !windows.isEmpty else { continue }
+            guard var prior = pending[display], prior.space == space, prior.windows == windows else {
+                next[display] = Pending(space: space, windows: windows, since: now)
+                continue
+            }
+            // Allow the ordinary switch to finish without making any Accessibility calls.
+            // At the end of the wait, check again even if the first answer was positive.
+            if prior.confirmed {
+                // Another display can keep the command waiting. The same windows
+                // on this desktop need no more reads from their owners.
+                ignored.formUnion(windows)
+            } else if let checked = prior.checked {
+                if now - prior.since >= limit, now - checked >= .milliseconds(200) {
+                    guard omitted(windows) else { continue }
+                    prior.confirmed = true
+                    ignored.formUnion(windows)
+                }
+            } else if now - prior.since >= limit - .milliseconds(500) {
+                guard omitted(windows) else { continue }
+                prior.checked = clock.now
+            }
+            next[display] = prior
+        }
+        pending = next
+        return ignored
+    }
+}
+
 struct WindowServerIndex {
     // Only an offscreen normal-layer window can confirm a picker target on another Space.
     private enum Visibility { case onScreen, offScreen, otherLayer }
@@ -375,12 +587,29 @@ struct WindowServerIndex {
     private var duplicates = Set<CGWindowID>()
     private(set) var ambiguousProcesses = Set<pid_t>()
 
-    init(records: [WindowServerRecord], collectVisits: Bool = false) {
+    private let hasAllRows: Bool
+    /// For `onlyOnScreen`, from a picker read: processes that show a window, and processes with an off-screen row
+    /// that can be one. A menu bar strip is too small. A row without a usable size can be anything.
+    private var showingProcesses = Set<pid_t>(), offScreenProcesses = Set<pid_t>()
+
+    init(records: [WindowServerRecord], collectVisits: Bool = false, sourceCount: Int? = nil) {
+        hasAllRows = collectVisits && sourceCount == records.count
         for record in records {
             let visibility: Visibility = if record.layer != 0 {
                 .otherLayer
             } else {
                 record.isOnscreen ? .onScreen : .offScreen
+            }
+            if collectVisits && record.layer == 0 {
+                let frame = record.frame
+                let isValid = [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite)
+                    && frame.size.width >= 0 && frame.size.height >= 0
+                let hasWindowSize = WindowServerRecord.hasWindowSize(frame)
+                if record.isOnscreen {
+                    if isValid && hasWindowSize { showingProcesses.insert(record.processIdentifier) }
+                } else if !isValid || hasWindowSize {
+                    offScreenProcesses.insert(record.processIdentifier)
+                }
             }
             // Exact lookups use the first record for a window number. Frame
             // matching still considers every visible normal-layer record.
@@ -410,6 +639,15 @@ struct WindowServerIndex {
     }
 
     var isEmpty: Bool { framesByPID.isEmpty }
+
+    /// Only a complete window list can limit a failed read to the desktops that show.
+    /// Count every off-screen normal-layer row of window size, even when a missing alpha prevents a picker visit.
+    /// Several processes can belong to the same app.
+    func onlyOnScreen(in bundles: [pid_t: String]) -> Set<String> {
+        guard hasAllRows, duplicates.isEmpty, !bundles.isEmpty else { return [] }
+        let showing = Set(showingProcesses.compactMap { bundles[$0] }.filter { !$0.isEmpty })
+        return showing.subtracting(offScreenProcesses.compactMap { bundles[$0] })
+    }
 
     /// An app can fail its first AXWindows read before it has an opaque
     /// window identity. A visible layer-zero window still counts as evidence.
@@ -489,13 +727,16 @@ struct WindowServerIndex {
 
     /// A process activation can expose any of its windows. Reject a
     /// newly surfaced sibling or a change to a reviewed number or owner.
-    func confirmsActivation(of pid: pid_t, onScreen: Set<CGWindowID>, offScreen: Set<CGWindowID>) -> Bool {
+    func confirmsActivation(of pid: pid_t, onScreen: Set<CGWindowID>, offScreen: Set<CGWindowID>,
+                            unreachable: Set<CGWindowID> = []) -> Bool {
         guard !ambiguousProcesses.contains(pid), !offScreen.isEmpty, onScreen.isDisjoint(with: offScreen),
               duplicates.isDisjoint(with: onScreen), duplicates.isDisjoint(with: offScreen),
               onScreen.allSatisfy({ isOnScreen($0, processIdentifier: pid) }),
               offScreen.allSatisfy({ isOffscreenWindow($0, processIdentifier: pid) }) else { return false }
         return visibleWindows.values.allSatisfy { $0.processIdentifier != pid || onScreen.contains($0.windowID) }
-            && visitCandidates.allSatisfy { $0.processIdentifier != pid || offScreen.contains($0.windowID) }
+            && visitCandidates.allSatisfy {
+                $0.processIdentifier != pid || offScreen.contains($0.windowID) || unreachable.contains($0.windowID)
+            }
     }
 
     func containsIdentity(_ windowID: CGWindowID, processIdentifier: pid_t) -> Bool {

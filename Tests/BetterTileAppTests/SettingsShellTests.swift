@@ -187,20 +187,21 @@ import Testing
             shell.pageSubtitleIsShown(.workspaces) && shell.findBox?.stringValue == ""
         }
         try await shell.waitFor("workspace name and launch choice") {
-            shell.workspaceName != nil && shell.rows.titles.contains("Restore on Launch")
+            shell.workspaceName != nil && shell.rows.titles.contains("Ask to Restore on Launch")
         }
-        #expect(runtime.setup.restoreOnLaunch == .off)
+        #expect(!runtime.setup.restoreOnLaunch)
         let field = try #require(shell.workspaceName)
         try shell.type("Research", in: field)
         try await shell.waitFor("the workspace name") { shell.workspaceName?.stringValue == "Research" }
         f.model.requestedSettingsDestination = .desktopBar
         try await shell.waitFor("Desktop Bar from Workspaces") { shell.pageSubtitleIsShown(.desktopBar) }
         #expect(AXProbe.press(try #require(shell.element(labelled: "Back"))))
-        try await shell.waitFor("the unfinished workspace name after Back") {
+        try await shell.waitFor("the workspace name after Back") {
             shell.pageSubtitleIsShown(.workspaces) && shell.workspaceName?.stringValue == "Research"
         }
         #expect(runtime.takeContinuityRequest() == nil)
-        #expect(runtime.bindings.catalog.entries.isEmpty)
+        // The page keeps a typed name when the user leaves it.
+        #expect(runtime.bindings.catalog.entries.map(\.name) == ["Research"])
         #expect(f.system.frameWriteCounts.isEmpty && f.system.raiseRequests.isEmpty)
     }
 
@@ -328,7 +329,7 @@ import Testing
     var switchCount: Int { views(NSSwitch.self).count }
 
     var workspaceName: NSTextField? {
-        views(NSTextField.self).first { $0.placeholderString == "Desktop 1" }
+        views(NSTextField.self).first { ($0.placeholderAttributedString?.string ?? $0.placeholderString) == "Desktop 1" }
     }
 
     /// Replaces the text through the native field editor.

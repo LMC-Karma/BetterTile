@@ -156,6 +156,11 @@ invalid value uses the public fallback and never stops BetterTile from
 launching. The approved list, validation, and fallbacks are in
 [Private window observations](docs/SECURITY_DISCLOSURES.md#private-window-observations).
 
+The maintainer also approved a [temporary Save and Restore panel](docs/SECURITY_DISCLOSURES.md#temporary-setup-panel-in-local-debug-builds)
+for a local Debug test on two Macs. It can create and remove a private
+WindowServer layer for one BetterTile panel. Standard Debug and Release
+builds exclude this experiment. The same private API switch disables it.
+
 The `disablePrivateAPIs` switch turns off these private observations.
 Some public calls still use undocumented names.
 For example, the Enhanced accessibility setting controls whether BetterTile

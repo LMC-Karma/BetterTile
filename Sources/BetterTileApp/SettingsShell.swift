@@ -4,6 +4,7 @@
 import AppKit
 import BetterTileCore
 import BetterTileMacOS
+import Carbon.HIToolbox
 import SwiftUI
 
 /// Every page of the Settings window. The sidebar groups the pages (see `SettingsView`).
@@ -75,8 +76,8 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .menuBar: "Choose the menu bar icons and the actions in your menu."
         case .layoutWheel: "Window, layout and desktop commands around the pointer."
         case .applicationRules: "Choose apps BetterTile leaves alone, in whole or in part."
-        case .savedLayouts: "Bring your apps back into place."
-        case .workspaces: "Save and restore your desktops, apps and window positions."
+        case .savedLayouts: "Save one desktop as a new layout and apply it anywhere."
+        case .workspaces: "Save all your desktops as one setup and restore them."
         case .windowSwitcher: "Switch between individual windows, even in the same app."
         case .windowPreviews: "Choose window pictures and what appears when you point to a Dock app."
         case .desktopBar: "Switch desktops beside the Dock or at a screen edge."
@@ -622,17 +623,38 @@ enum SettingsWindowChrome {
     var read: () -> Snapshot? = { nil }
     var isCovered: (BTRect) -> Bool = { _ in true }
     var repair: (BTRect) -> Void = { _ in }
+    /// A global mouse-down already reaches clickedOutside. Only a key *after*
+    /// the switch, or an app-switch chord, can corroborate an activation here.
+    var selectionInput: (Duration?) -> Bool = { _ in false }
     private var overlaps: [BTRect] = []
     private var choice: Snapshot?
     private var settling = false
-    private var activatedDuringChange = false
+    private var otherChoiceDuringChange = false
     private var away = false
     private var monitor: Any?
     private var pending: Task<Void, Never>?
+    private var returnCheck: Task<Void, Never>?
+    private var possibleDeparture: Task<Void, Never>?
+    private var switchStarted: BetterTileClock.Instant?
+    private var returnedAt: BetterTileClock.Instant?
+    private let clock: BetterTileClock
+
+    init(clock: BetterTileClock = .live) {
+        self.clock = clock
+    }
 
     /// Owned Settings UI only. The key window, app activation, level and
     /// desktop stay unchanged. A child sheet or key popover owns its order.
     func track(_ window: NSWindow, space: @escaping (DisplayID) -> NativeSpaceID?) {
+        selectionInput = { elapsed in
+            // Do not read key codes or monitor keystrokes. A Space shortcut
+            // normally precedes the notice. A swipe can keep sending scrolls.
+            guard !IsSecureEventInputEnabled() else { return true }
+            if !NSEvent.modifierFlags.isDisjoint(with: [.command, .option]) { return true }
+            guard let elapsed else { return false }
+            let age = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+            return age <= elapsed / .seconds(1)
+        }
         read = { [weak window, weak self] in
             guard let window, !NSApp.isHidden, !window.isMiniaturized else { return nil }
             // AppKit can stop reporting a screen for a window on another
@@ -673,38 +695,104 @@ enum SettingsWindowChrome {
 
     func selected() {
         guard let current = read(), current.isOnActiveSpace, current.isKey, current.number > 0 else { return }
+        // AppKit can give the window the key again before it finishes ordering
+        // the rest of the desktop. Only carry a return across the same selection.
+        let returning = (away || returnCheck != nil) && choice?.number == current.number
+            && choice?.display == current.display && choice?.space != nil
         cancelRepair()
-        choice = current
+        if !returning {
+            switchStarted = nil
+            returnedAt = nil
+        }
         settling = false
-        activatedDuringChange = false
-        away = false
+        otherChoiceDuringChange = false
+        // The desktop cache can still describe the desktop we just left.
+        // Do not replace a known destination with that first observation.
+        away = returning && current.space != choice?.space
+        if !away { choice = current }
+        if returning { checkReturnOrder(reselected: true) }
     }
 
     func clear() {
         cancelRepair()
         choice = nil
+        switchStarted = nil
+        returnedAt = nil
         settling = false
-        activatedDuringChange = false
+        otherChoiceDuringChange = false
         away = false
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }
 
     func clickedOutside() {
-        guard choice != nil, read()?.isOnActiveSpace == true else { return }
-        clear()
+        guard let choice else { return }
+        if let current = read(), current.isOnActiveSpace {
+            // A click on a desktop in Mission Control can arrive while
+            // Settings is still key. Suspend protection until we know
+            // whether that click took the user to another desktop.
+            if !away, !settling, returnCheck == nil, current.number == choice.number,
+               current.isKey, current.canOrder, !coveredOnReturn(current.frame) {
+                waitForDeparture()
+                return
+            }
+            clear()
+        } else {
+            // The click can precede AppKit marking Settings as visible.
+            // Resolve it on the destination, just like an app activation.
+            if settling { otherChoiceDuringChange = true }
+            cancelRepair()
+        }
     }
 
     func otherAppActivated() {
-        guard choice != nil else { return }
-        // The regular app can activate before AppKit marks Settings as
-        // present on the destination. Resolve that choice at settlement.
-        if settling { activatedDuringChange = true }
-        else { clickedOutside() }
+        guard let choice else { return }
+        let recentReturn = returnedAt.map { clock.now - $0 < .seconds(1) } ?? false
+        let duringSwitch = settling || returnCheck != nil || recentReturn
+        let elapsed = duringSwitch ? switchStarted.map { clock.now - $0 } : nil
+        if selectionInput(elapsed) {
+            if settling { otherChoiceDuringChange = true }
+            else { clickedOutside() }
+            return
+        }
+        // When a Space appears, macOS can activate its top regular app even
+        // though Settings was above it. An activation alone is not a choice.
+        if settling || away { return }
+        if duringSwitch {
+            if let current = active, current.canOrder, current.space != nil,
+               coveredOnReturn(current.frame) {
+                scheduleRepair(overlap: current.frame, returning: true)
+            }
+            return
+        }
+        guard let current = read(), current.number == choice.number else { clear(); return }
+        if !current.isOnActiveSpace { away = true; cancelRepair(); return }
+        waitForDeparture()
+    }
+
+    /// An activation can also precede the departure notification. Yield
+    /// immediately and keep the choice briefly to recognize the departure.
+    private func waitForDeparture() {
+        cancelRepair()
+        possibleDeparture = Task { @MainActor [weak self, clock] in
+            do { try await clock.sleep(for: .milliseconds(350)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.clear()
+        }
     }
 
     func changingSpace() {
-        guard choice != nil else { return }
+        guard let choice else { return }
+        if !settling { switchStarted = clock.now }
+        returnedAt = nil
+        if possibleDeparture != nil { otherChoiceDuringChange = true }
+        // Two switches can share one settlement. Remember a departure we
+        // actually saw, or a return whose first order is still queued.
+        if returnCheck != nil {
+            away = true
+        } else if !away, let current = read(), current.number == choice.number, !current.isOnActiveSpace {
+            away = true
+        }
         cancelRepair()
         settling = true
     }
@@ -712,15 +800,20 @@ enum SettingsWindowChrome {
     func settled() {
         guard settling, let choice else { return }
         settling = false
-        let anotherAppWon = activatedDuringChange
-        activatedDuringChange = false
+        let anotherAppWon = otherChoiceDuringChange
+        otherChoiceDuringChange = false
         guard let current = read(), current.number == choice.number else { clear(); return }
         guard current.isOnActiveSpace, current.display == choice.display, current.space == choice.space else {
+            // Visibility and the desktop number can both lag the layout.
+            // Wait for live evidence before using the suspended choice.
+            if away, !anotherAppWon, choice.space != nil, current.display == choice.display {
+                checkReturnOrder()
+            }
             away = true
             return
         }
-        // An activation confined to a different desktop cannot clear
-        // the user's choice here. An activation on the way back wins.
+        // A choice on another desktop leaves Settings suspended.
+        // A choice on the way back wins.
         if anotherAppWon { clear(); return }
         let returning = away
         away = false
@@ -730,10 +823,57 @@ enum SettingsWindowChrome {
         // A sidebar can be covered while the centre stays visible. The
         // Space change cancelled pending work, so this starts a new batch.
         scheduleRepair(overlap: current.frame, returning: true)
+        if current.space != nil { checkReturnOrder() }
+    }
+
+    /// Stable window membership does not imply stable stacking. Recheck
+    /// through the end of the slide, then stop. Never activate the app.
+    private func checkReturnOrder(reselected: Bool = false) {
+        let start = clock.now
+        returnedAt = start
+        returnCheck = Task { @MainActor [weak self, clock] in
+            defer { if !Task.isCancelled { self?.returnCheck = nil } }
+            let lastCheck = 450
+            for delay in [150, lastCheck] {
+                do { try await clock.sleep(until: start.advanced(by: .milliseconds(delay))) }
+                catch { return }
+                guard !Task.isCancelled, let self, !settling, let choice, let current = read(),
+                      current.number == choice.number, current.display == choice.display else { return }
+                guard current.isOnActiveSpace else { continue }
+                guard current.canOrder else { continue }
+                guard current.space == choice.space else {
+                    // If the user moved Settings, keep its new selection.
+                    // Never raise the window on a different desktop.
+                    if reselected, delay == lastCheck, current.isKey, current.space != nil {
+                        self.choice = current
+                        away = false
+                    }
+                    continue
+                }
+                let justArrived = away
+                away = false
+                if justArrived || coveredOnReturn(current.frame) { repair(current.frame) }
+            }
+        }
+    }
+
+    /// The center of Settings can fall in the gap between tiled windows.
+    /// Sample inside each corner too. Ordinary placements already supply
+    /// an exact overlap, so they need only one point.
+    private func coveredOnReturn(_ frame: BTRect) -> Bool {
+        if isCovered(frame) { return true }
+        let width = frame.size.width / 4
+        let height = frame.size.height / 4
+        for x in [frame.minX, frame.maxX - width] {
+            for y in [frame.minY, frame.maxY - height] {
+                if isCovered(BTRect(x: x, y: y, width: width, height: height)) { return true }
+            }
+        }
+        return false
     }
 
     private var active: Snapshot? {
-        guard !settling, !away, let choice, let current = read(),
+        guard !settling, !away, possibleDeparture == nil, let choice, let current = read(),
               current.isOnActiveSpace, current.number == choice.number, current.display == choice.display,
               current.space == choice.space else { return nil }
         return current
@@ -772,12 +912,18 @@ enum SettingsWindowChrome {
     }
 
     private func cancelRepair() {
+        possibleDeparture?.cancel()
+        possibleDeparture = nil
+        returnCheck?.cancel()
+        returnCheck = nil
         pending?.cancel()
         pending = nil
         overlaps.removeAll()
     }
 
     isolated deinit {
+        possibleDeparture?.cancel()
+        returnCheck?.cancel()
         pending?.cancel()
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
@@ -1434,9 +1580,11 @@ struct LegalDocumentView: View {
 
 struct StatusMessage: View {
     @Bindable var model: BetterTileModel
+    /// A text that stays when the status of the model changes.
+    var text: String?
 
     var body: some View {
-        if let message = model.statusMessage {
+        if let message = text ?? model.statusMessage {
             Label(message, systemImage: "info.circle")
                 .font(.callout)
                 .foregroundStyle(.secondary)

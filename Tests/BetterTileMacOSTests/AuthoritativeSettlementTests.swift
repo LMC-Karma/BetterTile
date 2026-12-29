@@ -2,6 +2,35 @@ import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
 
+/// Two windows can have the same requested frame after Grow. Only one changed size.
+@Test(.macOSTestApplication, arguments: ["settled", "overlap", "one read"]) @MainActor
+func authoritativeSettlementReportsOnlyTheWindowThatKeptItsSize(_ condition: String) async {
+    let system = FakeWindowSystem()
+    system.addSecondWindow()
+    let first = system.windows[0].id, second = system.windows[1].id
+    let coordinator = WindowCoordinator(system: system)
+    let requested = BTRect(x: 0, y: 0, width: 600, height: 800)
+    let accepted = BTRect(x: 0, y: 0, width: 596, height: 800)
+    let placements = [first, second].map { Placement(windowID: $0, frame: requested) }
+    system.writeReadbackHandler = { [unowned system] id, frame, _, _ in
+        guard let index = system.windows.firstIndex(where: { $0.id == id }) else { return }
+        system.windows[index].frame = id == first ? accepted : frame
+    }
+    #expect(coordinator.applyPlacements(placements).isApplied)
+    var samples = [[WindowID: BTRect]]()
+    var confirmed: [WindowID: [BTRect]] = [:]
+    let outcome = await coordinator.settleAuthoritativePlacements(placements,
+        maximumRetries: condition == "one read" ? 0 : 2, retryDelay: .zero,
+        floatingWindowIDs: condition == "overlap" ? [] : [first, second],
+        accepts: { _, _ in true }, onSettledFrame: { confirmed[$0, default: []].append($1) },
+        onAcceptedSizes: { samples.append($0) })
+    // Only the second window is ready at the first check. The first needs two matching reads.
+    #expect(confirmed[first] == (condition == "one read" ? nil : [accepted]))
+    #expect(confirmed[second] == (condition == "one read" ? [requested] : [requested, requested]))
+    #expect(outcome.isApplied == (condition == "settled"))
+    #expect(samples == (condition == "settled" ? [[first: accepted]] : []))
+}
+
 @Test(.macOSTestApplication, arguments: [false, true]) @MainActor
 func authoritativeSettlementChecksFloatingFramesWithoutRejectingTheirOverlap(landed: Bool) async {
     let system = FakeWindowSystem()

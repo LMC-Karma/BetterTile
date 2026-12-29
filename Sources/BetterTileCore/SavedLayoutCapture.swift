@@ -9,6 +9,31 @@ public enum SavedLayoutSession: Equatable, Sendable {
     public var mode: LayoutMode {
         switch self { case .manual: .manual; case .bento: .bento; case .tabbed: .tabbed }
     }
+
+    /// The layout without the windows that are not here now.
+    public func keeping(_ ids: Set<WindowID>) -> Self {
+        let gone = SavedLayoutCaptureSelection.members(of: self).subtracting(ids)
+        switch self {
+        case .manual: return self
+        case var .bento(state):
+            gone.forEach { state.remove($0) }
+            return .bento(state)
+        case var .tabbed(state):
+            gone.forEach { state.removeClosedWindow($0) }
+            return .tabbed(state)
+        }
+    }
+
+    /// Manual has no panes. Adaptive draws nothing for a tree without windows,
+    /// and Tabbed starts with one empty pane, which holds nothing to save.
+    public var hasPanes: Bool {
+        switch self {
+        case .manual: false
+        case let .bento(state): state.root?.windowIDs.isEmpty == false
+        case let .tabbed(state):
+            state.panes.count > 1 || !state.windowIDs.isEmpty || !state.floatingWindowIDs.isEmpty
+        }
+    }
 }
 
 public struct SavedLayoutCaptureInput: Sendable {
@@ -43,7 +68,7 @@ public enum SavedLayoutCapture {
         func slot(_ id: WindowID) throws -> String {
             if let existing = slotIDs[id] { return existing }
             guard let bundleID = input.bundleIDs[id] else {
-                throw savedLayoutError("$.bundleIDs", "An included window has no app bundle ID. Capture was not saved.")
+                throw savedLayoutError("$.bundleIDs", "An included window has no app bundle ID.")
             }
             let value = "slot-\(slotIDs.count + 1)"
             slotIDs[id] = value
@@ -52,7 +77,7 @@ public enum SavedLayoutCapture {
         }
         func rectangle(_ id: WindowID) throws -> SavedLayoutRectangle {
             guard let frame = input.frames[id], validSavedLayoutBounds(frame) else {
-                throw savedLayoutError("$.frames", "An included window has no finite, positive frame. Capture was not saved.")
+                throw savedLayoutError("$.frames", "An included window has no finite, positive frame.")
             }
             return try .init(slot: slot(id), rect: NormalizedRect(frame: frame, in: input.workArea))
         }

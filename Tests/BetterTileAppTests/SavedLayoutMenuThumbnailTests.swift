@@ -75,7 +75,7 @@ import Testing
 
     /// Renders the menu picture at 2x. Canvas point (x, y) is pixel ((x + 4) × 2, (y + 4) × 2).
     static func render(_ document: SavedLayoutDocument, cache: SavedLayoutMenuIconCache, dark: Bool = false) -> NSBitmapImageRep? {
-        let renderer = ImageRenderer(content: SavedLayoutThumbnail(document: document, style: .menu)
+        let renderer = ImageRenderer(content: SavedLayoutMenuThumbnail(document: document)
             .frame(width: Metrics.size.width, height: Metrics.size.height)
             .environment(\.savedLayoutMenuIcons, cache).environment(\.colorScheme, dark ? .dark : .light))
         renderer.scale = 2

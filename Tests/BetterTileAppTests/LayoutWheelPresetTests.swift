@@ -350,7 +350,10 @@ import Testing
         case "Desktop 2": #expect(await world.settle { world.visits == [world.middle] })
         case "Add a Desktop…": #expect(world.questions.count == 1)
         case "Name This Desktop…": #expect(world.settings.count == 1)
-        default: #expect(try world.savedLayout(addedTo: saved).slots.isEmpty, "The other display has the windows.")
+        default:
+            // The other display has the windows.
+            #expect(try world.model.savedLayoutActions.files.entries() == saved)
+            #expect(world.model.statusMessage?.hasPrefix("There are no windows to save") == true)
         }
     }
 

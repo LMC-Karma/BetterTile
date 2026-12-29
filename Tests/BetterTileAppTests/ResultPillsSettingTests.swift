@@ -9,6 +9,7 @@ import Testing
 @MainActor private final class RecordingPillPanel: NSPanel {
     var presented = false
     private(set) var orderedFrame = NSRect.zero
+    override var isVisible: Bool { presented }
     override func orderFrontRegardless() {
         orderedFrame = frame
         presented = true
@@ -59,6 +60,61 @@ private func expectedToShow(_ value: ResultPillVisibility, _ kind: ResultPillFee
 
 @Suite(.appTestApplication, .serialized) @MainActor
 struct ResultPillsSettingTests {
+    @Test(arguments: ResultPillVisibility.allCases, [SetupProgress.Operation.save, .restore])
+    func setupIsIndependentOfResultPills(_ preference: ResultPillVisibility, _ operation: SetupProgress.Operation) throws {
+        let system = FakeAppWindowSystem()
+        let display = system.mainDisplay.id
+        let (model, recorder) = model(preference, system: system)
+        defer { model.shutdown() }
+        model.presentProgress("Checking Desktop 1…", detail: "Press Escape to stop.", displayID: display,
+                              setup: .init(operation: operation, desktop: 1, total: 4))
+        let panel = try #require(recorder.pills.first?.panel)
+        let view = try #require(panel.contentView as? SetupProgressView)
+        #expect(panel.presented)
+        model.updateConfiguration { $0.resultPills = .never }
+        #expect(panel.presented && panel.contentView === view)
+        model.presentActionResult(succeeded: true, successMessage: "Done", displayID: display, finishingSetup: operation)
+        #expect(view.completed && panel.presented && panel.contentView === view)
+        #expect(model.lastActionFeedback?.message == "Done")
+        model.updateConfiguration { $0.resultPills = .problemsOnly }
+        #expect(panel.presented && panel.contentView === view)
+        model.presentActionResult(succeeded: true, displayID: display)
+        #expect(!panel.presented)
+    }
+
+    @Test(arguments: ResultPillVisibility.allCases)
+    func anIncompleteRestoreShowsItsOwnResult(_ preference: ResultPillVisibility) throws {
+        let system = FakeAppWindowSystem()
+        let (model, recorder) = model(preference, system: system)
+        defer { model.shutdown() }
+        let display = system.mainDisplay.id
+        model.presentProgress("Opening Mail…", detail: "Press Escape to stop.", displayID: display,
+                              setup: .init(operation: .restore))
+        let panel = try #require(recorder.pills.first?.panel)
+        let view = try #require(panel.contentView as? SetupProgressView)
+        let details = ResultPillAction(title: "Details", accessibilityLabel: "Show details") {}
+        let issue = SetupIssue(operation: .restore, reason: "A window is missing.",
+                               missedApplications: [("com.example.Mail", "Mail")], details: details)
+        let result = ResultPillFeedback.layoutResult(title: "Restore incomplete", detail: nil, kind: .warning, actions: [])
+        model.presentActionResult(succeeded: true, feedback: result, displayID: display, setupIssue: issue)
+        model.updateConfiguration { $0.resultPills = .never }
+        #expect(panel.presented && panel.contentView === view && !view.completed)
+        #expect(view.issueView?.summary.stringValue == "Mail")
+        #expect(model.lastActionFeedback == result)
+    }
+
+    @Test func aFastSaveCanConfirmEvenWhenResultPillsAreOff() throws {
+        let system = FakeAppWindowSystem()
+        let (model, recorder) = model(.never, system: system)
+        defer { model.shutdown() }
+        model.presentActionResult(succeeded: true, successMessage: "Setup saved. 2 desktops.",
+                                  displayID: system.mainDisplay.id, finishingSetup: .save)
+        let panel = try #require(recorder.pills.first?.panel)
+        let view = try #require(panel.contentView as? SetupProgressView)
+        #expect(panel.presented && view.completed)
+        #expect(view.titleLabel.stringValue == "Setup saved")
+    }
+
     private func model(_ value: ResultPillVisibility, system: FakeAppWindowSystem = FakeAppWindowSystem())
         -> (BetterTileModel, PillRecorder) {
         _ = NSApplication.shared
@@ -66,6 +122,34 @@ struct ResultPillsSettingTests {
         let recorder = PillRecorder(model)
         model.updateConfiguration { $0.resultPills = value }
         return (model, recorder)
+    }
+
+    @Test func stepsOfALongerCommandShowNoResult() {
+        let (model, recorder) = model(.always)
+        defer { model.shutdown() }
+        model.silencesStepResults = true
+        model.presentActionResult(succeeded: true, displayID: nil)
+        #expect(recorder.visibleKinds.isEmpty)
+        model.silencesStepResults = false
+        model.presentActionResult(succeeded: true, displayID: nil)
+        #expect(recorder.visibleKinds == [.success])
+    }
+
+    /// The user unplugs the display during a Save.
+    @Test func aResultForADisplayThatIsGoneEndsTheNotice() {
+        let system = FakeAppWindowSystem()
+        let side = DisplaySnapshot(id: DisplayID(rawValue: "side"),
+            frame: BTRect(x: -1000, y: 0, width: 1000, height: 800),
+            visibleFrame: BTRect(x: -1000, y: 0, width: 960, height: 800))
+        system.availableDisplays.append(side)
+        let (model, recorder) = model(.always, system: system)
+        defer { model.shutdown() }
+        model.presentProgress("Checking Desktop 1…", detail: "Press Escape to stop.", displayID: side.id,
+                              setup: SetupProgress(operation: .save))
+        #expect(recorder.visibleKinds == [.success])
+        system.availableDisplays.removeLast()
+        model.presentActionResult(succeeded: false, error: "A display was disconnected.", displayID: side.id)
+        #expect(recorder.visibleKinds.isEmpty)
     }
 
     @Test(arguments: ResultPillVisibility.allCases, allKinds)

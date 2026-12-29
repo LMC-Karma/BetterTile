@@ -172,6 +172,93 @@ private final class ReportedApplication: NSRunningApplication, @unchecked Sendab
     #expect(second.bundleIdentifier == "com.example.Fixture")
 }
 
+/// An app that showed a regular window and closed it needs no pause for its first window. The fact belongs to one launch:
+/// another date, a relaunch at the same PID, a process that ended or a date that got lost do not have it.
+@Test(.macOSTestApplication) @MainActor func aShownWindowIsKnownForItsLaunchOnly() {
+    let system = AccessibilityWindowSystem()
+    let pid = pid_t(Int32.max - 21), undated = pid_t(Int32.max - 22)
+    let started = Date(timeIntervalSinceReferenceDate: 1_000.25), later = started.addingTimeInterval(60)
+    var running: [pid_t: NSRunningApplication] = [:]
+    system.runningApplicationLookup = { running[$0] }
+    func app(_ date: Date?, pid: pid_t = pid, terminated: Bool = false) -> ReportedApplication {
+        ReportedApplication(processIdentifier: pid, launchDate: date, bundleIdentifier: "com.example.Fixture", terminated: terminated)
+    }
+    func hasShown(_ date: Date = started, pid: pid_t = pid) -> Bool { system.hasShownWorkspaceWindow(processIdentifier: pid, launchDate: date) }
+    let window = workspaceWindow(pid)
+    var sticky = window
+    sticky.isFloating = true
+
+    #expect(!hasShown(), "Nobody saw this process")
+    running = [pid: app(started), undated: app(nil, pid: undated)]
+    let launch = system.admitLaunchForTesting(running[pid]!)
+    // Without a candidate, or with a window that the desktops say floats, there is no regular window.
+    system.noteShownWorkspaceWindows([window], candidates: [:])
+    system.noteShownWorkspaceWindows([sticky], candidates: [window.id: launch])
+    // A candidate on another desktop is not in the result of the inventory.
+    system.noteShownWorkspaceWindows([], candidates: [window.id: launch])
+    #expect(!hasShown())
+    system.noteShownWorkspaceWindows([window], candidates: [window.id: launch])
+    #expect(hasShown())
+    // The window closed. The next inventory is empty.
+    system.noteShownWorkspaceWindows([], candidates: [:])
+    #expect(hasShown())
+    #expect(!hasShown(later) && !hasShown(pid: undated))
+
+    for other in [nil, app(started, terminated: true), app(nil), app(later)] {
+        running[pid] = other
+        #expect(!hasShown() && !hasShown(later))
+    }
+    let relaunch = app(later)
+    running[pid] = relaunch
+    let next = system.admitLaunchForTesting(relaunch)
+    // A window that was read for the launch before says nothing about this one.
+    system.noteShownWorkspaceWindows([window], candidates: [window.id: launch])
+    #expect(next != launch && !hasShown() && !hasShown(later))
+    system.noteShownWorkspaceWindows([window], candidates: [window.id: next])
+    #expect(!hasShown() && hasShown(later))
+
+    // Without a date nothing tells one launch from the next.
+    let unknown = workspaceWindow(undated)
+    system.noteShownWorkspaceWindows([unknown], candidates: [unknown.id: system.admitLaunchForTesting(running[undated]!)])
+    #expect(!hasShown(pid: undated))
+}
+
+private func workspaceWindow(_ pid: pid_t) -> WindowSnapshot {
+    WindowSnapshot(id: WindowID(rawValue: "window \(pid)"), processIdentifier: pid, bundleIdentifier: "com.example.Fixture",
+                   frame: BTRect(x: 0, y: 0, width: 800, height: 600), displayID: DisplayID(rawValue: "main"))
+}
+
+/// A splash window, a dialog or a question that the app did not answer is no sign that the app is ready.
+@Test(.macOSTestApplication) @MainActor func onlyAnAnsweredRegularWindowCountsAsShown() {
+    func isRegular(_ verdict: PopupWindowClassifier.Verdict? = .window, answersState: Bool = true, _ change: (inout WindowSnapshot) -> Void = { _ in }) -> Bool {
+        var window = workspaceWindow(1)
+        change(&window)
+        return AccessibilityWindowSystem.isRegularWorkspaceWindow(window, verdict: verdict, answersState: answersState)
+    }
+    #expect(isRegular())
+    #expect(!isRegular { $0.isMinimized = true })
+    #expect(!isRegular { $0.isHidden = true })
+    #expect(!isRegular { $0.isFullScreen = true })
+    #expect(!isRegular { $0.isFloating = true })
+    #expect(!isRegular { $0.constraints.isMovable = false })
+    #expect(!isRegular { $0.constraints.isResizable = false })
+    #expect(!isRegular { $0.constraints.settabilitySource = .previous })
+    #expect(!isRegular { $0.constraints.settabilitySource = .assumed })
+    #expect(!isRegular(.popup) && !isRegular(.undetermined) && !isRegular(nil))
+    #expect(!isRegular(answersState: false))
+
+    // An unanswered state reads as false. It must not count as an answer.
+    var position = CGPoint.zero, size = CGSize(width: 800, height: 600)
+    let place = AXValueCreate(.cgPoint, &position)!, extent = AXValueCreate(.cgSize, &size)!
+    func answers(_ minimized: Any, _ fullScreen: Any) -> Bool? {
+        AccessibilityWindowSystem.parsedBatchedSnapshotAttributes(
+            [kAXWindowRole, place, extent, minimized, fullScreen, "", kAXStandardWindowSubrole, NSNull(), NSNull()])?.answersState
+    }
+    #expect(answers(false, false) == true)
+    #expect(answers(NSNull(), false) == false)
+    #expect(answers(false, NSNull()) == false)
+}
+
 /// A recovery hold on an unreadable application stays while the application runs, even
 /// when a per-PID lookup answers nil. The hold of an application that quit is dropped.
 @Test(.macOSTestApplication) @MainActor func aRecoveryHoldStaysWhileItsApplicationRuns() {
@@ -253,6 +340,48 @@ private final class ReportedApplication: NSRunningApplication, @unchecked Sendab
     #expect(AccessibilityWindowSystem.movability(position: false, size: false) == false)
     #expect(AccessibilityWindowSystem.movability(position: nil, size: nil) == nil)
     #expect(AccessibilityWindowSystem.movability(position: false, size: nil) == nil)
+}
+
+/// Finder lists its desktop as a scroll area even after the last Finder window closes.
+@Test(.macOSTestApplication) @MainActor func onlyFindersOwnDesktopCanStandInForAnEmptyWindowList() {
+    typealias Entry = (pid: pid_t, role: String?)
+    let desktop: Entry = (42, kAXScrollAreaRole), window: Entry = (42, kAXWindowRole)
+    let unknown: Entry = (42, "AXUnknown"), unreadable: Entry = (42, nil), foreign: Entry = (3, kAXScrollAreaRole)
+    let other: NSDictionary = [kCGWindowOwnerPID: 3, kCGWindowLayer: 0]
+    let remote: NSDictionary = [kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowIsOnscreen: false,
+                                kCGWindowBounds: CGRect(x: 0, y: 0, width: 800, height: 600).dictionaryRepresentation]
+    func confirms(_ entries: [Entry]?, bundle: String? = "com.apple.finder", count: Int? = 1,
+                  recheck: Int? = 1, records: [NSDictionary]? = nil) -> Bool {
+        var first = true
+        return AccessibilityWindowSystem.confirmsWindowlessProcess(42, verifiedBundleIdentifier: bundle, count: {
+            defer { first = false }
+            return first ? count : recheck
+        }, windows: {
+            #expect(bundle == "com.apple.finder" && count == 1)
+            return entries
+        }, owner: { $0.pid }, role: {
+            #expect($0.pid == 42)
+            return $0.role
+        }, records: { records ?? [other] })
+    }
+    #expect(confirms([desktop]))
+    #expect(!confirms([desktop, window], count: 2))
+    #expect(!confirms([window]))
+    #expect(!confirms([unknown]))
+    #expect(!confirms([unreadable]))
+    #expect(!confirms([foreign]))
+    #expect(!confirms([desktop], bundle: "com.example.Other"))
+    #expect(!confirms([desktop], bundle: nil))
+    #expect(!confirms([desktop], count: nil))
+    #expect(!confirms(nil))
+    #expect(!confirms([]))
+    #expect(!confirms([desktop, window]))
+    #expect(!confirms([desktop], recheck: 2))
+    #expect(!confirms([desktop], recheck: nil))
+    #expect(!confirms([desktop], records: [other, remote]))
+    #expect(!confirms([desktop], records: []))
+    #expect(confirms(nil, bundle: "com.example.Other", count: 0))
+    #expect(!confirms(nil, count: 0, records: [remote]))
 }
 
 /// Only a successful read that names the window confirms focus. An

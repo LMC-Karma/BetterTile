@@ -138,12 +138,8 @@ public struct AppGroupsDocument: Codable, Equatable, Sendable {
                 if !hasName && entry.bundleID == nil {
                     issues.append(.init(path: entryPath, message: "Give this app a name or bundle ID."))
                 }
-                if let id = entry.bundleID {
-                    let parts = id.split(separator: ".", omittingEmptySubsequences: false)
-                    if parts.count < 2 || parts.contains(where: { $0.isEmpty }) ||
-                        !id.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "-" }) {
-                        issues.append(.init(path: "\(entryPath).bundleID", message: "Use an app bundle ID such as com.apple.Safari."))
-                    }
+                if let id = entry.bundleID, !SavedLayoutValidator.isBundleIdentifier(id) {
+                    issues.append(.init(path: "\(entryPath).bundleID", message: "Use an app bundle ID such as com.apple.Safari."))
                 }
                 if group.apps[..<entryIndex].contains(where: { previous in
                     if let id = entry.bundleID { return previous.bundleID.map { sameBundleID($0, id) } ?? false }

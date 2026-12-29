@@ -216,7 +216,9 @@ import Testing
             #expect(assigned.count + unresolved.count == document.slots.count, "\(context): counts")
             #expect(assigned.isDisjoint(with: unresolved), "\(context): a slot is both placed and unresolved")
             #expect(Set(plan.assignments.values).count == plan.assignments.count, "\(context): a window has two slots")
-            for (slot, window) in choices { #expect(plan.assignments[slot] == window, "\(context): choice ignored") }
+            for (slot, window) in choices where !plan.oversized.contains(window) {
+                #expect(plan.assignments[slot] == window, "\(context): choice ignored")
+            }
             let placed = plan.placements.map(\.windowID)
             #expect(Set(placed).count == placed.count, "\(context): a window is placed twice")
             let tabbedExtras = plan.extras.compactMap { id, destination -> WindowID? in
@@ -224,7 +226,7 @@ import Testing
                 if destination == .addedAsPane { return id }
                 return nil
             }
-            #expect(Set(placed).isSubset(of: Set(plan.assignments.values).union(tabbedExtras)), "\(context): unaccounted window placed")
+            #expect(Set(placed).isSubset(of: Set(plan.assignments.values).union(tabbedExtras).union(plan.oversized)), "\(context): unaccounted window placed")
             #expect(Set(plan.unmatchedWindowIDs).isDisjoint(with: Set(plan.assignments.values)), "\(context)")
             for placement in plan.placements {
                 #expect(placement.frame.size.width.isFinite && placement.frame.size.height.isFinite, "\(context)")

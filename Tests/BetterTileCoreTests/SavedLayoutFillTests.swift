@@ -101,7 +101,53 @@ import Testing
         #expect(plan.extras[F.id("slack-2")] == .tab(groupID: "g-rt", reason: .sameApp))
         let state = try #require(F.tabbed(plan))
         #expect(state.pane(containing: F.id("safari"))?.selected == F.id("slack-1"))
-        #expect(state.pane(containing: F.id("safari"))?.tabs == [F.id("slack-1"), F.id("slack-2"), F.id("safari")])
+        #expect(state.pane(containing: F.id("safari"))?.tabs == [F.id("safari"), F.id("slack-1"), F.id("slack-2")])
+    }
+
+    /// Restore leaves an extra tab with the saved tabs beside it. Apply puts it with its app.
+    /// When every tab is in one pane, that pane says nothing, and the app decides.
+    @Test func restoreLeavesAnExtraTabInItsPane() throws {
+        let placed = F.windows([("xcode", App.xcode, nil), ("safari", App.safari, nil), ("terminal", App.terminal, nil)])
+        let extras = F.windows([("extra-1", App.xcode, F.anywhere), ("extra-2", App.notes, F.anywhere)])
+        let initial = try #require(F.tabbed(try F.plan(F.coding, placed)))
+        func plan(_ previous: TabbedLayoutState, restoring: Bool) throws -> SavedLayoutApplyPlan {
+            try SavedLayoutPlanner.plan(F.coding, in: F.workArea, windows: placed + extras, appGroups: F.appGroups,
+                                        choices: ["main": F.id("xcode"), "rt": F.id("safari"), "rb": F.id("terminal")],
+                                        currentSession: .tabbed(previous), extraTabsStayWith: restoring ? Set((placed + extras).map(\.id)) : nil)
+        }
+        var split = try #require(TabbedLayoutState(adopting: BentoLayoutState(
+            root: initial.layout.root, floatingWindowIDs: Set(extras.map(\.id)), metrics: initial.layout.metrics)))
+        let right = try #require(split.pane(containing: F.id("safari"))?.id)
+        split.move(F.id("extra-2"), to: right)
+        split.move(F.id("extra-1"), to: right)
+        let restored = try plan(split, restoring: true)
+        #expect(extras.allSatisfy { restored.extras[$0.id] == .tab(groupID: "g-rt", reason: .tabMates) }, "\(restored.extras)")
+        #expect(F.tabbed(restored)?.pane(containing: F.id("safari"))?.tabs == [F.id("safari"), F.id("extra-2"), F.id("extra-1")])
+        #expect(try plan(split, restoring: false).extras[F.id("extra-1")] == .tab(groupID: "g-main", reason: .sameApp))
+        var single = try #require(TabbedLayoutState(adopting: BentoLayoutState(
+            root: .leaf(F.id("xcode")), floatingWindowIDs: Set((placed.dropFirst() + extras).map(\.id)), metrics: initial.layout.metrics)))
+        let only = try #require(single.pane(containing: F.id("xcode"))?.id)
+        for window in placed.dropFirst() + extras { single.move(window.id, to: only) }
+        let apart = try plan(single, restoring: true).extras
+        #expect(apart[F.id("extra-1")] == .tab(groupID: "g-main", reason: .sameApp) && apart[F.id("extra-2")] == .tab(groupID: "g-rb", reason: .listedApp), "\(apart)")
+    }
+
+    @Test func aFloatingSelectionLeavesTheNextSavedTabInFront() throws {
+        let document = SavedLayoutDocument(name: "Work", mode: .tabbed,
+            layout: .split(axis: .vertical, ratios: [0.5, 0.5], children: [.group("left"), .group("right")]),
+            slots: [.init(id: "mail", prefer: [.app(App.mail)]), .init(id: "slack", prefer: [.app(App.slack)]),
+                    .init(id: "notes", prefer: [.app(App.notes)])],
+            groups: [.init(id: "left", slots: ["mail"], selected: "mail"),
+                     .init(id: "right", slots: ["slack", "notes"], selected: "slack")])
+        var windows = F.windows([("mail", App.mail, nil), ("slack", App.slack, nil), ("notes", App.notes, nil),
+                                 ("music", App.music, F.frame(0.6, 0.1, 0.3, 0.6))])
+        windows[0].minimumSize = .init(width: 450, height: 200)
+        windows[1].minimumSize = .init(width: 760, height: 200)
+        let plan = try F.plan(document, windows)
+        let pane = try #require(F.tabbed(plan)?.pane(containing: F.id("notes")))
+        #expect(plan.oversized == [F.id("slack")])
+        #expect(pane.tabs == [F.id("notes"), F.id("music")])
+        #expect(pane.selected == F.id("notes"))
     }
 
     @Test func addingPanesPreservesDeliberateEmptyNodesAndIsDeterministic() throws {
@@ -288,5 +334,32 @@ extension SavedLayoutFillTests {
         for (slot, window) in zip(slots, windows) {
             #expect(plan.assignments[slot.id] == window.id)
         }
+    }
+}
+
+extension SavedLayoutFillTests {
+    /// Two windows of one app that BetterTile does not know, for example after a restart.
+    @Test(arguments: [false, true]) func theSizeDecidesAtTheSameCentre(_ swapped: Bool) throws {
+        let large = NormalizedRect(x: 0, y: 0, width: 1, height: 1), small = NormalizedRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)
+        let document = SavedLayoutDocument(name: "Work", mode: .manual,
+            slots: [.init(id: "large", prefer: [.app(App.safari)]), .init(id: "small", prefer: [.app(App.safari)])],
+            windows: [.init(slot: "large", rect: large), .init(slot: "small", rect: small)])
+        let ids = swapped ? ["b", "a"] : ["a", "b"]
+        let windows = [SavedLayoutEligibleWindow(id: F.id(ids[0]), bundleID: App.safari, frame: large.frame(in: F.workArea)),
+                       .init(id: F.id(ids[1]), bundleID: App.safari, frame: small.frame(in: F.workArea))]
+        #expect(try F.plan(document, windows).assignments == ["large": F.id(ids[0]), "small": F.id(ids[1])])
+    }
+
+    /// Save writes a window over the edge inside the display. It is still the same window.
+    @Test func aWindowOverTheEdgeCountsInside() throws {
+        let inside = NormalizedRect(x: 0.5, y: 0.1, width: 0.5, height: 0.6), other = NormalizedRect(x: 0.6, y: 0.1, width: 0.4, height: 0.6)
+        let document = SavedLayoutDocument(name: "Work", mode: .manual,
+            slots: [.init(id: "edge", prefer: [.app(App.safari)]), .init(id: "other", prefer: [.app(App.safari)])],
+            windows: [.init(slot: "edge", rect: inside), .init(slot: "other", rect: other)])
+        var over = inside
+        over.x = 0.8
+        let windows = [SavedLayoutEligibleWindow(id: F.id("edge"), bundleID: App.safari, frame: over.frame(in: F.workArea)),
+                       .init(id: F.id("other"), bundleID: App.safari, frame: other.frame(in: F.workArea))]
+        #expect(try F.plan(document, windows).assignments == ["edge": F.id("edge"), "other": F.id("other")])
     }
 }

@@ -25,8 +25,9 @@ import Testing
             #expect(editor.document == before)
             #expect(editor.url == nil)
         }
-        #expect(flow.request(.open(url), editor: editor, isApplying: false) == nil)
-        guard case let .open(approved)? = flow.discardDraft() else { Issue.record("Expected confirmed card selection"); return }
+        #expect(flow.request(.open(url, applying: true), editor: editor, isApplying: false) == nil)
+        guard case let .open(approved, applying)? = flow.discardDraft() else { Issue.record("Expected confirmed card selection"); return }
+        #expect(applying, "The Apply of the card goes on after the answer")
         #expect(editor.load(approved))
         flow.finish()
         #expect(editor.url == url)

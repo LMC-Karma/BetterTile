@@ -97,7 +97,7 @@ import Testing
         #expect(second.targetSession == first.targetSession)
     }
 
-    @Test func minimumSizesAdaptTheExistingTreeAndImpossibleFitFails() throws {
+    @Test func minimumSizesAdaptTheExistingTreeAndTheLargerWindowFloats() throws {
         var eligible = windows()
         eligible[1].minimumSize = BTSize(width: 650, height: 80)
         let first = try SavedLayoutPlanner.plan(document(), in: bounds, windows: eligible)
@@ -107,8 +107,40 @@ import Testing
         #expect(frames[a]?.maxX == frames[b]?.minX)
         eligible = eligible.map { .init(id: $0.id, bundleID: $0.bundleID, frame: frames[$0.id]!, minimumSize: $0.minimumSize) }
         #expect(try SavedLayoutPlanner.plan(document(), in: bounds, windows: eligible, currentSession: first.targetSession).isEmpty)
+        // Both cannot fit together. The smaller window keeps its pane, and the other one stays inside the display.
         eligible[0].minimumSize = BTSize(width: 500, height: 80)
-        #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutPlanner.plan(document(), in: bounds, windows: eligible) }
+        let floated = try SavedLayoutPlanner.plan(document(), in: bounds, windows: eligible)
+        #expect(floated.oversized == [b] && floated.extras[b] == .floating)
+        #expect(Set(floated.assignments.values) == [a] && floated.emptySlots.count == 1)
+        guard case let .bento(state) = floated.targetSession else { Issue.record("Expected Adaptive"); return }
+        #expect(state.root?.windowIDs == [a] && state.floatingWindowIDs == [b])
+        eligible = eligible.map { window in
+            var window = window
+            if let frame = floated.placements.first(where: { $0.windowID == window.id })?.frame { window.frame = frame }
+            return window
+        }
+        #expect(eligible.allSatisfy { $0.frame == $0.frame.clamped(to: bounds, minimumSize: $0.constraints.minimumSize) })
+        #expect(try SavedLayoutPlanner.plan(document(), in: bounds, windows: eligible, currentSession: floated.targetSession).isEmpty)
+    }
+
+    /// A window that did not move is not planned again, so another window can take its pane.
+    @Test(arguments: [LayoutMode.bento, .manual]) func aWindowLeftInPlaceGetsNoSlotAndNoPlacement(mode: LayoutMode) throws {
+        let value = SavedLayoutDocument(name: "One", mode: mode, layout: mode == .bento ? .slot("one") : nil,
+            slots: [.init(id: "one", bundleID: "com.example.Editor")],
+            windows: mode == .manual ? [.init(slot: "one", rect: .init(x: 0, y: 0, width: 0.5, height: 1))] : [])
+        let both = [a, b].map { SavedLayoutEligibleWindow(id: $0, bundleID: "com.example.Editor", frame: .init(x: 10, y: 10, width: 300, height: 300)) }
+        let plan = try SavedLayoutPlanner.plan(value, in: bounds, windows: both, choices: ["one": a], leavingInPlace: [a])
+        #expect(plan.assignments == ["one": b] && plan.placements.map(\.windowID) == [b])
+        #expect(plan.extras[a] == (mode == .bento ? .floating : .untouched))
+    }
+
+    /// Adaptive cannot fill a pane with a window of one fixed size. The window keeps its size at the pane.
+    @Test func aFixedSizeWindowFloatsAtItsAdaptivePane() throws {
+        var eligible = windows()
+        eligible[1].constraints.isResizable = false
+        let plan = try SavedLayoutPlanner.plan(document(), in: bounds, windows: eligible)
+        #expect(plan.oversized == [b] && Set(plan.assignments.values) == [a])
+        #expect(plan.placements.first { $0.windowID == b }?.frame.size ?? eligible[1].frame.size == eligible[1].frame.size)
     }
 
     @Test func manualRectanglesCaptureScaleGrowAndConverge() throws {
@@ -171,8 +203,12 @@ import Testing
         #expect(state.panes[1].tabs.isEmpty)
         #expect(state.frames(in: bounds)[state.panes[0].id]?.size.width == 700)
         #expect(plan.placements.first { $0.windowID == a }?.frame.minY == bounds.minY + TabbedLayoutState.headerHeight)
+        // Too tall below the strip: it floats, and the next tab shows.
         eligible[0].minimumSize = .init(width: 700, height: 790)
-        #expect(throws: SavedLayoutValidationError.self) { try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible) }
+        eligible[1].minimumSize = nil
+        let floated = try SavedLayoutPlanner.plan(value, in: bounds, windows: eligible)
+        guard case let .tabbed(next) = floated.targetSession else { Issue.record("Expected Tabbed"); return }
+        #expect(floated.oversized == [a] && next.panes[0].tabs == [b] && next.panes[0].selected == b)
     }
 
     @Test func invalidGroupSelectionAndDuplicateMembershipAreRejected() {
@@ -411,7 +447,7 @@ import Testing
     }
 
     @Test(arguments: [LayoutMode.manual, .bento, .tabbed])
-    func steppedMinimumThatCannotFitRejectsPlan(mode: LayoutMode) throws {
+    func aSteppedMinimumLargerThanTheDisplayStartsAtItsEdge(mode: LayoutMode) throws {
         let rectangle = SavedLayoutRectangle(slot: "term", rect: .init(x: 0, y: 0, width: 1, height: 1))
         let value = SavedLayoutDocument(name: "Minimum", mode: mode,
             layout: mode == .manual ? nil : (mode == .bento ? .slot("term") : .empty),
@@ -419,11 +455,12 @@ import Testing
             windows: mode == .manual ? [rectangle] : [], floats: mode == .tabbed ? [rectangle] : [])
         let grid = try #require(SteppedGrid(observed: [775, 790]))
         // The first grid height above the 795-point minimum is 805; the work area is 800 high.
-        #expect(throws: SavedLayoutValidationError.self) {
-            try SavedLayoutPlanner.plan(value, in: bounds, windows: [
-                .init(id: a, bundleID: "com.apple.Terminal", frame: .init(x: 0, y: 0, width: 300, height: 400),
-                    minimumSize: .init(width: 80, height: 795))], steppedGrids: [a: [.horizontal: grid]])
-        }
+        let plan = try SavedLayoutPlanner.plan(value, in: bounds, windows: [
+            .init(id: a, bundleID: "com.apple.Terminal", frame: .init(x: 0, y: 0, width: 300, height: 400),
+                minimumSize: .init(width: 80, height: 795))], steppedGrids: [a: [.horizontal: grid]])
+        let frame = try #require(plan.placements.first).frame
+        #expect(plan.oversized == [a] && frame.origin == bounds.origin && frame.size.height == 805)
+        #expect(plan.assignments.isEmpty == (mode == .bento))
     }
 
     // Isolated Core reproduction: a rectangle minimum between grid steps converges.
@@ -453,7 +490,7 @@ import Testing
     }
 
     @Test(arguments: [LayoutMode.manual, .bento, .tabbed])
-    func fixedRectanglesClampPositionAndRejectSizesThatCannotFit(mode: LayoutMode) throws {
+    func fixedRectanglesClampPositionAndKeepASizeLargerThanTheDisplay(mode: LayoutMode) throws {
         let rectangle = SavedLayoutRectangle(slot: "fixed", rect: .init(x: 0.8, y: 0.8, width: 0.2, height: 0.2))
         let value = SavedLayoutDocument(name: "Fixed", mode: mode, layout: mode == .manual ? nil : .empty,
             slots: [.init(id: "fixed", bundleID: "com.example.Fixed")],
@@ -463,9 +500,10 @@ import Testing
         let grid = try #require(SteppedGrid(observed: [375, 390]))
         let plan = try SavedLayoutPlanner.plan(value, in: bounds, windows: [window], steppedGrids: [a: [.horizontal: grid]])
         #expect(try #require(plan.placements.first).frame == BTRect(x: 800, y: 450, width: 300, height: 400))
-        #expect(throws: SavedLayoutValidationError.self) {
-            try SavedLayoutPlanner.plan(value, in: .init(x: 100, y: 50, width: 200, height: 300), windows: [window])
-        }
+        let small = BTRect(x: 100, y: 50, width: 200, height: 300)
+        let overhanging = try SavedLayoutPlanner.plan(value, in: small, windows: [window])
+        #expect(overhanging.oversized == [a])
+        #expect(try #require(overhanging.placements.first).frame == BTRect(x: 100, y: 50, width: 300, height: 400))
     }
 
 }

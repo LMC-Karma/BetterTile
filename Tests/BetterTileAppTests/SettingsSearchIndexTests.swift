@@ -55,12 +55,12 @@ import Testing
         .savedLayouts: ["Pane gap", "This pane", "Position and size", "Last Apply"],
         // Only when a workspace from an earlier launch has lost its desktop.
         .workspaces: ["Saved workspace"],
-        // Only while macOS or another app holds the shortcut.
-        .windowSwitcher: ["Shortcut paused"],
+        // Only while macOS or another app holds the shortcut, or while macOS lacks shortcuts to desktops.
+        .windowSwitcher: ["Shortcut paused", "Missing desktop shortcuts"],
         // Only between the request for Screen Recording and the answer.
         .windowPreviews: ["Waiting for access"],
-        // Only while the sample is open.
-        .desktopBar: ["Sample desktops"],
+        // Only while the sample is open, or while macOS lacks shortcuts to desktops.
+        .desktopBar: ["Sample desktops", "Missing desktop shortcuts"],
     ]
 
     /// Goes through a page in each setup, in one window. Every native control is inside a setting the search knows.
@@ -138,7 +138,6 @@ import Testing
         .layoutWheel: ["Choice “Inner, Outer”"],
         // The switch is the rule's own, in the list of rules.
         .applicationRules: ["Field “Find an app”", "PlatformSwitch"],
-        .savedLayouts: ["Field “Find a layout”"],
     ]
 }
 
@@ -207,7 +206,6 @@ import Testing
             runtime.switching.barPlacement = .left
             runtime.switching.matchDockSize = false
             #expect(runtime.setPersistence(true))
-            runtime.setup.restoreOnLaunch = .last
         }
     }
 

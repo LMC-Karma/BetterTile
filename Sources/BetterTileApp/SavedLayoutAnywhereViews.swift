@@ -108,7 +108,7 @@ struct SavedLayoutPanelSection: View {
                             ForEach(model.savedLayoutActions.menuEntries) { entry in
                                 Button { _ = model.applySavedLayoutAction(entry.file) } label: {
                                     HStack(spacing: 9) {
-                                        SavedLayoutThumbnail(document: entry.document, style: .menu)
+                                        SavedLayoutMenuThumbnail(document: entry.document)
                                             .frame(width: SavedLayoutMenuThumbnailMetrics.size.width, height: SavedLayoutMenuThumbnailMetrics.size.height)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(entry.name).lineLimit(1)
@@ -122,7 +122,7 @@ struct SavedLayoutPanelSection: View {
                                     .padding(.horizontal, MenuPanelLabelStyle.inset)
                                     .frame(height: SavedLayoutMenuThumbnailMetrics.rowHeight).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain).disabled(model.savedLayoutApplier?.isBusy == true || !model.hasAccessibilityPermission)
+                                .buttonStyle(.plain).disabled(!model.hasAccessibilityPermission)
                                 .help("Applies on the focused app window’s screen, even when this panel is on another screen.")
                             }
                         }
@@ -174,7 +174,7 @@ struct SavedLayoutPanelRun: View {
     @Bindable var model: BetterTileModel
     var body: some View {
         if let applier = model.savedLayoutApplier {
-            if applier.isApplying {
+            if applier.isApplying || applier.waitingRequest == .apply {
                 Label("Applying…", row: .applying).labelStyle(.menuPanel).font(SettingsFont.caption.weight(.semibold))
             } else if let run = applier.lastRun {
                 let text = SavedLayoutPanelRunText(run: run, message: applier.undoUnavailableReason(run) ?? applier.message)

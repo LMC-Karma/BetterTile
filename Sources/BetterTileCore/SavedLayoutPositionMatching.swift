@@ -59,7 +59,7 @@ enum SavedLayoutPositionMatching {
                        targets: [String: NormalizedRect], in bounds: BTRect,
                        preferences: [String: [String]]? = nil,
                        fillPriorities: [String: [Int]] = [:],
-                       slotOrder: [String]? = nil) -> [String: WindowID] {
+                       slotOrder: [String]? = nil, windowOrder: [WindowID: Int] = [:]) -> [String: WindowID] {
         // With no app preferences every real edge loses to an empty slot.
         if let preferences, slots.allSatisfy({ (preferences[$0.id] ?? []).isEmpty }) { return [:] }
         let order = Dictionary(uniqueKeysWithValues: (slotOrder ?? []).enumerated().map { ($0.element, $0.offset) })
@@ -67,7 +67,10 @@ enum SavedLayoutPositionMatching {
             if let a = order[$0.id], let b = order[$1.id], a != b { return a < b }
             return $0.id < $1.id
         }
-        let columns = windows.sorted { $0.id < $1.id }
+        let columns = windows.sorted {
+            let a = windowOrder[$0.id] ?? .max, b = windowOrder[$1.id] ?? .max
+            return a != b ? a < b : $0.id < $1.id
+        }
         guard !rows.isEmpty, !columns.isEmpty else { return [:] }
         let rankCount = preferences?.values.map(\.count).max() ?? 0
         let priorityCount = preferences == nil ? (fillPriorities.values.first?.count ?? 0) : rankCount + 1
@@ -107,9 +110,13 @@ enum SavedLayoutPositionMatching {
 
     static func distance(_ window: SavedLayoutEligibleWindow, to target: NormalizedRect, in bounds: BTRect) -> Double {
         let frame = window.matchingFrame ?? NormalizedRect(frame: window.frame, in: bounds)
-        let dx = frame.x + frame.width / 2 - target.x - target.width / 2
-        let dy = frame.y + frame.height / 2 - target.y - target.height / 2
-        let result = dx * dx + dy * dy
+        // A layout saves a window over an edge inside the display. Compare the same place.
+        let width = min(frame.width, 1), height = min(frame.height, 1)
+        let dx = max(0, min(frame.x, 1 - width)) + width / 2 - target.x - target.width / 2
+        let dy = max(0, min(frame.y, 1 - height)) + height / 2 - target.y - target.height / 2
+        let dw = width - target.width, dh = height - target.height
+        // A maximized window and a centred one have the same centre. Then the size decides.
+        let result = dx * dx + dy * dy + (dw * dw + dh * dh) * 1e-6
         return result.isFinite ? result : Double.greatestFiniteMagnitude / 1_000_000
     }
 

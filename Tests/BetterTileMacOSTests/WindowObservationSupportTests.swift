@@ -1,4 +1,5 @@
 import AppKit
+import BetterTileTestSupport
 @preconcurrency import ApplicationServices
 import Testing
 @testable import BetterTileCore
@@ -200,6 +201,56 @@ func offscreenWindowKeepsItsIdentityAcrossSweeps(exactIdentityAvailable: Bool) {
     #expect(!index.isOnScreen(20, processIdentifier: 42), "kept alive off screen")
     #expect(!index.isOnScreen(30, processIdentifier: 42), "not the normal window layer")
     #expect(!index.isOnScreen(40, processIdentifier: 42), "no record")
+}
+
+@Test(.macOSTestApplication) func onlyACompleteListCanConfineAnUnreadAppToTheVisibleDesktops() {
+    let frame = BTRect(x: 0, y: 0, width: 450, height: 300)
+    let mail = WindowServerRecord(windowID: 1, processIdentifier: 51, layer: 0, frame: frame, isOnscreen: true)
+    var other = WindowServerRecord(windowID: 2, processIdentifier: 52, layer: 0, frame: frame, isOnscreen: false)
+    let apps: [pid_t: String] = [51: "Mail", 52: "Notes"]
+    let index = WindowServerIndex(records: [mail, other], collectVisits: true, sourceCount: 2)
+    #expect(index.onlyOnScreen(in: apps) == ["Mail"])
+    #expect(index.onlyOnScreen(in: [51: "Mail", 52: "Mail"]).isEmpty, "Two copies of the same app")
+    #expect(index.onlyOnScreen(in: [51: ""]).isEmpty)
+    #expect(WindowServerIndex(records: [mail], collectVisits: true, sourceCount: 2).onlyOnScreen(in: apps).isEmpty)
+    #expect(WindowServerIndex(records: [mail], sourceCount: 1).onlyOnScreen(in: apps).isEmpty)
+    other.processIdentifier = 51
+    #expect(WindowServerIndex(records: [mail, other], collectVisits: true, sourceCount: 2).onlyOnScreen(in: apps).isEmpty,
+            "Even a window that is missing alpha blocks the exception")
+    other.windowID = 1
+    #expect(WindowServerIndex(records: [mail, other], collectVisits: true, sourceCount: 2).onlyOnScreen(in: apps).isEmpty)
+}
+
+/// macOS lists layer-zero menu bar strips off screen for every app.
+@Test(.macOSTestApplication) func offScreenMenuBarStripsDoNotPutAnUnreadAppOnOtherDesktops() {
+    func row(_ number: Int, _ width: Double, _ height: Double, pid: Int = 51, onScreen: Bool = false, alpha: Double? = 1) -> NSDictionary {
+        var row: [CFString: Any] = [kCGWindowNumber: number, kCGWindowOwnerPID: pid, kCGWindowLayer: 0,
+                                    kCGWindowIsOnscreen: onScreen,
+                                    kCGWindowBounds: ["X": 0.0, "Y": 0.0, "Width": width, "Height": height] as NSDictionary]
+        row[kCGWindowAlpha] = alpha
+        return row as NSDictionary
+    }
+    // Two processes of one app.
+    func onlyOnScreen(_ rows: [NSDictionary], missing: Int = 0, collectVisits: Bool = true) -> Set<String> {
+        let records = AccessibilityWindowSystem.windowServerRecords(from: rows, defaultOnscreen: false, readVisibleAlpha: true)
+        return WindowServerIndex(records: records, collectVisits: collectVisits, sourceCount: rows.count + missing)
+            .onlyOnScreen(in: [51: "Mail", 52: "Mail"])
+    }
+    let window = row(1, 450, 300, onScreen: true)
+    let strips = [row(2, 1512, 33), row(3, 1512, 33, pid: 52), row(4, 79, 300), row(5, 450, 47)]
+
+    #expect(onlyOnScreen([window] + strips) == ["Mail"])
+    for alpha in [nil, 0.0] {
+        #expect(onlyOnScreen([window] + strips + [row(6, 80, 48, pid: 52, alpha: alpha)]).isEmpty, "A window elsewhere")
+    }
+    for size in [(Double.nan, 33.0), (1512, -1)] {
+        #expect(onlyOnScreen([window, row(6, size.0, size.1)]).isEmpty, "A row that says nothing about its size")
+    }
+    #expect(onlyOnScreen([row(2, 1512, 33, onScreen: true)] + strips.dropFirst()).isEmpty, "No window shows")
+    #expect(onlyOnScreen([window] + strips + [[kCGWindowNumber: 6, kCGWindowOwnerPID: 51, kCGWindowLayer: 0]]).isEmpty)
+    #expect(onlyOnScreen([window] + strips + [row(2, 1512, 33)]).isEmpty, "A repeated number")
+    #expect(onlyOnScreen([window] + strips, missing: 1).isEmpty)
+    #expect(onlyOnScreen([window] + strips, collectVisits: false).isEmpty)
 }
 
 @Test(.macOSTestApplication) func targetedSnapshotCacheMergesOnlyCompleteRefreshes() throws {
@@ -670,4 +721,262 @@ private func lateWindow(_ name: String, pid: Int32 = 42, floating: Bool = false,
     #expect(registry.restoreBindingIsCurrent(id, asOf: refreshed, visit: false))
     registry.removeAll()
     #expect(!registry.restoreBindingIsCurrent(id, asOf: refreshed, visit: false))
+}
+
+@Suite(.macOSTestApplication) struct DesktopDepartureTests {
+    @Test func theOwnerMustListOnlyOtherIdentifiedWindows() {
+        var registry = WindowIdentityRegistry()
+        let app = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+        let mail = registry.resolve(application: app, accessibilityHash: 1, exactWindowID: 10)
+        _ = registry.resolve(application: app, accessibilityHash: 2, exactWindowID: 11)
+        _ = registry.resolve(application: app, accessibilityHash: 3, exactWindowID: nil)
+        let server = WindowServerIndex(records: [lateRecord(10, onscreen: false)])
+        #expect(registry.omits([mail], in: server) { $0 == app ? [] : nil })
+        #expect(registry.omits([mail], in: server) { _ in [2] })
+        #expect(!registry.omits([mail], in: server) { _ in [1, 2] })
+        #expect(!registry.omits([mail], in: server) { _ in [3] })
+        #expect(!registry.omits([mail], in: server) { _ in [4] })
+        #expect(!registry.omits([mail], in: server) { _ in nil })
+        for row in [lateRecord(10, onscreen: true), lateRecord(10, pid: 7, onscreen: false),
+                    lateRecord(10, layer: 1, onscreen: false), lateRecord(11, onscreen: false)] {
+            #expect(!registry.omits([mail], in: WindowServerIndex(records: [row])) { _ in [] })
+        }
+    }
+
+    @Test func eachOwnerMustOmitItsOwnWindow() {
+        var registry = WindowIdentityRegistry()
+        let first = ApplicationLaunchInstance(processIdentifier: 42, generation: 1)
+        let second = ApplicationLaunchInstance(processIdentifier: 7, generation: 2)
+        let mail = registry.resolve(application: first, accessibilityHash: 1, exactWindowID: 10)
+        let notes = registry.resolve(application: second, accessibilityHash: 2, exactWindowID: 12)
+        _ = registry.resolve(application: first, accessibilityHash: 2, exactWindowID: 13)
+        let server = WindowServerIndex(records: [lateRecord(10, onscreen: false), lateRecord(12, pid: 7, onscreen: false)])
+        #expect(registry.omits([mail, notes], in: server) { $0 == first ? [2] : [] })
+        #expect(!registry.omits([mail, notes], in: server) { _ in [2] })
+        #expect(!registry.omits([mail, notes], in: server) { $0 == first ? [2] : nil })
+    }
+
+    @MainActor @Test(arguments: ["closed", "listed", "unreadable", "incoming", "different desktop", "reopened", "reset"])
+    func onlyTheSameOmissionAtBothChecksCanExplainADeparture(change: String) {
+        let clock = ManualClock()
+        let check = DesktopDepartureCheck(clock: clock.clock, limit: .milliseconds(1_500))
+        let display = DisplayID(rawValue: "main"), id = WindowID(rawValue: "Mail")
+        let home = NativeSpaceID(rawValue: 1), away = NativeSpaceID(rawValue: 2)
+        var desktop = NativeDesktopObservation(currentSpaceByDisplay: [display: home],
+            knownSpacesByDisplay: [display: [home, away]], windowMembership: [id: [home]])
+        var reads = 0
+        func checkNow(_ state: NativeDesktopMotion = .unclear) -> Set<WindowID> {
+            check.recheck([display: state], on: desktop, missing: { _ in true }) { ids in
+                reads += 1
+                return ids == [id] && change != "listed" && (change != "unreadable" || reads == 1)
+            }
+        }
+        #expect(checkNow().isEmpty)
+        clock.advance(by: .milliseconds(900))
+        #expect(checkNow().isEmpty && reads == 0)
+        clock.advance(by: .milliseconds(100))
+        #expect(checkNow().isEmpty && reads == 1)
+        switch change {
+        case "incoming": #expect(checkNow(.sliding).isEmpty)
+        case "different desktop":
+            desktop.currentSpaceByDisplay[display] = away
+            desktop.windowMembership[id] = [away]
+        case "reopened": #expect(check.recheck([:], on: desktop, missing: { _ in false }, omitted: { _ in true }).isEmpty)
+        case "reset": check.reset()
+        default: break
+        }
+        clock.advance(by: .milliseconds(500))
+        #expect(checkNow() == (change == "closed" ? [id] : []))
+        if change == "closed" {
+            // Another display may still be moving. Check the same owner's window list only twice.
+            clock.advance(by: .milliseconds(100))
+            #expect(checkNow() == [id])
+            #expect(checkNow(.sliding).isEmpty && checkNow().isEmpty)
+        }
+        #expect(reads == (["closed", "unreadable"].contains(change) ? 2 : 1))
+    }
+}
+
+@Suite("Windows that nobody can reach") struct UnreachableWindowsTests {
+    private let home = NativeSpaceID(rawValue: 1), away = NativeSpaceID(rawValue: 2)
+    private let launch = ApplicationLaunchInstance(processIdentifier: 7, generation: 1)
+    private func row(_ number: CGWindowID, of pid: pid_t = 7) -> WindowServerRecord {
+        .init(windowID: number, processIdentifier: pid, layer: 0, frame: .init(x: 60, y: 40, width: 380, height: 300),
+              isOnscreen: false, alpha: 1)
+    }
+    private func sweep(_ windows: inout UnreachableWindows, rows: [CGWindowID], showing: NativeSpaceID,
+                       listed: Set<CGWindowID> = [], answers: Bool = true, covers: Bool = true,
+                       desktops: [CGWindowID: Set<NativeSpaceID>]) {
+        windows.beginSweep()
+        windows.update(rows: rows.map { row($0) }, showing: [showing], covers: { _ in covers },
+                       launch: { _ in covers ? launch : nil }, lists: { listed.contains($0.number) },
+                       answers: { _ in answers }, desktops: { desktops[$0.number] })
+    }
+
+    /// Two settled sweeps while its desktop shows.
+    private func close(_ windows: inout UnreachableWindows) {
+        for _ in 0..<2 {
+            sweep(&windows, rows: [4], showing: away, desktops: [4: [away]])
+            windows.confirmClosed { _, _ in true }
+        }
+    }
+
+    /// The window server names no desktop for a window that was never shown,
+    /// or for a tab behind another tab. An unknown answer proves nothing.
+    @Test func onlyAWindowOnNoDesktopIsLeftOutAtOnce() {
+        var windows = UnreachableWindows()
+        sweep(&windows, rows: [1, 2, 3], showing: home, desktops: [1: [], 2: [away]])
+        #expect(windows.numbers == [1] && windows.closed.isEmpty)
+        sweep(&windows, rows: [1], showing: home, listed: [1], desktops: [1: []])
+        #expect(windows.numbers.isEmpty, "The app still reports this window")
+    }
+
+    @Test func aKeptWindowCountsOnlyAfterConfirmationAndOnlyForItsLaunch() {
+        var windows = UnreachableWindows()
+        sweep(&windows, rows: [4], showing: away, desktops: [4: [away]])
+        windows.confirmClosed { _, _ in true }
+        #expect(!windows.hasClosedWindow(of: launch))
+        sweep(&windows, rows: [4], showing: away, desktops: [4: [away]])
+        windows.confirmClosed { _, _ in true }
+        #expect(windows.hasClosedWindow(of: launch))
+        #expect(!windows.hasClosedWindow(of: .init(processIdentifier: launch.processIdentifier, generation: 2)))
+        windows.reopened(4, of: launch)
+        #expect(!windows.hasClosedWindow(of: launch))
+    }
+
+    @Test func aClosedWindowIsRememberedAfterItsDesktopShowed() {
+        var windows = UnreachableWindows()
+        let desktops: [CGWindowID: Set<NativeSpaceID>] = [4: [away], 5: [away]]
+        sweep(&windows, rows: [4, 5], showing: home, desktops: desktops)
+        windows.confirmClosed { _, _ in true }
+        #expect(windows.numbers.isEmpty, "From another desktop, both windows can be open")
+        // Window 5 is open: it is on screen here, so it has no off-screen row.
+        sweep(&windows, rows: [4], showing: away, desktops: desktops)
+        #expect(windows.numbers.isEmpty, "A desktop that still changes proves nothing")
+        windows.confirmClosed { _, _ in false }
+        windows.confirmClosed { _, _ in true }
+        #expect(windows.numbers.isEmpty && windows.unconfirmed.isEmpty, "The second read saw it open, and old evidence is gone")
+        close(&windows)
+        #expect(windows.numbers == [4])
+        sweep(&windows, rows: [4, 5], showing: home, desktops: desktops)
+        #expect(windows.numbers == [4] && windows.closed == [.init(application: launch, number: 4): away])
+    }
+
+    /// An app can leave out an open window for one read, for example while it
+    /// opens. One answer never leaves a window out, and a contrary one starts again.
+    @Test(arguments: ["listed", "on screen", "no answer", "moved", "not settled"], [true, false])
+    func oneSweepNeverLeavesAWindowOut(_ between: String, isKnown: Bool) {
+        var windows = UnreachableWindows()
+        let key = UnreachableWindows.Key(application: launch, number: 4)
+        func look(listed: Bool = false, offScreen: Bool = true, answers: Bool = true, on space: NativeSpaceID = away, settled: Bool = true) {
+            sweep(&windows, rows: offScreen ? [4] : [], showing: space, listed: listed ? [4] : [], answers: answers, desktops: [4: [space]])
+            // An app without an answer reports nothing about its known windows either.
+            if isKnown, answers { windows.see([.init(key: key, isListed: listed, isOffScreen: offScreen, spaces: [space])], showing: [space]) }
+            windows.confirmClosed { _, _ in settled }
+        }
+        look()
+        #expect(windows.closed.isEmpty && windows.numbers.isEmpty)
+        switch between {
+        case "listed": look(listed: true)
+        case "on screen": look(offScreen: false)
+        case "no answer": look(answers: false)
+        case "moved": look(on: home)
+        default: look(settled: false)
+        }
+        #expect(windows.closed.isEmpty, "Two different answers")
+        look()
+        #expect(windows.closed.isEmpty, "The first look no longer counts")
+        look()
+        #expect(windows.closed == [key: away])
+    }
+
+    @Test(arguments: ["listed", "no answer", "moved", "on screen", "unknown", "new launch"])
+    func anythingElseKeepsTheWindow(_ change: String) {
+        var windows = UnreachableWindows()
+        if change == "listed" || change == "no answer" {
+            // Minimized windows and an app that did not answer.
+            for _ in 0..<3 {
+                sweep(&windows, rows: [4], showing: away, listed: change == "listed" ? [4] : [], answers: change != "no answer",
+                      desktops: [4: [away]])
+                windows.confirmClosed { _, _ in true }
+            }
+            #expect(windows.numbers.isEmpty && windows.closed.isEmpty)
+            return
+        }
+        close(&windows)
+        #expect(windows.numbers == [4])
+        let third = NativeSpaceID(rawValue: 3)
+        switch change {
+        case "moved": sweep(&windows, rows: [4], showing: home, desktops: [4: [third]])
+        case "on screen": sweep(&windows, rows: [], showing: home, desktops: [:])
+        case "unknown": sweep(&windows, rows: [4], showing: home, desktops: [:])
+        default:
+            windows.update(rows: [row(4)], showing: [home],
+                           launch: { _ in .init(processIdentifier: 7, generation: 2) }, lists: { _ in false },
+                           answers: { _ in true }, desktops: { _ in [away] })
+        }
+        #expect(windows.numbers.isEmpty && windows.closed.isEmpty)
+    }
+
+    /// Opened and left again before the next read of all desktops.
+    @Test func aWindowThatOpensAgainIsNoLongerClosed() {
+        var windows = UnreachableWindows()
+        close(&windows)
+        #expect(windows.needsLook(4, of: launch) && !windows.needsLook(5, of: launch))
+        windows.reopened(4, of: launch)
+        #expect(windows.numbers.isEmpty && windows.closed.isEmpty)
+        sweep(&windows, rows: [4], showing: home, desktops: [4: [away]])
+        #expect(windows.numbers.isEmpty, "From another desktop it is an open window again")
+    }
+
+    /// Every sweep sees the known windows. Without a confirmation, that never leaves one out.
+    @Test(arguments: ["stays", "shown", "listed", "moved", "gone", "opened"])
+    func aKnownWindowThatLooksClosedOnlyNeedsAnotherLook(_ change: String) {
+        var windows = UnreachableWindows()
+        let key = UnreachableWindows.Key(application: launch, number: 4)
+        func see(listed: Bool = false, offScreen: Bool = true, on space: NativeSpaceID, showing: NativeSpaceID) {
+            windows.see([.init(key: key, isListed: listed, isOffScreen: offScreen, spaces: [space])], showing: [showing])
+        }
+        see(on: away, showing: home)
+        #expect(windows.suspects.isEmpty, "Its desktop does not show")
+        see(on: away, showing: away)
+        see(on: away, showing: home)
+        #expect(windows.suspects == [key: away] && windows.numbers.isEmpty && windows.closed.isEmpty)
+        switch change {
+        case "shown": see(offScreen: false, on: away, showing: away)
+        case "listed": see(listed: true, on: away, showing: home)
+        case "moved": see(on: .init(rawValue: 3), showing: home)
+        case "gone": windows.forget { $0 == key }
+        case "opened": windows.reopened(4, of: launch)
+        default: break
+        }
+        #expect(windows.suspects.isEmpty == (change != "stays"))
+        guard change == "stays" else { return }
+        // Only settled looks at its own desktop are an answer.
+        for _ in 0..<2 {
+            windows.beginSweep()
+            see(on: away, showing: home)
+            windows.confirmClosed { _, _ in true }
+        }
+        for _ in 0..<2 {
+            #expect(windows.closed.isEmpty)
+            see(on: away, showing: away)
+            windows.confirmClosed { _, _ in true }
+        }
+        #expect(windows.closed == [key: away] && windows.numbers == [4])
+    }
+
+    /// The Window Switcher reads one app at a time.
+    @Test func aReadOfOneAppKeepsWhatIsKnownAboutTheOthers() {
+        var windows = UnreachableWindows()
+        close(&windows)
+        sweep(&windows, rows: [4], showing: home, covers: false, desktops: [:])
+        #expect(windows.numbers == [4])
+    }
+
+    @Test func aWindowThatNobodyCanReachDoesNotStopAnActivation() {
+        let index = WindowServerIndex(records: [row(4), row(5)], collectVisits: true)
+        #expect(!index.confirmsActivation(of: 7, onScreen: [], offScreen: [5]))
+        #expect(index.confirmsActivation(of: 7, onScreen: [], offScreen: [5], unreachable: [4]))
+    }
 }

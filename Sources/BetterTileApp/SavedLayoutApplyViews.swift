@@ -20,6 +20,36 @@ enum SavedLayoutApplyPolicy {
     static func leavesAutomaticLayoutAlone(automatic: Bool, plan: SavedLayoutApplyPlan) -> Bool { automatic && plan.assignments.isEmpty }
 }
 
+extension SavedLayoutDocument {
+    /// A layout can keep the stored choice when its owner changes the mode to Manual.
+    var requestsFollowing: Bool { keepForNewWindows && hasFollowedPane }
+
+    /// Manual layouts and layouts with only empty panes have no slot to follow.
+    var hasFollowedPane: Bool {
+        func named(_ node: SavedLayoutNode) -> Bool {
+            switch node {
+            case .slot: true
+            case let .group(id): groups.contains { $0.id == id && !$0.slots.isEmpty }
+            case let .split(_, _, children): children.contains(where: named)
+            case .empty: false
+            }
+        }
+        return layout.map(named) ?? false
+    }
+}
+
+extension SavedLayoutApplyPlan {
+    /// Both placement and its result count an extra tab or pane, including a window that already fits.
+    var arrangedWindowCount: Int {
+        assignments.count + extras.values.count {
+            switch $0 { case .tab, .addedAsPane: true; case .floating, .untouched: false }
+        }
+    }
+
+    /// A matched window that cannot fit its pane still needs its floating position and a way to undo it.
+    var hasWindowsToApply: Bool { !oversized.isEmpty || arrangedWindowCount > 0 }
+}
+
 /// Display-only explanation of the committed plan. No window titles or persisted runtime IDs.
 struct SavedLayoutPlanPresentation {
     var title: String
@@ -27,9 +57,12 @@ struct SavedLayoutPlanPresentation {
     var lines: [String]
     var slotDetails: [String: String]
     var alreadyArranged: Bool
+    let hasNothingToApply: Bool
+    let onlyOversizedWindows: Bool
     var emptySlots: Set<String>
     var emptyPaneCount: Int
     var issues: [SavedLayoutApplyIssue] = []
+    var notes: [String] { issues.filter { $0.kind.isNote || [.stillMoving, .elsewhere].contains($0.kind) }.map(\.message) }
 
     func pageDetail(movedSlots: Set<String>) -> String {
         var parts = [summary]
@@ -45,9 +78,9 @@ struct SavedLayoutPlanPresentation {
             guard case let .group(group) = preference, seen.insert(group.lowercased()).inserted else { continue }
             let expansion = groups.expand([preference], resolvedBundleIDs: resolvedBundleIDs)
             if !expansion.unknownGroups.isEmpty {
-                issues.append(.init(.other, "App Group “\(group)” was not found. Review this pane’s preferences in Saved Layouts."))
+                issues.append(.init(.other, "This Mac has no App Group “\(group)”, so its apps were left out."))
             } else if !expansion.unresolvedEntries.isEmpty {
-                issues.append(.init(.other, "App Group “\(group)” has unresolved apps. Review them in App Groups; those preferences were skipped."))
+                issues.append(.init(.other, "Some apps of the App Group “\(group)” are not on this Mac, so they were left out."))
             }
         }
         return issues
@@ -55,8 +88,12 @@ struct SavedLayoutPlanPresentation {
 
     init(document: SavedLayoutDocument, plan: SavedLayoutApplyPlan, windows: [SavedLayoutEligibleWindow],
          workArea: BTRect, groups: AppGroupsDocument, resolvedBundleIDs: [AppGroupEntry: String],
-         name: (String) -> String, windowName: (WindowID) -> String, uninstalledBundleIDs: Set<String> = [], movedFrom: [WindowID: String] = [:]) {
-        alreadyArranged = plan.isEmpty
+         name: (String) -> String, windowName: (WindowID) -> String, uninstalledBundleIDs: Set<String> = [], movedFrom: [WindowID: String] = [:],
+         coming: [String: String] = [:], following: Bool = false) {
+        let arranged = plan.arrangedWindowCount
+        onlyOversizedWindows = arranged == 0 && !plan.oversized.isEmpty
+        hasNothingToApply = !plan.hasWindowsToApply && !following
+        alreadyArranged = arranged > 0 && plan.isEmpty
         emptySlots = Set(plan.emptySlots)
         emptyPaneCount = document.layout.map { tree in
             SavedLayoutCanvas.leaves(tree, paneGap: document.paneGap).filter { leaf in
@@ -65,11 +102,11 @@ struct SavedLayoutPlanPresentation {
             }.count
         } ?? plan.emptySlots.count
         let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
-        let arranged = plan.assignments.count + plan.extras.values.filter {
-            switch $0 { case .tab, .addedAsPane: true; case .floating, .untouched: false }
-        }.count
-        let floating = plan.extras.keys.filter { plan.extras[$0] == .floating }.sorted()
-        summary = arranged == 0 ? "no windows to arrange" : "\(arranged) arranged"
+        // A window that does not fit has its own note.
+        let floating = plan.extras.keys.filter { plan.extras[$0] == .floating && !plan.oversized.contains($0) }.sorted()
+        if arranged > 0 { summary = "\(arranged) arranged" }
+        else if onlyOversizedWindows { summary = plan.oversized.count == 1 ? "1 window floating" : "\(plan.oversized.count) windows floating" }
+        else { summary = following ? "waiting for new windows" : "no windows to arrange" }
         if floating.count == 1, let id = floating.first, let window = byID[id] {
             summary += " · \(windowName(window.id)) not in layout"
         } else if floating.count > 1 { summary += " · \(floating.count) windows not in layout" }
@@ -77,6 +114,7 @@ struct SavedLayoutPlanPresentation {
         slotDetails = [:]
         lines = []
         for slot in document.slots {
+            if let text = coming[slot.id] { slotDetails[slot.id] = text; continue }
             guard !plan.emptySlots.contains(slot.id), let id = plan.assignments[slot.id], let window = byID[id] else {
                 slotDetails[slot.id] = "empty"; continue
             }
@@ -86,7 +124,7 @@ struct SavedLayoutPlanPresentation {
             case let .preferred(rank):
                 let preferences = groups.expand(slot.prefer, resolvedBundleIDs: resolvedBundleIDs).bundleIDs
                 let missing = preferences.prefix(rank).filter { bundle in !windows.contains { $0.bundleID.caseInsensitiveCompare(bundle) == .orderedSame } }
-                    .map { uninstalledBundleIDs.contains($0) ? name($0) : name($0) + " not open" }
+                    .map { uninstalledBundleIDs.contains($0) ? name($0) : name($0) + " has no window here" }
                 let number = rank + 1
                 let ordinal = number == 1 ? "1st" : number == 2 ? "2nd" : number == 3 ? "3rd" : "\(number)th"
                 reason = ordinal + " choice" + (missing.isEmpty ? "" : "; " + missing.joined(separator: ", "))
@@ -117,7 +155,7 @@ struct SavedLayoutPlanPresentation {
             guard let window = byID[id], let destination = plan.extras[id] else { continue }
             let detail: String
             switch destination {
-            case .floating: detail = "floating, no pane left"
+            case .floating: detail = plan.oversized.contains(id) ? "floating, does not fit its pane" : "floating, no pane left"
             case .untouched: detail = "left in place"
             case .addedAsPane: detail = "added as a pane"
             case let .tab(group, reason):

@@ -58,6 +58,22 @@ enum SavedLayoutUpdateMapping {
         }.prefix(SavedLayoutValidator.maximumPreferences))
     }
 
+    /// What an update changed in the list of apps. The page names it, because the picture does not show why.
+    /// - Parameter groups: The apps in the groups of a list of preferences.
+    /// - Returns: The apps whose pane is gone, first the ones without a window here, and then the
+    ///   other apps on the desktop that no pane lists.
+    static func changes(from original: SavedLayoutDocument, _ captured: SavedLayoutDocument, to updated: SavedLayoutDocument,
+                        groups: ([AppPreference]) -> [String] = { _ in [] }) -> (closed: [String], gone: [String], ignored: [String]) {
+        func apps(_ slots: [SavedLayoutSlot]) -> [String] { slots.compactMap { if case let .app(id)? = $0.prefer.first { id } else { nil } } }
+        let ids = Set(updated.slots.map(\.id)), listed = updated.slots.flatMap(\.prefer)
+        let kept = Set((listed.compactMap { if case let .app(id) = $0 { id } else { nil } } + groups(listed)).map { $0.lowercased() })
+        func isLeftOut(_ app: String) -> Bool { !kept.contains(app.lowercased()) }
+        let here = apps(captured.slots), isOpen = Set(here.map { $0.lowercased() })
+        let gone = apps(original.slots.filter { !ids.contains($0.id) }).filter(isLeftOut), named = Set(gone.map { $0.lowercased() })
+        return (gone.filter { !isOpen.contains($0.lowercased()) }, gone.filter { isOpen.contains($0.lowercased()) },
+                here.filter { isLeftOut($0) && !named.contains($0.lowercased()) })
+    }
+
     static func updating(_ original: SavedLayoutDocument, from captured: SavedLayoutDocument) throws -> SavedLayoutDocument {
         let old = panes(original), new = panes(captured)
         let matches = try nearestOldPanes(old: old, new: new)

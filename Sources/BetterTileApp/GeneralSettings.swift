@@ -226,7 +226,7 @@ struct GeneralSettings: View {
             SettingsRow(
                 "Show overlays in screen recordings",
                 caption: "Includes the Layout Wheel, previews, drop cues and focus effects in recordings. "
-                    + "Tab bars, dividers and result pills you allow always show."
+                    + "Tab bars, dividers, setup progress and allowed result pills always show."
             ) {
                 Toggle("Show overlays in screen recordings", isOn: configurationBinding(\.showsOverlaysInScreenRecordings))
                     .labelsHidden()
@@ -431,7 +431,7 @@ struct GeneralSettings: View {
     static func startupIsAtDefault(configuration: BetterTileConfiguration, iconRawValue: String) -> Bool {
         !configuration.showDockIcon
             && !configuration.showsOverlaysInScreenRecordings
-            && configuration.resultPills == .always
+            && configuration.resultPills == .defaultValue
             && (AppIconStyle(rawValue: iconRawValue) ?? .defaultStyle) == .defaultStyle
     }
 
@@ -442,7 +442,7 @@ struct GeneralSettings: View {
         model.updateConfiguration {
             $0.showDockIcon = false
             $0.showsOverlaysInScreenRecordings = false
-            $0.resultPills = .always
+            $0.resultPills = .defaultValue
         }
         // Without a saved choice the default icon already shows. Saving one would let this reset, or the
         // next launch, replace a Finder icon the user set outside BetterTile.
@@ -520,38 +520,33 @@ extension GeneralSettings {
     }
 }
 
-/// The Result pills row: a segmented control with a caption for the chosen
-/// value. It is a top-aligned `SettingsRow`, so the control stays level with the
-/// title while the value caption grows.
+/// The segmented control needs most of a narrow page. Give the explanation
+/// the width of the row so it stays legible at the smallest Settings size.
 struct ResultPillsRow: View {
     @Binding var selection: ResultPillVisibility
 
-    static let title = "Result pills"
-    static let caption = "Short messages after a window action or Saved Layout, such as “Layout applied”."
-
-    /// The line under the caption for each value. Always adds none.
-    static func valueCaption(_ value: ResultPillVisibility) -> String? {
-        switch value {
-        case .always: nil
-        case .problemsOnly:
-            "Shows a pill only when an action fails or needs your attention. Undo stays in Settings › Saved Layouts."
-        case .never: "No pills. Saved Layout results and Undo stay in Settings › Saved Layouts."
+    private var help: String {
+        let choice = switch selection {
+        case .always: "Show all results, including successful actions."
+        case .problemsOnly: "Show only warnings and failures."
+        case .never: "Hide all result pills, including warnings and failures."
         }
+        return choice + " Save and Restore always show progress. Undo stays in Saved Layouts."
     }
 
     var body: some View {
-        SettingsRow(
-            Self.title,
-            caption: Self.caption,
-            valueCaption: Self.valueCaption(selection),
-            controlAlignment: .top
-        ) {
-            Picker(Self.title, selection: $selection) {
-                ForEach(ResultPillVisibility.allCases, id: \.self) { value in
-                    Text(value.title).tag(value)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow("Result pills") {
+                Picker("Result pills", selection: $selection) {
+                    ForEach(ResultPillVisibility.allCases, id: \.self) { value in
+                        Text(value.title).tag(value)
+                    }
                 }
+                .settingsSegmented()
             }
-            .settingsSegmented()
+            .accessibilityHint(help)
+            HelpText(help)
+                .padding(.bottom, SettingsMetrics.rowVerticalPadding)
         }
     }
 }

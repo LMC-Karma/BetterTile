@@ -33,7 +33,7 @@ import Testing
         let frame = try #require(commandFrame)
         #expect(frame != appliedFrame)
         #expect(result.placed == 0)
-        #expect(result.issues.contains { $0.message.contains("changed while applying") && $0.message.contains("Repair Layout") })
+        #expect(result.issues.contains { $0.message.contains("Another window action stopped the layout.") })
         #expect(model.savedLayoutSessions()[h.system.mainDisplay.id] == .manual)
         #expect(h.system.windows[0].frame == frame)
         #expect(h.system.frameWriteCounts.values.reduce(0, +) == commandWrites,

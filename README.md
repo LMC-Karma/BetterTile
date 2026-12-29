@@ -124,7 +124,7 @@
 <p align="center">
   Save a desktop's arrangement and bring it back with one click. <strong>Undo Apply</strong> puts the windows back.<br>
   Each pane can prefer apps or an <strong>App Group</strong>. Bind a layout to a set of displays to apply it when they connect.<br>
-  Apply never opens an app or takes a window from a desktop that is not on screen.<br>
+  <em>Next release:</em> Apply also brings windows from other desktops and opens an app that is closed.<br>
   <a href="docs/SAVED_LAYOUTS.md#desktop-workspaces">Desktop Workspaces</a> lets you name a Space, set its default and remember a different arrangement.
 </p>
 
@@ -333,8 +333,7 @@ input scope, network disclosure, private observations, and fallback behavior.
 These come from macOS or from the design. There is no setting that changes them.
 
 - **Windows stay on their desktop.** BetterTile does not move windows between
-  macOS desktops. *Next release:* it can visit only a desktop with an open
-  window, not an empty one.
+  macOS desktops.
 - **Tabbed needs Stage Manager off.** With Stage Manager on, dragging a group
   moves only its front window.
 - **Tab groups last until you quit.** Pane assignments, followed Saved Layouts
@@ -358,9 +357,16 @@ features that 0.7.4 does not have.
 - **A quick second click on the Desktop Bar does nothing.** *Next release.* While
   macOS slides to the new desktop, the bar moves away with the old one. Click
   again when the slide ends.
-- **The wrong window comes forward.** *Next release.* macOS chooses the window
-  when an app has windows on several desktops. BetterTile then says that it could
-  not verify the switch. Go to that desktop with macOS.
+- **BetterTile does not switch to another desktop.** *Next release.* It presses the
+  macOS shortcuts **Move left a space** and **Move right a space** for you. If they
+  are off, the message has a button that opens Keyboard Settings. Turn them on
+  under **Keyboard Shortcuts › Mission Control**. With several displays, keep the
+  pointer on the display that you want to switch. A remote-desktop or
+  virtual-machine app in front can take these keys for itself. Click another app
+  first.
+- **The switch passes other desktops.** *Next release.* With one display, turn on
+  **Switch to Desktop 1** and the others in the same list. BetterTile then goes
+  there directly.
 - **A shortcut stops before the window moves.** *Next release.* With Glide on, the
   action stops if the window changes size just as you press the shortcut. Press it
   again.
@@ -413,9 +419,15 @@ features that 0.7.4 does not have.
 
 ### Desktops
 
-- **Restore Setup did not bring everything back.** *Next release.* Apps decide
-  which documents they reopen, and BetterTile cannot move a window to its old
-  desktop. It names the app. Move the window with macOS, then restore again.
+- **Saved Layouts or Workspaces?** *Next release.* **Save Current Layout** keeps
+  the windows of one desktop as a layout that you can apply again on any desktop.
+  **Save Current Setup** in Workspaces keeps all desktops at once. **Restore
+  Setup** reopens the apps and restores the positions and modes.
+- **Restore Setup or a layout did not bring everything back.** *Next release.* A short note
+  names what was left out and why. Apps decide which documents they reopen. To
+  move a window to another desktop, BetterTile needs **Use desktop shortcuts** in
+  Desktop Bar settings and the shortcuts under **Mission Control** in the macOS
+  Keyboard settings.
 
 ### Still stuck?
 

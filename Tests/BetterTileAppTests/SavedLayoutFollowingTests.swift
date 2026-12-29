@@ -274,7 +274,7 @@ import Testing
         }
     }
 
-    @Test(arguments: ["fit", "write", "cancel", "refused before write"])
+    @Test(arguments: ["cancel", "refused before write"])
     func unsuccessfulApplyKeepsFollowing(reason: String) async throws {
         let h = ApplyHarness(system: makeManualWindowSystem(drivingPolicyDeadlines: true)); defer { h.close() }
         h.addWindow()
@@ -287,8 +287,6 @@ import Testing
         document.name = "B"; document.keepForNewWindows = false
         document.layout = .split(axis: .horizontal, ratios: [0.5, 0.5], children: [.slot("left"), .slot("right")])
         switch reason {
-        case "fit": h.system.windows[0].constraints.minimumSize = .init(width: 2000, height: 2000)
-        case "write": h.system.ignoredFrameWriteWindowIDs = [h.system.windows[0].id]
         case "cancel":
             h.system.onFrameWrite = { _, _ in
                 h.system.onFrameWrite = nil

@@ -203,6 +203,20 @@ struct PickerWindowDiscoveryTests {
         #expect(!AccessibilityWindowSystem.hasNoOrdinaryWindows(42, in: []))
     }
 
+    /// Every app has layer-zero strips for its menu bar, so a running app
+    /// without a window never looked windowless.
+    @MainActor @Test func menuBarStripsAndClosedWindowsAllowAWindowlessReopen() {
+        func row(_ number: Int, _ width: Double, _ height: Double) -> NSDictionary {
+            [kCGWindowOwnerPID: 42, kCGWindowLayer: 0, kCGWindowNumber: number,
+             kCGWindowBounds: CGRect(x: 0, y: 0, width: width, height: height).dictionaryRepresentation]
+        }
+        let strip = row(8, 1512, 33), window = row(9, 890, 949)
+        #expect(AccessibilityWindowSystem.hasNoOrdinaryWindows(42, in: [strip]))
+        #expect(!AccessibilityWindowSystem.hasNoOrdinaryWindows(42, in: [strip, window]))
+        #expect(!AccessibilityWindowSystem.hasNoOrdinaryWindows(42, in: [strip, window], unreachable: [8]))
+        #expect(AccessibilityWindowSystem.hasNoOrdinaryWindows(42, in: [strip, window], unreachable: [9]))
+    }
+
     @Test func anUndatedLaunchNeedsTheSameLiveAppInstance() {
         var compares = 0
         func same(_ result: Bool) -> Bool { compares += 1; return result }

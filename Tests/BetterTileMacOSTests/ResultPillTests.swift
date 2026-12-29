@@ -31,10 +31,12 @@ func resultPillIgnoresPreviousDismissalCompletion(hideBetweenResults: Bool) {
 }
 
 @MainActor
-private final class ResultPillTestPanel: NSPanel {
+final class ResultPillTestPanel: NSPanel {
     private(set) var isPresented = false
+    private(set) var orders = 0
 
-    override func orderFrontRegardless() { isPresented = true }
+    override var isVisible: Bool { isPresented }
+    override func orderFrontRegardless() { isPresented = true; orders += 1 }
     override func orderOut(_ sender: Any?) { isPresented = false }
 }
 
@@ -97,6 +99,21 @@ private func pillActions() -> [ResultPillAction] {
      ResultPillAction(title: "Details", accessibilityLabel: "Show Saved Layout details in Settings") {}]
 }
 
+/// The desktops change while a longer command runs. Its notice stays, below every title bar. A result belongs to one desktop.
+@MainActor @Test(.macOSTestApplication) func aNoticeStaysWhileTheDesktopsChange() {
+    let area = BTRect(x: 100, y: 30, width: 1400, height: 900)
+    let progress = ResultPillFeedback.progress("Restoring Desktop 2…", detail: "Press Escape to stop.")
+    #expect(ResultPillLayout.frame(for: progress, in: area).maxY == area.maxY - 24)
+    #expect(ResultPillLayout.frame(for: .success("Setup restored"), in: area).minY == area.minY + 24)
+    let panel = ResultPillTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    let controller = ResultPillController(panel: panel)
+    defer { controller.hide() }
+    controller.show(progress, in: area)
+    #expect(panel.collectionBehavior.contains(.canJoinAllSpaces) && panel.ignoresMouseEvents)
+    controller.show(.success("Setup restored"), in: area)
+    #expect(panel.collectionBehavior.contains(.moveToActiveSpace) && !panel.collectionBehavior.contains(.canJoinAllSpaces))
+}
+
 @MainActor @Test(.macOSTestApplication) func pillAcceptsThePointerOnlyWhileItHasButtons() {
     let panel = ResultPillTestPanel()
     let controller = ResultPillController(panel: panel)
@@ -156,3 +173,622 @@ private func pillActions() -> [ResultPillAction] {
     #expect(content.hitTest(NSPoint(x: 5, y: 5)) == nil)
 }
 
+// MARK: - Workspace Save and Restore progress
+
+private func setupProgress(_ operation: SetupProgress.Operation, message: String? = nil,
+                           detail: String = "Press Escape to stop.", desktop: Int? = 3,
+                           total: Int? = 8) -> ResultPillFeedback {
+    let step = message ?? "\(operation == .save ? "Checking" : "Restoring") Desktop \(desktop ?? 3)…"
+    return .progress(step, detail: detail, setup: SetupProgress(operation: operation, desktop: desktop, total: total))
+}
+
+/// A result's pending dismissal must not end a later Save or Restore.
+@MainActor @Test(.macOSTestApplication) func setupProgressStaysUntilItIsReplacedAndTheSmallCardLetsClicksThrough() async throws {
+    let clock = ManualClock()
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, clock: clock.clock, reduceMotion: { true })
+    defer { controller.hide() }
+    let display = layoutPillDisplay()
+    controller.overlayAppearance = OverlayAppearance(useLiquidGlass: false)
+    controller.show(.layoutResult(title: "Desk applied", detail: "3 placed", kind: .success, actions: pillActions()),
+                    on: display)
+    try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(20)))
+
+    controller.show(setupProgress(.save), on: display)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    #expect(clock.pendingSleepCount == 0)
+    #expect(panel.contentView is SetupProgressView)
+    #expect(panel.isPresented && panel.ignoresMouseEvents)
+    #expect(panel.collectionBehavior.contains(.canJoinAllSpaces) && panel.collectionBehavior.contains(.stationary))
+    #expect(!panel.collectionBehavior.contains(.moveToActiveSpace))
+
+    // Apply and Undo progress keeps its safety deadline.
+    controller.show(.progress("Applying Desk…", detail: "Press Escape to stop."), on: display)
+    try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(20)))
+    #expect(clock.nextSleepDeadline == clock.now.advanced(by: .seconds(120)))
+}
+
+@MainActor @Test(.macOSTestApplication) func setupProgressNamesTheCommandAndCountsOnlyKnownDesktops() throws {
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, reduceMotion: { true })
+    defer { controller.hide() }
+    controller.overlayAppearance = OverlayAppearance(useLiquidGlass: false)
+    func shown(_ feedback: ResultPillFeedback) throws -> SetupProgressView {
+        controller.show(feedback, on: layoutPillDisplay())
+        return try #require(panel.contentView as? SetupProgressView)
+    }
+    var view = try shown(setupProgress(.save, desktop: 1))
+    #expect(view.titleLabel.stringValue == "Saving your setup")
+    #expect(!view.statusLabel.isHidden && view.statusLabel.stringValue == "Desktop 1 of 8")
+    #expect(view.detailLabel.stringValue == "Press Escape to stop.")
+
+    view = try shown(setupProgress(.restore, detail: "BetterTile goes on by itself."))
+    #expect(view.titleLabel.stringValue == "Restoring your setup")
+    #expect(view.statusLabel.stringValue == "Desktop 3 of 8")
+    #expect(view.detailLabel.stringValue == "BetterTile goes on by itself.")
+
+    // A workspace name or display adds context. The desktop number still appears only once.
+    view = try shown(setupProgress(.restore, message: "Restoring Display 2 — Design · Desktop 3…"))
+    #expect(view.statusLabel.stringValue == "Desktop 3 of 8\nDisplay 2 — Design")
+    view = try shown(setupProgress(.save, message: "Checking Display 1 — Desktop 3…"))
+    #expect(view.statusLabel.stringValue == "Desktop 3 of 8\nDisplay 1")
+
+    // A step that is not the plain desktop announcement, such as a wait, still says why.
+    let wait = "Waiting because a password field is active…"
+    view = try shown(setupProgress(.restore, message: wait))
+    #expect(view.statusLabel.stringValue.contains(wait))
+
+    // An unknown position or total shows no count, also not the one from the step before.
+    let unknown: [(desktop: Int?, total: Int?)] = [(nil, 8), (3, nil), (nil, nil)]
+    for count in unknown {
+        _ = try shown(setupProgress(.restore))
+        view = try shown(setupProgress(.restore, message: "Checking the saved setup…",
+                                       desktop: count.desktop, total: count.total))
+        #expect(view.statusLabel.isHidden || !view.statusLabel.stringValue.contains(" of "),
+                "\(view.statusLabel.stringValue)")
+    }
+}
+
+/// A layer off screen drops its animations at the next commit, so one outer transaction holds them.
+@MainActor @Test(.macOSTestApplication) func setupArrowsTurnOnlyWhileSetupRunsAndMotionIsAllowed() throws {
+    CATransaction.begin()
+    defer { CATransaction.commit() }
+    var reducesMotion = true
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, reduceMotion: { reducesMotion })
+    defer { controller.hide() }
+    func show(_ feedback: ResultPillFeedback) { controller.show(feedback, on: layoutPillDisplay()) }
+    func arrows() throws -> CAShapeLayer { try #require(panel.contentView as? SetupProgressView).arrows }
+    let key = "SetupProgressTurn"
+
+    show(setupProgress(.save))
+    #expect(try arrows().animation(forKey: key) == nil)
+    controller.hide()
+
+    reducesMotion = false
+    show(setupProgress(.save, desktop: 1))
+    let turn = try #require(try arrows().animation(forKey: key) as? CABasicAnimation)
+    #expect(turn.keyPath?.hasPrefix("transform.rotation") == true)
+    #expect(turn.repeatCount == .infinity || turn.repeatDuration == .infinity)
+    // The next step must not start the turn again, which would make the arrows jump.
+    show(setupProgress(.save, desktop: 2))
+    #expect(try arrows().animation(forKey: key) === turn)
+
+    let hidden = try arrows()
+    controller.hide()
+    #expect(hidden.animation(forKey: key) == nil)
+
+    show(setupProgress(.restore))
+    let replaced = try arrows()
+    #expect(replaced.animation(forKey: key) != nil)
+    show(.success("Setup restored"))
+    #expect(replaced.animation(forKey: key) == nil)
+
+    // The user can turn on Reduce Motion while the command runs.
+    show(setupProgress(.restore))
+    #expect(try arrows().animation(forKey: key) != nil)
+    reducesMotion = true
+    show(setupProgress(.restore, desktop: 4))
+    #expect(try arrows().animation(forKey: key) == nil)
+}
+
+@MainActor @Test(.macOSTestApplication) func onlySetupProgressIsCentredAndOtherPillsReturnAfterIt() throws {
+    let mainFrame = try #require(NSScreen.screens.first?.frame)
+    let display = DisplaySnapshot(id: DisplayID(rawValue: "pill"), frame: BTRect(x: 0, y: 0, width: 1920, height: 1080),
+                                  visibleFrame: BTRect(x: 100, y: 30, width: 1400, height: 900))
+    let visible = CoordinateConverter.toAppKit(display.visibleFrame, mainScreenFrame: mainFrame)
+    let panel = ResultPillTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: true)
+    let controller = ResultPillController(panel: panel, reduceMotion: { true })
+    defer { controller.hide() }
+    let solid = OverlayAppearance(useLiquidGlass: false)
+    controller.overlayAppearance = solid
+
+    controller.show(setupProgress(.save), on: display)
+    #expect((panel.contentView as? SetupProgressView)?.overlayAppearance == solid)
+    #expect(abs(panel.frame.midX - visible.midX) <= 1)
+    #expect(abs(panel.frame.midY - visible.midY) <= 1)
+
+    controller.show(.progress("Applying Desk…", detail: "Press Escape to stop."), on: display)
+    #expect(panel.contentView is ResultPillContentView)
+    // AppKit counts up from the bottom. Apply stays below the windows' title bars.
+    #expect(abs(panel.frame.minY - (visible.minY + 24)) <= 1)
+
+    // A setting that changes during setup also reaches the pill that returns.
+    controller.show(setupProgress(.restore), on: display)
+    let changed = OverlayAppearance(strength: 1)
+    controller.overlayAppearance = changed
+    #expect((panel.contentView as? SetupProgressView)?.overlayAppearance == changed)
+    controller.show(.layoutResult(title: "Setup restored", detail: "1 window left out", kind: .warning,
+                                  actions: pillActions()), on: display)
+    let pill = try #require(panel.contentView as? ResultPillContentView)
+    #expect(pill.overlayAppearance == changed)
+    #expect(!panel.ignoresMouseEvents)
+    #expect(panel.collectionBehavior.contains(.moveToActiveSpace))
+    func buttons(in view: NSView) -> [NSButton] {
+        (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
+    }
+    #expect(buttons(in: pill).map(\.title) == ["Undo", "Details"])
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: [SetupProgress.Operation.save, .restore], [false, true])
+func setupSuccessStraightensBothArrowsIntoACheck(_ operation: SetupProgress.Operation, _ reduced: Bool) throws {
+    CATransaction.begin()
+    defer { CATransaction.commit() }
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, reduceMotion: { reduced })
+    defer { controller.hide() }
+    let area = layoutPillDisplay().visibleFrame
+    controller.show(setupProgress(operation), in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    let ignoresClicks = panel.ignoresMouseEvents
+    let symbol = try #require(view.arrows.path)
+    let startInk = try #require(view.arrows.strokeColor)
+    let frame = panel.frame
+    let saved = operation == .save
+    controller.show(.success(saved ? "Setup saved. 8 desktops." : "Setup restored on 8 desktops."),
+                    in: area, finishingSetup: operation)
+    #expect(panel.contentView === view && panel.frame == frame && panel.ignoresMouseEvents == ignoresClicks)
+    #expect(view.completed && view.detailLabel.isHidden)
+    #expect(view.titleLabel.stringValue == (saved ? "Setup saved" : "Setup restored"))
+    #expect(view.statusLabel.stringValue == "8 desktops.")
+    #expect(view.arrows.animation(forKey: "SetupProgressTurn") == nil)
+    let mark = try #require(view.arrows.path)
+    #expect(symbol != mark)
+    #expect(mark.boundingBoxOfPath == CGRect(x: 8, y: 13, width: 32, height: 22))
+    let finish = view.arrows.animation(forKey: "SetupProgressFinish") as? CAAnimationGroup
+    if reduced {
+        #expect(finish == nil)
+    } else {
+        let tint = try #require(finish?.animations?.compactMap { $0 as? CABasicAnimation }
+            .first { $0.keyPath == "strokeColor" })
+        #expect(tint.fromValue != nil && tint.toValue != nil)
+        #expect((view.arrows.strokeColor == startInk) == saved)
+        let path = try #require(finish?.animations?.compactMap { $0 as? CAKeyframeAnimation }
+            .first { $0.keyPath == "path" })
+        let shapes = try #require(path.values as? [CGPath])
+        #expect(shapes.first == symbol && shapes.last == mark)
+        var types: [[CGPathElementType]] = []
+        for shape in shapes {
+            var elements: [CGPathElementType] = []
+            shape.applyWithBlock { elements.append($0.pointee.type) }
+            types.append(elements)
+        }
+        #expect(types.allSatisfy { $0 == types.first })
+    }
+    let finishOldDismissal = controller.dismissalCompletion()
+    controller.show(setupProgress(saved ? .restore : .save), in: area)
+    finishOldDismissal()
+    #expect(panel.isPresented && !view.completed && !view.detailLabel.isHidden)
+    #expect(view.arrows.path == symbol)
+    #expect(view.arrows.animation(forKey: "SetupProgressFinish") == nil)
+    #expect((view.arrows.animation(forKey: "SetupProgressTurn") == nil) == reduced)
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: ["warning", "failed", "other command", "cancelled"])
+func anIncompleteSetupNeverShowsTheCheckmark(_ reason: String) throws {
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, reduceMotion: { true })
+    defer { controller.hide() }
+    let area = layoutPillDisplay().visibleFrame
+    controller.show(setupProgress(.restore), in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    switch reason {
+    case "warning":
+        controller.show(.layoutResult(title: "Setup restored", detail: "One window stayed put.",
+                                      kind: .warning, actions: pillActions()), in: area, finishingSetup: .restore)
+        #expect(!panel.ignoresMouseEvents)
+    case "failed": controller.show(.failure("Nothing was restored."), in: area, finishingSetup: .restore)
+    case "other command": controller.show(.success("Setup saved."), in: area, finishingSetup: .save)
+    default: controller.hide()
+    }
+    #expect(!view.completed && view.arrows.animationKeys()?.isEmpty != false)
+    #expect(panel.contentView is ResultPillContentView)
+}
+
+/// A shape can have the right path and animations yet sit behind the opaque backing plate.
+@MainActor @Test(.macOSTestApplication, .macOSUI)
+func setupSymbolsAreVisibleAboveTheBackingPlate() throws {
+    let panel = ResultPillTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: true)
+    panel.appearance = NSAppearance(named: .darkAqua)
+    let controller = ResultPillController(panel: panel, reduceMotion: { true })
+    defer { controller.hide() }
+    controller.overlayAppearance = OverlayAppearance(useLiquidGlass: false)
+    let area = layoutPillDisplay().visibleFrame
+    controller.show(setupProgress(.restore), in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    func visibleInk() throws -> Int {
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let rect = view.arrows.frame
+        let width = Int(rect.width), height = Int(rect.height)
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: -rect.minX, y: -rect.minY)
+        view.layer?.render(in: context)
+        let rgba = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        // Both the blue arrows and the green check have more green and blue than red.
+        return stride(from: 0, to: width * height * 4, by: 4).count { i in
+            Int(rgba[i + 1]) - Int(rgba[i]) > 40 && Int(rgba[i + 2]) - Int(rgba[i]) > 40
+        }
+    }
+    #expect(try visibleInk() > 50)
+    controller.show(.success("Setup restored on 8 desktops."), in: area, finishingSetup: .restore)
+    #expect(try visibleInk() > 50)
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: [false, true])
+func theCheckPreservesTheResultUnlessAnotherCommandStarts(_ replaced: Bool) async throws {
+    let clock = ManualClock()
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, clock: clock.clock, reduceMotion: { true })
+    defer { controller.hide() }
+    controller.overlayAppearance = OverlayAppearance(useLiquidGlass: false)
+    let area = layoutPillDisplay().visibleFrame
+    controller.show(setupProgress(.save), in: area)
+    let result = ResultPillFeedback.layoutResult(title: "Setup saved.", detail: "2 displays", kind: .success,
+                                                  actions: pillActions())
+    controller.show(result, in: area, finishingSetup: .save)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    #expect(view.completed && panel.ignoresMouseEvents)
+    try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(20)))
+    if replaced { controller.show(setupProgress(.restore), in: area) }
+    clock.advance(by: .milliseconds(1_160))
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    if replaced {
+        #expect(panel.contentView === view && panel.ignoresMouseEvents && !view.completed)
+        #expect(view.titleLabel.stringValue == "Restoring your setup")
+    } else {
+        try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(20)))
+        #expect(panel.contentView is ResultPillContentView && !panel.ignoresMouseEvents)
+    }
+}
+
+private func appsProgress(_ operation: SetupProgress.Operation = .restore,
+                          desktop: Int = 1, apps: [String] = ["mail", "notes"],
+                          active: String? = nil, opening: Bool = false, waiting: Bool = false) -> ResultPillFeedback {
+    let setup = SetupProgress(operation: operation, desktop: desktop, total: 4, applications: apps,
+                              activeApplication: active, isOpeningApplication: opening, isWaitingForUser: waiting)
+    let step = waiting ? "Waiting while you type or click…" : "\(operation == .save ? "Checking" : "Restoring") Desktop \(desktop)…"
+    return .progress(step, detail: "Press Escape to stop.", setup: setup)
+}
+
+/// Activation can move to another app as a desktop comes into view. No icon, a busy app,
+/// the next desktop and the trip home must keep the same panel and the same turn.
+@MainActor @Test(.macOSTestApplication, arguments: [SetupProgress.Operation.save, .restore])
+func theSetupBackdropKeepsItsPlaceAndMotionThroughoutASwitch(_ operation: SetupProgress.Operation) throws {
+    CATransaction.begin()
+    defer { CATransaction.commit() }
+    let panel = ResultPillTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: true)
+    let controller = ResultPillController(panel: panel, reduceMotion: { false }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let area = layoutPillDisplay().visibleFrame
+    let travel = ResultPillFeedback.progress("Checking desktops…", detail: "Press Escape to stop.",
+                                            setup: .init(operation: operation))
+    controller.show(travel, in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    view.layoutSubtreeIfNeeded()
+    let frame = panel.frame, point = view.arrows.position
+    let turn = try #require(view.arrows.animation(forKey: "SetupProgressTurn"))
+    #expect(!panel.hidesOnDeactivate && !panel.hasShadow)
+    #expect(view.detailLabel.stringValue == "Press Escape to stop.")
+    #expect(panel.animationBehavior == .none)
+    for next in [appsProgress(operation), appsProgress(operation, active: "mail"),
+                 appsProgress(operation, desktop: 2, apps: []), appsProgress(operation, desktop: 3),
+                 travel, appsProgress(operation, desktop: 4, apps: ["mail"]), travel] {
+        controller.show(next, in: area)
+        view.layoutSubtreeIfNeeded()
+        #expect(panel.frame == frame && frame.width == area.size.width && frame.height == area.size.height)
+        #expect(view.arrows.position == point && view.arrows.animation(forKey: "SetupProgressTurn") === turn)
+        #expect(panel.contentView === view && !panel.ignoresMouseEvents && panel.orders == 1)
+    }
+}
+
+@MainActor @Test(.macOSTestApplication)
+func setupRevealsWindowsWithoutClickingAnythingBehindTheBackdrop() throws {
+    let panel = ResultPillTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    let controller = ResultPillController(panel: panel, reduceMotion: { false }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let area = layoutPillDisplay().visibleFrame
+    controller.show(appsProgress(), in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    view.layoutSubtreeIfNeeded()
+    let turn = try #require(view.arrows.animation(forKey: "SetupProgressTurn"))
+    #expect(!panel.ignoresMouseEvents && view.hitTest(CGPoint(x: 20, y: 40)) === view)
+    let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    view.mouseDown(with: click)
+    controller.show(appsProgress(desktop: 2), in: area)
+    #expect(panel.ignoresMouseEvents && view.hitTest(.zero) == nil && panel.hasShadow)
+    #expect(panel.frame.size == SetupProgress.cardSize && !view.detailLabel.stringValue.contains("Click"))
+    #expect(view.arrows.animation(forKey: "SetupProgressTurn") === turn)
+    controller.show(.success("Setup restored on 4 desktops."), in: area, finishingSetup: .restore)
+    #expect(panel.frame.size == SetupProgress.cardSize && view.completed)
+    controller.show(appsProgress(.save), in: area)
+    #expect(panel.frame.width == area.size.width && !panel.ignoresMouseEvents)
+    controller.hide()
+    #expect(panel.ignoresMouseEvents && !panel.isPresented)
+}
+
+@MainActor @Test(.macOSTestApplication)
+func setupKeepsTheActiveAppInABoundedRow() throws {
+    let ids = ["A", "b", "A", "", "a", "C", "d", "E", "F", "g", "H", "I"]
+    let item = try #require(appsProgress(apps: ids, active: "h").setup)
+    #expect(item.applications == ["A", "b", "C", "d", "E", "F", "g", "H", "I"])
+    #expect(item.activeApplication == "H")
+    #expect(SetupApplicationStrip.visible(item) == ["A", "b", "C", "d", "E", "H"])
+    let row = SetupApplicationStrip(load: nil)
+    row.update(item, newDesktop: false, animated: false)
+    #expect(row.overflow == 3 && row.current.sublayers?.count == 7)
+    #expect(row.current.sublayers?[5].borderWidth == 1.8)
+    let unknown = try #require(appsProgress(apps: ids, active: "other").setup)
+    #expect(unknown.activeApplication == nil)
+    #expect(SetupApplicationStrip.visible(unknown).last == "F")
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: [true, false])
+func setupShowsMissedAppsAndDetailsInTheSamePanel(_ hasProgress: Bool) throws {
+    let panel = ResultPillTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    let controller = ResultPillController(panel: panel, reduceMotion: { false }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let display = layoutPillDisplay()
+    let log = PillLog()
+    let details = ResultPillAction(title: "Details", accessibilityLabel: "Show Details") { log.entries.append("details") }
+    let issue = SetupIssue(operation: .restore, reason: "Some windows are missing.",
+                           missedApplications: [("com.example.Notes", "Notes"), ("com.example.Mail", "Mail")], details: details)
+    if hasProgress {
+        controller.show(appsProgress(), on: display)
+        #expect(abs(panel.frame.height - display.frame.size.height) < 0.5)
+    }
+    let first = panel.contentView
+    controller.show(.failure(title: "Restore incomplete", detail: issue.reason), in: display.visibleFrame, setupIssue: issue)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    view.layoutSubtreeIfNeeded()
+    let result = try #require(view.issueView)
+    #expect(!view.completed && !panel.ignoresMouseEvents)
+    #expect(!hasProgress || view === first)
+    #expect(view.showsBackdrop == hasProgress && panel.orders == 1)
+    #expect(view.arrows.animationKeys()?.isEmpty != false)
+    #expect(result.summary.stringValue == "Notes · Mail")
+    #expect(result.strip.identifiers == ["com.example.Notes", "com.example.Mail"])
+    #expect(result.details.frame.maxY < result.summary.frame.minY)
+    #expect(view.hitTest(.init(x: result.details.frame.midX, y: result.details.frame.midY)) === result.details)
+    result.details.performClick(nil)
+    #expect(log.entries == ["details"])
+    #expect(!panel.isPresented && panel.ignoresMouseEvents && view.issueView == nil)
+}
+
+@MainActor @Test(.macOSTestApplication)
+func setupKeepsTheFullDisplayThroughDockChangesAndClearsTheLastResult() throws {
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, reduceMotion: { true }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let first = layoutPillDisplay()
+    controller.show(appsProgress(), on: first)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    let frame = panel.frame
+    let next = DisplaySnapshot(id: first.id, frame: first.frame,
+                               visibleFrame: BTRect(x: 96, y: 23, width: 1824, height: 1057))
+    controller.show(appsProgress(desktop: 2, apps: []), on: next)
+    #expect(panel.frame == frame && panel.orders == 1)
+    let issue = SetupIssue(operation: .restore, reason: "Check your displays.", details: pillActions()[1])
+    controller.show(.failure(title: "Incomplete", detail: issue.reason), in: next.visibleFrame, setupIssue: issue)
+    #expect(view.issueView?.summary.stringValue == issue.reason && !view.completed)
+    let oldDismissal = controller.dismissalCompletion()
+    controller.show(appsProgress(.save), on: next)
+    oldDismissal()
+    #expect(panel.isPresented && view.issueView == nil && !view.titleLabel.isHidden && !view.completed)
+    #expect(view.strip.identifiers == ["mail", "notes"])
+}
+
+@MainActor @Test(.macOSTestApplication, arguments: [SetupProgress.Operation.save, .restore], [false, true])
+func setupShowsOnlyThisDesktopAndOneEarlierRow(_ operation: SetupProgress.Operation, _ reduceMotion: Bool) throws {
+    CATransaction.begin()
+    defer { CATransaction.commit() }
+    let panel = ResultPillTestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    let controller = ResultPillController(panel: panel, reduceMotion: { reduceMotion }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let area = BTRect(x: -900, y: 42, width: 840, height: 690)
+    controller.show(appsProgress(operation), in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    view.layoutSubtreeIfNeeded()
+    #expect(view.showsAppCard && panel.frame.width == area.size.width)
+    #expect(!panel.hasShadow && !panel.ignoresMouseEvents && view.hitTest(.zero) === view)
+    #expect(view.statusLabel.stringValue == "Desktop 1 of 4\n2 apps")
+    let strip = view.strip
+    let first = strip.current
+    #expect(strip.previous == nil && strip.identifiers == ["mail", "notes"])
+    controller.show(appsProgress(operation, active: operation == .restore ? "mail" : nil), in: area)
+    #expect(strip.current === first && strip.previous == nil)
+    controller.show(appsProgress(operation, desktop: 2, apps: ["maps"]), in: area)
+    view.layoutSubtreeIfNeeded()
+    #expect(strip.previous === first && strip.identifiers == ["maps"])
+    #expect((first.animation(forKey: "transform") == nil) == reduceMotion)
+    #expect((strip.current.animation(forKey: "position.y") == nil) == reduceMotion)
+    #expect(first.position.y > strip.current.position.y && first.transform.m11 < 1)
+    #expect(first.sublayers?.allSatisfy { $0.borderWidth == 0 } == true)
+    #expect(view.statusLabel.stringValue == "Desktop 2 of 4\n1 app")
+    let second = strip.current
+    controller.show(appsProgress(operation, desktop: 3, apps: ["photos"]), in: area)
+    #expect(strip.previous === second && first.superlayer == nil)
+    #expect(strip.layer.sublayers?.count == 2)
+    // An empty desktop has no app icons from the previous desktop.
+    controller.show(appsProgress(operation, desktop: 4, apps: []), in: area)
+    view.layoutSubtreeIfNeeded()
+    #expect(strip.previous == nil && strip.identifiers.isEmpty)
+    #expect(view.statusLabel.stringValue == "Desktop 4 of 4")
+    controller.show(appsProgress(operation, desktop: 3, apps: ["photos"]), in: area)
+    // Desktop numbers on a second display have nothing to do with the first one.
+    let other = BTRect(x: 0, y: 0, width: 1170, height: 775)
+    controller.show(appsProgress(operation, desktop: 4, apps: ["mail"]), in: other)
+    view.layoutSubtreeIfNeeded()
+    #expect(strip.previous == nil && strip.identifiers == ["mail"])
+    controller.show(.success("4 desktops"), in: other, finishingSetup: operation)
+    view.layoutSubtreeIfNeeded()
+    #expect(view.completed && view.showsAppCard && strip.layer.opacity == 0)
+    #expect((view.arrows.animation(forKey: "SetupProgressFinish") == nil) == reduceMotion)
+    controller.show(.failure("Stopped"), in: other)
+    #expect(panel.hasShadow && panel.contentView is ResultPillContentView)
+    #expect(strip.identifiers.isEmpty && strip.previous == nil)
+}
+
+@MainActor @Test(.macOSTestApplication)
+func theSetupCardUsesLessRoomDuringQuestionsAndOnNarrowDisplays() throws {
+    let panel = ResultPillTestPanel()
+    var options: PopupGlass.DisplayOptions = (false, false)
+    let controller = ResultPillController(panel: panel, reduceMotion: { true }, displayOptions: { options })
+    defer { controller.hide() }
+    let area = layoutPillDisplay().visibleFrame
+    controller.show(appsProgress(), in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    try #require(view.showsAppCard)
+    controller.show(appsProgress(waiting: true), in: area)
+    #expect(!view.showsAppCard && panel.hasShadow && panel.frame.width < SetupProgress.cardSize.width)
+    #expect(view.strip.identifiers.isEmpty && view.statusLabel.stringValue.contains("type or click"))
+    controller.show(appsProgress(), in: area)
+    #expect(view.showsAppCard && !view.showsBackdrop)
+    for value in [(true, false), (false, true)] {
+        options = value
+        controller.show(appsProgress(), in: area)
+        #expect(view.showsAppCard && view.strip.identifiers == ["mail", "notes"])
+    }
+    options = (false, false)
+    controller.show(appsProgress(), in: area)
+    #expect(view.showsAppCard)
+    controller.overlayAppearance = OverlayAppearance(useLiquidGlass: false)
+    #expect(view.showsAppCard && panel.frame.size == SetupProgress.cardSize)
+    controller.overlayAppearance = .init()
+    #expect(view.showsAppCard)
+    controller.show(appsProgress(), in: .init(x: 0, y: 0, width: 430, height: 340))
+    #expect(!view.showsAppCard && view.strip.identifiers.isEmpty)
+}
+
+#if DEBUG && (BETTERTILE_LOCAL_SETUP_LAYER || BETTERTILE_TEST_HOOKS)
+@MainActor @Test(.macOSTestApplication, arguments: [UInt64(0), .max, 45, 92, 93])
+func setupPanelSessionOwnsOnlyANewLayer(_ reply: UInt64) {
+    let panel = ResultPillTestPanel()
+    panel.isReleasedWhenClosed = false
+    let log = PillLog()
+    let ops = SetupLayerOperations(
+        create: { reply },
+        show: { log.entries.append("show \($0)") },
+        attach: { log.entries.append("attach \($1) to \($0)") },
+        verify: { log.entries.append("verify \($1) on \($0)"); return reply == 93 },
+        destroy: { log.entries.append("destroy \($0)") }
+    )
+    #expect(ops.open(panel: panel, number: 0, desktops: [45]) == nil)
+    #expect(ops.open(panel: panel, number: 19, desktops: []) == nil)
+    let session = ops.open(panel: panel, number: 19, desktops: [45])
+    #expect((session != nil) == (reply == 93))
+    session?.close()
+    session?.close()
+    #expect(session?.isAttached() != true)
+    let expected = ["show \(reply)", "attach 19 to \(reply)", "verify 19 on \(reply)", "destroy \(reply)"]
+    #expect(log.entries == ([92, 93].contains(reply) ? expected : []))
+}
+#endif
+
+@MainActor @Test(.macOSTestApplication, arguments: ["hide", "lost", "finish", "lost at finish", "new command", "pill"])
+func setupPanelSessionEndsOnceAndNeverOwnsAnotherNotice(_ reason: String) throws {
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, reduceMotion: { true }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let area = layoutPillDisplay().visibleFrame
+    var opened = [ResultPillTestPanel](), closed = 0, attached = true
+    controller.makeSetupSession = { _ in
+        let fresh = ResultPillTestPanel()
+        fresh.isReleasedWhenClosed = false
+        fresh.orderFrontRegardless()
+        opened.append(fresh)
+        return SetupPanelSession(panel: fresh, verify: { attached }, release: { closed += 1 })
+    }
+    let travel = ResultPillFeedback.progress("Checking desktops…", detail: "Press Escape to stop.",
+                                            setup: .init(operation: .save, maySwitchDesktops: true))
+    controller.show(travel, in: area)
+    let first = try #require(opened.first)
+    let view = try #require(first.contentView as? SetupProgressView)
+    controller.show(travel, in: area)
+    #expect(opened.count == 1 && first.orders == 1 && view.showsBackdrop && !panel.isPresented)
+    #expect(first.contentView === view && closed == 0)
+    switch reason {
+    case "lost":
+        attached = false
+        controller.show(travel, in: area)
+        controller.show(travel, in: area)
+        #expect(panel.isPresented && panel.ignoresMouseEvents && !controller.coversDesktop && closed == 1)
+    case "finish", "lost at finish", "new command":
+        attached = reason != "lost at finish"
+        controller.show(.success("Setup saved."), in: area, finishingSetup: .save)
+        if attached {
+            #expect(view.completed && first.isPresented && closed == 0)
+        } else {
+            #expect((panel.contentView as? SetupProgressView)?.completed == true && closed == 1)
+        }
+        if reason == "new command" {
+            let previous = controller.dismissalCompletion()
+            controller.show(travel, in: area)
+            previous()
+            #expect(opened.count == 2 && closed == 1 && controller.coversDesktop)
+        }
+    case "pill":
+        controller.show(.failure("No window"), in: area)
+        #expect(panel.contentView is ResultPillContentView && panel.isPresented && closed == 1)
+    default: break
+    }
+    controller.hide()
+    controller.hide()
+    #expect(closed == opened.count && opened.count == (reason == "new command" ? 2 : 1))
+    #expect(opened.allSatisfy { !$0.isPresented && $0.contentView == nil })
+}
+
+@MainActor @Test(.macOSTestApplication)
+func aStalledAppUncoversTheDesktopWithoutEndingRestore() async throws {
+    let clock = ManualClock()
+    let panel = ResultPillTestPanel()
+    let controller = ResultPillController(panel: panel, clock: clock.clock, reduceMotion: { true }, displayOptions: { (false, false) })
+    defer { controller.hide() }
+    let area = layoutPillDisplay().visibleFrame
+    // Moving across several desktops can take longer than opening an app.
+    // Only the latter may leave a question waiting behind the cover.
+    controller.show(appsProgress(active: "mail"), in: area)
+    let view = try #require(panel.contentView as? SetupProgressView)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    clock.advance(by: .seconds(3))
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    #expect(view.showsBackdrop)
+    controller.show(appsProgress(active: "notes", opening: true), in: area)
+    try #require(await clock.waitForSleepers(count: 1, timeout: .seconds(10)))
+    #expect(view.showsAppCard && clock.nextSleepDeadline == clock.now.advanced(by: .seconds(2)))
+    clock.advance(by: .seconds(2))
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    #expect(!view.showsAppCard && panel.isPresented && !view.completed)
+    controller.show(appsProgress(active: "notes", opening: true), in: area)
+    #expect(!view.showsAppCard)
+    controller.show(appsProgress(desktop: 2), in: area)
+    #expect(view.showsAppCard && !view.showsBackdrop)
+    controller.show(.failure("Cancelled"), in: area, finishingSetup: .restore)
+    #expect(!view.completed && panel.contentView is ResultPillContentView)
+}

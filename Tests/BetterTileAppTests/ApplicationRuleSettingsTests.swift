@@ -138,7 +138,7 @@ import Testing
         // schema change: the older build ignores it.
         #expect(saved.removeValue(forKey: "keepsDesktopLayoutsAcrossDisplays") as? Bool == true)
         #expect(saved.removeValue(forKey: "showsOverlaysInScreenRecordings") as? Bool == false)
-        #expect(saved.removeValue(forKey: "resultPills") as? String == "always")
+        #expect(saved.removeValue(forKey: "resultPills") as? String == "problemsOnly")
         #expect(saved.removeValue(forKey: "focusHalo") as? String == "afterActions")
         #expect((saved.removeValue(forKey: "focusEffects") as? [String: Any])?["border"] as? String == "off")
         #expect(saved.removeValue(forKey: "showRepairMenuBarItem") as? Bool == true)

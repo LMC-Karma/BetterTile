@@ -23,5 +23,5 @@ func savedLayoutApplyStopsItsBatchWhenNativeOwnershipChanges(mode: LayoutMode) a
     #expect(result.placed == 0)
     #expect(h.system.frameWriteCounts.values.reduce(0, +) == 1)
     #expect(h.system.raiseRequests.isEmpty)
-    #expect(model.statusMessage?.contains("Repair Layout") == true)
+    #expect(model.statusMessage?.hasSuffix("You went to another desktop, so the layout stopped. Some windows stayed where the layout put them. Undo puts them back.") == true)
 }
