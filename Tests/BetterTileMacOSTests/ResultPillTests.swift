@@ -780,13 +780,13 @@ func setupPanelHandsTheResultToTheCardWithoutCoveringAgain(_ reason: String) thr
     let controller = ResultPillController(panel: ordinary, reduceMotion: { true }, displayOptions: { (false, false) })
     defer { controller.hide() }
     var attempts = 0, closed = 0
-    var detectsMove = false
+    var attachedFrame: CGRect?
     controller.makeSetupSession = { _ in
         attempts += 1
         if reason == "unavailable" { return nil }
         temporary.orderFrontRegardless()
         return SetupPanelSession(panel: temporary, verify: {
-            !detectsMove || temporary.frame.minX < 2000
+            attachedFrame == nil || temporary.frame == attachedFrame
         }, release: { closed += 1 })
     }
     var area = layoutPillDisplay().visibleFrame
@@ -801,8 +801,11 @@ func setupPanelHandsTheResultToTheCardWithoutCoveringAgain(_ reason: String) thr
     case "input": update(wait: true)
     case "appearance": controller.overlayAppearance = OverlayAppearance(useLiquidGlass: false)
     case "lost after move":
-        detectsMove = true
-        area.origin.x = 2300
+        // AppKit can constrain a synthetic second display to the runner's screen.
+        // Lose attachment only after the panel actually changes frame.
+        attachedFrame = temporary.frame
+        area.origin.x += 160
+        area.size.width -= 320
         update()
     case "incomplete":
         let issue = SetupIssue(operation: .restore, reason: "Notes did not open.",
