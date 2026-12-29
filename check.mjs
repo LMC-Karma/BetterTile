@@ -84,7 +84,7 @@ assert(html.includes('Update checks'),'Privacy copy explains update checks');
 assert(!/\b(?:Bento|ghost preview)\b/i.test(visibleText(html)),'Visible copy uses Adaptive and Resize Preview');
 assert(!/theme-toggle|data-theme="light"/.test(html),'Midnight only');
 const videos = [...html.matchAll(/<video\b[^>]*>/g)].map(([tag]) => tag);
-assert.equal(videos.length,12,'The tour and eleven feature videos');
+assert.equal(videos.length,23,'The tour and 22 feature videos');
 for (const tag of videos) {
   assert(/\bmuted\b/.test(tag) && /\bplaysinline\b/.test(tag) && /preload="none"/.test(tag) && !/\bautoplay\b/.test(tag),`Silent, inline, lazy video without autoplay: ${tag.slice(0, 80)}`);
   assert(/poster="assets\/media\/[\w-]+\.jpg"/.test(tag),'Each video has a local poster');
@@ -96,9 +96,11 @@ const panels = [...html.matchAll(/<article id="([^"]+)"><figure/g)].map(match =>
 assert.deepEqual(panels, choices, 'Each choice has a demo in the player');
 const slides = [...html.matchAll(/<article id="([^"]+)" class="feature slide"/g)].map(match => match[1]);
 const dots = [...html.matchAll(/class="rail-dot"[^>]*aria-controls="([^"]+)"/g)].map(match => match[1]);
-assert.equal(slides.length, 7, 'Seven feature demos');
+assert.equal(slides.length, 10, 'Ten feature demos');
 assert.deepEqual(dots, slides, 'Each progress dot targets its slide in order');
-assert.equal(new Set([...choices, ...slides]).size, videos.length, 'All demos have distinct targets');
+const cards = [...html.matchAll(/<article id="([^"]+)" class="feature card(?: card-lead)?"/g)].map(match => match[1]);
+assert.equal(cards.length, 8, 'Eight demo cards');
+assert.equal(new Set([...choices, ...slides, ...cards]).size, videos.length, 'All demos have distinct targets');
 assert(html.includes('aria-label="Play carousel"'), 'Playback control for the carousel');
 assert(html.includes('<source src="assets/media/overview.mp4"'),'The tour is the overview video');
 // Phones (600 px and narrower) get the small -phone encode; the desktop file stays the fallback after it.
@@ -109,9 +111,9 @@ for (const [, inner] of html.matchAll(/<video\b[^>]*>([\s\S]*?)<\/video>/g)) {
 }
 // Every Play/Pause button names its own video.
 const playLabels = [...html.matchAll(/<button class="play"[^>]*>/g)].map(([tag]) => [tag.match(/data-label-play="([^"]+)"/)?.[1], tag.match(/data-label-pause="([^"]+)"/)?.[1]]);
-assert.equal(playLabels.length,12,'One Play/Pause button per video');
+assert.equal(playLabels.length,23,'One Play/Pause button per video');
 for (const [play,pause] of playLabels) assert(play && pause && pause === play.replace(/^Play/,'Pause'),`Play/Pause labels: ${play} / ${pause}`);
-assert.equal(new Set(playLabels.map(([play]) => play)).size,12,'Play buttons have distinct names');
+assert.equal(new Set(playLabels.map(([play]) => play)).size,23,'Play buttons have distinct names');
 // The silent tour has a real text description.
 const tourDescription = html.match(/aria-describedby="([\w-]+)"/)?.[1];
 assert(tourDescription && new RegExp(`<p[^>]*id="${tourDescription}"[^>]*>[^<]{200,}</p>`).test(html),'The tour has a text description');
@@ -120,7 +122,7 @@ for (const file of ['index.html','acknowledgements.html']) assert((await read(fi
 assert((await read('404.html')).includes(`href="${SITE}privacy.html"`),'404.html links the privacy notice');
 assert((await read('sitemap.xml')).includes(`<loc>${SITE}privacy.html</loc>`),'Sitemap lists the privacy notice');
 // The app README on main links these anchors and GIFs.
-for (const id of ['overview','features','bento','adaptive','linked','snapping','saved-layouts','tabbed','wheel','keyboard','more','install','privacy','faq'])
+for (const id of ['overview','features','bento','adaptive','linked','snapping','saved-layouts','workspaces','tabbed','wheel','keyboard','more','window-switcher','dock-previews','desktop-bar','focus-effects','glide','shortcuts','install','privacy','faq'])
   assert.equal((html.match(new RegExp(`\\sid="${id}"`,'g'))||[]).length,1,`Anchor #${id}`);
 for (const stem of gifs) await access(`assets/media/gifs/bettertile-${stem}.gif`);
 assert.deepEqual((await readdir('assets/media/gifs')).sort(),gifs.map(stem=>`bettertile-${stem}.gif`).sort(),'Only the GIFs the app README links are published');
