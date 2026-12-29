@@ -16,7 +16,7 @@ npm run dev       # preview at http://127.0.0.1:4188/
   absolute URLs because Pages serves it for any missing path.
 - `script.js` handles the menu, demo selection and video playback. It also
   plays the feature cards of a section one after the other. `carousel.js`
-  moves between the ten feature demos and tracks progress from each video.
+  moves between the nine feature demos and tracks progress from each video.
   `motion.js` handles the headline, scroll effects and FAQ.
   Check that only the visible demo plays, pausing stops progress, and
   reduced motion keeps demos paused until the visitor starts playback.

@@ -231,8 +231,8 @@ html:not(.js) .hero{padding-top:180px}
  .home .hero .wing.east{left:auto;right:-18%}
  .hero .action .req{color:#f5f7ff}
 }
-/* Only one play control when the dock is visible. */
-.js .stage:not(.away) .play{display:none}
+/* Keep one play control. Narrow screens need the full row for the six demos. */
+@media (width > 520px){.js .stage:not(.away) .play{display:none}}
 @media(min-width:1051px){
  .home .wing{width:30%;left:-8%}
  .home .east{left:auto;right:-8%}
@@ -252,6 +252,8 @@ html:not(.js) .hero{padding-top:180px}
 /* One fixed stage. The longest caption reserves its own space. */
 .js .screen{display:grid;grid-template-columns:minmax(0,1fr)}
 .js .screen>article{grid-area:1/1;min-width:0}
+/* A direct link to a video keeps its demo choices below the fixed header. */
+.js .screen :target{scroll-margin-top:86px}
 .js .screen>article[inert]{visibility:hidden;pointer-events:none}
 .screen .media,.screen .media-hero{width:100%;max-width:none}
 .screen .media:after{display:none}
@@ -277,6 +279,7 @@ html:not(.js) .hero{padding-top:180px}
  .hero .picker button{min-width:76px}
 }
 @media(max-width:720px){
+ .js .screen :target{scroll-margin-top:72px}
  .hero .dock{width:100%;gap:6px;margin-bottom:13px}
  .hero .picker{gap:2px;min-width:0}
  .hero .picker button{min-width:0;font-size:clamp(.7rem,3.24vw,.91rem);padding:5px 0 10px;gap:5px;min-height:59px}
@@ -360,7 +363,13 @@ html:not(.js) .hero{padding-top:180px}
 }
 @media(max-width:720px){
  .home .picker button:first-of-type{flex:1.28}
+ .home .picker button:last-of-type{flex:1.15}
  .home .hero .picker button{font-size:clamp(.68rem,3.15vw,.91rem)}
+}
+@media(max-width:520px){
+ .hero .transport{display:none}
+ .hero .picker{gap:0}
+ .hero .picker button{min-width:44px}
 }
 /* The header, section titles, and the two outer edges share the same measure. */
 .home .library h2{max-width:21ch;line-height:1.06;letter-spacing:-.039em}
@@ -530,4 +539,13 @@ details[open]:not([data-closing]) .faq-mark::after{transform:rotate(90deg) scale
  .sound{right:8px;bottom:8px;padding:0;justify-content:center}
  .sound span{display:none}
  .js .stage.away .sound{right:60px}
+}
+/* On phones, keep the demo unobstructed while the user follows the pointer. */
+@media(max-width:520px){
+ .js .stage{--caption-gap:14px}
+ .js .stage .caption{margin-top:var(--caption-gap);gap:6px}
+ .js .stage .caption h2{min-height:44px;align-content:center;padding-right:52px}
+ .js #tour .caption h2{padding-right:104px}
+ .js .stage .play,.js .stage .sound{top:calc(100% + 5px + var(--caption-gap));bottom:auto;right:-5px}
+ .js .stage .sound,.js .stage.away .sound{right:47px}
 }
