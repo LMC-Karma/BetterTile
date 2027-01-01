@@ -181,9 +181,12 @@ func setupTracksPermissionChangesAfterTheFastPollingWindow() async throws {
     #expect(model.refreshPermission())
     #expect(!model.hasScopedAccess)
     #expect(system.applicationObservationRepairs == before + 2)
+    #expect(model.statusMessage == BetterTileModel.accessibilityGranted)
+    model.statusMessage = "Unrelated command"
     system.accessibilityScope = .unknown
     #expect(model.refreshPermission())
     #expect(!model.hasScopedAccess)
+    #expect(model.statusMessage == "Unrelated command")
     let unknown = system.applicationObservationRepairs
     model.recheckAccessibilityPermission()
     #expect(system.applicationObservationRepairs == unknown + 1)

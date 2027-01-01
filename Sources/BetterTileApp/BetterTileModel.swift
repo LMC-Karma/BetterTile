@@ -3612,6 +3612,9 @@ final class BetterTileModel {
             // Switching between two sets of selected apps keeps the same
             // scope. Only retry declined registrations after a permission
             // change, a visit to System Settings or an explicit recheck.
+            if scopeChanged, statusMessage == Self.scopedAccessMessage || statusMessage == Self.accessibilityGranted {
+                statusMessage = accessGrantMessage
+            }
             if scopeChanged || (recheckApplications && trusted && scope != .allApplications) {
                 system.refreshApplicationObservers(repairingAccess: true)
             }
@@ -3631,7 +3634,7 @@ final class BetterTileModel {
             isWaitingForAccessibilityPermission = false
             permissionPollTask?.cancel()
             system.startWindowObservation()
-            statusMessage = hasScopedAccess ? Self.scopedAccessMessage : Self.accessibilityGranted
+            statusMessage = accessGrantMessage
             workspaceResumed?()
             if recoverWindows { refreshActiveWindows(force: true) }
             focusFrame.refresh()
@@ -3644,6 +3647,7 @@ final class BetterTileModel {
         return trusted
     }
 
+    private var accessGrantMessage: String { hasScopedAccess ? Self.scopedAccessMessage : Self.accessibilityGranted }
     static let scopedAccessMessage = "Only allowed apps can be managed. Review access in System Settings → Privacy & Security."
 
     func requestAccessibilityPermission() {
@@ -3672,7 +3676,7 @@ final class BetterTileModel {
 
     func recheckAccessibilityPermission() {
         if refreshPermission(recheckApplications: true) {
-            statusMessage = hasScopedAccess ? Self.scopedAccessMessage : Self.accessibilityGranted
+            statusMessage = accessGrantMessage
         } else {
             accessibilityCheckMessage = "Access is still off. Turn on BetterTile in Privacy & Security, then check again."
             statusMessage = accessibilityCheckMessage
