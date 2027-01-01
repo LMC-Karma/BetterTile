@@ -18,9 +18,11 @@ npm run dev       # preview at http://127.0.0.1:4188/
   loads the selected poster and those near the viewport. Playback starts
   on a click. The overview keeps native seeking and full screen. `carousel.js`
   moves between the nine feature demos and tracks progress from each video.
-  `motion.js` handles the headline, scroll effects and FAQ.
-  Check that only the visible demo plays, pausing stops progress, and
-  reduced motion keeps demos paused until the visitor starts playback.
+  `motion.js` adds scroll effects and animates the FAQ.
+  Check that only the visible demo plays and pausing stops progress.
+  Replay starts the first demo in one click. With reduced motion, each demo
+  waits for Play and Replay repeats only the selected demo.
+  Block the main script and check the site links, download and native video controls.
 - Product facts for the build: `content.mjs`. Brand page markup: `render.mjs`.
 - Generated files (`brand.html`, `sitemap.xml`, `robots.txt`, identity SVGs)
   are committed, because Pages serves the branch root. Do not edit them by

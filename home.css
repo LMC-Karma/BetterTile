@@ -211,6 +211,12 @@ body .trust h2{font-size:clamp(2rem,4.1vw,3.75rem)}
  .picker i,.wing,.wing b,.mark,.btn,.picker button,.picker button svg{transition:none!important}
  .picker button:hover svg,.hero .btn:hover{transform:none;scale:1}
 }
+/* Reserve the controls while the deferred script loads. Native controls
+   and all captions stay available if the script is blocked. */
+.js .dock[hidden]{display:flex!important;visibility:hidden}
+.js .dock[hidden]+.screen>article:not(:first-child){visibility:hidden}
+@media(max-width:820px){.js .menu-btn[hidden]{display:grid!important;visibility:hidden}}
+html:not(.js) video:not([poster]){background:#121d36}
 html:not(.js) .screen>*{margin-block:40px}
 html:not(.js) .bar-inner{flex-wrap:wrap}
 html:not(.js) .hero{padding-top:180px}
@@ -552,7 +558,8 @@ details[open]:not([data-closing]) .faq-mark::after{transform:rotate(90deg) scale
 /* A phone can pass the same download to a Mac. Keep the direct link available. */
 .share-mac{display:none}
 @media(max-width:720px),(any-pointer:coarse){
- .share-mac:not([hidden]){display:grid;justify-items:center;gap:3px;margin:4px auto 0}
+ .js .share-mac{display:grid!important;justify-items:center;gap:3px;margin:4px auto 0}
+ .js .share-mac[hidden]{visibility:hidden}
  .copy-link{font:600 .92rem var(--font);color:white;background:#0b1f6ec7;border:1px solid #ffffff61;border-radius:24px;cursor:pointer;padding:0 16px;min-height:44px}
  .share-mac input{width:min(95%,320px);font-size:1rem;user-select:all}
  .share-mac [role=status]:not(:empty){padding:6px 12px;border-radius:12px;color:white;background:#0b1f6e}

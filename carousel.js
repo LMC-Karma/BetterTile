@@ -1,5 +1,5 @@
 (() => {
-  if (!document.documentElement.classList.contains('js')) return
+  if (document.querySelector('.dock')?.hidden) return
   const section = document.querySelector('#library')
   const rail = section.querySelector('#slides')
   const slides = Array.from(rail.children)
@@ -13,6 +13,7 @@
   const clamp = i => Math.max(0, Math.min(i, last))
   let current = -1
   let target = null
+  let playOnArrival = null
   let points = []
   let drag = null
   let timer, frame
@@ -31,8 +32,8 @@
     return points.reduce((best, x, i) =>
       Math.abs(x-rail.scrollLeft) < Math.abs(points[best]-rail.scrollLeft) ? i : best, 0)
   }
-  function report(video) {
-    rail.dispatchEvent(new CustomEvent('centerchange', {detail:video}))
+  function report(video, play = false) {
+    rail.dispatchEvent(new CustomEvent('centerchange', {detail:{video,play}}))
   }
   // Sample playback itself so seeking, buffering and pauses cannot
   // put the indicator ahead of the clip. Only the active film needs a frame.
@@ -66,7 +67,9 @@
       status.textContent = dots[index].getAttribute('aria-label')
       if (videos[index].readyState) videos[index].currentTime = 0
     }
-    report(videos[index])
+    const play = index === playOnArrival
+    playOnArrival = null
+    report(videos[index], play)
     sync()
   }
   function depart() {
@@ -88,9 +91,11 @@
       if (Math.abs(rail.scrollLeft-points[index])<=2) land(index)
     }, 130)
   }
-  function go(index, instant = false) {
+  function go(index, instant = false, play = false) {
     clearTimeout(timer)
     target = clamp(index)
+    // Only an ended clip or Replay can ask the destination to start.
+    playOnArrival = play ? target : null
     const left = points[target]
     if (Math.abs(left-rail.scrollLeft)<=1 && !moving) {
       land(target)
@@ -119,7 +124,7 @@
     video.addEventListener('ended', () => {
       if (index!==current || moving) return
       sync()
-      if (!motion.matches && index<last) go(index+1)
+      if (!motion.matches && index<last) go(index+1,false,true)
     })
     dots[index].onclick = () => {
       revealFilm()
@@ -131,11 +136,15 @@
   }
   toggle.onclick = () => {
     if (videos[current].paused) revealFilm()
-    if (videos[current].ended && current===last && !motion.matches) go(0,true)
+    if (videos[current].ended && current===last && !motion.matches) go(0,true,true)
     else if (!moving) videos[current].click()
   }
-  document.addEventListener('visibilitychange',sync)
-  motion.addEventListener('change',sync)
+  function resetPlayback() {
+    playOnArrival = null
+    sync()
+  }
+  document.addEventListener('visibilitychange',resetPlayback)
+  motion.addEventListener('change',resetPlayback)
   section.addEventListener('keydown', event => {
     if (event.altKey || event.metaKey || event.ctrlKey || event.target.closest('video, input, a')) return
     const index = target ?? current
@@ -149,10 +158,10 @@
 
   // Touch and trackpads use native scrolling. A mouse can drag or select a neighbor.
   rail.addEventListener('wheel',event=>{
-    if (event.deltaX || event.shiftKey) target = null
+    if (event.deltaX || event.shiftKey) target = playOnArrival = null
   },{passive:true})
   rail.addEventListener('pointerdown', event => {
-    target = null
+    target = playOnArrival = null
     if (event.pointerType!=='mouse' || event.button || event.target.closest('button')) return
     drag = {x:event.clientX, left:rail.scrollLeft, index:current}
   })

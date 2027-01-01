@@ -63,26 +63,35 @@
     }
   })
 
-  let active=$('video',screen), centered=null, advance=false
+  let active=$('video',screen), centered=null
   const tour=$('#tour video'), sound=$('.sound')
   const poster=v=>{
     if(v.dataset.poster && !v.hasAttribute('poster'))v.poster=v.dataset.poster
   }
+  const railPosters=v=>{
+    const slide=v.closest('.slide')
+    for(const item of [slide?.previousElementSibling,slide,slide?.nextElementSibling]){
+      const film=item?.querySelector('video')
+      if(film)poster(film)
+    }
+  }
   // The other five main panels overlap. Only selecting one needs its poster.
   const near=new IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries)if(isIntersecting){
-      poster(target)
+      if(target===centered)railPosters(target)
+      else poster(target)
       near.unobserve(target)
     }
   },{rootMargin:'100px 0px'})
   // A user can start the carousel. Only the next film in that sequence
   // continues automatically. A page load, a hash or scrolling never starts it.
   $('#slides')?.addEventListener('centerchange',event=>{
-    if(centered!==event.detail)centered?.pause()
-    centered=event.detail
-    if(centered){
-      if(advance && !reduce.matches && !document.hidden && visible(centered))start(centered)
-      advance=false
+    const {video,play}=event.detail
+    if(centered!==video)centered?.pause()
+    centered=video
+    if(centered && !document.hidden && visible(centered)){
+      railPosters(centered)
+      if(play && !reduce.matches)start(centered)
     }
   })
   const sync=v=>{
@@ -103,7 +112,7 @@
     pauseOthers(v)
     poster(v)
     // WebKit can leave a newly selected file idle with no metadata.
-    if(v.readyState===0 && v.paused && v.networkState!==v.NETWORK_LOADING)v.load()
+    if(v.error || (v.readyState===0 && v.paused && v.networkState!==v.NETWORK_LOADING))v.load()
     v.play().catch(error=>{
       sync(v)
       if(error.name!=='AbortError' && error.name!=='NotAllowedError')unavailable(v)
@@ -121,12 +130,10 @@
     container.append(error)
   }
   function toggle(v){
-    advance=false
     if(v.paused)start(v)
     else v.pause()
   }
   function viewport(){
-    if(document.hidden)advance=false
     for(const v of videos){
       if(!v.paused && (document.hidden || !visible(v)))v.pause()
     }
@@ -141,9 +148,6 @@
     v.addEventListener('play',()=>{pauseOthers(v);sync(v)})
     v.addEventListener('playing',()=>$('.media-error',frame(v))?.remove())
     v.addEventListener('pause',()=>sync(v))
-    v.addEventListener('ended',()=>{
-      advance=v===centered && !reduce.matches && !!v.closest('.slide')?.nextElementSibling
-    })
     v.addEventListener('error',()=>unavailable(v))
     // With nested sources, the last source can fail without a video error.
     v.querySelector('source:last-of-type')?.addEventListener('error',()=>unavailable(v))
@@ -205,7 +209,6 @@
           glyph.animate([{transform:'none'},{transform:mid[key],offset:.45},{transform:end[key]??'none'}],{duration:420,easing:'ease-in-out'})
         }
       }
-      advance=false
       // The play button sits below the film on small screens.
       const bottom=Math.max(next.getBoundingClientRect().bottom,button(next).getBoundingClientRect().bottom)
       if(dock.getBoundingClientRect().top<78 || bottom>innerHeight){
@@ -242,7 +245,6 @@
   const io=new IntersectionObserver(viewport,{threshold:[0,.01,.1,.2,.28,.4,.5,.7,1],rootMargin:'-78px 0px 0px'})
   videos.forEach(v=>io.observe(v))
   reduce.addEventListener('change',()=>{
-    advance=false
     if(reduce.matches){light?.cancel();pauseOthers(null)}
   })
 })()
