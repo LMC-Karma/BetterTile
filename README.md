@@ -72,7 +72,8 @@
    **Check Again** if the page still asks for access.
 4. Choose **Manual** to place windows yourself, **Adaptive** to tile them
    automatically or **Tabbed** to group them in panes. The tour is optional.
-   To return later, open **Setup Assistant** from the BetterTile menu bar icon.
+   To return later, right-click the BetterTile menu bar icon and choose
+   **Setup Assistant**.
 
 ### Try two windows
 
@@ -150,8 +151,8 @@ You cannot drag tabs between displays.
 - **[Workspaces](docs/SAVED_LAYOUTS.md#desktop-workspaces)** remembers apps,
   window positions and modes across desktops. **Restore Setup** reopens
   available apps. Each app decides which documents to open. After a restart,
-  BetterTile matches desktops by position on each display. **Stop** leaves
-  completed changes in place.
+  BetterTile matches desktops by position on each display. Press **Escape**
+  or choose **Cancel** in Workspaces to stop. Completed changes stay in place.
 - **[Saved Layouts](https://lmc-karma.github.io/BetterTile/#saved-layouts)**
   keeps an arrangement for one desktop. **Apply** can open apps or bring
   windows from other desktops. **Undo Apply** can reverse eligible moves,
@@ -294,11 +295,13 @@ input scope, network disclosure, private APIs and fallback behavior.
 
 ### Permission
 
-- **Windows do not move.** Open **Setup Assistant** from BetterTile in the
-  menu bar. [Review the permission for your macOS version](#install), then
-  choose **Check Again**. If access covers selected apps, include both
-  apps you want to resize. Test a regular, resizable window in each app.
-  Check **Settings → Per-App Rules** for exclusions.
+- **Windows do not move.** Right-click the BetterTile menu bar icon and
+  choose **Setup Assistant**. [Review access for your macOS version](#install).
+  Choose **Check Again** if Setup still asks for access. If you selected
+  individual apps, include both apps you want to resize. Test a regular,
+  resizable window in each app. Check **Settings → Per-App Rules** for
+  exclusions. If you updated from an early self-signed beta, you may need
+  to [replace its old permission entry](#is-bettertile-notarized).
 - **I see icons but no window pictures.** Pictures need Screen
   Recording access and **Enable Window Previews…** in Settings → Window Previews.
   If macOS asks you to reopen BetterTile, do that first.
