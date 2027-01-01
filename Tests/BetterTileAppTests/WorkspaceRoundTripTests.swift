@@ -4423,25 +4423,32 @@ struct WorkspaceRoundTripTests {
         #expect(await world.save() == nil && world.prompts.isEmpty, "The new save is the one to compare with")
     }
 
+    /// Two desktops lose a Notes window. Only the first desktop has
+    /// another app to take its place. Mail has to be the window it moved.
+    @Test func aReplacementAndMovesShareARepeatedApp() {
+        let a = WorkspaceID(), b = WorkspaceID(), c = WorkspaceID()
+        func document(_ apps: [String]) -> SavedLayoutDocument {
+            .init(name: "Desktop", mode: .manual, slots: apps.enumerated().map {
+                SavedLayoutSlot(id: String($0.offset), bundleID: $0.element)
+            })
+        }
+        for apps in [["Notes", "Mail"], ["Mail", "Notes"]] {
+            let old = [a: document(apps), b: document(["Notes"])]
+            let moved = [a: document(["Safari"]), c: document(["Notes", "Mail"])]
+            for (before, after) in [(old, moved), (moved, old)] {
+                let loss = WorkspaceSetupLoss(from: before, to: after, order: [a, b, c], counts: { _ in true })
+                #expect(loss.desktops.isEmpty)
+            }
+        }
+    }
+
     /// A window that moved or got a successor is not lost. The user turned the last app off.
     @Test(arguments: ["moved", "replaced", "off"]) func aSaveWithoutALossDoesNotAsk(_ cause: String) async throws {
         let (world, ids) = try await savedWorld()
         defer { world.close() }
         switch cause {
-        case "moved":
-            for app in ["Slides", "Preview"] { await world.move(ids[app]!, to: 4) }
-            // The extra Slides window on desktop 2 replaces Brave.
-            world.remove(ids["Brave"]!)
-            world.add("Slides", on: 2)
-        case "replaced":
-            // One Notes window has a replacement, the other moved.
-            // Counting the move for desktop 1 would leave a false loss on 2.
-            let first = world.add("Notes", on: 1)
-            await world.tour()
-            try #require(await world.save() == nil)
-            world.remove(first)
-            world.add("New", on: 1)
-            await world.move(ids["Notes"]!, to: 4)
+        case "moved": for app in ["Slides", "Preview"] { await world.move(ids[app]!, to: 4) }
+        case "replaced": world.remove(ids["Brave"]!); world.add("New", on: 2)
         default: world.model.configuration.applicationRules.set(.ignoreEverywhere, for: "com.example.Brave")
         }
         await world.tour()

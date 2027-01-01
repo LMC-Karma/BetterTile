@@ -513,47 +513,93 @@ struct WorkspaceSetupLoss {
     }
     let desktops: [Desktop]
 
-    /// A window that moved to another desktop is not lost. A new window takes the place of a missing one on the same desktop.
-    /// - Parameter counts: False for an app that the user turned off. Neither save needs its windows.
+    /// First reserve every move of the same app, including copies of
+    /// that app on different desktops. Only a net new window can take
+    /// the place of a net loss, and only on the same desktop.
+    /// - Parameter counts: Ignore an app that the user turned off in both saves.
     init(from before: [WorkspaceID: SavedLayoutDocument], to after: [WorkspaceID: SavedLayoutDocument],
          order: [WorkspaceID], counts: (String) -> Bool) {
-        func apps(_ document: SavedLayoutDocument?) -> [String] {
-            (document?.slots ?? []).compactMap(\.bundleIdentifier).filter(counts)
-        }
-        var missing = [WorkspaceID: [String]](), added = [WorkspaceID: [String]]()
+        func apps(_ document: SavedLayoutDocument) -> [String] { document.slots.compactMap(\.bundleIdentifier).filter(counts) }
+        let saved = before.mapValues(apps), current = after.mapValues(apps)
+        var change = [WorkspaceID: [String: Int]](), total = [String: Int]()
         for id in order {
-            var new = apps(after[id])
-            missing[id] = apps(before[id]).filter { app in
-                guard let index = new.firstIndex(where: { $0.lowercased() == app.lowercased() }) else { return true }
-                new.remove(at: index)
-                return false
+            var local = [String: Int]()
+            for app in saved[id] ?? [] { local[app.lowercased(), default: 0] -= 1 }
+            for app in current[id] ?? [] { local[app.lowercased(), default: 0] += 1 }
+            change[id] = local
+            for (app, delta) in local { total[app, default: 0] += delta }
+        }
+
+        // A path joins a lost app to a new one through a desktop where
+        // both changes occurred. Capacities reserve moves before matching
+        // replacements. Reassigning a previous choice makes the result
+        // independent of which of two identical windows was listed first.
+        var replacements = Replacements()
+        for app in total.keys.sorted() {
+            let delta = total[app, default: 0]
+            if delta < 0 { replacements.allow(.lost, .app(app), -delta) }
+            if delta > 0 { replacements.allow(.app(app), .added, delta) }
+        }
+        for id in order {
+            for (app, delta) in (change[id] ?? [:]).sorted(by: { $0.key < $1.key }) {
+                let net = total[app, default: 0]
+                if delta < 0, net < 0 { replacements.allow(.app(app), .desktop(id), -delta) }
+                if delta > 0, net > 0 { replacements.allow(.desktop(id), .app(app), delta) }
             }
-            added[id] = new
         }
-        // A bundle can have windows on several desktops. Pair a desktop
-        // that lost a window with one that gained a window before using a
-        // possible same-desktop replacement at either end of a move.
-        var change = order.reduce(into: [WorkspaceID: Int]()) { result, id in
-            result[id] = added[id, default: []].count - missing[id, default: []].count
+        replacements.match()
+        desktops = order.compactMap { id in
+            let old = saved[id] ?? []
+            let lost = old.filter { replacements.takeMissing($0.lowercased(), on: id) }
+            guard !lost.isEmpty else { return nil }
+            return .init(id: id, before: old.count, now: current[id]?.count ?? 0, applications: lost)
         }
-        for matchSurplus in [true, false] {
-            for id in order {
-                missing[id]?.removeAll { app in
-                    if matchSurplus && change[id, default: 0] >= 0 { return false }
-                    for other in order where !matchSurplus || change[other, default: 0] > 0 {
-                        guard let index = added[other]?.firstIndex(where: { $0.lowercased() == app.lowercased() }) else { continue }
-                        added[other]?.remove(at: index)
-                        change[id, default: 0] += 1
-                        change[other, default: 0] -= 1
-                        return true
-                    }
-                    return false
+    }
+
+    /// Unit paths in the residual graph. Reverse edges let a later
+    /// replacement move an earlier one to a different desktop.
+    private struct Replacements {
+        enum Node: Hashable { case lost, app(String), desktop(WorkspaceID), added }
+        private var neighbours = [Node: [Node]]()
+        private var capacity = [Node: [Node: Int]]()
+
+        mutating func allow(_ from: Node, _ to: Node, _ count: Int) {
+            neighbours[from, default: []].append(to)
+            neighbours[to, default: []].append(from)
+            capacity[from, default: [:]][to] = count
+        }
+
+        private func path() -> [Node: Node]? {
+            var previous: [Node: Node] = [.lost: .lost], queue: [Node] = [.lost]
+            var index = 0
+            while index < queue.count {
+                let node = queue[index]
+                index += 1
+                for next in neighbours[node] ?? [] where previous[next] == nil && (capacity[node]?[next] ?? 0) > 0 {
+                    previous[next] = node
+                    if next == .added { return previous }
+                    queue.append(next)
+                }
+            }
+            return nil
+        }
+
+        mutating func match() {
+            while let previous = path() {
+                var next = Node.added
+                while next != .lost, let prior = previous[next] {
+                    capacity[prior]?[next]? -= 1
+                    capacity[next, default: [:]][prior, default: 0] += 1
+                    next = prior
                 }
             }
         }
-        desktops = order.compactMap { id in
-            guard let lost = missing[id], lost.count > added[id, default: []].count else { return nil }
-            return .init(id: id, before: apps(before[id]).count, now: apps(after[id]).count, applications: lost)
+
+        mutating func takeMissing(_ app: String, on id: WorkspaceID) -> Bool {
+            guard (capacity[.lost]?[.app(app)] ?? 0) > 0, (capacity[.app(app)]?[.desktop(id)] ?? 0) > 0 else { return false }
+            capacity[.lost]?[.app(app)]? -= 1
+            capacity[.app(app)]?[.desktop(id)]? -= 1
+            return true
         }
     }
 }
