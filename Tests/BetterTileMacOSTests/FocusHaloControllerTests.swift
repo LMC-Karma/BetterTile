@@ -105,11 +105,6 @@ private func target(_ id: String, number: Int, x: Double = 200) -> FocusHaloTarg
     return condition()
 }
 
-/// How long a layer's fade has run, in seconds.
-@MainActor private func fadeAge(_ layer: CALayer) -> Double {
-    CACurrentMediaTime() - (layer.animation(forKey: "FocusHaloFade")?.beginTime ?? 0)
-}
-
 // MARK: - Following the window
 
 /// The window as WindowServer shows it, changed by the test.
@@ -200,10 +195,15 @@ private func target(_ id: String, number: Int, x: Double = 200) -> FocusHaloTarg
     #expect(controller.edgeLayer?.isHidden == true && controller.glowLayer?.isHidden == true)
     #expect(controller.playingTarget == nil && !controller.isFollowing)
 
+    // The fade starts on the media clock. Read that clock on both sides of the
+    // call, so a slow test host cannot fail this check.
+    let before = CACurrentMediaTime()
     controller.show(landing, elapsed: 0.3)
+    let after = CACurrentMediaTime()
     #expect(controller.panel === panel, "The landing opened a new panel, which draws one refresh late")
     #expect(controller.edgeLayer?.isHidden == false && controller.glowLayer?.isHidden == false)
-    #expect(abs(fadeAge(try #require(controller.edgeLayer)) - 0.3) < 0.1)
+    let fade = try #require(controller.edgeLayer?.animation(forKey: "FocusHaloFade"))
+    #expect(fade.beginTime >= before - 0.3 && fade.beginTime <= after - 0.3, "The fade did not start 0.3 s before the landing")
     #expect(controller.playingTarget == landing)
     #expect(ordered() == [1])
     controller.cancel()
