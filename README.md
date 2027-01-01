@@ -13,16 +13,17 @@
 
 <p align="center">
   A free, open-source window manager for macOS.<br>
-  Drag the edge between two windows and both resize together. Open a new window and Adaptive tiling makes room for it.<br>
-  Add Tabbed panes, a Layout Wheel, and Saved Layouts that bring back a desktop's arrangement.
+  Snap two windows side by side. Drag their shared edge to give one more room while the other makes space.
 </p>
 
 <p align="center">
-  <a href="https://github.com/LMC-Karma/BetterTile/releases/latest"><strong>Download</strong></a>
+  <a href="https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg"><strong>Download the beta for Mac</strong></a>
   · <a href="https://lmc-karma.github.io/BetterTile/">Website</a>
   · <a href="#everything-it-does">Features</a>
   · <a href="#default-shortcuts">Shortcuts</a>
   · <a href="#install">Install</a>
+  · <a href="#try-two-windows">First resize</a>
+  · <a href="SUPPORT.md">Help</a>
   · <a href="#troubleshooting">Troubleshooting</a>
   · <a href="#faq">FAQ</a>
   · <a href="#private-by-default">Privacy</a>
@@ -31,7 +32,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LMC-Karma/BetterTile/releases/latest"><img src="https://img.shields.io/github/v/release/LMC-Karma/BetterTile?include_prereleases&label=release" alt="Latest release"></a>
+  <a href="https://github.com/LMC-Karma/BetterTile/releases/latest">Release notes and checksums</a>
   <a href="https://github.com/LMC-Karma/BetterTile/actions/workflows/ci.yml"><img src="https://github.com/LMC-Karma/BetterTile/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="#what-you-need"><img src="https://img.shields.io/badge/platform-macOS%2026%2B-lightgrey.svg" alt="macOS 26 or later"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg" alt="License: GPL v3 or later"></a>
@@ -43,166 +44,143 @@
   Signed with an Apple Developer ID and notarized by Apple.
 </p>
 
-<p align="center">
-  <a href="https://lmc-karma.github.io/BetterTile/#overview">
-    <img src="https://lmc-karma.github.io/BetterTile/assets/media/overview.jpg" alt="Watch the full BetterTile tour: snapping, linked resizing, Adaptive, Tabbed, the Layout Wheel, Saved Layouts, and multiple displays" width="800" height="450">
-  </a>
-  <br>
-  <a href="https://lmc-karma.github.io/BetterTile/#overview"><strong>Watch the full tour · 38 seconds</strong></a>
-</p>
+## What you need
 
-<h2 align="center" id="everything-it-does">Everything it does</h2>
+- An Apple silicon Mac with macOS 26 or later. Intel Macs are not supported by current releases.
+- Accessibility permission to manage windows.
+- Optional Screen Recording access for **Window Previews** and **Glide**
+  window motion. Window Switcher and Desktop Bar also work with icons and
+  titles. Without access, windows move without animation. Check both permissions
+  in **Settings → General**. Desktop Bar uses macOS desktop numbers
+  without any setup. To name a desktop or give it a default Saved Layout,
+  open **Settings → Workspaces**.
+- To build from source: Xcode 26.6 or later with its Metal Toolchain component. See [Development setup](docs/DEVELOPMENT.md).
 
-<p align="center">
-  Feature demonstrations. For videos with playback controls, <a href="https://lmc-karma.github.io/BetterTile/#features">visit the website</a>.
-</p>
+## Install
 
-<!-- Rendered product demonstrations of 0.6.0 (the interface has changed since), exported at 800 × 450 and 20 fps. The GIFs are hosted with the website on GitHub Pages. -->
+1. [Download BetterTile.dmg](https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg).
+   Open the disk image, drag BetterTile to **Applications** and launch it from
+   there. You can [verify the download](#how-do-i-verify-the-download) first.
+2. In Setup, choose **Open Accessibility Settings**. In **System Settings →
+   Privacy & Security**, look for **Accessibility** on macOS 26 or **Device
+   Control and Data Access** on macOS 27.0–27.2. On macOS 27.3 or later, check
+   **Accessibility** or **System & App Protection Override**. Follow the pane
+   macOS opens for BetterTile.
+3. Turn on BetterTile. If macOS offers **Choose Apps**, select the apps you
+   want to manage. If BetterTile is missing, drag it from the guide into the
+   list or use **+** to choose it from Applications. Return to Setup and choose
+   **Check Again** if the page still asks for access.
+4. Choose **Manual** to place windows yourself, **Adaptive** to tile them
+   automatically or **Tabbed** to group them in panes. The tour is optional.
+   To return later, open **Setup Assistant** from the BetterTile menu bar icon.
 
-<h3 align="center" id="resize-neighbours-together">Resize neighbours together</h3>
+### Try two windows
 
-<p align="center">
-  Drag the shared boundary between adjacent windows. Both windows resize together.<br>
-  Choose <strong>Live Resize</strong> or a <strong>Resize Preview</strong> that applies when you release.
-</p>
+1. Start in **Manual**. Open two resizable windows on the same desktop.
+2. Focus the first and press **Control–Option–Left Arrow**. Focus the second
+   and press **Control–Option–Right Arrow**. You can also drag each title bar
+   to the middle of the corresponding screen edge and release at the preview.
+3. Drag the edge between the windows. **Preview** shows the proposed sizes.
+   Release to resize both windows, or press **Escape** to cancel.
+
+Those are the defaults. Check **Settings → Shortcuts** for your keys and
+**Settings → Features** for Linked Resizing. [Get help](SUPPORT.md) or
+[troubleshoot a shortcut or missing permission](#troubleshooting).
 
 <p align="center">
   <a href="https://lmc-karma.github.io/BetterTile/#linked">
-    <img src="https://lmc-karma.github.io/BetterTile/assets/media/gifs/bettertile-resize.gif" alt="Linked resizing demonstration: moving a shared boundary resizes neighbouring windows together" width="800" height="450">
-  </a>
+    <img src="https://lmc-karma.github.io/BetterTile/assets/media/resize.jpg" alt="Two windows side by side with a shared edge. Watch linked resizing." width="800">
+  </a><br>
+  <a href="https://lmc-karma.github.io/BetterTile/#linked">Watch linked resizing</a>
+  · <a href="https://lmc-karma.github.io/BetterTile/#overview">Watch the full tour</a>
 </p>
 
-<h3 align="center" id="adaptive-tiling">Adaptive tiling</h3>
+### Updates
 
-<p align="center">
-  Open a window. Adaptive makes room in the layout while keeping movement and resizing to a minimum.<br>
-  Swap windows, adjust the layout, or float a window out when it needs its own space.
-</p>
+BetterTile checks its GitHub-hosted update feed every four hours by default.
+It shows release notes and asks before downloading or installing. Turn automatic
+checks off in General Settings, or use **Check for Updates…** at any time.
 
-<p align="center">
-  <a href="https://lmc-karma.github.io/BetterTile/#bento">
-    <img src="https://lmc-karma.github.io/BetterTile/assets/media/gifs/bettertile-adaptive.gif" alt="Adaptive demonstration: each new window takes a pane and the layout makes room" width="800" height="450">
-  </a>
-</p>
+Sparkle verifies each update's EdDSA signature against a public key built into
+the app. This is separate from the app's macOS code signature. Since 0.7.0,
+releases are signed with the same Developer ID, so macOS keeps your
+Accessibility permission across updates. Betas 0.4.1 to 0.6.3 used a
+self-signed certificate; the update to 0.7.0 needs one new Accessibility grant,
+which its release notes explain.
 
-<h3 align="center" id="tabbed-panes">Tabbed panes</h3>
+### Build from source
 
-<p align="center">
-  Group windows into resizable panes. Select a tab to bring its window forward.<br>
-  Drag tabs between panes, or drag a floating window onto a tab bar to add it as a tab.
-</p>
+Follow [Development setup](docs/DEVELOPMENT.md) to configure your free Personal
+Team, open `BetterTile.xcodeproj`, and run the shared **BetterTile** scheme.
+The Debug app has its own configuration and Accessibility grant, separate from
+the public beta. `Package.swift` exposes supporting libraries only; the runnable
+app comes from the Xcode project.
 
-<p align="center">
-  <a href="https://lmc-karma.github.io/BetterTile/#tabbed">
-    <img src="https://lmc-karma.github.io/BetterTile/assets/media/gifs/bettertile-tabbed.gif" alt="Tabbed demonstration: tabs switch the visible window, a tab moves between panes, and a floating window joins a pane as a tab" width="800" height="450">
-  </a>
-</p>
+### Keeping Accessibility permission across rebuilds
 
-<p align="center">
-  <strong>Layout Gallery</strong> shows a picture of each pane layout and applies it to the whole display.<br>
-  The <strong>+</strong> button opens an app straight into a pane. Tab bars can hide until you point at them.
-</p>
+Use your Personal Team in the gitignored `Config/LocalSigning.xcconfig` and keep
+the bundle identifier unchanged. Ad-hoc signing changes the app's identity on
+each rebuild. See [the signing guide](docs/DEVELOPMENT.md#2-sign-the-app-with-your-own-free-personal-team)
+for setup and the one-time permission reset.
 
-<p align="center">
-  <a href="https://lmc-karma.github.io/BetterTile/#tabbed">
-    <img src="https://lmc-karma.github.io/BetterTile/assets/media/gifs/bettertile-layout-gallery.gif" alt="Layout Gallery demonstration: the gallery opens from the tab bar menu, previews a 2 × 2 grid, and applies it" width="800" height="450">
-  </a>
-</p>
+<h2 id="everything-it-does">Everything it does</h2>
 
-<p align="center">
-  Turn off Stage Manager for Tabbed. Pane assignments last for the current app session.<br>
-  Cross-display tab dragging is unavailable.
-</p>
+<h3 id="resize-neighbours-together">Resize neighbours together</h3>
 
-<h3 align="center" id="saved-layouts">Workspaces and Saved Layouts</h3>
+Use [Linked Resizing](https://lmc-karma.github.io/BetterTile/#linked) to move
+a shared edge. **Preview** applies the change on release. **Live** resizes
+windows during the drag.
 
-<p align="center">
-  In <a href="docs/SAVED_LAYOUTS.md#desktop-workspaces">Workspaces</a>, choose <strong>Save Current Setup</strong> to remember the apps, positions and mode on each desktop.<br>
-  <strong>Restore Setup</strong> brings those windows back across your displays. Each app decides which documents to reopen.<br>
-  With <strong>Ask to Restore on Launch</strong> enabled, BetterTile waits for you to choose <strong>Restore</strong> or <strong>Not Now</strong>.
-</p>
+<h3 id="adaptive-tiling">Adaptive tiling</h3>
 
-<p align="center">
-  Use <a href="docs/SAVED_LAYOUTS.md#apply">Saved Layouts</a> for an arrangement you can reuse on any desktop.<br>
-  <strong>Apply</strong> can open apps and bring windows from another desktop. <strong>Undo Apply</strong> puts moved windows back.<br>
-  Choose preferred apps or an <strong>App Group</strong> for each pane. Link a layout to a set of displays to apply it when they connect.
-</p>
+[Adaptive](https://lmc-karma.github.io/BetterTile/#bento) makes room as you
+open windows. It tiles up to six windows. A seventh floats. You can swap
+windows, adjust the layout or float a window yourself.
 
-<p align="center">
-  <a href="https://lmc-karma.github.io/BetterTile/#saved-layouts">
-    <img src="https://lmc-karma.github.io/BetterTile/assets/media/gifs/bettertile-saved-layouts.gif" alt="Saved Layouts demonstration: a layout applied from the menu bar panel arranges three windows, then Undo puts them back" width="800" height="450">
-  </a>
-</p>
+<h3 id="tabbed-panes">Tabbed panes</h3>
 
-<h3 align="center" id="layout-wheel">Layout Wheel</h3>
+Group windows in [Tabbed panes](https://lmc-karma.github.io/BetterTile/#tabbed).
+Drag a tab between panes, drag a floating window onto a tab bar, or use
+**+** to open an app in a pane. **Layout Gallery** applies a pane layout to
+the display. Turn off Stage Manager first. Tab groups last until you quit.
+You cannot drag tabs between displays.
 
-<p align="center">
-  Hold Control + Option + Shift, choose a sector, and release. The center or Escape cancels.<br>
-  The default wheel places windows and has <strong>Repair Layout</strong> at the bottom.<br>
-  The <strong>Grouped</strong> style fans out groups such as Size, Thirds, Displays, Mode, and Choose Layout.
-</p>
+<h3 id="saved-layouts">Workspaces and Saved Layouts</h3>
 
-<p align="center">
-  <a href="https://lmc-karma.github.io/BetterTile/#wheel">
-    <img src="https://lmc-karma.github.io/BetterTile/assets/media/gifs/bettertile-wheel.gif" alt="Layout Wheel demonstration: the wheel opens at the pointer, places a window on the right half, then Repair Layout arranges the desktop" width="800" height="450">
-  </a>
-</p>
+- **[Workspaces](docs/SAVED_LAYOUTS.md#desktop-workspaces)** remembers apps,
+  window positions and modes across desktops. **Restore Setup** reopens
+  available apps. Each app decides which documents to open. After a restart,
+  BetterTile matches desktops by position on each display. **Stop** leaves
+  completed changes in place.
+- **[Saved Layouts](https://lmc-karma.github.io/BetterTile/#saved-layouts)**
+  keeps an arrangement for one desktop. **Apply** can open apps or bring
+  windows from other desktops. **Undo Apply** can reverse eligible moves,
+  including a direct move between displays. Apps stay open. Windows brought
+  from other desktops can stay on the destination desktop.
 
-<p align="center">
-  Configure the style, trigger, size, and actions on the Layout Wheel Settings page.<br>
-  The optional Middle click trigger reserves unmodified middle-click system-wide while enabled.<br>
-  Other apps receive that button again when you turn the option off.
-</p>
+<h3 id="layout-wheel">Layout Wheel</h3>
 
-<h3 align="center" id="more-ways-to-arrange-your-windows">More ways to arrange your windows</h3>
+Hold **Control–Option–Shift**, point to an action on the
+[Layout Wheel](https://lmc-karma.github.io/BetterTile/#wheel) and release.
+Return to the center or press **Escape** to cancel. In **Settings → Layout
+Wheel**, change the trigger, size, style and commands. The optional middle
+click trigger reserves unmodified middle clicks system-wide until disabled.
 
-<p align="center">
-  <strong>Drag snapping</strong><br>
-  Drag a title bar toward an edge or corner. Preview the placement before you release.
-</p>
+<h3 id="more-ways-to-arrange-your-windows">More ways to arrange your windows</h3>
 
-<p align="center">
-  <strong>Repair Layout</strong><br>
-  Rebuild the current desktop's layout from its visible windows, with equal shares and no gaps.
-</p>
+- [Drag a title bar](https://lmc-karma.github.io/BetterTile/#snapping) to a screen
+  edge or corner. Use [shortcuts](#default-shortcuts) to place a window or undo a placement.
+- [Repair Layout](https://lmc-karma.github.io/BetterTile/#more) arranges visible
+  windows on an Adaptive desktop. **Next Display** and **Previous Display**
+  move a window to the next or previous display.
+- **Window Switcher** switches individual windows. Choose Option–Tab or
+  Command–Tab to enable it. **Desktop Bar** shows desktops near the Dock or
+  a screen edge. Point at a Dock icon to see the app's windows.
+- Use a halo, border or dimming to mark the focused window. Choose which
+  features run in **Settings → Features**.
 
-<p align="center">
-  <strong>Multiple displays</strong><br>
-  <strong>Next Display</strong> and <strong>Previous Display</strong> make room on the destination and close the gap on the source.
-</p>
-
-<p align="center">
-  <strong>Keyboard shortcuts and undo</strong><br>
-  Place windows with <a href="#default-shortcuts">global shortcuts</a>, with duplicate checks for BetterTile actions.<br>
-  Undo a placement to restore an earlier window frame.
-</p>
-
-<p align="center">
-  <strong>Window Switcher</strong><br>
-  Switch between single windows with Option-Tab or Command-Tab. It is off until you choose a shortcut.
-</p>
-
-<p align="center">
-  <strong>Desktop Bar and Dock window previews</strong><br>
-  Show your desktops beside the Dock or at a screen edge. Point to an app in the Dock to see its windows.
-</p>
-
-<p align="center">
-  <strong>Focus effects</strong><br>
-  A halo, a border or dimming shows which window has focus.
-</p>
-
-<p align="center">
-  Turn each part on or off in <strong>Settings → Features</strong>.
-</p>
-
-<p align="center">
-  <a href="https://lmc-karma.github.io/BetterTile/#snapping">Watch drag snapping</a>
-  · <a href="https://lmc-karma.github.io/BetterTile/#more">Watch Repair Layout and multiple displays</a>
-  · <a href="https://lmc-karma.github.io/BetterTile/#keyboard">Watch shortcuts and undo</a>
-</p>
-
----
+[Watch more demos](https://lmc-karma.github.io/BetterTile/#features) ·
+[See shortcuts and Undo](https://lmc-karma.github.io/BetterTile/#keyboard)
 
 ## Default shortcuts
 
@@ -234,63 +212,6 @@ a title bar maximizes the window when the double-click action in **System
 Settings → Desktop & Dock** is **Do Nothing**.
 
 ---
-
-## What you need
-
-- An Apple silicon Mac with macOS 26 or later. Intel Macs are not supported by current releases.
-- Accessibility permission to manage windows.
-- Optional Screen Recording access for **Window Previews** and **Glide**
-  window motion. Window Switcher and Desktop Bar also work with icons and
-  titles. Without access, windows move without animation. Check both permissions
-  in **Settings → General**. Desktop Bar uses macOS desktop numbers
-  without any setup. To name a desktop or give it a default Saved Layout,
-  open **Settings → Workspaces**.
-- To build from source: Xcode 26.6 or later with its Metal Toolchain component. See [Development setup](docs/DEVELOPMENT.md).
-
-## Install
-
-1. [Download the latest beta](https://github.com/LMC-Karma/BetterTile/releases/latest).
-   Open the `BetterTile-*-beta.dmg` and drag BetterTile into **Applications**.
-2. Launch BetterTile. It is signed with an Apple Developer ID and notarized by
-   Apple, so macOS asks once to confirm that you want to open an app downloaded
-   from the internet. To check the download first, see
-   [How do I verify the download?](#how-do-i-verify-the-download)
-3. Choose **Open Accessibility Settings** and turn on BetterTile. If it is
-   missing, drag BetterTile from the guide into the list or click **+** and
-   choose BetterTile in Applications. Confirm if macOS asks.
-4. Choose **Manual** to keep your windows in place, **Adaptive** to arrange
-   them automatically, or **Tabbed** to group them as tabs. Start immediately
-   or take the optional tour. You can skip the tour at any time.
-5. To return later, open **Setup Assistant** from the BetterTile menu bar
-   icon. If you chose **Set Up Later**, grant access before managing windows.
-
-### Updates
-
-BetterTile checks its GitHub-hosted update feed every four hours by default.
-It shows release notes and asks before downloading or installing. Turn automatic
-checks off in General Settings, or use **Check for Updates…** at any time.
-
-Sparkle verifies each update's EdDSA signature against a public key built into
-the app. This is separate from the app's macOS code signature. Since 0.7.0,
-releases are signed with the same Developer ID, so macOS keeps your
-Accessibility permission across updates. Betas 0.4.1 to 0.6.3 used a
-self-signed certificate; the update to 0.7.0 needs one new Accessibility grant,
-which its release notes explain.
-
-### Build from source
-
-Follow [Development setup](docs/DEVELOPMENT.md) to configure your free Personal
-Team, open `BetterTile.xcodeproj`, and run the shared **BetterTile** scheme.
-The Debug app has its own configuration and Accessibility grant, separate from
-the public beta. `Package.swift` exposes supporting libraries only; the runnable
-app comes from the Xcode project.
-
-### Keeping Accessibility permission across rebuilds
-
-Use your Personal Team in the gitignored `Config/LocalSigning.xcconfig` and keep
-the bundle identifier unchanged. Ad-hoc signing changes the app's identity on
-each rebuild. See [the signing guide](docs/DEVELOPMENT.md#2-sign-the-app-with-your-own-free-personal-team)
-for setup and the one-time permission reset.
 
 ## Private by default
 
@@ -373,11 +294,11 @@ input scope, network disclosure, private APIs and fallback behavior.
 
 ### Permission
 
-- **Windows do not move, but BetterTile is on in Accessibility.** In System
-  Settings → Privacy & Security → Accessibility (macOS 27: **Device Control and
-  Data Access**), remove BetterTile with **−**. Then open BetterTile, choose
-  **Request Access…** in Setup and turn it on again. This also helps after an
-  update from 0.6.3 or older.
+- **Windows do not move.** Open **Setup Assistant** from BetterTile in the
+  menu bar. [Review the permission for your macOS version](#install), then
+  choose **Check Again**. If access covers selected apps, include both
+  apps you want to resize. Test a regular, resizable window in each app.
+  Check **Settings → Per-App Rules** for exclusions.
 - **I see icons but no window pictures.** Pictures need Screen
   Recording access and **Enable Window Previews…** in Settings → Window Previews.
   If macOS asks you to reopen BetterTile, do that first.
@@ -420,9 +341,9 @@ input scope, network disclosure, private APIs and fallback behavior.
 ### Desktops
 
 - **Saved Layouts or Workspaces?** **Save Current Layout** keeps
-  the windows of one desktop as a layout that you can apply again on any desktop.
-  **Save Current Setup** in Workspaces keeps all desktops at once. **Restore
-  Setup** reopens the apps and restores the positions and modes.
+  an arrangement you can apply on another desktop. **Save Current Setup**
+  records several desktops across displays. Check desktop order before
+  restoring after a restart. [See what Restore and Undo can change](#saved-layouts).
 - **Restore Setup or a layout did not bring everything back.** A short note
   names what was left out and why. Apps decide which documents they reopen. To
   move a window to another desktop, BetterTile needs **Use desktop shortcuts** in
@@ -475,11 +396,10 @@ by Apple, and each app and disk image carries its notarization ticket. macOS
 opens BetterTile after one confirmation, without **Open Anyway**. Sparkle also
 checks each update's EdDSA signature against a public key built into the app.
 
-Betas 0.4.1 to 0.6.3 were self-signed. After updating from one of them, grant
-Accessibility once more: in System Settings → Privacy & Security →
-Accessibility (on macOS 27: **Device Control and Data Access**), remove the old
-**BetterTile** entry with **−**, then choose **Request Access…** in BetterTile's
-Setup and turn it on.
+Betas 0.4.1 to 0.6.3 were self-signed. If you updated from one of them
+and the old entry still blocks access, [open the permission list](#install).
+Remove the old **BetterTile** entry with **−** and allow the copy in
+Applications. You can request access again in Setup.
 
 ### How do I verify the download?
 
