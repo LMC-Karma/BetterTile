@@ -81,8 +81,8 @@
 2. Focus the first and press **Control–Option–Left Arrow**. Focus the second
    and press **Control–Option–Right Arrow**. You can also drag each title bar
    to the middle of the corresponding screen edge and release at the preview.
-3. Drag the edge between the windows. **Preview** shows the proposed sizes.
-   Release to resize both windows, or press **Escape** to cancel.
+3. Drag the edge between the windows. **Resize Preview** shows the proposed
+   sizes. Release to resize both windows, or press **Escape** to cancel.
 
 Those are the defaults. Check **Settings → Shortcuts** for your keys and
 **Settings → Features** for Linked Resizing. [Get help](SUPPORT.md) or
@@ -109,28 +109,13 @@ Accessibility permission across updates. Betas 0.4.1 to 0.6.3 used a
 self-signed certificate; the update to 0.7.0 needs one new Accessibility grant,
 which its release notes explain.
 
-### Build from source
-
-Follow [Development setup](docs/DEVELOPMENT.md) to configure your free Personal
-Team, open `BetterTile.xcodeproj`, and run the shared **BetterTile** scheme.
-The Debug app has its own configuration and Accessibility grant, separate from
-the public beta. `Package.swift` exposes supporting libraries only; the runnable
-app comes from the Xcode project.
-
-### Keeping Accessibility permission across rebuilds
-
-Use your Personal Team in the gitignored `Config/LocalSigning.xcconfig` and keep
-the bundle identifier unchanged. Ad-hoc signing changes the app's identity on
-each rebuild. See [the signing guide](docs/DEVELOPMENT.md#2-sign-the-app-with-your-own-free-personal-team)
-for setup and the one-time permission reset.
-
 <h2 id="everything-it-does">Everything it does</h2>
 
 <h3 id="resize-neighbours-together">Resize neighbours together</h3>
 
 Use [Linked Resizing](https://lmc-karma.github.io/BetterTile/#linked) to move
-a shared edge. **Preview** applies the change on release. **Live** resizes
-windows during the drag.
+a shared edge. **Resize Preview** applies the change on release.
+**Live Resize** changes the windows during the drag.
 
 <h3 id="adaptive-tiling">Adaptive tiling</h3>
 
@@ -171,9 +156,9 @@ click trigger reserves unmodified middle clicks system-wide until disabled.
 
 - [Drag a title bar](https://lmc-karma.github.io/BetterTile/#snapping) to a screen
   edge or corner. Use [shortcuts](#default-shortcuts) to place a window or undo a placement.
-- [Repair Layout](https://lmc-karma.github.io/BetterTile/#more) arranges visible
-  windows on an Adaptive desktop. **Next Display** and **Previous Display**
-  move a window to the next or previous display.
+- [Repair Layout](https://lmc-karma.github.io/BetterTile/#more) rebuilds the current
+  desktop’s layout from visible windows. **Next Display** and **Previous
+  Display** move a window between displays.
 - **Window Switcher** switches individual windows. Choose Option–Tab or
   Command–Tab to enable it. **Desktop Bar** shows desktops near the Dock or
   a screen edge. Point at a Dock icon to see the app's windows.
@@ -536,6 +521,21 @@ public issue.
   <a href="https://github.com/LMC-Karma/BetterTile/releases/latest"><strong>Download BetterTile</strong></a>
   · <a href="https://lmc-karma.github.io/BetterTile/">Explore the website</a>
 </p>
+
+## Build from source
+
+Follow [Development setup](docs/DEVELOPMENT.md) to configure your free Personal
+Team, open `BetterTile.xcodeproj`, and run the shared **BetterTile** scheme.
+The Debug app has its own configuration and Accessibility grant, separate from
+the public beta. `Package.swift` exposes supporting libraries only. Build the
+app with the Xcode project.
+
+### Keeping Accessibility permission across rebuilds
+
+Use your Personal Team in the gitignored `Config/LocalSigning.xcconfig` and keep
+the bundle identifier unchanged. Ad-hoc signing changes the app's identity on
+each rebuild. See [the signing guide](docs/DEVELOPMENT.md#2-sign-the-app-with-your-own-free-personal-team)
+for setup and the one-time permission reset.
 
 ## Documentation
 
