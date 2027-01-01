@@ -67,6 +67,28 @@ final class FocusAccess {
         return PopupWindowClassifier.classify(attributes)
     }
 
+    /// Only a missing window can justify trying another source of focus.
+    func candidateWindow<Element>(
+        attribute: (String) -> Element?, windows: () -> [Element],
+        needsConfirmation: (WindowID) -> Bool, read: (Element) -> WindowSnapshot?
+    ) -> WindowSnapshot? {
+        let start = refusals
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            let window = attribute(name)
+            guard refusals == start else { return nil }
+            if let window, let snapshot = read(window) { return snapshot }
+            guard refusals == start else { return nil }
+        }
+        for window in windows() {
+            guard refusals == start else { return nil }
+            guard let snapshot = read(window) else { continue }
+            guard refusals == start else { return nil }
+            // Keep the second independent sample when it can change a size bound.
+            return needsConfirmation(snapshot.id) ? read(window) : snapshot
+        }
+        return nil
+    }
+
     func firstWindow<T>(
         in candidates: [pid_t],
         name: (pid_t) -> String?,
@@ -556,20 +578,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
             let appElement = makeApplicationElement(pid: pid)
             let applicationInstance = applicationInstance(for: application)
-            for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-                if let window: AXUIElement = value(attribute, from: appElement),
-                   let snapshot = snapshot(
-                       window,
-                       application: applicationInstance,
-                       bundleIdentifier: application.bundleIdentifier,
-                       displays: availableDisplays
-                   ),
-                   let classified = classifyByNativeMembership(snapshot) {
-                    return classified
-                }
-            }
-            let windows: [AXUIElement] = value(kAXWindowsAttribute, from: appElement) ?? []
-            if let snapshot = Self.firstFocusFallback(in: windows, needsConfirmation: {
+            if let snapshot = focusAccess.candidateWindow(attribute: { attribute -> AXUIElement? in
+                self.value(attribute, from: appElement)
+            }, windows: {
+                self.value(kAXWindowsAttribute, from: appElement) ?? []
+            }, needsConfirmation: {
                 self.minimumSizeLearner.needsSizeConfirmation(for: $0)
             }, read: {
                 self.snapshot(
@@ -596,20 +609,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
         }
         return focused
-    }
-
-    /// A lazy compactMap followed by first can read the matching window
-    /// twice. Each read queries Accessibility and updates window metadata.
-    nonisolated static func firstFocusFallback<Element>(
-        in windows: [Element], needsConfirmation: (WindowID) -> Bool,
-        read: (Element) -> WindowSnapshot?
-    ) -> WindowSnapshot? {
-        for window in windows {
-            guard let snapshot = read(window) else { continue }
-            // Keep the second independent sample when it can change a size bound.
-            return needsConfirmation(snapshot.id) ? read(window) : snapshot
-        }
-        return nil
     }
 
     /// Windows that the last complete sweep did not return, although its

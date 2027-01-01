@@ -485,6 +485,30 @@ func focusDenialStopsBeforeAnotherApplication() throws {
         #expect(attempted == [11])
         #expect(try access.firstWindow(in: pids, name: name) { $0 } == 11)
     }
+    // Do not keep asking the same app for its main window or its window list.
+    let order = [kAXFocusedWindowAttribute, kAXMainWindowAttribute, kAXWindowsAttribute, "window 1"]
+    for (index, deniedRead) in order.enumerated() {
+        var requests: [String] = []
+        func request(_ key: String) -> Bool {
+            requests.append(key)
+            if key == deniedRead { access.record(.apiDisabled); return false }
+            return true
+        }
+        #expect(throws: refusal) {
+            try access.firstWindow(in: pids, name: name) { _ in
+                access.candidateWindow(attribute: { key -> Int? in
+                    _ = request(key)
+                    return nil
+                }, windows: {
+                    request(kAXWindowsAttribute) ? [1, 2] : []
+                }, needsConfirmation: { _ in false }) { number in
+                    _ = request("window \(number)")
+                    return nil
+                }
+            }
+        }
+        #expect(requests == Array(order.prefix(through: index)))
+    }
     // When AXModal is denied the default false must not become a lifetime verdict.
     var cached: PopupWindowClassifier.Verdict?
     func classify(_ modal: AXError, deniedState: Bool = false) -> PopupWindowClassifier.Verdict {
@@ -531,12 +555,12 @@ func focusDenialStopsBeforeAnotherApplication() throws {
     #expect(ordinary == 22)
 }
 
-@Test(.macOSTestApplication) func focusFallbackConfirmsASmallerMinimumBeforeReturning() {
+@Test(.macOSTestApplication) @MainActor func focusFallbackConfirmsASmallerMinimumBeforeReturning() {
     let id = WindowID(rawValue: "resized")
     let frame = BTRect(x: 0, y: 0, width: 400, height: 500)
     var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
     var reads = 0
-    let result = AccessibilityWindowSystem.firstFocusFallback(in: [id], needsConfirmation: {
+    let result = FocusAccess().candidateWindow(attribute: { _ in nil }, windows: { [id] }, needsConfirmation: {
         learner.needsSizeConfirmation(for: $0)
     }) { candidate in
         reads += 1
