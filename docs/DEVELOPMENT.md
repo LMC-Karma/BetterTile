@@ -827,6 +827,13 @@ BT_SNAPSHOT_DIR=/tmp/bettertile-snapshots \
   swift test --filter SavedLayoutPagePlanOutcomeSnapshotTests
 ```
 
+Saved Layout creation renders both layout widths in regular tests. It uses
+light appearance for the narrow width and dark for the wide width. The
+Saved Layout V2 and App Groups suites use one appearance each. An export
+keeps every combination. To inspect the full set, use the filter
+`'BetterTileAppTests\.(SavedLayoutCreationSnapshotTests|SavedLayoutV2SnapshotTests|AppGroupsSectionSnapshotTests)'`
+in the command above.
+
 Keep private captures outside tracked files.
 Do not use a broad filter such as `BetterTileAppTests` for capture export.
 

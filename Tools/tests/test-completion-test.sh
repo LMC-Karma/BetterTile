@@ -165,7 +165,7 @@ fails --expected-runs 1 --filter BetterTileAppTests
 # same pattern, so together they run each App test once.
 unset TEST_COMPLETION_EXIT TEST_COMPLETION_FAILING
 ci_run() { : > "$work/calls"; "$tools/ci/run-tests.sh" "$work/ci" > "$work/ci-output" 2>&1; }
-half='BetterTileAppTests\.[A-R]'
+half='BetterTileAppTests\.([A-R]|Settings|[a-z])'
 ci_run
 sort "$work/calls" > "$work/sorted-calls"
 printf '%s\n' "unset [test] [--skip-build] [--ignore-lock] [--filter] [BetterTileCoreTests]" \

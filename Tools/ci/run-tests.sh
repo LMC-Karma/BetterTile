@@ -13,7 +13,9 @@ fi
 cd "$(dirname "$0")/../.."
 logs="$1"
 mkdir -p "$logs"
-first_half='BetterTileAppTests\.[A-R]'
+# Include Settings suites and file-level tests that start with a lowercase
+# letter here. This balances rendering and model work across both processes.
+first_half='BetterTileAppTests\.([A-R]|Settings|[a-z])'
 
 names=()
 pids=()
