@@ -75,6 +75,8 @@ extension FakeAppWindowSystem {
 
     /// Observe state at policy deadlines, with a separate watchdog for executor-only progress.
     /// No virtual time passes while a task is still registering its next wait.
+    /// Several waits can drive one clock. Each stops at the first checkpoint of them all, until the wait
+    /// that set it has ended.
     @MainActor
     func waitFor(timeout: Duration = .seconds(10), executorTimeout: Duration = .seconds(45),
                  stoppingTimeAt checkpoint: ContinuousClock.Instant? = nil, _ condition: () -> Bool) async -> Bool {
@@ -92,8 +94,16 @@ extension FakeAppWindowSystem {
         let deadline = manualClock.now.advanced(by: timeout)
         let executor = ContinuousClock() // real-time: bounds missing executor/registration progress while virtual time stays fixed
         var idleDeadline = executor.now.advanced(by: executorTimeout)
+        var lastSeen = manualClock.now
         var wokeAtBudgetDeadline = false
+        let ownCheckpoint = checkpoint.map(manualClock.addCheckpoint)
+        defer { ownCheckpoint.map(manualClock.removeCheckpoint) }
         while true {
+            // Time that another driver moved is progress too.
+            if manualClock.now != lastSeen {
+                lastSeen = manualClock.now
+                idleDeadline = executor.now.advanced(by: executorTimeout)
+            }
             if condition() { return true }
             if Task.isCancelled { return false }
             if manualClock.now >= deadline && !wokeAtBudgetDeadline { return false }
@@ -112,12 +122,13 @@ extension FakeAppWindowSystem {
                 continue
             }
             let next = manualClock.nextSleepDeadline
-            let limit = min(checkpoint ?? deadline, deadline)
+            let stop = manualClock.nextCheckpoint
+            let limit = min(stop ?? deadline, deadline)
             // A task that a past advance resumed may still be hopping back to its
             // actor. Its next wait is not registered yet, so do not jump past it.
             if manualClock.returningSleepCount > 0
                 || isAwaitingWindowEventSleepRegistration?() == true
-                || checkpoint.map({ manualClock.now >= $0 }) == true
+                || stop.map({ manualClock.now >= $0 }) == true
                 || next.map({ $0 > limit }) == true {
                 guard executor.now < idleDeadline else { return false }
                 try? await executor.sleep(for: .milliseconds(1)) // real-time: observes sleep registration or checkpoint completion when only unrelated or out-of-budget timers are registered
