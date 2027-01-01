@@ -383,6 +383,7 @@ html:not(.js) .hero{padding-top:180px}
 .rail-controls,.rail-dots,.rail-toggle,.slide-copy h3{display:flex;align-items:center}
 .rail-controls{justify-content:center;gap:12px;margin-top:24px}
 .rail-controls[hidden]{display:none}
+.js .rail-controls[hidden]{display:flex!important;visibility:hidden}
 .rail-dots,.rail-toggle{height:44px;background:#ffffff12;border-radius:24px;color:#e2edff}
 .rail-dots{padding:0 9px}
 .rail-controls button{cursor:pointer;border:0;padding:0}
