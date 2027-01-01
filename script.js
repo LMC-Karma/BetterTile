@@ -125,6 +125,7 @@
   }
   function start(v){
     pauseOthers(v)
+    $('.media-error',frame(v))?.remove()
     poster(v)
     // WebKit can leave a newly selected file idle with no metadata.
     if(v.error || (v.readyState===0 && v.paused && v.networkState!==v.NETWORK_LOADING))v.load()
@@ -136,6 +137,7 @@
   function unavailable(v){
     v.pause()
     sync(v)
+    if(v===tour)tour.muted=true
     const container=frame(v)
     if($('.media-error',container))return
     const error=document.createElement('p')
@@ -147,7 +149,6 @@
       // A failed source can disable the native timeline. Reuse Play in
       // the Sound button's place on phones, where the toolbar is hidden.
       const focused=document.activeElement===sound
-      tour.muted=true
       sound.hidden=true
       button(v).hidden=false
       if(focused)button(v).focus({preventScroll:true})
@@ -172,9 +173,12 @@
     v.addEventListener('playing',()=>{
       $('.media-error',frame(v))?.remove()
       if(v===tour){
-        if(document.activeElement===btn)v.focus({preventScroll:true})
-        btn.hidden=true
         sound.hidden=false
+        if(document.activeElement===btn){
+          v.focus({preventScroll:true})
+          if(document.activeElement!==v)sound.focus({preventScroll:true})
+        }
+        btn.hidden=true
       }
     })
     v.addEventListener('pause',()=>sync(v))
