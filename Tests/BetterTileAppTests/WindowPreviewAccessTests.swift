@@ -451,7 +451,8 @@ import Testing
         #expect(requests == 1)
     }
 
-    @Test(.settingsUI) func finishingSetupKeepsAnExplicitPreviewRequestUntilMacOSResponds() async throws {
+    @Test(.settingsUI, arguments: [true, false])
+    func finishingSetupKeepsAnExplicitPreviewRequestUntilMacOSResponds(practice: Bool) async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
         f.model.windowPreviews.enable()
@@ -464,16 +465,23 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView = host
-        var finish: NSObject?
-        try await waitForSettingsUI("Finish Setup", in: host) {
-            finish = AXProbe.all(under: host).first {
-                AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0).hasPrefix("Start ")
+        func press(_ title: String) async throws {
+            var button: NSObject?
+            try await waitForSettingsUI(title, in: host) {
+                button = AXProbe.all(under: host).first {
+                    AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0) == title
+                }
+                return button != nil
             }
-            return finish != nil
+            #expect(AXProbe.press(try #require(button)))
         }
-        let button = try #require(finish)
-        #expect(AXProbe.label(button).hasPrefix("Start in "))
-        #expect(AXProbe.press(button))
+        if practice {
+            try await press("Try Two Windows")
+            #expect(!closed)
+            try await press("Start in Manual")
+        } else {
+            try await press("Skip Practice and Start")
+        }
         #expect(closed)
         #expect(f.model.windowPreviews.requested && !f.model.windowPreviews.enabled)
     }
