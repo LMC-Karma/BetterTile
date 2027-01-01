@@ -235,6 +235,17 @@ extension SettingsWindowChrome {
         self.action = action
     }
 
+    /// A list under the text. It scrolls when it is long.
+    func list(_ rows: [String], rowHeight: CGFloat = 28) {
+        accessory = AnyView(ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(rows, id: \.self) { row in
+                    Text(verbatim: row).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }.frame(height: min(235, CGFloat(rows.count) * rowHeight + 8)))
+    }
+
     static func creation(workspaceName: String?, displayNames: [String], preferredIndex: Int,
                          details: [String] = []) -> WorkspacePrompt {
         let prompt = WorkspacePrompt(workspaceName.map { "New desktop for “\($0)”" } ?? "New desktop",

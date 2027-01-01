@@ -215,6 +215,10 @@ import Testing
     var carried = [WindowID]()
     var newWindows = [String]()
     var prompts = [WorkspacePrompt]()
+    /// What the user chooses in every question.
+    var answer = NSApplication.ModalResponse.alertFirstButtonReturn
+    /// Runs while a question is open.
+    var onPrompt: (() -> Void)?
     /// Windows that macOS does not let go.
     var stuck = Set<WindowID>()
     /// The windows that Restore tried to take along, and whether it asked for the other shortcuts.
@@ -551,7 +555,7 @@ import Testing
             await system.advance(by: delay)
             await onPause?()
         }
-        result.present = { [self] in prompts.append($0); return .alertFirstButtonReturn }
+        result.present = { [self] in prompts.append($0); onPrompt?(); return answer }
         result.wasStopped = { [self] in stoppedVisits.contains(visitTries) }
         result.visit = { [self] from, space, stamp, _ in
             visitTries += 1
@@ -1736,10 +1740,13 @@ struct WorkspaceRoundTripTests {
     }
 
     /// The way back after Escape. macOS ignores the first keys.
+    /// The finished desktop stays finished, the others stay as they were, and another Restore does the rest.
     @Test func escapeBringsTheUserBack() async throws {
-        let (world, _) = try await savedWorld()
+        let (world, ids) = try await savedWorld()
         defer { world.close() }
+        let places = ids.mapValues { world.frame($0)! }, first = world.saved
         world.shuffle()
+        let moved = ids.mapValues { world.frame($0)! }
         world.onVisit = { [unowned world] _ in
             // The first visit is over, so the user is on another desktop.
             guard world.current != 1 else { return }
@@ -1748,7 +1755,12 @@ struct WorkspaceRoundTripTests {
             world.runtime.cancelSetup()
         }
         #expect(await world.restore()?.hasPrefix("Restore cancelled.") == true, "\(world.runtime.setup.problem ?? "")")
-        #expect(world.current == 1)
+        #expect(world.current == 1 && world.saved == first)
+        for app in ["Notes", "Brave"] { #expect(world.frame(ids[app]!)?.approximatelyEquals(places[app]!, tolerance: 1) == true, "\(app)") }
+        for app in ["Slides", "Preview"] { #expect(world.frame(ids[app]!) == moved[app]) }
+        #expect(await world.restore() == nil, "\(world.runtime.setup.problem ?? "")")
+        await world.settle()
+        expectSaved(world, places)
     }
 
     /// The user clicks during visits. macOS did nothing wrong, so Restore goes on until every desktop is done.
@@ -4371,6 +4383,77 @@ struct WorkspaceRoundTripTests {
         }
         #expect(!apps.contains(.app("com.example.Widget")))
         if cause == "moves during the save" { #expect(world.saved(with: "Slides")?.slots.count == 4) }
+    }
+
+    /// A save that would drop saved windows asks first. Cancel keeps every byte, and so does a file that changed meanwhile.
+    @Test(arguments: ["relaunched", "hidden", "minimized", "another desktop grows", "a desktop is gone", "the file changes"])
+    func aSaveThatLosesWindowsAsksFirst(_ cause: String) async throws {
+        var (world, ids) = try await savedWorld()
+        defer { world.close() }
+        let file = world.root.appendingPathComponent("Workspaces.json"), before = try Data(contentsOf: file)
+        switch cause {
+        case "relaunched", "the file changes":
+            world = try DesktopWorld(mode: .bento, after: world)
+            world.add("Mail", on: 1)
+            await world.tour()
+        case "hidden": world.edit(ids["Brave"]!) { $0.isHidden = true }
+        case "minimized": await world.go(to: 2); world.minimize(ids["Brave"]!); await world.tour()
+        case "another desktop grows":
+            for app in ["Notes", "Brave"] { world.remove(ids[app]!) }
+            for app in ["One", "Two", "Three"] { world.add(app, on: 1) }
+            await world.tour()
+        default:
+            for app in ["Slides", "Preview"] { world.remove(ids[app]!) }
+            world.system.desktopObservation?.desktopOrder[world.screen.id]?.remove(at: 2)
+            world.system.desktopObservation?.knownSpacesByDisplay[world.screen.id]?.remove(.init(rawValue: 3))
+        }
+        let external = Data("{}".utf8)
+        if cause == "the file changes" { world.onPrompt = { try? external.write(to: file) } } else { world.answer = .cancel }
+        let revision = world.runtime.setup.revision
+        let problem = await world.save()
+        #expect(world.prompts.map(\.action) == ["Replace Saved Setup"])
+        #expect(world.runtime.setup.revision == revision && world.current == 1)
+        #expect(try Data(contentsOf: file) == (cause == "the file changes" ? external : before))
+        guard cause != "the file changes" else { return #expect(problem != nil) }
+        #expect(problem == "Save cancelled.", "\(problem ?? "")")
+        world.answer = .alertFirstButtonReturn
+        #expect(await world.save() == nil, "\(world.runtime.setup.problem ?? "")")
+        #expect(world.prompts.count == 1 && world.saved(with: "Mail") != nil)
+        #expect(world.saved.flatMap(\.slots).count == ["relaunched": 1, "another desktop grows": 6, "a desktop is gone": 3][cause, default: 4])
+        #expect(await world.save() == nil && world.prompts.isEmpty, "The new save is the one to compare with")
+    }
+
+    /// A window that moved or got a successor is not lost. The user turned the last app off.
+    @Test(arguments: ["moved", "replaced", "off"]) func aSaveWithoutALossDoesNotAsk(_ cause: String) async throws {
+        let (world, ids) = try await savedWorld()
+        defer { world.close() }
+        switch cause {
+        case "moved": for app in ["Slides", "Preview"] { await world.move(ids[app]!, to: 4) }
+        case "replaced": world.remove(ids["Brave"]!); world.add("New", on: 2)
+        default: world.model.configuration.applicationRules.set(.ignoreEverywhere, for: "com.example.Brave")
+        }
+        await world.tour()
+        #expect(await world.save() == nil, "\(world.runtime.setup.problem ?? "")")
+        #expect(world.prompts.isEmpty)
+    }
+
+    /// A relaunch knows a desktop only by its display and position. During one session, a workspace follows its desktop.
+    @Test(arguments: [false, true]) func reorderedDesktopsUseTheirPositionAfterARelaunch(_ relaunches: Bool) async throws {
+        var (world, ids) = try await savedWorld()
+        defer { world.close() }
+        let first = world.saved
+        if relaunches {
+            world = try DesktopWorld(mode: .bento, after: world)
+            for (app, space) in [("Mail", UInt64(1)), ("Notes", 2), ("Brave", 2), ("Slides", 3), ("Preview", 3)] { ids[app] = world.add(app, on: space) }
+        }
+        world.system.desktopObservation?.desktopOrder[world.screen.id]?.swapAt(1, 2)
+        await world.tour()
+        #expect(await world.restore() == nil, "\(world.runtime.setup.problem ?? "")")
+        await world.settle()
+        // Desktop 2 shows the former third desktop now.
+        for app in ["Notes", "Brave"] { #expect(world.place(ids[app]!) == (relaunches ? 3 : 2), "\(app)") }
+        for app in ["Slides", "Preview"] { #expect(world.place(ids[app]!) == (relaunches ? 2 : 3), "\(app)") }
+        #expect(world.place(ids["Mail"]!) == 1 && world.saved == first && world.launcher.launches.isEmpty)
     }
 
     /// The format has no place outside the display. A window over an edge comes inside and keeps its size.

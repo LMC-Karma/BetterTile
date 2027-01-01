@@ -755,6 +755,13 @@ import os
         setup.savedAt = setupNeedsReview ? nil : defaults?.object(forKey: Self.setupTimeKey) as? Date
     }
 
+    /// Shows the workspaces file, or its folder after the user moved the file.
+    func revealSetupFile() {
+        guard let url = store?.url else { return }
+        if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        else { NSWorkspace.shared.open(url.deletingLastPathComponent()) }
+    }
+
     /// Reload can accept a replacement file. Keep live edits on a read error.
     func reloadSetupIfChanged() -> String? {
         guard let store, !store.isCurrent() else {
@@ -766,7 +773,7 @@ import os
         }
         let records = store.load()
         if let problem = store.problem {
-            if keepsWorkspaces { pauseLaunchRestore(problem) }
+            if keepsWorkspaces { pauseLaunchRestore(problem) } else { setup.unreadable = true }
             return problem
         }
         loginTask?.cancel()
@@ -2912,9 +2919,10 @@ import os
         return (index + 1, order.count)
     }
 
-    private func setupName(of desktop: SavedLayoutDesktop, among screens: [DisplaySnapshot], number place: Int?) -> String {
+    private func setupName(of desktop: SavedLayoutDesktop, among screens: [DisplaySnapshot], number place: Int?,
+                           in known: WorkspaceBindings? = nil) -> String {
         let number = place.map { "Desktop \($0)" } ?? "Desktop"
-        let custom = bindings.entry(for: desktop)?.customName
+        let custom = (known ?? bindings).entry(for: desktop)?.customName
         return WorkspaceSetupRestore.naming(desktop.displayID, of: screens) + (custom.map { $0 == number ? number : "\($0) · \(number)" } ?? number)
     }
 
@@ -4802,13 +4810,7 @@ extension WorkspaceRuntime {
         }
         let prompt = WorkspacePrompt("Restore these desktops?", detail: "This setup changed since you saved it on this Mac, or an earlier BetterTile saved it. BetterTile puts the windows back. Each app chooses its documents.",
                                      icon: "rectangle.stack", action: "Restore")
-        prompt.accessory = AnyView(ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(rows, id: \.self) { row in
-                    Text(verbatim: row).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }.frame(height: min(235, CGFloat(rows.count) * 28 + 8)))
+        prompt.list(rows)
         try tour.check()
         guard actions.present(prompt) == .alertFirstButtonReturn else { throw CancellationError() }
         return Set(missing.map(\.0))
@@ -5373,6 +5375,9 @@ extension WorkspaceRuntime {
         // The newest request wins over one that still waits for an answer.
         if prepared == nil { model.savedLayoutApplier?.dropNextAction() }
         // A wait does not help here.
+        guard !setup.unreadable else {
+            return "BetterTile couldn’t read the saved setup, so it left the file unchanged. Open Settings > Workspaces to find the file."
+        }
         guard setup.revision == revision, let store, store.isCurrent() else {
             return "The saved setup changed. Reload your workspaces before continuing."
         }
@@ -5481,20 +5486,35 @@ extension WorkspaceRuntime {
                             draft[desktop] == nil && (map.excluded.contains(desktop.displayID) || map.items.contains { $0.desktop == desktop })
                         } == true
                     }
+                    /// A key on its way to another app must not confirm a destructive replacement.
+                    @MainActor func waitForQuiet() async throws {
+                        try await WorkspaceTour(runtime: self, actions: actions, command: "Save", since: ProcessInfo.processInfo.systemUptime).ready()
+                    }
+                    /// The desktops and the setup are still the ones that this save began with.
+                    @MainActor func stage() async throws -> StagedSetup {
+                        let final = try await desktops(of: map, actions)
+                        try Task.checkCancellation()
+                        guard setup.revision == revision, before.catalog.entries == bindings.catalog.entries,
+                              before.catalog.entries.allSatisfy({ before.desktop(for: $0.id) == bindings.desktop(for: $0.id) }),
+                              let final else {
+                            throw SetupProblem("Save stopped because a desktop or its name changed.")
+                        }
+                        return try stageSetup(draft, looks: capture.looks, map: map, staged: next, live: final)
+                    }
+                    var hasConfirmed = false
                     if !keepsWindows, draft.values.allSatisfy(\.ids.isEmpty), next.catalog.entries.contains(where: { memories[$0.id] != nil }) {
-                        // A key on its way to another app must not confirm a destructive replacement.
-                        let prompt = WorkspaceTour(runtime: self, actions: actions, command: "Save", since: ProcessInfo.processInfo.systemUptime)
-                        try await prompt.ready()
+                        try await waitForQuiet()
                         try await capture.confirmEmptyReplacement()
+                        hasConfirmed = true
                     }
-                    let final = try await desktops(of: map, actions)
-                    try Task.checkCancellation()
-                    guard setup.revision == revision, before.catalog.entries == bindings.catalog.entries,
-                          before.catalog.entries.allSatisfy({ before.desktop(for: $0.id) == bindings.desktop(for: $0.id) }),
-                          let final else {
-                        throw SetupProblem("Save stopped because a desktop or its name changed.")
+                    var staged = try await stage()
+                    if !hasConfirmed, case let lost = lostWindows(in: staged, map: map, describe: capture.describe), !lost.isEmpty {
+                        try await waitForQuiet()
+                        try capture.confirmLoss(lost)
+                        // The question can stay open for a long time.
+                        staged = try await stage()
                     }
-                    try saveVerifiedSetup(draft, looks: capture.looks, map: map, staged: next, live: final)
+                    try saveStagedSetup(staged)
                     notes = capture.failures + capture.notes + (lostEdits.map { [$0] } ?? [])
                     hasWarning = !capture.failures.isEmpty || capture.hasWarning || lostEdits != nil
                     // A desktop that is left out stays on the Workspaces page until the next try.
@@ -5788,11 +5808,39 @@ extension WorkspaceRuntime {
         Set(defaults?.object(forKey: Self.setupLaunchKey) as? [String] ?? [])
     }
 
-    /// Stage the catalog, snapshots and sign-in positions together. Commit
-    /// only after the owner-only file is replaced successfully. An unplugged
+    /// Everything that a save replaces, before it writes anything.
+    private struct StagedSetup {
+        let bindings: WorkspaceBindings
+        let memories: [WorkspaceID: WorkspaceContinuityRecovery]
+        let modes: [WorkspaceID: WorkspaceDefaultMode]
+        let positions: [WorkspaceID: WorkspaceReservation]
+        let updates: [WorkspaceID: (WorkspaceReservation, WorkspaceSetupCapture.Desktop)]
+        let looks: [WorkspaceID: AdaptiveLook]
+        let records: [WorkspaceStore.Record]
+        let approvals: [String]
+    }
+
+    /// One line for each desktop that would have fewer windows than in the earlier save.
+    private func lostWindows(in staged: StagedSetup, map: WorkspaceSetupMap, describe: (String) -> String) -> [String] {
+        let here = map.items.compactMap { item in staged.bindings.entry(for: item.desktop).map { (id: $0.id, item: item) } }
+        // The desktop of an earlier save can be gone.
+        let order = here.map(\.id) + bindings.catalog.entries.map(\.id).filter { id in !here.contains { $0.id == id } }
+        let rules = model.configuration.applicationRules
+        return WorkspaceSetupLoss(from: memories.mapValues(\.capture), to: staged.memories.mapValues(\.capture), order: order,
+                                  counts: { rules.rule(for: $0).allowsBentoParticipation }).desktops.map { lost in
+            let name = here.first { $0.id == lost.id }.map {
+                setupName(of: $0.item.desktop, among: map.screens, number: $0.item.slot.position, in: staged.bindings)
+            } ?? bindings.catalog.entries.first { $0.id == lost.id }?.name ?? "Desktop"
+            let apps = Set(lost.applications.map(describe)).sorted()
+            return "\(name) · \(lost.before) saved \(lost.before == 1 ? "window" : "windows"), \(lost.now) now · Missing: "
+                + ListFormatter.localizedString(byJoining: apps)
+        }
+    }
+
+    /// Stage the catalog, snapshots and sign-in positions together. An unplugged
     /// display keeps its last save and never lends its slots to another one.
-    private func saveVerifiedSetup(_ draft: WorkspaceSetupCapture.Draft, looks: [SavedLayoutDesktop: AdaptiveLook], map: WorkspaceSetupMap,
-                                   staged: WorkspaceBindings, live: NativeDesktopObservation) throws {
+    private func stageSetup(_ draft: WorkspaceSetupCapture.Draft, looks: [SavedLayoutDesktop: AdaptiveLook], map: WorkspaceSetupMap,
+                            staged: WorkspaceBindings, live: NativeDesktopObservation) throws -> StagedSetup {
         guard let store, store.isCurrent() else {
             throw SetupProblem("The setup changed before BetterTile could save it.")
         }
@@ -5865,24 +5913,30 @@ extension WorkspaceRuntime {
                   updates[id] != nil || previous.contains(stamp) || kept[id] != nil && approved.contains(record.id) else { return nil }
             return stamp
         }
+        return .init(bindings: next, memories: updatedMemories, modes: updatedModes, positions: updatedPositions,
+                     updates: updates, looks: looksByID, records: records, approvals: approvals)
+    }
+
+    /// Commit only after the owner-only file is replaced successfully.
+    private func saveStagedSetup(_ staged: StagedSetup) throws {
         try Task.checkCancellation()
-        guard store.save(records) else {
-            throw SetupProblem(store.problem ?? "Couldn’t write the setup file.")
+        guard let store, store.save(staged.records) else {
+            throw SetupProblem(store?.problem ?? "Couldn’t write the setup file.")
         }
-        bindings = next
-        memories = updatedMemories
-        reservations = updatedPositions
-        setupModes = updatedModes
+        bindings = staged.bindings
+        memories = staged.memories
+        reservations = staged.positions
+        setupModes = staged.modes
         automatic.removeAll()
         tracking.removeAll()
         // A desktop that keeps its earlier save keeps its windows too.
-        seats = seats.filter { updates[$0.key] == nil && updatedMemories[$0.key] != nil }
-        for (id, (_, desktop)) in updates { if let document = desktop.document { seat(desktop.windows, in: document, of: id, look: looksByID[id]) } }
+        seats = seats.filter { staged.updates[$0.key] == nil && staged.memories[$0.key] != nil }
+        for (id, (_, desktop)) in staged.updates { if let document = desktop.document { seat(desktop.windows, in: document, of: id, look: staged.looks[id]) } }
         keepsWorkspaces = true
-        defaults?.set(approvals, forKey: Self.setupLaunchKey)
+        defaults?.set(staged.approvals, forKey: Self.setupLaunchKey)
         defaults?.set(Date.now, forKey: Self.setupTimeKey)
         defaults?.set(true, forKey: Self.keepKey)
-        updateStoredSetup(records)
+        updateStoredSetup(staged.records)
     }
 
     /// Sets the mode of the saved desktops that are empty. One with windows now stays as it is.

@@ -45,6 +45,8 @@ You can save without naming a desktop, choosing a mode or making a layout.
    you which desktop it skipped. Your earlier save for that desktop stays
    in place.
    Moving a divider or changing a default leaves the saved positions intact.
+   If the new save would leave out saved windows, BetterTile
+   [asks first](#before-a-save-replaces-a-fuller-setup).
 
 You do not have to prepare anything. If you click or type, BetterTile waits and
 then goes on. If a password field is active on a desktop and you do not use it,
@@ -104,6 +106,41 @@ saved setup stays available for another try.
 
 A range such as **Display 1 — Desktops 2–5** means desktops 2 through 5 on
 the first display. BetterTile lists desktops you named separately.
+
+### Before a save replaces a fuller setup
+
+After a restart, some apps are often still closed. If you choose
+**Save Current Setup** then, the new save can hold fewer windows than the
+earlier one. BetterTile asks before it writes anything. This applies to Settings,
+the menu, shortcuts and the Layout Wheel.
+
+The question lists each affected desktop with its number of saved windows, its
+number of windows now, and the apps with missing windows. It marks a hidden app.
+It also names the desktops and apps that BetterTile could not read.
+
+- **Cancel** keeps the earlier save exactly as it was. Choose **Restore Setup**
+  to bring the windows back.
+- **Replace Saved Setup** removes the saved positions of the missing windows.
+  BetterTile keeps no older copy. If the workspaces file or the desktops changed
+  while the question was open, Save stops and replaces nothing.
+
+A window that moved to another desktop is not missing. A new window on the same
+desktop takes the place of a missing one, so BetterTile does not ask. It also
+does not ask about an app that is off in Per-App Rules, or about a disconnected
+display or a skipped desktop, which keep their earlier save. If no desktop has a
+window, BetterTile asks whether to save an empty setup instead.
+
+### If BetterTile cannot read the saved setup
+
+BetterTile leaves an unreadable workspaces file unchanged. Save, Restore and
+Forget Setup cannot replace it. The file can be damaged, or a different version
+of BetterTile can have written it.
+
+1. Open **Settings → Workspaces** and choose **Show in Finder**. The file is
+   `~/Library/Application Support/BetterTile/Workspaces.json`.
+2. Put back a good copy, for example from a backup. If you have none, move the
+   file to another folder to keep it.
+3. Choose **Reload**. If you moved the file, you can now save a new setup.
 
 ### Ask to Restore on Launch
 
@@ -325,6 +362,14 @@ The confirmation tells you when it will do that.
 
 - A setup uses the display and desktop position after you relaunch.
   BetterTile links existing desktops quietly.
+  While BetterTile stays open, a saved desktop keeps its place in the setup if
+  you change the order in Mission Control. BetterTile does not save an identity
+  for a desktop. If you change the order and then relaunch, the setup of Desktop 2
+  goes to the desktop that is second now. Restore moves the windows there.
+  To keep a new order, choose **Save Current Setup** before you quit.
+  macOS can also change the order by itself. To prevent this, turn off
+  **Automatically rearrange Spaces based on most recent use** in
+  **System Settings → Desktop & Dock**.
   Restore reports a missing desktop and continues with
   available desktops. Your next save updates the connected displays.
   It keeps the names and defaults of removed desktops for reconnection.
@@ -424,8 +469,9 @@ The confirmation tells you when it will do that.
   displays, macOS moves the display under the pointer, so BetterTile puts the
   pointer on that display and back at the end. A desktop that did not show gets a
   second try at the end. If that fails too, it is left out, and the note says why.
-- Completed placements and opened apps stay in place when you stop. The save
-  stays as it was.
+- Completed placements and opened apps stay in place when you stop. Restore does
+  not undo them. Desktops that it did not reach keep their current windows. The
+  save stays as it was, so you can choose **Restore Setup** again to do the rest.
 - **Forget Setup…** removes the setup, names, defaults and links from this
   Mac after confirmation. Your apps, windows, macOS desktops and Saved
   Layout files stay in place. The save contains no window titles or pictures.

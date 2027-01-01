@@ -176,6 +176,20 @@ import Foundation
         guard actions.present(prompt) == .alertFirstButtonReturn else { throw CancellationError() }
     }
 
+    /// The new save leaves out windows that the earlier one has, for example right after a restart.
+    /// - Parameter lost: One line for each desktop that would have fewer windows.
+    func confirmLoss(_ lost: [String]) throws {
+        let prompt = WorkspacePrompt("Save fewer windows on \(lost.count == 1 ? "this desktop" : "these desktops")?",
+            detail: "Your saved setup has windows that this save would leave out. Saving removes their saved positions. To bring them back instead, choose Cancel, then Restore Setup.\nMinimized windows and hidden apps are not part of a setup.",
+            icon: "rectangle.stack.badge.minus", action: "Replace Saved Setup")
+        prompt.destructive = true
+        prompt.list(lost + failures + notes, rowHeight: 42)
+        guard actions.present(prompt) == .alertFirstButtonReturn else { throw CancellationError() }
+    }
+
+    /// The name of an app for the user, and whether Hide keeps its windows out of the save.
+    func describe(_ bundle: String) -> String { title(bundle) + (isHidden(bundle) ? " (hidden)" : "") }
+
     // MARK: One desktop
 
     private func visit(_ item: Item, starts: [SavedLayoutDesktop], from source: WorkspaceObservation) async throws -> Desktop? {
@@ -486,6 +500,50 @@ import Foundation
         let floats = saved.document.floats.map(\.slot)
         return Desktop(mode: .init(saved: saved.document.mode), document: saved.document, windows: places,
                        automaticFloats: floats.isEmpty ? nil : Set(floats.filter { places[$0].map(automatic.contains) == true }))
+    }
+}
+
+/// The saved windows that a new save would drop.
+struct WorkspaceSetupLoss {
+    struct Desktop: Equatable {
+        let id: WorkspaceID
+        let before: Int, now: Int
+        /// The bundle identifiers of the missing windows, as the earlier save spelled them.
+        let applications: [String]
+    }
+    let desktops: [Desktop]
+
+    /// A window that moved to another desktop is not lost. A new window takes the place of a missing one on the same desktop.
+    /// - Parameter counts: False for an app that the user turned off. Neither save needs its windows.
+    init(from before: [WorkspaceID: SavedLayoutDocument], to after: [WorkspaceID: SavedLayoutDocument],
+         order: [WorkspaceID], counts: (String) -> Bool) {
+        func apps(_ document: SavedLayoutDocument?) -> [String] {
+            (document?.slots ?? []).compactMap(\.bundleIdentifier).filter(counts)
+        }
+        var missing = [WorkspaceID: [String]](), added = [WorkspaceID: [String]]()
+        for id in order {
+            var new = apps(after[id])
+            missing[id] = apps(before[id]).filter { app in
+                guard let index = new.firstIndex(where: { $0.lowercased() == app.lowercased() }) else { return true }
+                new.remove(at: index)
+                return false
+            }
+            added[id] = new
+        }
+        for id in order {
+            missing[id]?.removeAll { app in
+                for other in order {
+                    guard let index = added[other]?.firstIndex(where: { $0.lowercased() == app.lowercased() }) else { continue }
+                    added[other]?.remove(at: index)
+                    return true
+                }
+                return false
+            }
+        }
+        desktops = order.compactMap { id in
+            guard let lost = missing[id], lost.count > added[id, default: []].count else { return nil }
+            return .init(id: id, before: apps(before[id]).count, now: apps(after[id]).count, applications: lost)
+        }
     }
 }
 

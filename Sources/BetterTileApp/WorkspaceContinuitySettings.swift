@@ -453,7 +453,16 @@ struct WorkspaceSettingsPage: View {
                 }
             }
         } else if setup.unreadable {
-            headerText("Your setup", "BetterTile couldn’t read the saved setup.") { EmptyView() }
+            headerText("Your setup", "BetterTile couldn’t read the saved setup. The file is unchanged, and Save Current Setup can’t replace it.",
+                       "Fix the file, or move it to another folder to keep it. Then choose Reload. Without the file, you can save a new setup.") { EmptyView() }
+            HStack(spacing: SettingsSpacing.s2) {
+                Button("Show in Finder") { runtime.revealSetupFile() }
+                Button("Reload") { reload() }
+            }
+            .buttonBorderShape(.capsule)
+            .padding(.horizontal, SettingsMetrics.rowInset)
+            .padding(.bottom, SettingsMetrics.rowVerticalPadding)
+            .settingsFrameProbe("unreadable-setup")
         } else {
             let title = setup.summary == nil ? "Save your desktops" : "Your setup"
             // The result of a restore takes the place of its hint. A problem has its own notice.
@@ -627,7 +636,8 @@ struct WorkspaceSettingsPage: View {
     }
 
     @ViewBuilder private var problemNotice: some View {
-        if let error = editor.error ?? runtime.setup.problem {
+        // The header already explains a file that BetterTile couldn't read.
+        if let error = editor.error ?? runtime.setup.problem, editor.error != nil || failedCommand != nil || !runtime.setup.unreadable {
             let failed = failedCommand
             let next = nextStep(after: failed), dismiss = NoticeBanner.Action(title: "Dismiss") { dismissProblem() }
             let lines = editor.error == nil ? runtime.setup.problemLines : []
@@ -681,13 +691,15 @@ struct WorkspaceSettingsPage: View {
     /// What the user can do about a problem here. Nil when there is nothing.
     private func nextStep(after failed: WorkspaceSetupStatus.Command?) -> NoticeBanner.Action? {
         if editor.pending == nil, failed == nil || !runtime.setupFileIsCurrent {
-            return .init(title: "Reload") {
-                if let error = runtime.reloadSetupIfChanged() { editor.error = error } else { reloadSelection() }
-            }
+            return .init(title: "Reload") { reload() }
         }
         // Restore waits while a default has unsaved changes. Save needs a valid name.
         guard let failed, failed == .restore ? editor.canRestoreSetup : editor.canSaveSetup else { return nil }
         return .init(title: "Try Again") { retry(failed) }
+    }
+
+    private func reload() {
+        if let error = runtime.reloadSetupIfChanged() { editor.error = error } else { reloadSelection() }
     }
 
     /// The status row and the result would repeat the text that the user dismissed.
