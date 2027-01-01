@@ -73,7 +73,7 @@
 4. Choose **Manual** to place windows yourself, **Adaptive** to tile them
    automatically or **Tabbed** to group them in panes. The tour is optional.
    To return later, right-click the BetterTile menu bar icon and choose
-   **Setup Assistant**. You can also go to **Settings → General → Open
+   **Setup Assistant…**. You can also go to **Settings → General → Open
    Setup Assistant…**.
 
 ### Try two windows
@@ -283,12 +283,14 @@ input scope, network disclosure, private APIs and fallback behavior.
 
 ### Permission
 
-- **Windows do not move.** Choose **Settings → General → Open Setup
-  Assistant…**. [Review access for your macOS version](#install).
-  Choose **Check Again** if Setup still asks for access. If you selected
-  individual apps, include both apps you want to resize. Test a regular,
-  resizable window in each app. Check **Settings → Per-App Rules** for
-  exclusions. If the grant still has no effect, quit BetterTile and
+- **Windows do not move.** In **System Settings → Privacy & Security**,
+  [open the pane for your macOS version](#install). Turn on BetterTile.
+  If you chose individual apps, include both apps you want to resize.
+  In **BetterTile → Settings → General**, use **Review Access…** and
+  **Check Again** if available. If Setup still asks for access, choose
+  **Check Again** there. Test a regular, resizable window in each app.
+  Check **Settings → Per-App Rules** for exclusions. If the grant still
+  has no effect, quit BetterTile and
   [reset only its Accessibility permission](#reset-access) before trying again.
   If you updated from an early self-signed beta, you may need to
   [replace its old permission entry](#is-bettertile-notarized).
@@ -340,9 +342,10 @@ input scope, network disclosure, private APIs and fallback behavior.
   an arrangement you can apply on another desktop. **Save Current Setup**
   records several desktops across displays. Check desktop order before
   restoring after a restart. [See what Restore and Undo can change](#saved-layouts).
-- **Restore Setup or a layout did not bring everything back.** A short note
-  names what was left out and why. Apps decide which documents they reopen. To
-  move a window to another desktop, BetterTile needs **Use desktop shortcuts** in
+- **Restore Setup or a layout did not bring everything back.** Check the result
+  for completed steps and any problems BetterTile could identify. Apps decide
+  which documents they reopen. To move a window to another desktop, BetterTile
+  needs **Use desktop shortcuts** in
   Desktop Bar settings and the shortcuts under **Mission Control** in the macOS
   Keyboard settings.
 
