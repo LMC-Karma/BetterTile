@@ -246,7 +246,7 @@ struct SettingsSearchEntry: Sendable {
             row("Show Repair Layout icon", "repair layout, fix layout, repair button, second menu bar icon, one click repair", parents: ["Show menu bar icon"]),
         ])
         + group(.menuBar, "Available actions", "menu actions, add action to menu, menu commands, choose actions, window actions, menu items", [])
-        + group(.menuBar, "Your menu", "reorder menu, menu order, customize menu, edit menu, drag to reorder, remove from menu, menu preview", [])
+        + group(.menuBar, "Your menu", "reorder menu, menu order, customize menu, edit menu, drag to reorder, remove from menu, menu preview, help menu, get help, support, troubleshooting, troubleshoot, faq, ask a question, contact, send feedback, report a bug, report a problem, bug report, copy diagnostics, diagnostic report", [])
 
     private static let triggers = ["Keyboard modifiers"]
     private static let fineTuning = "Fine-Tuning"

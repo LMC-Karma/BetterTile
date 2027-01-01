@@ -816,7 +816,8 @@ requests, in Release. See [Network disclosure](SECURITY_DISCLOSURES.md#network-d
 | --- | --- | --- |
 | Sparkle appcast and release archives on `github.com` | Sparkle, automatically or from **Check for Updates…** | Ordinary connection data. No profile |
 | `https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml&title=…` | **Send Feedback…** with `FeedbackLink` from `BetterTileMacOS` | Version and build only |
-| Website, bug and feature issue forms | `Link` in the setup assistant | None beyond the request |
+| `https://github.com/LMC-Karma/BetterTile#troubleshooting` and `docs/SECURITY_DISCLOSURES.md` on GitHub | **Help → Troubleshooting** and **General → Privacy** via `SupportLink` | None beyond the request |
+| Website, question, bug and feature issue forms | `Link` in the setup assistant | None beyond the request |
 | `x-apple.systempreferences:` pane URLs | Permission and Desktop & Dock buttons | Local, no network |
 
 **Copy Diagnostics** writes a report to `NSPasteboard.general` and sends

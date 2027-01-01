@@ -77,6 +77,7 @@ import Testing
         ("gap too big", ["Pane gap"]), ("wheel too small", ["Size"]), ("grow window", ["Grow Width", "Grow Height"]),
         ("make window bigger", ["Grow Width", "Grow Height"]), ("make window smaller", ["Shrink Width", "Shrink Height"]), ("remove shortcut", ["Group:Shortcuts", "Page:Shortcuts"]),
         ("delete shortcut", ["Group:Shortcuts", "Page:Shortcuts"]),
+        ("diagnostics", ["Group:Your menu"]), ("report a bug", ["Group:Your menu"]), ("troubleshooting", ["Group:Your menu"]),
     ]
 
     /// A command leads to its shortcut. A setting or a page with the same title comes first.

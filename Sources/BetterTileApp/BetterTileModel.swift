@@ -1369,7 +1369,7 @@ final class BetterTileModel {
         presentActionResult(succeeded: copied,
                             feedback: copied ? .success(DiagnosticsReport.copiedMessage)
                                 : .failure(title: DiagnosticsReport.copyFailedMessage, detail: nil),
-                            displayID: nil)
+                            displayID: nil, confirmsClipboardWrite: true)
     }
 
     func setActiveMode(_ mode: LayoutMode, on displayID: DisplayID) {
@@ -8907,7 +8907,8 @@ final class BetterTileModel {
         feedback: ResultPillFeedback? = nil,
         displayID: DisplayID?,
         finishingSetup: SetupProgress.Operation? = nil,
-        setupIssue: SetupIssue? = nil
+        setupIssue: SetupIssue? = nil,
+        confirmsClipboardWrite: Bool = false
     ) {
         focusHalo.actionFinished(succeeded: succeeded)
         let feedback = feedback ?? (succeeded
@@ -8927,7 +8928,10 @@ final class BetterTileModel {
         // The check belongs to Save or Restore itself. Ordinary result messages,
         // including an optional explanation after the check, keep the user's setting.
         let completedSetup = succeeded && feedback.kind == .success ? finishingSetup : nil
-        guard completedSetup != nil || setupIssue != nil || resultPillsShow(feedback.kind) else { resultPill?.hide(); return }
+        // Copy Diagnostics has no other visible outcome. Use this same
+        // controller so the next result replaces its confirmation.
+        guard confirmsClipboardWrite || completedSetup != nil || setupIssue != nil || resultPillsShow(feedback.kind)
+        else { resultPill?.hide(); return }
         let controller = resultPill ?? resultPillFactory()
         resultPill = controller
         controller.overlayAppearance = configuration.overlayAppearance

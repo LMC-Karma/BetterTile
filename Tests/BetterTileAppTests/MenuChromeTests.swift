@@ -5,22 +5,28 @@ import Testing
 @testable import BetterTileApp
 
 /// The menu panel's raised surfaces: colour tokens, the controls plate, action tiles and the
-/// Settings and Quit row.
+/// Settings, Help and Quit row.
 @MainActor @Suite(.appTestApplication, .serialized) struct MenuChromeTests {
 
-    @Test func theSettingsAndQuitButtonsEachRunTheirCallbackOnce() throws {
+    @Test func theSettingsHelpAndQuitButtonsEachRunTheirCallbackOnce() throws {
         let model = makeModel(system: FakeAppWindowSystem())
         defer { model.shutdown() }
         var settings = 0
         var quits = 0
+        var helps: [NSView] = []
         let panel = try HostedPanel(MenuPanelContent(
-            model: model, openSetup: {}, openSettings: { settings += 1 }, quit: { quits += 1 }
+            model: model, openSetup: {}, openSettings: { settings += 1 }, openHelp: { helps.append($0) }, quit: { quits += 1 }
         ) { EmptyView() } notice: { EmptyView() })
         defer { panel.close() }
         #expect(AXProbe.press(try #require(panel.button(labelled: "Settings"))))
-        #expect(settings == 1 && quits == 0)
+        #expect(settings == 1 && helps.isEmpty && quits == 0)
+        let help = try #require(panel.button(labelled: "Help"))
+        #expect(AXProbe.press(help))
+        // The menu opens below the button itself.
+        let anchor = try #require(helps.first), frame = anchor.convert(anchor.bounds, to: nil)
+        #expect(helps.count == 1 && anchor.window === panel.window && panel.window.convertToScreen(frame) == AXProbe.frame(help))
         #expect(AXProbe.press(try #require(panel.button(labelled: "Quit"))))
-        #expect(settings == 1 && quits == 1)
+        #expect(settings == 1 && helps.count == 1 && quits == 1)
     }
 
     // MARK: Rendering helpers

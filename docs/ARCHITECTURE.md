@@ -2659,7 +2659,7 @@ divider or linked-resize gestures. The panel sits 4 points
 below the menu bar, with an 8-point side and bottom inset. It resizes with its
 content while keeping its top edge fixed.
 Outside the selected mode, menu-panel text uses semantic primary label ink, including captions,
-shortcuts and the enabled Settings and Quit buttons. Size and weight carry the
+shortcuts and the enabled Settings, Help and Quit buttons. Size and weight carry the
 hierarchy. Feedback and permission messages use primary text with a coloured
 symbol. Dark cards use the semantic quaternary fill; Light keeps its existing
 card fill. Repair Layout retains its stock accent appearance.
@@ -3372,8 +3372,9 @@ can differ in how they honor AppKit's sharing type.
 no value and when the user resets Startup in General. Explicit values survive.
 `resultPillsShow(_:)` controls ordinary action and automatic results, including
 Apply and Undo. Both presenters record `lastActionFeedback` before the check.
-Settings, Saved Layouts, Undo Apply and Copy Diagnostics keep the outcome
-even when the pill stays hidden. A preference change hides suppressed pills
+Settings, Saved Layouts and Undo Apply keep the outcome even when the pill
+stays hidden. Copy Diagnostics uses the same controller to confirm a
+clipboard write or report its failure under every setting. A preference change hides suppressed pills
 without changing `statusMessage` or interrupting Save or Restore.
 
 The panel holds any command that `AppCommand` allows there. `panelCommands` on the

@@ -9,9 +9,14 @@ import BetterTileMacOS
     /// The menu item's title, next to Send Feedback….
     static let menuTitle = "Copy Diagnostics"
 
+    // A workspace command owns the progress screen until it finishes.
+    static func isAvailable(in model: BetterTileModel) -> Bool { !model.silencesStepResults }
+
     @discardableResult
     static func perform(model: BetterTileModel, automaticUpdateChecks: Bool?,
                         pasteboard: NSPasteboard = .general, bundle: Bundle = .main) -> Bool {
+        // Check again if the command started while the menu was open.
+        guard isAvailable(in: model) else { return false }
         let environment = DiagnosticsEnvironmentReader.current(
             accessibilityGranted: model.hasAccessibilityPermission,
             automaticUpdateChecks: automaticUpdateChecks,

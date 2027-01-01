@@ -3,6 +3,12 @@ description: Report incorrect BetterTile behavior
 title: "[Bug]: "
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: >-
+        To ask how something works, use the
+        [Question form](https://github.com/LMC-Karma/BetterTile/issues/new?template=question.yml)
+        instead.
   - type: textarea
     id: behavior
     attributes:

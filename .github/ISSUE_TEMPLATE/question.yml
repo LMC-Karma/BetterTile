@@ -1,0 +1,25 @@
+name: Question
+description: Ask how BetterTile works or how to set it up
+title: "[Question]: "
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        [Troubleshooting](https://github.com/LMC-Karma/BetterTile#troubleshooting)
+        and the [FAQ](https://github.com/LMC-Karma/BetterTile#faq) answer common
+        questions. Issues are public. Leave out window titles, documents, and
+        other private content. Report a security problem
+        [privately](https://github.com/LMC-Karma/BetterTile/security/advisories/new).
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: Say what you want to do and what you already tried.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: BetterTile and macOS versions
+      description: Optional. BetterTile shows its version in Settings → General → About.

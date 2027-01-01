@@ -345,15 +345,12 @@ struct GeneralSettings: View {
                 Button("Window Previews") { model.requestedSettingsDestination = .windowPreviews }
             }
             DisclosureGroup(isExpanded: $privacyExpanded) {
-                Text(
-                    "BetterTile uses public Accessibility APIs. It observes global left-button "
-                        + "ordering for snapping and linked resizing. Layout Wheel observes its "
-                        + "configured modifiers and limited gesture input. Its optional Middle "
-                        + "Click trigger reserves the chosen plain or Option–middle click system-wide while "
-                        + "enabled. Window Previews and Glide share Screen Recording access. You can turn "
-                        + "off previews and choose Instant motion independently. BetterTile does not request "
-                        + "Input Monitoring."
-                )
+                VStack(alignment: .leading, spacing: SettingsSpacing.s2) {
+                    Text("BetterTile reads window information and moves windows with Accessibility. It also uses private macOS interfaces to match windows, read minimum sizes and identify desktops. A separate temporary layer can show progress during Save and Restore.")
+                    Text("BetterTile observes mouse actions and configured shortcuts. If enabled, Switcher handles Command–Tab and Layout Wheel reserves your chosen middle click. BetterTile does not request Input Monitoring.")
+                    Text("Window Previews and Glide share Screen Recording access. You can turn off previews and choose Instant motion separately. Window information stays on this Mac. Update checks contact GitHub.")
+                    Link("Read the security and privacy disclosures", destination: SupportLink.disclosures)
+                }
                 .font(SettingsFont.caption)
                 .foregroundStyle(SettingsColor.text2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -529,9 +526,9 @@ struct ResultPillsRow: View {
         let choice = switch selection {
         case .always: "Show all results, including successful actions."
         case .problemsOnly: "Show only warnings and failures."
-        case .never: "Hide all result pills, including warnings and failures."
+        case .never: "Hide routine results, including warnings and failures."
         }
-        return choice + " Save and Restore always show progress. Undo stays in Saved Layouts."
+        return choice + " Save and Restore show progress. Copy Diagnostics always confirms. Undo stays in Saved Layouts."
     }
 
     var body: some View {
