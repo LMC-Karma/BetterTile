@@ -5480,12 +5480,6 @@ extension WorkspaceRuntime {
                                                         launcher: launcher ?? model.setupApplicationLauncher, since: started)
                     let draft = try await capture.collect()
                     guard !draft.isEmpty else { throw SetupProblem(capture.failures.first ?? "BetterTile couldn’t read the open windows.") }
-                    // A desktop that is left out keeps its saved windows.
-                    let keepsWindows = next.catalog.entries.contains { entry in
-                        memories[entry.id] != nil && next.desktop(for: entry.id).map { desktop in
-                            draft[desktop] == nil && (map.excluded.contains(desktop.displayID) || map.items.contains { $0.desktop == desktop })
-                        } == true
-                    }
                     /// A key on its way to another app must not confirm a destructive replacement.
                     @MainActor func waitForQuiet() async throws {
                         try await WorkspaceTour(runtime: self, actions: actions, command: "Save", since: ProcessInfo.processInfo.systemUptime).ready()
@@ -5501,17 +5495,17 @@ extension WorkspaceRuntime {
                         }
                         return try stageSetup(draft, looks: capture.looks, map: map, staged: next, live: final)
                     }
-                    var hasConfirmed = false
-                    if !keepsWindows, draft.values.allSatisfy(\.ids.isEmpty), next.catalog.entries.contains(where: { memories[$0.id] != nil }) {
-                        try await waitForQuiet()
-                        try await capture.confirmEmptyReplacement()
-                        hasConfirmed = true
-                    }
                     var staged = try await stage()
-                    let loss = hasConfirmed ? [] : lostWindows(in: staged, map: map, describe: capture.describe)
+                    let loss = lostWindows(in: staged, map: map, describe: capture.describe)
                     if !loss.isEmpty {
                         try await waitForQuiet()
-                        try capture.confirmLoss(loss)
+                        // An unplugged display can keep a saved window even
+                        // when it has no binding in the current session.
+                        if staged.records.allSatisfy({ $0.checkpoint == nil }) {
+                            try capture.confirmEmptyReplacement()
+                        } else {
+                            try capture.confirmLoss(loss)
+                        }
                         // The question can stay open for a long time.
                         staged = try await stage()
                     }
@@ -5821,7 +5815,7 @@ extension WorkspaceRuntime {
         let approvals: [String]
     }
 
-    /// One line for each desktop that would have fewer windows than in the earlier save.
+    /// One line for each desktop that would lose saved positions.
     private func lostWindows(in staged: StagedSetup, map: WorkspaceSetupMap, describe: (String) -> String) -> [String] {
         let here = map.items.compactMap { item in staged.bindings.entry(for: item.desktop).map { (id: $0.id, item: item) } }
         // The desktop of an earlier save can be gone.

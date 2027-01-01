@@ -1700,10 +1700,11 @@ struct FullWorkspaceSetupTests {
         #expect(f.system.windows == before)
     }
 
-    @Test func aDisconnectedScreenIsRetainedAcrossSaveAndReportedByRestore() async throws {
+    @Test(arguments: [false, true])
+    func aDisconnectedScreenIsRetainedAcrossSaveAndReportedByRestore(localWindow: Bool) async throws {
         let f = try Fixture()
         defer { f.app.close() }
-        f.addWindow(on: f.primary)
+        if localWindow { f.addWindow(on: f.primary) }
         let runtime = f.launch()
         try await f.save(runtime)
         let original = WorkspaceStore(url: f.url).load()
@@ -1721,6 +1722,8 @@ struct FullWorkspaceSetupTests {
         let connected = WorkspaceStore(url: f.url).load()
         #expect(connected.filter { $0.reservation?.display == f.secondUUID }
             == original.filter { $0.reservation?.display == f.secondUUID })
+        #expect(f.prompts.isEmpty, "Even an empty connected screen keeps the saved windows of the unplugged display")
+        guard localWindow else { return }
         f.system.windows[0].frame.origin.x += 60
         try await f.run(.restore, on: restarted)
         #expect(restarted.setup.problem == nil && f.app.model.statusMessage?.contains("saved. Its display or desktop isn’t here now.") == true

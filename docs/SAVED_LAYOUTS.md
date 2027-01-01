@@ -140,7 +140,9 @@ of BetterTile can have written it.
    `~/Library/Application Support/BetterTile/Workspaces.json`.
 2. Put back a good copy, for example from a backup. If you have none, move the
    file to another folder to keep it.
-3. Choose **Reload**. If you moved the file, you can now save a new setup.
+3. If BetterTile asks about edits to a desktop, finish that choice first.
+   Choose **Reload**. It keeps unsaved changes for the same desktop.
+   If you moved the file, you can now save a new setup.
 
 ### Ask to Restore on Launch
 

@@ -457,7 +457,7 @@ struct WorkspaceSettingsPage: View {
                        "Fix the file, or move it to another folder to keep it. Then choose Reload. Without the file, you can save a new setup.") { EmptyView() }
             HStack(spacing: SettingsSpacing.s2) {
                 Button("Show in Finder") { runtime.revealSetupFile() }
-                Button("Reload") { reload() }
+                Button("Reload") { reload() }.disabled(editor.pending != nil).settingsFrameProbe("reload-setup")
             }
             .buttonBorderShape(.capsule)
             .padding(.horizontal, SettingsMetrics.rowInset)
@@ -699,7 +699,11 @@ struct WorkspaceSettingsPage: View {
     }
 
     private func reload() {
-        if let error = runtime.reloadSetupIfChanged() { editor.error = error } else { reloadSelection() }
+        guard editor.pending == nil else { return }
+        editor.error = runtime.reloadSetupIfChanged()
+        // Reconcile the saved data with the draft exactly as when the
+        // page reopens. Only an explicit Revert should discard edits.
+        if editor.error == nil { refresh() }
     }
 
     /// The status row and the result would repeat the text that the user dismissed.

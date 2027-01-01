@@ -168,7 +168,7 @@ import Foundation
     }
 
     /// Nothing is open on any desktop, but an earlier save has windows. This can be a mistake.
-    func confirmEmptyReplacement() async throws {
+    func confirmEmptyReplacement() throws {
         let prompt = WorkspacePrompt("Replace the saved windows?",
             detail: "No windows were found on the \(failures.isEmpty ? "connected displays" : "desktops that BetterTile could read"). Saving now removes their saved app positions.",
             icon: "rectangle.stack.badge.minus", action: "Save Empty Setup")
@@ -177,9 +177,9 @@ import Foundation
     }
 
     /// The new save leaves out windows that the earlier one has, for example right after a restart.
-    /// - Parameter lost: One line for each desktop that would have fewer windows.
+    /// - Parameter lost: One line for each desktop that would lose saved positions.
     func confirmLoss(_ lost: [String]) throws {
-        let prompt = WorkspacePrompt("Save fewer windows on \(lost.count == 1 ? "this desktop" : "these desktops")?",
+        let prompt = WorkspacePrompt("Replace saved window positions?",
             detail: "Your saved setup has windows that this save would leave out. Saving removes their saved positions. To bring them back instead, choose Cancel, then Restore Setup.\nMinimized windows and hidden apps are not part of a setup.",
             icon: "rectangle.stack.badge.minus", action: "Replace Saved Setup")
         prompt.destructive = true
