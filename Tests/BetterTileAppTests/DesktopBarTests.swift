@@ -135,7 +135,7 @@ import Testing
         let here = NativeSpaceID(rawValue: 2), remote = NativeSpaceID(rawValue: 3)
         f.system.desktopObservation?.knownSpacesByDisplay[secondary] = [here, remote]
         f.system.desktopObservation?.desktopOrder[secondary] = [here, remote]
-        let runtime = WorkspaceRuntime(model: f.model)
+        let runtime = WorkspaceRuntime(model: f.model, secureInputEnabled: { false })
         let count = f.system.completeSweepCount
         let observation = try #require(f.model.desktopBarTopology(displays: f.system.availableDisplays))
         let desktop = SavedLayoutDesktop(displayID: secondary, spaceID: here)
@@ -151,6 +151,7 @@ import Testing
         let changed = try #require(f.model.navigationOrigin(on: secondary))
         #expect(bar.navigation.destination(remote, in: changed.1) == nil)
         runtime.visitDesktop(remote, from: bar)
+        #expect(f.model.statusMessage?.contains("desktops changed") == true, "\(f.model.statusMessage ?? "-")")
         #expect(f.system.completeSweepCount == count)
         #expect(f.system.raiseRequests.isEmpty)
         #expect(f.system.frameWriteCounts.isEmpty)
