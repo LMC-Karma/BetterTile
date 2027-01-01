@@ -140,8 +140,8 @@
     if($('.media-error',container))return
     const error=document.createElement('p')
     error.className='media-error'
-    error.setAttribute('role','status')
-    error.textContent='The video could not load. Read the description or try Play again.'
+    if(!container.closest('[aria-live]'))error.setAttribute('role','status')
+    error.textContent='Video unavailable. Try Play again.'
     container.append(error)
   }
   function toggle(v){

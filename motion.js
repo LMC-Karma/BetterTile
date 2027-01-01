@@ -1,4 +1,6 @@
 (() => {
+  // Earlier cached stylesheets hide the headline until this class appears.
+  document.body.classList.add('motion-ready')
   // Re-arm only after an element leaves the viewport. Scroll reversals
   // inside the viewport and horizontal carousel gestures do not replay it.
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')

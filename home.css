@@ -244,9 +244,6 @@ html:not(.js) .hero{padding-top:180px}
  .js .stage .play[data-state=paused]{
   inset:50% auto auto 50%;translate:-50% -50%;width:60px;height:60px;background:#0c142fda
  }
- .js .stage .media-frame:has(.media-error) .play[data-state=paused]{
-  inset:auto 12px 10px auto;translate:none;width:44px;height:44px
- }
  .js .stage .play[data-state=paused] svg{width:26px;height:26px}
 }
 @media(min-width:1051px){
@@ -575,7 +572,7 @@ details[open]:not([data-closing]) .faq-mark::after{transform:rotate(90deg) scale
  .home .hero .wall:after{background:linear-gradient(90deg,#08176070,#0a20778c 35% 65%,#08176070)}
 }
 .faq-list details[id]{scroll-margin-top:96px}
-.media-frame .media-error{position:absolute;inset:35% 8% auto;padding:8px 12px;border-radius:10px;font-size:.95rem;line-height:1.35;text-align:center;background:#101933ed;color:white;pointer-events:none}
+.media-frame .media-error{position:absolute;inset:8px 6% auto;margin:0;padding:8px 12px;border-radius:10px;font-size:.95rem;line-height:1.35;text-align:center;background:#101933ed;color:white;pointer-events:none}
 @media(min-width:521px){
  .js #tour .sound{top:12px;right:12px;bottom:auto}
 }
