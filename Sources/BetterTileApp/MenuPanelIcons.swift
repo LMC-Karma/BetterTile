@@ -10,7 +10,7 @@ import SwiftUI
 /// explains, a count, and a button inside a row that has an icon stay plain.
 enum MenuPanelRow: String, CaseIterable {
     case windowMode, activeDisplay, dragSnapping, desktops, wheelPreset, following, savedLayouts, openSavedLayouts
-    case windowActions, actions, settings, quit
+    case windowActions, actions, settings, help, quit
     case needsAccess, applying, update
 
     var symbolName: String {
@@ -25,6 +25,7 @@ enum MenuPanelRow: String, CaseIterable {
         case .openSavedLayouts, .settings: AppCommand.action(.openSettings).symbolName
         case .windowActions: "macwindow"
         case .actions: "cursorarrow.click"
+        case .help: "questionmark.circle"
         case .quit: "power"
         case .needsAccess: "hand.raised.fill"
         case .applying: "hourglass"

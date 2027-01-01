@@ -1098,6 +1098,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             panelHeight: panelHeight,
             openSetup: { [weak self] in self?.showSetupAssistant() },
             openSettings: { [weak self] in self?.showSettings() },
+            openHelp: { [weak self] in self?.showHelpMenu(below: $0) },
             quit: { NSApp.terminate(nil) },
             close: { [weak self] in self?.closePopover(reason: .command) },
             surfaceChanged: { [weak self] in self?.menuPanel?.glass.overlayAppearance = $0 }
@@ -1111,6 +1112,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             checkForUpdates: { [weak self] in self?.checkForUpdates(nil) },
             openSetup: { [weak self] in self?.showSetupAssistant() },
             openSettings: { [weak self] in self?.showSettings() },
+            openHelp: { [weak self] in self?.showHelpMenu(below: $0) },
             quit: { NSApp.terminate(nil) },
             close: { [weak self] in self?.closePopover(reason: .command) },
             surfaceChanged: { [weak self] in self?.menuPanel?.glass.overlayAppearance = $0 }
@@ -1390,7 +1392,28 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 #endif
 
+    /// The Help button of the menu panel. The panel stays open until the user chooses.
+    private func showHelpMenu(below anchor: NSView) {
+        model.commands.presentMenuBelow(makeHelpMenu(), anchor)
+    }
+
+    func makeHelpMenu() -> NSMenu {
+        let menu = NSMenu()
+        addItem("Setup Assistant…", symbol: "checklist", action: #selector(showSetupAssistant), to: menu)
+        addItem("Troubleshooting", symbol: "lifepreserver", action: #selector(openTroubleshooting), to: menu)
+        menu.addItem(.separator())
+        addSupportItems(to: menu)
+        for item in menu.items { item.showIcon(item.image) }
+        return menu
+    }
+
+    @objc private func openTroubleshooting() {
+        closePopover(reason: .command)
+        NSWorkspace.shared.open(SupportLink.troubleshooting)
+    }
+
     @objc private func sendFeedback() {
+        closePopover(reason: .command)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         guard let url = FeedbackLink.url(version: version, build: build) else { return }
@@ -1508,14 +1531,25 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
 
     @discardableResult
+    private func addItem(_ title: String, symbol: String, action: Selector, keyEquivalent: String = "", to menu: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.target = self
+        menu.addItem(item)
+        return item
+    }
+
+    /// The ways to reach the maintainer, the same in every menu that has them.
+    private func addSupportItems(to menu: NSMenu) {
+        addItem("Send Feedback…", symbol: "exclamationmark.bubble", action: #selector(sendFeedback), to: menu)
+        addItem(CopyDiagnosticsCommand.menuTitle, symbol: "doc.on.doc", action: #selector(copyDiagnostics), to: menu)
+    }
+
+    @discardableResult
     func populateApplicationCommands(in menu: NSMenu) -> NSMenuItem? {
         @discardableResult
         func addItem(_ title: String, symbol: String, action: Selector, keyEquivalent: String = "") -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            item.target = self
-            menu.addItem(item)
-            return item
+            self.addItem(title, symbol: symbol, action: action, keyEquivalent: keyEquivalent, to: menu)
         }
 
         addItem("Setup Assistant…", symbol: "checklist", action: #selector(showSetupAssistant))
@@ -1531,8 +1565,7 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         updateItem = addItem("Check for Updates…", symbol: Self.updateSymbol, action: #selector(checkForUpdates(_:)))
         configureUpdateMenuItem(updateItem)
 #endif
-        addItem("Send Feedback…", symbol: "exclamationmark.bubble", action: #selector(sendFeedback))
-        addItem(CopyDiagnosticsCommand.menuTitle, symbol: "doc.on.doc", action: #selector(copyDiagnostics))
+        addSupportItems(to: menu)
         menu.addItem(.separator())
         addItem("Quit \(BetterTileVariant.displayName)", symbol: MenuPanelRow.quit.symbolName, action: #selector(quitApplication), keyEquivalent: "q")
         return updateItem
@@ -1566,8 +1599,13 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 extension BetterTileAppDelegate: SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate {}
 #endif
 
+/// A public support page. It opens only when the user chooses it, and the link carries no data.
+enum SupportLink {
+    static let troubleshooting = URL(string: "https://github.com/LMC-Karma/BetterTile#troubleshooting")!
+}
+
 /// The two colours shared by the menu panel's raised surfaces: the controls card, the action
-/// tiles, the Settings and Quit buttons, and the Snap Zones selector buttons.
+/// tiles, the Settings, Help and Quit buttons, and the Snap Zones selector buttons.
 enum MenuChromePalette {
     /// Light uses a fixed translucent white; Dark uses the system's fourth fill level. That fill would
     /// lighten Dark glass behind white text, so there the surface is a darker well.
@@ -1612,6 +1650,7 @@ private struct BetterTileMenuPanel: View {
 #endif
     let openSetup: () -> Void
     let openSettings: () -> Void
+    let openHelp: (NSView) -> Void
     let quit: () -> Void
     let close: () -> Void
     let surfaceChanged: (OverlayAppearance) -> Void
@@ -1623,6 +1662,7 @@ private struct BetterTileMenuPanel: View {
             availableHeight: panelHeight,
             openSetup: openSetup,
             openSettings: openSettings,
+            openHelp: openHelp,
             quit: quit,
             close: close
         ) {
@@ -1666,6 +1706,8 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
     var availableHeight: CGFloat = 760
     var openSetup: (() -> Void)?
     var openSettings: (() -> Void)?
+    /// Receives the Help button, so the menu opens below it.
+    var openHelp: ((NSView) -> Void)?
     var quit: (() -> Void)?
     var close: (() -> Void)?
     @ViewBuilder let actions: () -> Actions
@@ -1770,7 +1812,7 @@ struct MenuPanelContent<Actions: View, Notice: View>: View {
             .padding(.horizontal, MenuPanelLabelStyle.inset)
 
             Divider()
-            MenuPanelBottomBar(openSettings: openSettings, quit: quit)
+            MenuPanelBottomBar(openSettings: openSettings, openHelp: openHelp, quit: quit)
         }
         .foregroundStyle(PopupGlass.secondaryText)
         .padding(MenuPanelMetrics.padding)
@@ -2529,19 +2571,23 @@ struct ShortcutLabel: View {
     }
 }
 
-/// The Settings and Quit buttons at the bottom of the menu panel.
+/// The Settings, Help and Quit buttons at the bottom of the menu panel.
 ///
-/// The Menu Bar page preview passes neither callback; the row then still draws but takes no
+/// The Menu Bar page preview passes no callback; the row then still draws but takes no
 /// pointer input and is hidden from accessibility.
 struct MenuPanelBottomBar: View {
     let openSettings: (() -> Void)?
+    let openHelp: ((NSView) -> Void)?
     let quit: (() -> Void)?
+    @State private var helpAnchor = NSView()
 
-    private var isLive: Bool { openSettings != nil || quit != nil }
+    private var isLive: Bool { openSettings != nil || openHelp != nil || quit != nil }
 
     var body: some View {
         HStack(spacing: 7) {
             BottomBarButton(title: "Settings", symbol: MenuPanelRow.settings.symbolName, run: openSettings)
+            BottomBarButton(title: "Help", symbol: MenuPanelRow.help.symbolName, run: openHelp.map { open in { open(helpAnchor) } })
+                .background { if openHelp != nil { MenuPanelMenuButton.MenuAnchor(view: helpAnchor) } }
             BottomBarButton(title: "Quit", symbol: MenuPanelRow.quit.symbolName, run: quit)
         }
         .frame(height: 30)

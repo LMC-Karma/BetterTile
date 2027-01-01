@@ -104,7 +104,7 @@ import Testing
             let line = isButton ? (height - frame.midY - 8)...(height - frame.midY + 8) : (height - frame.maxY)...(height - frame.maxY + min(frame.height, 16))
             var box = MenuPanelMetrics.padding + MenuPanelLabelStyle.inset
             if isButton, text != "Open Saved Layouts…" { box = frame.minX + MenuPanelLabelStyle.inset }
-            if ["Settings", "Quit"].contains(text) {
+            if ["Settings", "Help", "Quit"].contains(text) {
                 // The icon and the name are in the middle together. A name alone would start after this box.
                 let name = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width
                 let icon = ink((frame.midX - name / 2 - 12)...(frame.midX - name / 2 - 3), line)
@@ -133,10 +133,10 @@ import Testing
         world.model.hasAccessibilityPermission = access
         let host = try panel(world)
         defer { host.close() }
-        let rows = try rows(in: host, buttons: ["Desktops", "Layout Wheel preset", "Open Saved Layouts…", "Settings", "Quit"])
+        let rows = try rows(in: host, buttons: ["Desktops", "Layout Wheel preset", "Open Saved Layouts…", "Settings", "Help", "Quit"])
         expectIcons(rows)
         // Without access nobody can read the desktops, so that row is not there.
-        let always = ["Window mode", "Drag snapping", "Window actions", "Layout Wheel preset", "Settings", "Quit"]
+        let always = ["Window mode", "Drag snapping", "Window actions", "Layout Wheel preset", "Settings", "Help", "Quit"]
         #expect(Set(rows.map(\.text)).isSuperset(of: always + [access ? "Desktops" : "Accessibility required"] + (full ? ["Saved Layouts", "Open Saved Layouts…", "Left Half"] : [])))
         // The line about the active display, and the message about a layout file.
         #expect(rows.count == always.count + 2 + (full ? 4 : 0), "\(rows.map(\.text))")
@@ -162,7 +162,7 @@ import Testing
         let context = delegate.makeContextMenu()
         let workspaces = world.runtime.makeMenu()
         world.runtime.menuNeedsUpdate(workspaces)
-        return [world.commands.desktopsMenu(panel), world.commands.savedLayoutsMenu(panel), context, workspaces]
+        return [world.commands.desktopsMenu(panel), world.commands.savedLayoutsMenu(panel), context, delegate.makeHelpMenu(), workspaces]
     }
 
     @Test(arguments: [false, true]) func everyMenuItemHasAnIconOfItsOwn(busy: Bool) throws {

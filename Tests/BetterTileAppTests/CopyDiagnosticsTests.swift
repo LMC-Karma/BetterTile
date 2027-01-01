@@ -3,6 +3,7 @@ import BetterTileCore
 import Foundation
 import Testing
 @testable import BetterTileApp
+@testable import BetterTileMacOS
 
 @Suite(.appTestApplication, .serialized) @MainActor
 struct CopyDiagnosticsTests {
@@ -58,6 +59,33 @@ struct CopyDiagnosticsTests {
         #expect(model.lastActionFeedback?.kind == .success)
         #expect(!model.diagnosticsResults.entries.contains { $0.message == "Diagnostics copied" })
         #expect(CopyDiagnosticsCommand.menuTitle == "Copy Diagnostics")
+    }
+
+    /// The user has to know that the report is ready to paste, also when the setting hides results.
+    @Test(arguments: ResultPillVisibility.allCases)
+    func everyCopyIsConfirmedOnce(_ setting: ResultPillVisibility) async {
+        _ = NSApplication.shared
+        let system = FakeAppWindowSystem(), model = makeModel(system: system)
+        defer { model.shutdown() }
+        var pills: [ResultPillController] = []
+        model.resultPillFactory = {
+            pills.append(ResultPillController(panel: OffscreenTestWindows.panel()))
+            return pills[pills.count - 1]
+        }
+        defer { pills.forEach { $0.hide() } }
+        model.updateConfiguration { $0.resultPills = setting }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        for _ in 1...2 {
+            CopyDiagnosticsCommand.perform(model: model, automaticUpdateChecks: nil, pasteboard: pasteboard)
+            for _ in 1...5 { await Task.yield() }
+            #expect(pills.compactMap(\.visibleKind) == [.success])
+        }
+        // The next result takes its place, and the setting still decides about that one.
+        model.presentActionResult(succeeded: false, displayID: nil)
+        let next: [ResultPillFeedback.Kind] = setting == .never ? [] : [.failure]
+        #expect(await system.waitFor { pills.compactMap(\.visibleKind) == next })
+        #expect(model.configuration.resultPills == setting)
     }
 
 }
