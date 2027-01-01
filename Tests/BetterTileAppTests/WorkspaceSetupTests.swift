@@ -22,6 +22,7 @@ struct FullWorkspaceSetupTests {
         var url: URL { app.root.appendingPathComponent("Workspaces.json") }
         var visits = [NativeSpaceID]()
         var prompts = [String](), titles = [String]()
+        var answer = NSApplication.ModalResponse.alertSecondButtonReturn
 
         init() throws {
             app = try SavedLayoutActionFixture(system: makeManualWindowSystem(drivingPolicyDeadlines: true))
@@ -86,7 +87,7 @@ struct FullWorkspaceSetupTests {
             var result = WorkspaceRestoration.Actions(runtime: runtime)
             result.inputIsQuiet = { _ in true }
             result.pause = { await Task.yield() }
-            result.present = { [self] prompt in prompts.append(prompt.action); titles.append(prompt.title); return .alertSecondButtonReturn }
+            result.present = { [self] prompt in prompts.append(prompt.action); titles.append(prompt.title); return answer }
             result.visit = { [self] from, space, stamp, _ in
                 #expect(system.desktopObservation?.currentSpace(on: from.displayID) == from.spaceID)
                 visits.append(space)
@@ -433,6 +434,26 @@ struct FullWorkspaceSetupTests {
         #expect(runtime.setup.restoreOnLaunch == expected)
         #expect(f.launch().setup.restoreOnLaunch == expected)
         #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty && f.visits.isEmpty)
+    }
+
+    /// No save replaces a file that BetterTile cannot read. After the user moves it, a new setup can start.
+    @Test(arguments: [false, true]) func anUnreadableFileIsOnlyMovedByTheUser(forgotten: Bool) async throws {
+        let f = try Fixture()
+        defer { f.app.close() }
+        let damaged = Data("incomplete".utf8), kept = f.app.root.appendingPathComponent("Kept.json")
+        try await f.save(f.launch())
+        try damaged.write(to: f.url)
+        if forgotten { f.defaults.removeObject(forKey: "BetterTileKeepWorkspaces") }
+        let runtime = f.launch()
+        #expect(runtime.reloadSetupIfChanged() != nil && runtime.setup.unreadable)
+        #expect(runtime.saveCurrentSetup(revision: runtime.setup.revision, editing: nil)?.contains("couldn’t read") == true)
+        #expect(!runtime.setup.busy && !runtime.saveWorkspaces() || forgotten)
+        #expect(try Data(contentsOf: f.url) == damaged)
+        try FileManager.default.moveItem(at: f.url, to: kept)
+        #expect(runtime.reloadSetupIfChanged() == nil && !runtime.setup.unreadable)
+        try await f.save(runtime)
+        #expect(!WorkspaceStore(url: f.url).load().isEmpty && f.prompts.isEmpty)
+        #expect(try Data(contentsOf: kept) == damaged)
     }
 
     @Test func reloadAcceptsOnlyValidFilesAndInvalidatesOlderMenuCommands() async throws {
@@ -1302,8 +1323,9 @@ struct FullWorkspaceSetupTests {
         try await f.save(runtime)
         let removed = f.system.windows.removeLast()
         f.system.desktopObservation?.windowMembership[removed.id] = nil
+        f.answer = .alertFirstButtonReturn
         try await f.run(.save(nil), on: runtime)
-        #expect(f.prompts.isEmpty && runtime.setup.problem == nil)
+        #expect(f.prompts == ["Replace Saved Setup"] && runtime.setup.problem == nil)
         #expect(WorkspaceStore(url: f.url).load().compactMap(\.checkpoint).count == 1)
     }
 
@@ -1486,6 +1508,7 @@ struct FullWorkspaceSetupTests {
             }
             return await visit(here, next, stamp, approved)
         }
+        f.answer = .alertFirstButtonReturn
         try await f.run(.save(nil), on: runtime, actions: actions)
         if ["recovered", "new identity", "missing"].contains(result) {
             #expect(runtime.setup.problem == nil)
@@ -1499,7 +1522,9 @@ struct FullWorkspaceSetupTests {
             if result == "interrupted" { #expect(kept.count == 2) }
         }
         if result == "empty start" { #expect(f.visits.isEmpty, "A save must not leave a desktop it cannot return to") }
-        #expect(f.system.frameWriteCounts.isEmpty && f.prompts.isEmpty)
+        #expect(f.system.frameWriteCounts.isEmpty)
+        // One desktop lost its window for certain. The one that could not be read keeps it.
+        #expect(f.prompts == (["missing", "empty start"].contains(result) ? ["Replace Saved Setup"] : []))
     }
 
     /// A save visits a desktop that it could not read. From an empty desktop,
@@ -1675,10 +1700,11 @@ struct FullWorkspaceSetupTests {
         #expect(f.system.windows == before)
     }
 
-    @Test func aDisconnectedScreenIsRetainedAcrossSaveAndReportedByRestore() async throws {
+    @Test(arguments: [false, true])
+    func aDisconnectedScreenIsRetainedAcrossSaveAndReportedByRestore(localWindow: Bool) async throws {
         let f = try Fixture()
         defer { f.app.close() }
-        f.addWindow(on: f.primary)
+        if localWindow { f.addWindow(on: f.primary) }
         let runtime = f.launch()
         try await f.save(runtime)
         let original = WorkspaceStore(url: f.url).load()
@@ -1696,6 +1722,8 @@ struct FullWorkspaceSetupTests {
         let connected = WorkspaceStore(url: f.url).load()
         #expect(connected.filter { $0.reservation?.display == f.secondUUID }
             == original.filter { $0.reservation?.display == f.secondUUID })
+        #expect(f.prompts.isEmpty, "Even an empty connected screen keeps the saved windows of the unplugged display")
+        guard localWindow else { return }
         f.system.windows[0].frame.origin.x += 60
         try await f.run(.restore, on: restarted)
         #expect(restarted.setup.problem == nil && f.app.model.statusMessage?.contains("saved. Its display or desktop isn’t here now.") == true

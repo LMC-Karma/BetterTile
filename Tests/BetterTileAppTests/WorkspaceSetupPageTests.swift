@@ -169,6 +169,39 @@ import Testing
         #expect(world.runtime.bindings.entry(for: first.desktop)?.customName == "Mail")
     }
 
+    /// A repaired file must not discard an unfinished name or answer a pending desktop switch.
+    @Test(.appTestApplication, .settingsUI) func reloadingARepairedSetupKeepsTheWorkspaceBeingEdited() async throws {
+        let world = try DesktopWorld(mode: .manual)
+        defer { world.close() }
+        world.add("Mail", on: 1)
+        world.add("Notes", on: 2)
+        await world.tour()
+        try #require(await world.save() == nil)
+        let editor = WorkspaceSettingsEditor(), frames = SettingsFrameProbe(), host = try page(world, editor, frames)
+        defer { host.close() }
+        host.settle()
+        let draft = try #require(editor.draft)
+        draft.name = "Writing"
+        let second = try #require(draft.desktops.dropFirst().first)
+        let other = try #require(world.runtime.continuitySettings(on: world.screen.id, selecting: second.id))
+        editor.open(other)
+        try #require(editor.pending != nil)
+        let url = world.root.appendingPathComponent("Workspaces.json")
+        let original = try Data(contentsOf: url)
+        try Data("broken".utf8).write(to: url)
+        try #require(world.runtime.reloadSetupIfChanged() != nil && world.runtime.setup.unreadable)
+        try original.write(to: url)
+        try await waitForSettingsUI("Reload after a read error", in: host.view) { frames.frames["reload-setup"] != nil }
+        try click("reload-setup", frames, in: host)
+        try #require(world.runtime.setup.unreadable)
+        #expect(editor.draft === draft && editor.pending === other)
+        editor.pending = nil
+        try click("reload-setup", frames, in: host)
+        #expect(!world.runtime.setup.unreadable)
+        #expect(editor.draft?.desktop == draft.desktop && editor.draft?.name == "Writing" && editor.canSaveDefaults)
+        #expect(try Data(contentsOf: url) == original)
+    }
+
     /// The page says when the setup was saved, also after BetterTile opens again. Forget Setup forgets the time too.
     @Test(.appTestApplication) func thePageSaysWhenTheSetupWasSaved() async throws {
         let world = try DesktopWorld(mode: .bento)

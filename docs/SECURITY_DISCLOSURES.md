@@ -333,8 +333,11 @@ They do not start a capture or change permission.
   desktop to verify incomplete window data. Another desktop can therefore
   become visible on a shared screen. It does not take pictures for the save.
   Disconnected displays retain their last records. The next save replaces
-  positions on connected displays. If no window is open on any desktop, Save asks
-  before it replaces an earlier save that has windows. A full read compares the
+  positions on connected displays. Save asks before replacing a fuller setup,
+  including when no windows remain. The question can show desktop names,
+  window counts, missing apps and unreadable desktops. It compares existing
+  records in memory and keeps no additional copy. Cancel leaves the file
+  untouched. A full read compares the
   app’s list with visible normal-layer windows even when the app reports
   success. It checks the process and exact window number. An unnumbered window
   must have its own matching frame. An in-memory bundle ID lets Application Rules
@@ -367,7 +370,10 @@ They do not start a capture or change permission.
   IDs, transient display IDs or Space IDs. Older records can carry reminder
   and update preferences. The first full save ends automatic updates.
   Invalid data or a changed file blocks replacement. Reload revalidates
-  the file before replacing in-memory records.
+  the file before replacing in-memory records. **Show in Finder** reveals
+  the file or opens its enclosing folder if it has moved. The user decides
+  whether to replace or move the file. BetterTile sends no contents
+  elsewhere and requests no additional permission.
 - Local defaults hold the launch switch, the time of the last save and a
   list of SHA-256 digests of explicitly saved snapshots. Each digest covers a checkpoint, workspace
   UUID, display UUID and desktop position. This separates a local choice

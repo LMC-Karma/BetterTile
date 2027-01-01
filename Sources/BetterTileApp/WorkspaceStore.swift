@@ -40,7 +40,7 @@ import Foundation
 
     static let maximumBytes = 256 * 1024
     private static let maximumRecords = 128
-    private let url: URL
+    let url: URL
     private(set) var problem: String?
     private var baseline: Data?
     private var loadFailed = false
@@ -60,7 +60,7 @@ import Foundation
         } catch {
             baseline = nil
             loadFailed = true
-            problem = "BetterTile couldn’t read the workspaces file. Fix or move the file, then reload."
+            problem = "BetterTile couldn’t read the workspaces file, so it left the file unchanged. Fix or move the file, then reload."
             return []
         }
     }

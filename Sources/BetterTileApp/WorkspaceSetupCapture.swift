@@ -88,6 +88,10 @@ import Foundation
 
     func collect() async throws -> Draft { try await tour.run { try await readAll() } }
 
+    /// A display may have been replaced while the question was open, even
+    /// if macOS reused its display number and the desktops look the same.
+    func checkBeforeSaving() throws { try tour.check() }
+
     private func readAll() async throws -> Draft {
         try await tour.ready()
         let starts = tour.starts
@@ -168,13 +172,27 @@ import Foundation
     }
 
     /// Nothing is open on any desktop, but an earlier save has windows. This can be a mistake.
-    func confirmEmptyReplacement() async throws {
+    func confirmEmptyReplacement() throws {
         let prompt = WorkspacePrompt("Replace the saved windows?",
             detail: "No windows were found on the \(failures.isEmpty ? "connected displays" : "desktops that BetterTile could read"). Saving now removes their saved app positions.",
             icon: "rectangle.stack.badge.minus", action: "Save Empty Setup")
         prompt.destructive = true
         guard actions.present(prompt) == .alertFirstButtonReturn else { throw CancellationError() }
     }
+
+    /// The new save leaves out windows that the earlier one has, for example right after a restart.
+    /// - Parameter lost: One line for each desktop that would lose saved positions.
+    func confirmLoss(_ lost: [String]) throws {
+        let prompt = WorkspacePrompt("Replace saved window positions?",
+            detail: "Your saved setup has windows that this save would leave out. Saving removes their saved positions. To bring them back instead, choose Cancel, then Restore Setup.\nMinimized windows and hidden apps are not part of a setup.",
+            icon: "rectangle.stack.badge.minus", action: "Replace Saved Setup")
+        prompt.destructive = true
+        prompt.list(lost + failures + notes, rowHeight: 42)
+        guard actions.present(prompt) == .alertFirstButtonReturn else { throw CancellationError() }
+    }
+
+    /// The name of an app for the user, and whether Hide keeps its windows out of the save.
+    func describe(_ bundle: String) -> String { title(bundle) + (isHidden(bundle) ? " (hidden)" : "") }
 
     // MARK: One desktop
 
@@ -486,6 +504,108 @@ import Foundation
         let floats = saved.document.floats.map(\.slot)
         return Desktop(mode: .init(saved: saved.document.mode), document: saved.document, windows: places,
                        automaticFloats: floats.isEmpty ? nil : Set(floats.filter { places[$0].map(automatic.contains) == true }))
+    }
+}
+
+/// The saved windows that a new save would drop.
+struct WorkspaceSetupLoss {
+    struct Desktop: Equatable {
+        let id: WorkspaceID
+        let before: Int, now: Int
+        /// The bundle identifiers of the missing windows, as the earlier save spelled them.
+        let applications: [String]
+    }
+    let desktops: [Desktop]
+
+    /// First reserve every move of the same app, including copies of
+    /// that app on different desktops. Only a net new window can take
+    /// the place of a net loss, and only on the same desktop.
+    /// - Parameter counts: Ignore an app that the user turned off in both saves.
+    init(from before: [WorkspaceID: SavedLayoutDocument], to after: [WorkspaceID: SavedLayoutDocument],
+         order: [WorkspaceID], counts: (String) -> Bool) {
+        func apps(_ document: SavedLayoutDocument) -> [String] { document.slots.compactMap(\.bundleIdentifier).filter(counts) }
+        let saved = before.mapValues(apps), current = after.mapValues(apps)
+        var change = [WorkspaceID: [String: Int]](), total = [String: Int]()
+        for id in order {
+            var local = [String: Int]()
+            for app in saved[id] ?? [] { local[app.lowercased(), default: 0] -= 1 }
+            for app in current[id] ?? [] { local[app.lowercased(), default: 0] += 1 }
+            change[id] = local
+            for (app, delta) in local { total[app, default: 0] += delta }
+        }
+
+        // A path joins a lost app to a new one through a desktop where
+        // both changes occurred. Capacities reserve moves before matching
+        // replacements. Reassigning a previous choice makes the result
+        // independent of which of two identical windows was listed first.
+        var replacements = Replacements()
+        for app in total.keys.sorted() {
+            let delta = total[app, default: 0]
+            if delta < 0 { replacements.allow(.lost, .app(app), -delta) }
+            if delta > 0 { replacements.allow(.app(app), .added, delta) }
+        }
+        for id in order {
+            for (app, delta) in (change[id] ?? [:]).sorted(by: { $0.key < $1.key }) {
+                let net = total[app, default: 0]
+                if delta < 0, net < 0 { replacements.allow(.app(app), .desktop(id), -delta) }
+                if delta > 0, net > 0 { replacements.allow(.desktop(id), .app(app), delta) }
+            }
+        }
+        replacements.match()
+        desktops = order.compactMap { id in
+            let old = saved[id] ?? []
+            let lost = old.filter { replacements.takeMissing($0.lowercased(), on: id) }
+            guard !lost.isEmpty else { return nil }
+            return .init(id: id, before: before[id]?.slots.count ?? 0, now: after[id]?.slots.count ?? 0,
+                         applications: lost)
+        }
+    }
+
+    /// Unit paths in the residual graph. Reverse edges let a later
+    /// replacement move an earlier one to a different desktop.
+    private struct Replacements {
+        enum Node: Hashable { case lost, app(String), desktop(WorkspaceID), added }
+        private var neighbours = [Node: [Node]]()
+        private var capacity = [Node: [Node: Int]]()
+
+        mutating func allow(_ from: Node, _ to: Node, _ count: Int) {
+            neighbours[from, default: []].append(to)
+            neighbours[to, default: []].append(from)
+            capacity[from, default: [:]][to] = count
+        }
+
+        private func path() -> [Node: Node]? {
+            var previous: [Node: Node] = [.lost: .lost], queue: [Node] = [.lost]
+            var index = 0
+            while index < queue.count {
+                let node = queue[index]
+                index += 1
+                for next in neighbours[node] ?? [] where previous[next] == nil && (capacity[node]?[next] ?? 0) > 0 {
+                    previous[next] = node
+                    if next == .added { return previous }
+                    queue.append(next)
+                }
+            }
+            return nil
+        }
+
+        mutating func match() {
+            while let previous = path() {
+                var next = Node.added
+                while next != .lost, let prior = previous[next] {
+                    capacity[prior]?[next]? -= 1
+                    capacity[next, default: [:]][prior, default: 0] += 1
+                    next = prior
+                }
+            }
+        }
+
+        mutating func takeMissing(_ app: String, on id: WorkspaceID) -> Bool {
+            guard (capacity[.lost]?[.app(app)] ?? 0) > 0, (capacity[.app(app)]?[.desktop(id)] ?? 0) > 0 else { return false }
+            capacity[.lost]?[.app(app)]? -= 1
+            capacity[.app(app)]?[.desktop(id)]? -= 1
+            return true
+        }
     }
 }
 
