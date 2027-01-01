@@ -239,8 +239,8 @@ extension SettingsWindowChrome {
     func list(_ rows: [String], rowHeight: CGFloat = 28) {
         accessory = AnyView(ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(rows, id: \.self) { row in
-                    Text(verbatim: row).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(rows.indices, id: \.self) { index in
+                    Text(verbatim: rows[index]).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }.frame(height: min(235, CGFloat(rows.count) * rowHeight + 8)))
@@ -364,7 +364,9 @@ private struct WorkspaceForm: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(prompt.destructive ? .red : .accentColor)
-                .keyboardShortcut(modal ? .defaultAction : nil)
+                // A delayed Return from the app that was in front must not
+                // replace or remove a saved setup. Escape still cancels.
+                .keyboardShortcut(modal && !prompt.destructive ? .defaultAction : nil)
                 .disabled(!prompt.isValid)
             }.controlSize(.large).allowsWindowActivationEvents(true)
         }

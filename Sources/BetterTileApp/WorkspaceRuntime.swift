@@ -5508,9 +5508,10 @@ extension WorkspaceRuntime {
                         hasConfirmed = true
                     }
                     var staged = try await stage()
-                    if !hasConfirmed, case let lost = lostWindows(in: staged, map: map, describe: capture.describe), !lost.isEmpty {
+                    let loss = hasConfirmed ? [] : lostWindows(in: staged, map: map, describe: capture.describe)
+                    if !loss.isEmpty {
                         try await waitForQuiet()
-                        try capture.confirmLoss(lost)
+                        try capture.confirmLoss(loss)
                         // The question can stay open for a long time.
                         staged = try await stage()
                     }

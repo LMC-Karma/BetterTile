@@ -739,11 +739,11 @@ and [WorkspacePanels.swift](../Sources/BetterTileApp/WorkspacePanels.swift).
 
 | Calls | What they read or change | Failure or absence |
 | --- | --- | --- |
-| `NSWorkspace.shared.open(_:)` | Opens System Settings panes, the feedback URL, `/Applications` and `/System/Applications/Mission Control.app` | A pane URL that does not open changes nothing. The Desktop & Dock link then opens System Settings |
+| `NSWorkspace.shared.open(_:)` | Opens System Settings panes, the feedback URL, the folder of a missing Workspaces file, `/Applications` and `/System/Applications/Mission Control.app` | A pane URL that does not open changes nothing. The Desktop & Dock link then opens System Settings |
 | `openApplication(at:configuration:)` | The pane application picker launches or reopens an app. `activates`, `addsToRecentItems`, `promptsUserIfNeeded` and running-app substitution are off | The bundle identifier and process must match, or the request fails with a Cocoa error |
 | `open(_:withApplicationAt:configuration:)` | Opens a Saved Layout file in the default plain-text editor, or TextEdit | No editor means no action |
 | `urlForApplication(withBundleIdentifier:)`, `urlForApplication(toOpen:)`, `icon(forFile:)` | App names and icons, the default browser for App Group suggestions, the plain-text editor | A missing app shows a placeholder or the bundle identifier |
-| `activateFileViewerSelecting(_:)` | Reveal in Finder for Saved Layouts, App Groups and display triggers | Required system facility |
+| `activateFileViewerSelecting(_:)` | Reveal in Finder for Saved Layouts, Workspaces, App Groups and display triggers | Required system facility |
 | `setIcon(_:forFile:options:)` | Writes or clears the custom Finder icon of the app bundle | Returns false. The record is kept so the next launch tries again |
 | `runningApplications`, `frontmostApplication`, `NSRunningApplication` | Running apps for pickers, the System Settings guide, and the lock screen check (`com.apple.loginwindow` in front) | A process that ended is skipped |
 | `NSRunningApplication.processIdentifier`, `launchDate`, `isFinishedLaunching` | Restore and Apply check whether a recent launch can still supply its own windows. A flag on the existing launch record remembers whether a complete inventory saw a regular window. | A missing date or changed process cannot confirm a previous window. Both the running app and public window lists must still pass the reopen checks. |
