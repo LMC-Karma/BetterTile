@@ -33,7 +33,9 @@
       Math.abs(x-rail.scrollLeft) < Math.abs(points[best]-rail.scrollLeft) ? i : best, 0)
   }
   function report(video, play = false) {
-    rail.dispatchEvent(new CustomEvent('centerchange', {detail:{video,play}}))
+    // Older players also listen here and expect a video or null.
+    rail.dispatchEvent(new CustomEvent('centerchange', {detail:video}))
+    if (play) rail.dispatchEvent(new CustomEvent('playonarrival', {detail:video}))
   }
   // Sample playback itself so seeking, buffering and pauses cannot
   // put the indicator ahead of the clip. Only the active film needs a frame.

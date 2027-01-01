@@ -244,6 +244,9 @@ html:not(.js) .hero{padding-top:180px}
  .js .stage .play[data-state=paused]{
   inset:50% auto auto 50%;translate:-50% -50%;width:60px;height:60px;background:#0c142fda
  }
+ .js .stage .media-frame:has(.media-error) .play[data-state=paused]{
+  inset:auto 12px 10px auto;translate:none;width:44px;height:44px
+ }
  .js .stage .play[data-state=paused] svg{width:26px;height:26px}
 }
 @media(min-width:1051px){

@@ -48,23 +48,25 @@
       && r.right>Math.max(0,rail?.left??0) && r.left<Math.min(innerWidth,rail?.right??innerWidth)
   }
   const share=$('.share-mac')
-  const fallback=$('input',share), copy=$('.copy-link',share)
-  share.hidden=false
-  copy.addEventListener('click',async()=>{
-    const url=$('.hero [data-download]').href
-    const status=$('[role=status]',share)
-    try{
-      await navigator.clipboard.writeText(url)
-      fallback.hidden=true
-      status.textContent='Link copied. Open it on your Mac.'
-    }catch{
-      fallback.value=url
-      fallback.hidden=false
-      fallback.focus()
-      fallback.select()
-      status.textContent='Copy the selected link and open it on your Mac.'
-    }
-  })
+  if(share){
+    const fallback=$('input',share), copy=$('.copy-link',share)
+    share.hidden=false
+    copy.addEventListener('click',async()=>{
+      const url=$('.hero [data-download]').href
+      const status=$('[role=status]',share)
+      try{
+        await navigator.clipboard.writeText(url)
+        fallback.hidden=true
+        status.textContent='Link copied. Open it on your Mac.'
+      }catch{
+        fallback.value=url
+        fallback.hidden=false
+        fallback.focus()
+        fallback.select()
+        status.textContent='Copy the selected link and open it on your Mac.'
+      }
+    })
+  }
 
   let active=$('video',screen), centered=null
   const tour=$('#tour video'), sound=$('.sound')
@@ -98,14 +100,14 @@
   }
   // A user can start the carousel. Only the next film in that sequence
   // continues automatically. A page load, a hash or scrolling never starts it.
-  $('#slides')?.addEventListener('centerchange',event=>{
-    const {video,play}=event.detail
-    if(centered!==video)centered?.pause()
-    centered=video
-    if(centered && !document.hidden && visible(centered)){
-      railPosters(centered)
-      if(play && !reduce.matches)start(centered)
-    }
+  const rail=$('#slides')
+  rail.addEventListener('centerchange',event=>{
+    if(centered!==event.detail)centered?.pause()
+    centered=event.detail
+    if(centered && !document.hidden && visible(centered))railPosters(centered)
+  })
+  rail.addEventListener('playonarrival',event=>{
+    if(centered && centered===event.detail && !document.hidden && !reduce.matches && visible(centered))start(centered)
   })
   const sync=v=>{
     const btn=button(v)
