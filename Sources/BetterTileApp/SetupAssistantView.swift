@@ -316,6 +316,7 @@ struct SetupAssistantView: View {
                     }
                     Menu("Help and Feedback") {
                         Link("Website", destination: URL(string: "https://lmc-karma.github.io/BetterTile/")!)
+                        Link("Ask a Question", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=question.yml")!)
                         Link("Report a Bug", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml")!)
                         Link("Suggest an Improvement", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/issues/new?template=feature.yml")!)
                     }

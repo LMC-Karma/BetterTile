@@ -1601,6 +1601,7 @@ extension BetterTileAppDelegate: SPUUpdaterDelegate, @preconcurrency SPUStandard
 
 /// A public support page. It opens only when the user chooses it, and the link carries no data.
 enum SupportLink {
+    static let disclosures = URL(string: "https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md")!
     static let troubleshooting = URL(string: "https://github.com/LMC-Karma/BetterTile#troubleshooting")!
 }
 

@@ -78,9 +78,11 @@ struct CopyDiagnosticsTests {
         defer { pasteboard.releaseGlobally() }
         for _ in 1...2 {
             CopyDiagnosticsCommand.perform(model: model, automaticUpdateChecks: nil, pasteboard: pasteboard)
-            for _ in 1...5 { await Task.yield() }
             #expect(pills.compactMap(\.visibleKind) == [.success])
         }
+        model.presentDiagnosticsCopyResult(copied: false)
+        #expect(pills.compactMap(\.visibleKind) == [.failure])
+        #expect(pills.count == 1)
         // The next result takes its place, and the setting still decides about that one.
         model.presentActionResult(succeeded: false, displayID: nil)
         let next: [ResultPillFeedback.Kind] = setting == .never ? [] : [.failure]
