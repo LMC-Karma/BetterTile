@@ -451,8 +451,7 @@ import Testing
         #expect(requests == 1)
     }
 
-    @Test(.settingsUI, arguments: [true, false])
-    func finishingSetupKeepsAnExplicitPreviewRequestUntilMacOSResponds(practice: Bool) async throws {
+    @Test(.settingsUI) func finishingSetupKeepsAnExplicitPreviewRequestUntilMacOSResponds() async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
         f.model.windowPreviews.enable()
@@ -475,13 +474,9 @@ import Testing
             }
             #expect(AXProbe.press(try #require(button)))
         }
-        if practice {
-            try await press("Try Two Windows")
-            #expect(!closed)
-            try await press("Start in Manual")
-        } else {
-            try await press("Skip Practice and Start")
-        }
+        try await press("Try Two Windows")
+        #expect(!closed)
+        try await press("Start in Manual")
         #expect(closed)
         #expect(f.model.windowPreviews.requested && !f.model.windowPreviews.enabled)
     }

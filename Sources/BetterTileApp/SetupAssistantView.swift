@@ -634,9 +634,9 @@ struct ResizePractice: View {
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("practice"))
                             .updating($preview) { value, preview, _ in
-                                preview = Self.bounded(value.location.x / width)
+                                preview = Self.bounded(split + value.translation.width / width)
                             }
-                            .onEnded { commit($0.location.x / width) })
+                            .onEnded { commit(split + $0.translation.width / width) })
                         .offset(x: position - 24)
                 }
                 .coordinateSpace(name: "practice")
@@ -656,9 +656,9 @@ struct ResizePractice: View {
                   systemImage: practiced ? "checkmark.circle.fill" : "info.circle")
                 .font(.callout)
             Divider()
-            Text("After you start in Manual").font(.headline)
+            Text("Try it on a Manual desktop").font(.headline)
             if configuration.linkedResizeEnabled {
-                Text("Open two resizable windows on one desktop. \(placement) Drag the edge between them and release.")
+                Text("Open two resizable windows on the same desktop. If you chose individual apps, allow both. \(placement) Drag the edge between them and release.")
             } else {
                 Text("Linked Resizing is off. Turn it on in Settings ▸ Features to try this with your windows.")
             }
@@ -666,10 +666,10 @@ struct ResizePractice: View {
                 HStack {
                     Image(nsImage: MenuBarIconImage.image(style: .selected(), updateAvailable: false))
                         .renderingMode(.template).accessibilityHidden(true)
-                    Text("Open Settings from BetterTile in the menu bar.")
+                    Text("To practice again, open Settings ▸ General ▸ Open Setup Assistant… from the BetterTile menu.")
                 }
             } else {
-                Text("Open BetterTile again from Applications to show Settings.")
+                Text("Reopen BetterTile from Applications, then choose General ▸ Open Setup Assistant… to practice again.")
             }
         }
         .frame(maxWidth: 540)
@@ -841,9 +841,9 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .snap: "Drag a window by its title bar to the left edge of your screen. Let go when you see the preview."
         case .resize: "In Manual, snap two windows side by side. Drag their shared edge. With Resize Preview, release to resize both or press Escape to cancel."
         case .wheel: "Hold Control, Option and Shift. The wheel opens at the pointer. Move toward a position and release."
-        case .keys: "With the default shortcuts, Control-Option-Left Arrow moves the front window to the left half. Control-Option-Return fills the screen."
+        case .keys: "With the default shortcuts, Control–Option–Left Arrow moves the front window to the left half. Control–Option–Return fills the screen."
         case .saved: "Choose Save Current Layout in Settings ▸ Saved Layouts. Apply it later from the menu bar. Undo Apply can reverse a display move. Apps stay open and windows brought from another desktop can stay here."
-        case .repair: "If windows overlap or leave gaps, click BetterTile in the menu bar and choose Repair Layout."
+        case .repair: "Choose Repair Layout in the BetterTile menu to rebuild the layout. In Manual with several eligible windows, this switches the desktop to Adaptive."
         case .switcher: "Choose Option-Tab or Command-Tab. Tap it to switch back, or hold the first key to see every window."
         case .previews: "Point to an app in the Dock and choose one of its windows. Window pictures are optional and need Screen Recording."
         case .desktopBar: "Your desktops sit beside the Dock or at a screen edge. Point to one to see its windows. Click one to go there."
