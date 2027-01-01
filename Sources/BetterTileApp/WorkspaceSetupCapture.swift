@@ -552,7 +552,8 @@ struct WorkspaceSetupLoss {
             let old = saved[id] ?? []
             let lost = old.filter { replacements.takeMissing($0.lowercased(), on: id) }
             guard !lost.isEmpty else { return nil }
-            return .init(id: id, before: old.count, now: current[id]?.count ?? 0, applications: lost)
+            return .init(id: id, before: before[id]?.slots.count ?? 0, now: after[id]?.slots.count ?? 0,
+                         applications: lost)
         }
     }
 

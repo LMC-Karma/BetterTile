@@ -4440,6 +4440,11 @@ struct WorkspaceRoundTripTests {
                 #expect(loss.desktops.isEmpty)
             }
         }
+        // Per-App Rules exclude the app from loss matching, but the totals
+        // in the question must still match the Workspaces page.
+        let loss = WorkspaceSetupLoss(from: [a: document(["Mail", "Notes", "Off"])],
+                                      to: [a: document(["Notes"])], order: [a], counts: { $0 != "Off" })
+        #expect(loss.desktops == [.init(id: a, before: 3, now: 1, applications: ["Mail"])])
     }
 
     /// A window that moved or got a successor is not lost. The user turned the last app off.
