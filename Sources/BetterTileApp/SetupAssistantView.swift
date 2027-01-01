@@ -7,7 +7,7 @@ import BetterTileMacOS
 import SwiftUI
 
 enum SetupPage: String {
-    case welcome, accessibility, mode, features, previews
+    case welcome, accessibility, mode, features, previews, practice
     case whatsNew = "whatsnew"
 
     init?(diagnosticName: String) {
@@ -23,7 +23,7 @@ enum SetupPage: String {
 
     func afterPermissionChange(granted: Bool) -> Self {
         if granted && self == .accessibility { return .mode }
-        if !granted && (self == .mode || self == .previews) { return .accessibility }
+        if !granted && (self == .mode || self == .previews || self == .practice) { return .accessibility }
         return self
     }
 }
@@ -122,6 +122,7 @@ struct SetupAssistantView: View {
                     case .mode: modes
                     case .features, .whatsNew: tour
                     case .previews: previewPermission
+                    case .practice: ResizePractice(configuration: model?.configuration ?? .init())
                     }
                 }
                 .frame(maxWidth: 850)
@@ -215,6 +216,7 @@ struct SetupAssistantView: View {
                 Text("Snap windows side by side, then drag the edge between them to resize both.")
                 if !granted {
                     permissionExplanation
+                    Link("How BetterTile uses access", destination: URL(string: "https://github.com/LMC-Karma/BetterTile/blob/main/SECURITY.md#permissions")!)
                 }
             }
             .frame(width: 230, alignment: .leading)
@@ -390,6 +392,11 @@ struct SetupAssistantView: View {
             switch page {
             case .previews:
                 Button("Back to Modes") { page = .mode }
+                if startingMode == .manual {
+                    Button("Skip Practice and Start", action: start)
+                }
+            case .practice:
+                Button("Back to Switching") { page = .previews }
             case .features, .whatsNew:
                 if let previous = feature.previous(in: tourItems) {
                     Button("Back") { feature = previous }
@@ -423,13 +430,12 @@ struct SetupAssistantView: View {
                     accessButton
                 } else if page == .welcome {
                     Button("Choose Starting Mode") { page = .mode }
-                } else if page != .previews {
-                    Button("Continue") { page = .previews }
+                } else if page == .previews && startingMode == .manual {
+                    Button("Try Two Windows") { page = .practice }
+                } else if page == .previews || page == .practice {
+                    Button("Start in \(startingMode.title)", action: start)
                 } else {
-                    Button("Start in \(startingMode.title)") {
-                        guard let model else { close(); return }
-                        Self.finish(model: model, mode: startingMode, close: close)
-                    }
+                    Button("Continue") { page = .previews }
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -437,10 +443,16 @@ struct SetupAssistantView: View {
         }
     }
 
+    private func start() {
+        guard let model else { close(); return }
+        Self.finish(model: model, mode: startingMode, close: close)
+    }
+
     private var steps: some View {
-        let current = !granted ? 0 : page == .previews ? 2 : 1
+        let current = !granted ? 0 : page == .practice ? 3 : page == .previews ? 2 : 1
+        let titles = ["Access", "Starting mode", "Switching"] + (startingMode == .manual ? ["Practice"] : [])
         return HStack(spacing: 16) {
-            ForEach(Array(["Access", "Starting mode", "Switching"].enumerated()), id: \.offset) { index, title in
+            ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
                 Label(title, systemImage: index < current ? "checkmark.circle.fill"
                     : index == current ? "\(index + 1).circle.fill" : "\(index + 1).circle")
                     .fontWeight(index == current ? .semibold : .regular)
@@ -557,6 +569,117 @@ enum SetupPermissionPreview: String, CaseIterable {
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
 }
 #endif
+
+/// This example is local to Setup. Only Start applies the chosen mode.
+struct ResizePractice: View {
+    let configuration: BetterTileConfiguration
+    @State private var split = 0.5
+    @GestureState private var preview: Double?
+    @State private var practiced = false
+
+    static func placement(_ configuration: BetterTileConfiguration) -> String {
+        let drag = configuration.snappingEnabled
+            && configuration.snapAreaBindings.contains { $0.area == .left && $0.action == .leftHalf }
+            && configuration.snapAreaBindings.contains { $0.area == .right && $0.action == .rightHalf }
+        let titleBars = "Drag one title bar to the middle of the left screen edge and the other to the right."
+        guard configuration.keyboardShortcutsEnabled,
+              let left = configuration.shortcuts.first(where: { $0.action == .leftHalf })?.shortcut,
+              let right = configuration.shortcuts.first(where: { $0.action == .rightHalf })?.shortcut else {
+            return drag ? titleBars : "In Settings ▸ Shortcuts, enable shortcuts and assign Left Half and Right Half. Use one on each window."
+        }
+        let keys = left.modifiers == [.control, .option] && right.modifiers == [.control, .option]
+            && left.keyCode == 123 && right.keyCode == 124
+            ? "Press Control–Option–Left Arrow in the first window and Control–Option–Right Arrow in the second."
+            : "Press \(left.displayText) in the first window and \(right.displayText) in the second."
+        return drag ? keys + " Or drag each title bar to the matching screen edge." : keys
+    }
+
+    private var live: Bool { configuration.resizeFeedbackMode == .live }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Give one window more room").font(.title.bold()).accessibilityAddTraits(.isHeader)
+            Text("Drag the divider here or select it and use the arrow keys. This example leaves your windows alone.")
+            GeometryReader { area in
+                let width = max(1, area.size.width)
+                let position = width * (preview ?? split)
+                let edge = live ? position : width * split
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 10) {
+                        pane("First window", color: .blue).frame(width: max(0, edge - 5))
+                        pane("Second window", color: .teal)
+                    }
+                    if !live, preview != nil {
+                        Rectangle().fill(.tint.opacity(0.15)).frame(width: position)
+                            .overlay(Rectangle().stroke(.tint, lineWidth: 2))
+                    }
+                    Image(systemName: "arrow.left.and.right").font(.headline)
+                        .frame(width: 36, height: 36).background(.regularMaterial, in: Circle())
+                        .frame(width: 48, height: area.size.height)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("practice"))
+                            .updating($preview) { value, preview, _ in
+                                preview = Self.bounded(value.location.x / width)
+                            }
+                            .onEnded { commit($0.location.x / width) })
+                        .offset(x: position - 24)
+                }
+                .coordinateSpace(name: "practice")
+            }
+            .frame(height: 156)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Practice divider")
+            .accessibilityValue("First window \(Int((100 * split).rounded())) percent")
+            .accessibilityAdjustableAction { commit(split + ($0 == .increment ? 0.05 : -0.05)) }
+            .focusable()
+            .onMoveCommand { direction in
+                if direction == .left || direction == .right { commit(split + (direction == .right ? 0.05 : -0.05)) }
+            }
+            Label(practiced ? "You resized both windows." : live ? "Live updates both windows as you drag." : "Preview shows the new size. Release to resize both windows.",
+                  systemImage: practiced ? "checkmark.circle.fill" : "info.circle")
+                .font(.callout)
+            Divider()
+            Text("After you start in Manual").font(.headline)
+            if configuration.linkedResizeEnabled {
+                Text("Open two resizable windows on one desktop. \(Self.placement(configuration)) Drag the edge between them and release.")
+            } else {
+                Text("Linked Resizing is off. Turn it on in Settings ▸ Features to try this with your windows.")
+            }
+            if configuration.showMenuBarIcon {
+                HStack {
+                    Image(nsImage: MenuBarIconImage.image(style: .selected(), updateAvailable: false))
+                        .renderingMode(.template).accessibilityHidden(true)
+                    Text("Look for BetterTile in the menu bar for settings and help.")
+                }
+            } else {
+                Text("Open BetterTile again from Applications to show Settings.")
+            }
+        }
+        .frame(maxWidth: 540)
+    }
+
+    private static func bounded(_ value: Double) -> Double { min(0.72, max(0.28, value)) }
+
+    private func commit(_ value: Double) {
+        let result = Self.bounded(value)
+        if abs(result - split) > 0.001 { practiced = true }
+        split = result
+    }
+
+    private func pane(_ title: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            ForEach([0.9, 0.65, 0.75], id: \.self) { length in
+                GeometryReader { bounds in
+                    Capsule().fill(color.opacity(0.35)).frame(width: bounds.size.width * length)
+                }.frame(height: 6)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
 
 struct AccessibilityGuide: View {
     static func dragItem() -> NSItemProvider {
@@ -698,15 +821,15 @@ enum SetupFeature: CaseIterable, Identifiable {
     var tryIt: String {
         switch self {
         case .snap: "Drag a window by its title bar to the left edge of your screen. Let go when you see the preview."
-        case .resize: "Snap two windows side by side. Drag the edge between them to give one window more room."
+        case .resize: "In Manual, snap two windows side by side. Drag their shared edge. With Preview, release to resize both or press Escape to cancel."
         case .wheel: "Hold Control, Option and Shift. The wheel opens at the pointer. Move toward a position and release."
         case .keys: "Press Control-Option-Left Arrow to move the front window to the left half. Control-Option-Return fills the screen."
-        case .saved: "Arrange a few windows, then choose Save Current Layout in Settings ▸ Saved Layouts. Apply it later from the menu bar."
+        case .saved: "Save an arrangement for one desktop in Settings ▸ Saved Layouts. Undo Apply can reverse a direct display move. Apps stay open and windows brought from another desktop can stay here."
         case .repair: "If windows overlap or leave gaps, click BetterTile in the menu bar and choose Repair Layout."
         case .switcher: "Choose Option-Tab or Command-Tab. Tap it to switch back, or hold the first key to see every window."
         case .previews: "Point to an app in the Dock and choose one of its windows. Window pictures are optional and need Screen Recording."
         case .desktopBar: "Your desktops sit beside the Dock or at a screen edge. Point to one to see its windows. Click one to go there."
-        case .workspaces: "Save Current Setup remembers your apps, window positions and modes. Restore Setup opens missing apps and brings every window back to its desktop and place. Find both in Settings ▸ Workspaces."
+        case .workspaces: "In Settings ▸ Workspaces, Restore Setup reopens available apps. Each app chooses its documents. After a restart, BetterTile matches desktops by position on each display. Stop keeps completed moves."
         case .focus: "A short halo marks the window after a shortcut, a menu command or a switch. You can add a border or dim the other windows."
         case .glide: "Choose Glide in Settings ▸ Window Layout. It needs Screen Recording. Without it, windows move instantly."
         case .presets: "Each preset is its own Layout Wheel with its own commands. Choose, change or add one in Settings ▸ Layout Wheel."

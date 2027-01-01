@@ -123,6 +123,8 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
 @Test func setupPermissionChangesRespectFeaturePreviews() {
     #expect(SetupPage.accessibility.afterPermissionChange(granted: true) == .mode)
     #expect(SetupPage.mode.afterPermissionChange(granted: false) == .accessibility)
+    #expect(SetupPage.practice.afterPermissionChange(granted: false) == .accessibility)
+    #expect(SetupPage.practice.afterPermissionChange(granted: true) == .practice)
     for granted in [true, false] {
         #expect(SetupPage.features.afterPermissionChange(granted: granted) == .features)
         #expect(SetupPage.welcome.afterPermissionChange(granted: granted) == .welcome)
@@ -155,3 +157,18 @@ func setupRechecksPermissionBeforeStartingWithoutTheTour() {
 #if DEBUG
 
 #endif
+
+@Test @MainActor
+func practiceUsesOnlyConfiguredWaysToSnapBothWindows() throws {
+    var configuration = BetterTileConfiguration()
+    let defaults = ResizePractice.placement(configuration)
+    #expect(defaults.contains("Control–Option–Left Arrow") && defaults.contains("title bar"))
+    let index = try #require(configuration.shortcuts.firstIndex { $0.action == .leftHalf })
+    configuration.shortcuts[index].shortcut = .init(keyCode: 1, modifiers: [.option], keyLabel: "S")
+    let keys = ResizePractice.placement(configuration)
+    #expect(keys.contains("⌥S") && keys.contains("⌃⌥→"))
+    configuration.keyboardShortcutsEnabled = false
+    #expect(ResizePractice.placement(configuration).contains("Drag one title bar"))
+    configuration.snapAreaBindings.removeAll { $0.area == .right }
+    #expect(ResizePractice.placement(configuration).contains("Settings"))
+}

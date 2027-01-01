@@ -1221,6 +1221,14 @@ updater controller or show update controls. It therefore performs no update
 network requests. Release keeps the public feed and updater behavior described
 above.
 
+### Setup permission help
+
+The **How BetterTile uses access** link in Setup opens the permissions
+section of the public security policy in the default browser. GitHub
+receives the normal browser request. The fixed URL includes no app version,
+window data, settings or permission state. Opening Setup alone makes no
+request. The two-window exercise uses a local drawing and reads no windows.
+
 ### Send Feedback
 
 The **Send Feedback…** menu item opens
