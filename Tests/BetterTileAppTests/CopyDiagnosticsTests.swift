@@ -76,6 +76,13 @@ struct CopyDiagnosticsTests {
         model.updateConfiguration { $0.resultPills = setting }
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
+        // A workspace operation owns the progress screen. A stale menu
+        // command cannot overwrite the clipboard without confirmation.
+        model.silencesStepResults = true
+        let before = pasteboard.changeCount
+        #expect(!CopyDiagnosticsCommand.perform(model: model, automaticUpdateChecks: nil, pasteboard: pasteboard))
+        #expect(pasteboard.changeCount == before && pills.isEmpty)
+        model.silencesStepResults = false
         for _ in 1...2 {
             CopyDiagnosticsCommand.perform(model: model, automaticUpdateChecks: nil, pasteboard: pasteboard)
             #expect(pills.compactMap(\.visibleKind) == [.success])

@@ -22,6 +22,7 @@ fastest way to get help.
 
 In BetterTile, click the menu bar icon and choose **Help**. It opens the Setup
 Assistant, Troubleshooting, **Send Feedback**, and **Copy Diagnostics**.
+If **Copy Diagnostics** is dimmed, let the workspace command finish first.
 
 ## Report a bug
 

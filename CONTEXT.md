@@ -300,9 +300,11 @@ add a second line that gives the reason. The pill dismisses itself after a
 moment. A Saved Layout result pill offers **Details** and, when available, **Undo**.
 It stays while the pointer is over it.
 **Result pills** in General defaults to **Only problems** (warnings and
-failures). **Always** adds successes. **Never** hides all pills. Saved Layouts
-keeps its results and Undo in every case. Save Current Setup and Restore Setup
-have their own progress and completion screen under all three settings.
+failures). **Always** adds successes. **Never** hides routine results.
+Saved Layouts keeps its results and Undo in every case. Save Current Setup
+and Restore Setup have their own progress and completion screen under all
+three settings. **Copy Diagnostics** always confirms success or failure.
+It is unavailable while a workspace command uses that screen.
 
 ## Saved Layout
 

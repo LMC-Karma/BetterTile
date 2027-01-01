@@ -738,7 +738,7 @@ enum BetterTileApplication {
 }
 
 @MainActor
-final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private static let signposter = OSSignposter(
         subsystem: "com.lmckarma.BetterTile",
         category: "ApplicationUI"
@@ -1409,7 +1409,9 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 
     @objc private func openTroubleshooting() {
         closePopover(reason: .command)
-        NSWorkspace.shared.open(SupportLink.troubleshooting)
+        if !NSWorkspace.shared.open(SupportLink.troubleshooting) {
+            model.presentActionResult(succeeded: false, error: "Couldn’t open Troubleshooting in your browser.", displayID: nil)
+        }
     }
 
     @objc private func sendFeedback() {
@@ -1418,6 +1420,10 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         guard let url = FeedbackLink.url(version: version, build: build) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(copyDiagnostics) || CopyDiagnosticsCommand.isAvailable(in: model)
     }
 
     @objc private func copyDiagnostics() {

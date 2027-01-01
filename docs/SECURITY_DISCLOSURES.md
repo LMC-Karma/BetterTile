@@ -1250,7 +1250,8 @@ plain-text report on the general pasteboard. The user can paste it into a bug
 report. BetterTile does not send, save, or log the report. It makes no network
 request, writes no file, and adds no permission, private API, or dependency.
 A Result pill confirms success or failure under every **Result pills**
-setting. This command has no other visible outcome.
+setting. While a workspace command uses the progress screen, BetterTile
+disables Copy Diagnostics and leaves the pasteboard unchanged.
 
 **Help → Troubleshooting** and the link in **General → Privacy** open
 public documentation in the default browser. The links include no window,

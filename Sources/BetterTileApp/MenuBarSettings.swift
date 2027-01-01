@@ -219,7 +219,7 @@ struct MenuBarSettings: View {
             .modifier(MenuReplicaShadow(shape: shape))
             .settingsSearchCard("Your menu")
 
-            HelpText("Window mode, drag snapping, Repair Layout, the desktops, Settings, Help, and Quit always stay in your menu. Help has the Setup Assistant, Troubleshooting, Send Feedback, and Copy Diagnostics. So does the Layout Wheel preset while the wheel is on and has more than one. Move onto a neighboring tile to reorder. Hold Option and press an arrow key to move the focused tile.")
+            HelpText("Window mode, drag snapping, Repair Layout, the desktops, Settings, Help, and Quit always stay in your menu. The Layout Wheel preset also stays when you use more than one preset. Open Help in the menu bar panel for Setup Assistant, Troubleshooting, Send Feedback, and Copy Diagnostics. Move onto a neighboring tile to reorder. Hold Option and press an arrow key to move the focused tile.")
         }
     }
 
