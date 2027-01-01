@@ -4428,7 +4428,11 @@ struct WorkspaceRoundTripTests {
         let (world, ids) = try await savedWorld()
         defer { world.close() }
         switch cause {
-        case "moved": for app in ["Slides", "Preview"] { await world.move(ids[app]!, to: 4) }
+        case "moved":
+            for app in ["Slides", "Preview"] { await world.move(ids[app]!, to: 4) }
+            // The extra Slides window on desktop 2 replaces Brave.
+            world.remove(ids["Brave"]!)
+            world.add("Slides", on: 2)
         case "replaced":
             // One Notes window has a replacement, the other moved.
             // Counting the move for desktop 1 would leave a false loss on 2.
