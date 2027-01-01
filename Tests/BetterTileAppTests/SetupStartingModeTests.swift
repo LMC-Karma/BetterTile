@@ -113,8 +113,8 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
     #expect(model.activeMode(for: system.mainDisplay.id) == .tabbed)
 }
 
-@Test @MainActor
-func practiceFallsBackWhenMacOSRefusesEitherShortcut() {
+@Test(.appTestApplication) @MainActor
+func practiceFallsBackWhenMacOSRefusesEitherShortcut() throws {
     var configuration = BetterTileConfiguration()
     let keys = ResizePractice.placement(configuration, failures: [])
     configuration.keyboardShortcutsEnabled = false
@@ -127,6 +127,15 @@ func practiceFallsBackWhenMacOSRefusesEitherShortcut() {
     configuration.snapAreaBindings.removeAll { $0.area == .right }
     let fallback = ResizePractice.placement(configuration, failures: [.rightHalf])
     #expect(fallback != keys && fallback != drag)
+
+    // A conflict from an external file removes the shortcut before macOS sees it.
+    let fixture = try SavedLayoutActionFixture()
+    defer { fixture.close() }
+    let model = fixture.model
+    let left = try #require(model.configuration.shortcuts.first { $0.action == .leftHalf }?.shortcut)
+    try #require(model.savedLayoutActions.store.set(fixture.url.lastPathComponent, .init(shortcut: left)))
+    #expect(!model.shortcutFailures.contains(.leftHalf))
+    #expect(ResizePractice(model: model).placement == drag)
 }
 
 @Test func setupTourGoesBackTheWayItCame() {

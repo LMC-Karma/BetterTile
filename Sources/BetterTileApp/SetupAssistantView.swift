@@ -84,8 +84,9 @@ struct SetupAssistantView: View {
 
     init(model: BetterTileModel, initialPage: SetupPage, close: @escaping () -> Void) {
         self.model = model
-        _page = State(initialValue: initialPage)
-        _startingMode = State(initialValue: model.configuration.defaultLayoutMode.availableMode)
+        let mode = model.configuration.defaultLayoutMode.availableMode
+        _page = State(initialValue: initialPage == .practice && mode != .manual ? .previews : initialPage)
+        _startingMode = State(initialValue: mode)
         _feature = State(initialValue: initialPage == .whatsNew ? SetupFeature.new[0] : .snap)
         self.close = close
     }
@@ -123,8 +124,7 @@ struct SetupAssistantView: View {
                     case .features, .whatsNew: tour
                     case .previews: previewPermission
                     case .practice:
-                        ResizePractice(configuration: model?.configuration ?? .init(),
-                                       shortcutFailures: model?.shortcutFailures ?? [])
+                        ResizePractice(model: model)
                     }
                 }
                 .frame(maxWidth: 850)
@@ -574,8 +574,15 @@ enum SetupPermissionPreview: String, CaseIterable {
 
 /// This example is local to Setup. Only Start applies the chosen mode.
 struct ResizePractice: View {
-    let configuration: BetterTileConfiguration
-    let shortcutFailures: Set<WindowAction>
+    private let configuration: BetterTileConfiguration
+    let placement: String
+
+    init(model: BetterTileModel?) {
+        var current = model?.configuration ?? .init()
+        if let model { current.shortcuts = model.actionShortcutBindings }
+        configuration = current
+        placement = Self.placement(current, failures: model?.shortcutFailures ?? [])
+    }
     @State private var split = 0.5
     @GestureState private var preview: Double?
     @State private var practiced = false
@@ -589,7 +596,11 @@ struct ResizePractice: View {
               failures.isDisjoint(with: [.leftHalf, .rightHalf]),
               let left = configuration.shortcuts.first(where: { $0.action == .leftHalf })?.shortcut,
               let right = configuration.shortcuts.first(where: { $0.action == .rightHalf })?.shortcut else {
-            return drag ? titleBars : "In Settings ▸ Shortcuts, enable shortcuts and assign Left Half and Right Half. Use one on each window."
+            if drag { return titleBars }
+            if configuration.keyboardShortcutsEnabled {
+                return "In Settings ▸ Shortcuts, choose available keys for Left Half and Right Half. Use one on each window."
+            }
+            return "In Settings ▸ Shortcuts, enable shortcuts and assign Left Half and Right Half. Use one on each window."
         }
         let keys = left.modifiers == [.control, .option] && right.modifiers == [.control, .option]
             && left.keyCode == 123 && right.keyCode == 124
@@ -641,13 +652,13 @@ struct ResizePractice: View {
             .onMoveCommand { direction in
                 if direction == .left || direction == .right { commit(split + (direction == .right ? 0.05 : -0.05)) }
             }
-            Label(practiced ? "You resized both windows." : live ? "Live updates both windows as you drag." : "Preview shows the new size. Release to resize both windows.",
+            Label(practiced ? "You resized both windows." : live ? "Live Resize changes both windows as you drag." : "Resize Preview shows the new size. Release to resize both windows.",
                   systemImage: practiced ? "checkmark.circle.fill" : "info.circle")
                 .font(.callout)
             Divider()
             Text("After you start in Manual").font(.headline)
             if configuration.linkedResizeEnabled {
-                Text("Open two resizable windows on one desktop. \(Self.placement(configuration, failures: shortcutFailures)) Drag the edge between them and release.")
+                Text("Open two resizable windows on one desktop. \(placement) Drag the edge between them and release.")
             } else {
                 Text("Linked Resizing is off. Turn it on in Settings ▸ Features to try this with your windows.")
             }
@@ -828,7 +839,7 @@ enum SetupFeature: CaseIterable, Identifiable {
     var tryIt: String {
         switch self {
         case .snap: "Drag a window by its title bar to the left edge of your screen. Let go when you see the preview."
-        case .resize: "In Manual, snap two windows side by side. Drag their shared edge. With Preview, release to resize both or press Escape to cancel."
+        case .resize: "In Manual, snap two windows side by side. Drag their shared edge. With Resize Preview, release to resize both or press Escape to cancel."
         case .wheel: "Hold Control, Option and Shift. The wheel opens at the pointer. Move toward a position and release."
         case .keys: "With the default shortcuts, Control-Option-Left Arrow moves the front window to the left half. Control-Option-Return fills the screen."
         case .saved: "Choose Save Current Layout in Settings ▸ Saved Layouts. Apply it later from the menu bar. Undo Apply can reverse a display move. Apps stay open and windows brought from another desktop can stay here."
