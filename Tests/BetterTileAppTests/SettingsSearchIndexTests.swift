@@ -48,17 +48,20 @@ import Testing
         #else
         let isDebug = false
         #endif
-        // For each open condition: whether its current branch counts, and whether `#else` changes that.
-        var open: [(counts: Bool, flips: Bool)] = []
+        // After a known true branch, no later branch can count. Treat
+        // other conditions as possible so the check cannot hide a row.
+        var open: [(counts: Bool, taken: Bool)] = []
         return text.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
-            let line = line.drop { $0 == " " }
-            if line.hasPrefix("#if") {
-                let condition = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-                let isKnown = condition == "DEBUG" || condition == "!DEBUG"
-                open.append((!isKnown || (condition == "DEBUG") == isDebug, isKnown))
-            } else if line.hasPrefix("#else"), let last = open.last, last.flips {
-                open[open.count - 1].counts.toggle()
-            } else if line.hasPrefix("#endif") {
+            let directive = line.drop(while: \.isWhitespace)
+            if directive.hasPrefix("#if ") || directive.hasPrefix("#elseif ") {
+                let taken = directive.hasPrefix("#elseif ") && open.popLast()?.taken == true
+                let condition = directive.drop(while: { !$0.isWhitespace }).trimmingCharacters(in: .whitespaces)
+                let matches = condition == (isDebug ? "DEBUG" : "!DEBUG")
+                let excluded = condition == (isDebug ? "!DEBUG" : "DEBUG")
+                open.append((!taken && !excluded, taken || matches))
+            } else if directive.hasPrefix("#else"), let prior = open.popLast() {
+                open.append((!prior.taken, true))
+            } else if directive.hasPrefix("#endif") {
                 _ = open.popLast()
             }
             return open.allSatisfy(\.counts)

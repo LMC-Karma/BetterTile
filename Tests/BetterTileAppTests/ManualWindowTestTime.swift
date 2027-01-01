@@ -81,13 +81,17 @@ extension FakeAppWindowSystem {
     func waitFor(timeout: Duration = .seconds(10), executorTimeout: Duration = .seconds(45),
                  stoppingTimeAt checkpoint: ContinuousClock.Instant? = nil, _ condition: () -> Bool) async -> Bool {
         guard let manualClock else { return await waitForLiveWindowState(timeout: timeout, condition) }
+        let ownCheckpoint = checkpoint.map(manualClock.addCheckpoint)
+        defer { ownCheckpoint.map(manualClock.removeCheckpoint) }
         guard drivesPolicyDeadlines || timeout > .milliseconds(200) else {
             // Only short boundary probes may spend one turn per virtual millisecond.
             let step = Duration.milliseconds(1)
             for _ in 0..<Int((timeout / step).rounded(.up)) {
                 if condition() { return true }
                 await Task.yield()
-                manualClock.advance(by: step)
+                if Task.isCancelled { return false }
+                let remaining = manualClock.nextCheckpoint.map { $0 - manualClock.now } ?? step
+                if remaining > .zero { manualClock.advance(by: min(step, remaining)) }
             }
             return condition()
         }
@@ -96,8 +100,6 @@ extension FakeAppWindowSystem {
         var idleDeadline = executor.now.advanced(by: executorTimeout)
         var lastSeen = manualClock.now
         var wokeAtBudgetDeadline = false
-        let ownCheckpoint = checkpoint.map(manualClock.addCheckpoint)
-        defer { ownCheckpoint.map(manualClock.removeCheckpoint) }
         while true {
             // Time that another driver moved is progress too.
             if manualClock.now != lastSeen {
