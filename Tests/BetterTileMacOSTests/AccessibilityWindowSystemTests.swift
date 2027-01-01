@@ -80,19 +80,23 @@ func targetedDisplayLookupsKeepScreenIdentityAndScale() throws {
         isHidden: false,
         includeHidden: false
     ))
+    #expect(!AccessibilityWindowSystem.shouldManageApplication(
+        processIdentifier: 44, ownProcessIdentifier: 42,
+        activationPolicy: .accessory, isHidden: false, includeHidden: false
+    ))
 }
 
 /// A failed read of a title-bar button, or of its enabled state, is not
 /// evidence for a popup verdict; only an absent attribute is.
-@Test(.macOSTestApplication) func popupButtonReadsMapFailuresToUnreadable() {
-    typealias System = AccessibilityWindowSystem
-    #expect(System.buttonState(reference: .attributeUnsupported, enabled: nil) == .missing)
-    #expect(System.buttonState(reference: .noValue, enabled: nil) == .missing)
-    #expect(System.buttonState(reference: .cannotComplete, enabled: nil) == .unreadable)
-    #expect(System.buttonState(reference: .success, enabled: (.success, false)) == .disabled)
-    #expect(System.buttonState(reference: .success, enabled: (.success, true)) == .enabled)
-    #expect(System.buttonState(reference: .success, enabled: (.attributeUnsupported, nil)) == .enabled)
-    #expect(System.buttonState(reference: .success, enabled: (.cannotComplete, nil)) == .unreadable)
+@Test(.macOSTestApplication) @MainActor func popupButtonReadsMapFailuresToUnreadable() {
+    let access = FocusAccess()
+    #expect(access.buttonState(reference: .attributeUnsupported, enabled: nil) == .missing)
+    #expect(access.buttonState(reference: .noValue, enabled: nil) == .missing)
+    #expect(access.buttonState(reference: .cannotComplete, enabled: nil) == .unreadable)
+    #expect(access.buttonState(reference: .success, enabled: (.success, false)) == .disabled)
+    #expect(access.buttonState(reference: .success, enabled: (.success, true)) == .enabled)
+    #expect(access.buttonState(reference: .success, enabled: (.attributeUnsupported, nil)) == .enabled)
+    #expect(access.buttonState(reference: .success, enabled: (.cannotComplete, nil)) == .unreadable)
 }
 
 /// The adapter's targeted-read entry point keeps the recorded name of a launch while
@@ -480,6 +484,21 @@ func focusDenialStopsBeforeAnotherApplication() throws {
         }
         #expect(attempted == [11])
         #expect(try access.firstWindow(in: pids, name: name) { $0 } == 11)
+    }
+    for reference in [AXError.success, .apiDisabled] {
+        #expect(throws: refusal) {
+            try access.firstWindow(in: pids, name: name) { pid -> pid_t? in
+                let enabled: (AXError, Bool?)? = reference == .success ? (.apiDisabled, nil) : nil
+                #expect(access.buttonState(reference: reference, enabled: enabled) == .unreadable)
+                return pid
+            }
+        }
+    }
+    #expect(throws: refusal) {
+        try access.firstWindow(in: pids, name: name) { _ -> pid_t? in
+            access.record(.apiDisabled)
+            throw WindowSystemError.operationFailed("Stopped responding")
+        }
     }
     let ordinary: pid_t? = try access.firstWindow(in: pids, name: name) { pid in
         if pid == 11 { access.record(.noValue); return nil }

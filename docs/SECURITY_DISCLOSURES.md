@@ -1308,9 +1308,11 @@ On macOS 27.3 or later, a general Accessibility grant can cover only selected
 apps. BetterTile uses the public Application Services trust check to describe
 the scope in Settings. When the SDK provides the target option, BetterTile
 also checks the candidate app's bundle identifier before looking up its
-focused window. A missing identifier requires the all-apps check. Neither
+focused window. Without an identifier the actual read decides. Neither
 query asks for more access. BetterTile does not read or save an allowlist.
-The OS can change access between requests.
+The OS can change access between requests. Leaving System Settings or
+choosing **Check Again** retries missing window notifications for allowed
+apps, even if the grant still covers only selected apps.
 
 A denied lookup ends that command. BetterTile reports a refusal instead of
 moving a recently used app's window. The on-screen message uses the app's
@@ -1321,7 +1323,8 @@ still handle an actual denial. The user can return to Setup or choose
 This change adds no permission, private API, persistent data or network call.
 The manual check needs a clean system that offers per-app control. Allow one
 app, refuse the other and repeat after granting and revoking it. Neither
-window should move on a refusal.
+window should move on a refusal. After a grant, check that the app’s new
+windows join the layout without a relaunch.
 
 ### Existing permission use
 

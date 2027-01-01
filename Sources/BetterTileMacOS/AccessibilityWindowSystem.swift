@@ -33,6 +33,24 @@ final class FocusAccess {
         }
     }
 
+    /// Maps the reads of a title-bar button to its state. Only an absent
+    /// attribute means absent; any other failed read is unreadable, so the
+    /// window is judged again later.
+    func buttonState(reference: AXError, enabled: (error: AXError, value: Bool?)?) -> PopupWindowClassifier.ButtonState {
+        switch record(reference) {
+        case .success: break
+        case .attributeUnsupported, .noValue: return .missing
+        default: return .unreadable
+        }
+        guard let enabled else { return .missing }
+        switch record(enabled.error) {
+        case .success: return enabled.value == false ? .disabled : .enabled
+        // A button without an enabled state can be pressed.
+        case .attributeUnsupported, .noValue: return .enabled
+        default: return .unreadable
+        }
+    }
+
     func firstWindow<T>(
         in candidates: [pid_t],
         name: (pid_t) -> String?,
@@ -42,9 +60,10 @@ final class FocusAccess {
         denied = false
         defer { denied = previous }
         for pid in candidates {
-            let result = try read(pid)
+            // A later error must not mask a denial during the same read.
+            let result = Result { try read(pid) }
             guard denied == false else { throw Self.refusal(for: name(pid)) }
-            if let result { return result }
+            if let window = try result.get() { return window }
         }
         return nil
     }
@@ -319,9 +338,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         synchronizeObservers()
     }
 
-    public func refreshApplicationObservers() {
+    public func refreshApplicationObservers(repairingAccess: Bool = false) {
         guard AXIsProcessTrusted() else { return }
-        synchronizeObservers()
+        synchronizeObservers(repairingAccess: repairingAccess)
         retryPendingEnhancedUserInterfaceRestores()
     }
 
@@ -352,7 +371,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     /// Xcode 26.6 does not declare these constants. A build using the older
     /// SDK still stops on an actual denial, even after a positive trust check.
-    /// A nil identifier requires access to all apps. Never prompt here.
+    /// Only the scope check asks about all apps. Never prompt here.
     private static func mayControl(bundle: String?) -> Bool? {
         #if compiler(>=6.4.4)
         if #available(macOS 27.3, *) {
@@ -507,9 +526,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         }) { pid in
             guard pid != getpid(), let application = runningApplicationLookup(pid),
                   !application.isTerminated else { return nil }
-            if Self.mayControl(bundle: application.bundleIdentifier) == false {
-                throw FocusAccess.refusal(for: application.localizedName)
-            }
             guard Self.shouldManageApplication(
                 processIdentifier: application.processIdentifier,
                 ownProcessIdentifier: getpid(),
@@ -519,6 +535,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             )
             else { return nil }
 
+            // Only a managed app can be the target. Without a bundle
+            // identifier the actual read decides, as on older SDKs.
+            if let bundle = application.bundleIdentifier, Self.mayControl(bundle: bundle) == false {
+                throw FocusAccess.refusal(for: application.localizedName)
+            }
             let appElement = makeApplicationElement(pid: pid)
             let applicationInstance = applicationInstance(for: application)
             for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
@@ -1411,7 +1432,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     /// Installs a missing observer, or registers a missing application-level
     /// notification again. A registration can fail while an application is
-    /// still starting, and nothing else retries it.
+    /// still starting or before the user allows access to it.
     private func ensureApplicationObservation(_ pid: pid_t) {
         guard let observer = observers[pid] else {
             if launchRecords[pid] != nil { installObserver(for: pid) }
@@ -2627,7 +2648,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return true
     }
 
-    private func synchronizeObservers() {
+    private func synchronizeObservers(repairingAccess: Bool = false) {
         let interval = Self.signposter.beginInterval("synchronizeObservers")
         defer { Self.signposter.endInterval("synchronizeObservers", interval) }
         let runningApplications = NSWorkspace.shared.runningApplications
@@ -2662,8 +2683,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             removeCachedState(for: identities.remove(processIdentifier: pid))
             launchRecords.removeValue(forKey: pid)
         }
-        for application in applications where observers[application.processIdentifier] == nil {
-            installObserver(for: application.processIdentifier)
+        for application in applications {
+            let pid = application.processIdentifier
+            guard repairingAccess || observers[pid] == nil else { continue }
+            if let bundle = application.bundleIdentifier, Self.mayControl(bundle: bundle) == false {
+                if observers[pid] != nil { removeObserver(for: pid) }
+                continue
+            }
+            ensureApplicationObservation(pid)
         }
     }
 
@@ -3048,29 +3075,11 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     private func buttonState(_ attribute: String, of element: AXUIElement) -> PopupWindowClassifier.ButtonState {
         var raw: CFTypeRef?
         let reference = AXUIElementCopyAttributeValue(element, attribute as CFString, &raw)
-        guard reference == .success else { return Self.buttonState(reference: reference, enabled: nil) }
+        guard reference == .success else { return focusAccess.buttonState(reference: reference, enabled: nil) }
         guard let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .missing }
         var enabled: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(unsafeDowncast(raw, to: AXUIElement.self), kAXEnabledAttribute as CFString, &enabled)
-        return Self.buttonState(reference: reference, enabled: (error, enabled as? Bool))
-    }
-
-    /// Maps the reads of a title-bar button to its state. Only an absent
-    /// attribute means absent; any other failed read is unreadable, so the
-    /// window is judged again later.
-    nonisolated static func buttonState(reference: AXError, enabled: (error: AXError, value: Bool?)?) -> PopupWindowClassifier.ButtonState {
-        switch reference {
-        case .success: break
-        case .attributeUnsupported, .noValue: return .missing
-        default: return .unreadable
-        }
-        guard let enabled else { return .missing }
-        switch enabled.error {
-        case .success: return enabled.value == false ? .disabled : .enabled
-        // A button without an enabled state can be pressed.
-        case .attributeUnsupported, .noValue: return .enabled
-        default: return .unreadable
-        }
+        return focusAccess.buttonState(reference: reference, enabled: (error, enabled as? Bool))
     }
 
     private func snapshotAttributes(_ element: AXUIElement) -> SnapshotAttributes? {

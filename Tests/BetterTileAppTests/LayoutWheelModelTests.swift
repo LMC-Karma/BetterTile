@@ -827,7 +827,10 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
     }
     func startWindowObservation() {}
     func stopWindowObservation() {}
-    func refreshApplicationObservers() {}
+    private(set) var applicationObservationRepairs = 0
+    func refreshApplicationObservers(repairingAccess: Bool) {
+        if repairingAccess { applicationObservationRepairs += 1 }
+    }
     func resetCachedWindows() {}
     var quitRestoreCount = 0
     func restoreEnhancedUserInterfaceBeforeQuit() { quitRestoreCount += 1 }

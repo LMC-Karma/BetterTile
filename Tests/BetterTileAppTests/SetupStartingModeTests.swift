@@ -4,7 +4,6 @@ import Foundation
 import Testing
 @testable import BetterTileApp
 @testable import BetterTileCore
-import BetterTileMacOS
 
 @Test(.appTestApplication) @MainActor
 func setupTakesPriorityOverReconnectingDesktopsAtLaunch() {
@@ -172,9 +171,16 @@ func setupTracksPermissionChangesAfterTheFastPollingWindow() async throws {
     #expect(model.hasScopedAccess)
     #expect(model.accessibilityCheckMessage == nil)
     #expect(model.statusMessage == BetterTileModel.scopedAccessMessage)
+    let before = system.applicationObservationRepairs
+    #expect(model.refreshPermission())
+    #expect(system.applicationObservationRepairs == before)
+    // The set of allowed apps can change without a change in scope.
+    model.recheckAccessibilityPermission()
+    #expect(system.applicationObservationRepairs == before + 1)
     system.accessibilityScope = .allApplications
     #expect(model.refreshPermission())
     #expect(!model.hasScopedAccess)
+    #expect(system.applicationObservationRepairs == before + 2)
     system.accessibilityScope = .unknown
     #expect(model.refreshPermission())
     #expect(model.hasScopedAccess)

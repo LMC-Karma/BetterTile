@@ -56,7 +56,7 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
         baseline: BTRect,
         actual: BTRect
     ) -> Bool
-    func refreshApplicationObservers()
+    func refreshApplicationObservers(repairingAccess: Bool)
     func resetCachedWindows()
     func startDisplayReconfigurationMonitoring(onChange: @escaping @MainActor (CGDisplayChangeSummaryFlags) -> Void)
     func stopDisplayReconfigurationMonitoring()
@@ -3591,7 +3591,7 @@ final class BetterTileModel {
     }
 
     @discardableResult
-    func refreshPermission(recoverWindows: Bool = true) -> Bool {
+    func refreshPermission(recoverWindows: Bool = true, recheckApplications: Bool = false) -> Bool {
         let trusted = system.requestAccessibilityPermission(prompt: false)
         let changed = trusted != hasAccessibilityPermission
         let scope = trusted ? system.accessibilityScope : .unknown
@@ -3609,8 +3609,12 @@ final class BetterTileModel {
         syncLayoutWheelMonitoring()
 
         guard changed else {
-            // A newly allowed app may previously have refused an observer.
-            if scopeChanged { system.refreshApplicationObservers() }
+            // Switching between two sets of selected apps keeps the same
+            // scope. Only retry declined registrations after a permission
+            // change, a visit to System Settings or an explicit recheck.
+            if scopeChanged || (recheckApplications && hasScopedAccess) {
+                system.refreshApplicationObservers(repairingAccess: true)
+            }
             return trusted
         }
         if !trusted {
@@ -3667,7 +3671,7 @@ final class BetterTileModel {
     }
 
     func recheckAccessibilityPermission() {
-        if refreshPermission() {
+        if refreshPermission(recheckApplications: true) {
             statusMessage = hasScopedAccess ? Self.scopedAccessMessage : Self.accessibilityGranted
         } else {
             accessibilityCheckMessage = "Access is still off. Turn on BetterTile in Privacy & Security, then check again."
@@ -4133,6 +4137,17 @@ final class BetterTileModel {
                 }
             })
         }
+        // A user may go straight from System Settings to the newly allowed
+        // app without bringing BetterTile to the front.
+        notificationTokens.append(workspaceCenter.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification,
+                                                                object: nil, queue: .main) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.apple.systempreferences" else { return }
+            Task { @MainActor in
+                guard let self, !self.isShutDown else { return }
+                self.refreshPermission(recheckApplications: true)
+            }
+        })
         // After a wake at the lock screen, a different app becoming active means the user unlocked.
         notificationTokens.append(workspaceCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
             let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -4254,7 +4269,7 @@ final class BetterTileModel {
 
     private func refreshApplicationTopologyNow() {
         savedLayoutInventoryRevision &+= 1
-        system.refreshApplicationObservers()
+        system.refreshApplicationObservers(repairingAccess: false)
         dividerResize.hideAndCancel()
         refreshActiveWindows(force: true)
         refreshPaneApplicationWindowChoices()
