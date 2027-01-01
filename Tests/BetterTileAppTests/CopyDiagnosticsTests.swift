@@ -58,6 +58,13 @@ struct CopyDiagnosticsTests {
         #expect(model.lastActionFeedback?.kind == .success)
         #expect(!model.diagnosticsResults.entries.contains { $0.message == "Diagnostics copied" })
         #expect(CopyDiagnosticsCommand.menuTitle == "Copy Diagnostics")
+
+        system.accessibilityScope = .selectedApplications
+        #expect(model.refreshPermission())
+        #expect(CopyDiagnosticsCommand.perform(model: model, automaticUpdateChecks: false, pasteboard: pasteboard))
+        let limited = try #require(pasteboard.string(forType: .string))
+        #expect(limited.contains("Accessibility permission: Selected apps\n"))
+        #expect(!limited.contains("com.secret.Editor"))
     }
 
 }

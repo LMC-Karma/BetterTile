@@ -1366,6 +1366,8 @@ final class BetterTileModel {
         // Match the Settings row if an older Glide choice awaits approval.
         var reported = configuration
         reported.windowMotion = effectiveWindowMotion
+        var environment = environment
+        environment.accessibilityScope = accessibilityScope
         return DiagnosticsReport(environment: environment, displays: displays, sessions: sessions,
                                  configuration: reported, recentResults: diagnosticsResults)
     }

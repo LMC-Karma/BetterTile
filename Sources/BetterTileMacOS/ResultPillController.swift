@@ -82,6 +82,10 @@ public struct ResultPillFeedback: Equatable, Sendable {
     }
 
     public static func failure(_ error: String?) -> Self {
+        // An app name can itself contain one of the phrases classified below.
+        if let error, error.hasPrefix(FocusAccess.refusalPrefix) {
+            return .failure(title: "Accessibility required", detail: error)
+        }
         let value = (error ?? "").replacingOccurrences(of: repairLayoutRecoverySuffix, with: "").lowercased()
         let message: String
         if value.contains("accessibility") || value.contains("permission") {

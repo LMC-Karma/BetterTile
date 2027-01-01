@@ -454,14 +454,22 @@ private func workspaceWindow(_ pid: pid_t) -> WindowSnapshot {
 @Test(.macOSTestApplication) @MainActor
 func focusDenialStopsBeforeAnotherApplication() throws {
     let access = FocusAccess()
+    let name: (pid_t) -> String? = { $0 == 11 ? "My Accessibility App" : nil }
+    let refusal = FocusAccess.refusal(for: name(11))
+    let feedback = ResultPillFeedback.failure(refusal.localizedDescription)
+    #expect(feedback.message == "Accessibility required")
+    #expect(feedback.detail?.contains("My Accessibility App") == true)
+    var diagnostics = DiagnosticsResultLog()
+    diagnostics.record(feedback)
+    #expect(diagnostics.entries == [.init(kind: .failure, message: "Accessibility required")])
     let pids: [pid_t] = [11, 22]
     var attempted: [pid_t] = []
     var error = AXError.apiDisabled
     let denied = try #require(AXValueCreate(.axError, &error))
     for batch in [false, true] {
         attempted = []
-        #expect(throws: FocusAccess.refusal) {
-            try access.firstWindow(in: pids) { pid -> pid_t? in
+        #expect(throws: refusal) {
+            try access.firstWindow(in: pids, name: name) { pid -> pid_t? in
                 attempted.append(pid)
                 if pid == 11 {
                     if batch { access.recordBatch(["window", denied]) }
@@ -471,9 +479,9 @@ func focusDenialStopsBeforeAnotherApplication() throws {
             }
         }
         #expect(attempted == [11])
-        #expect(try access.firstWindow(in: pids) { $0 } == 11)
+        #expect(try access.firstWindow(in: pids, name: name) { $0 } == 11)
     }
-    let ordinary: pid_t? = try access.firstWindow(in: pids) { pid in
+    let ordinary: pid_t? = try access.firstWindow(in: pids, name: name) { pid in
         if pid == 11 { access.record(.noValue); return nil }
         return pid
     }

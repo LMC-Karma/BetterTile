@@ -1313,7 +1313,9 @@ query asks for more access. BetterTile does not read or save an allowlist.
 The OS can change access between requests.
 
 A denied lookup ends that command. BetterTile reports a refusal instead of
-moving a recently used app's window. Older builds without the target option
+moving a recently used app's window. The on-screen message uses the app's
+display name when available. Copy Diagnostics includes the scope of the
+grant and omits the name and the message detail. Older builds without the target option
 still handle an actual denial. The user can return to Setup or choose
 **Check Again** after a delay. The guide reads no System Settings contents.
 This change adds no permission, private API, persistent data or network call.

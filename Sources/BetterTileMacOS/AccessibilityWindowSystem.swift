@@ -4,11 +4,6 @@ import BetterTileCore
 import os
 import Synchronization
 
-/// For display in Settings only. A fresh check applies to each focus lookup.
-public enum AccessibilityScope: Sendable {
-    case allApplications, selectedApplications, unknown
-}
-
 /// A denied attribute can look exactly like a missing window to the snapshot
 /// reader. Keep that distinction until the whole candidate has been read.
 /// No decision or target survives the synchronous lookup.
@@ -40,6 +35,7 @@ final class FocusAccess {
 
     func firstWindow<T>(
         in candidates: [pid_t],
+        name: (pid_t) -> String?,
         read: (pid_t) throws -> T?
     ) throws -> T? {
         let previous = denied
@@ -47,15 +43,19 @@ final class FocusAccess {
         defer { denied = previous }
         for pid in candidates {
             let result = try read(pid)
-            guard denied == false else { throw Self.refusal }
+            guard denied == false else { throw Self.refusal(for: name(pid)) }
             if let result { return result }
         }
         return nil
     }
 
-    static let refusal = WindowSystemError.operationFailed(
-        "BetterTile can’t control this app. Check its access in System Settings → Privacy & Security."
-    )
+    nonisolated static let refusalPrefix = "BetterTile can’t control "
+
+    static func refusal(for name: String?) -> WindowSystemError {
+        let label = name?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        let app = label.isEmpty ? "this app" : String(label.prefix(48))
+        return .operationFailed(refusalPrefix + app + ". Review its access in System Settings → Privacy & Security.")
+    }
 }
 
 @MainActor
@@ -502,12 +502,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
 
         let availableDisplays = snapshotDisplays()
-        let focused: WindowSnapshot? = try focusAccess.firstWindow(in: candidates) { pid in
+        let focused: WindowSnapshot? = try focusAccess.firstWindow(in: candidates, name: {
+            NSRunningApplication(processIdentifier: $0)?.localizedName
+        }) { pid in
             guard let application = NSWorkspace.shared.runningApplications.first(where: {
                 $0.processIdentifier == pid
             }), pid != getpid() else { return nil }
             if Self.mayControl(bundle: application.bundleIdentifier) == false {
-                throw FocusAccess.refusal
+                throw FocusAccess.refusal(for: application.localizedName)
             }
             guard Self.shouldManageApplication(
                 processIdentifier: application.processIdentifier,
