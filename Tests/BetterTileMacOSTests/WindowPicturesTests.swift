@@ -210,8 +210,10 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
          kCGWindowLayer: level, kCGWindowAlpha: 1, kCGWindowSharingState: sharing]
     }
 
-    private func allows(_ rows: [[CFString: Any]], _ shot: WindowPictureShot? = nil) -> Bool {
-        ScreenCaptureKitPictureSource.area(for: shot ?? scene(), stack: rows, dockSurface: { _, _ in false }) != nil
+    /// The window numbers of these scenes are made up. A panel that another test has open can have the same
+    /// number, so a scene names its overlays and never reads the list of open ones.
+    private func allows(_ rows: [[CFString: Any]], _ shot: WindowPictureShot? = nil, overlays: Set<CGWindowID> = []) -> Bool {
+        ScreenCaptureKitPictureSource.area(for: shot ?? scene(), stack: rows, overlays: overlays, dockSurface: { _, _ in false }) != nil
     }
 
     /// The area includes windows that cannot obstruct the moving window,
@@ -278,18 +280,28 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
                                                    dockSurface: { _, _ in false })?.panels == [70])
         var other = pill
         other[kCGWindowOwnerPID] = 656
-        #expect(!allows([other, moving]))
+        #expect(!allows([other, moving], overlays: [70]))
     }
 
     /// The halo opens at the normal level, like Settings. Only the list of
-    /// open overlays tells them apart.
+    /// open overlays tells them apart. A capture reads that list by itself.
     @MainActor @Test func anOpenOverlayIsKnownUntilItCloses() throws {
         let panel = OverlayPanel(frame: CGRect(x: 100, y: 100, width: 40, height: 40), defer: false)
         panel.isReleasedWhenClosed = false
         let number = try #require(CGWindowID(exactly: panel.windowNumber))
+        // The moving window needs a number that the panel cannot have.
+        let moving = number + 1
+        var shot = scene()
+        shot.subjects = [moving: .init(process: 655, frame: scene().subjects[41]!.frame)]
+        let rows = [record(Int(number), Int(getpid()), frame), record(Int(moving), 655, frame)]
+        func read() -> ScreenCaptureKitPictureSource.CapturedArea? {
+            ScreenCaptureKitPictureSource.area(for: shot, stack: rows, dockSurface: { _, _ in false })
+        }
         #expect(OverlayPanel.openNumbers.contains(number))
+        #expect(read()?.panels == [number])
         panel.close()
         #expect(!OverlayPanel.openNumbers.contains(number))
+        #expect(read() == nil, "An ordinary window of ours covers the moving one")
     }
 
     /// Settings stays in the picture, so the capture must not leave out
@@ -351,7 +363,7 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
         let screen = CGRect(x: 0, y: 0, width: 1210, height: 834), moving = record(41, 655, frame)
         let dock = Int(CGWindowLevelForKey(.dockWindow))
         func with(_ row: [CFString: Any]) -> Bool {
-            ScreenCaptureKitPictureSource.area(for: scene(), stack: [row, moving]) { pid, bounds in
+            ScreenCaptureKitPictureSource.area(for: scene(), stack: [row, moving], overlays: []) { pid, bounds in
                 pid == 726 && bounds == screen
             } != nil
         }
