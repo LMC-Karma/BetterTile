@@ -485,6 +485,23 @@ func focusDenialStopsBeforeAnotherApplication() throws {
         #expect(attempted == [11])
         #expect(try access.firstWindow(in: pids, name: name) { $0 } == 11)
     }
+    // When AXModal is denied the default false must not become a lifetime verdict.
+    var cached: PopupWindowClassifier.Verdict?
+    func classify(_ modal: AXError) -> PopupWindowClassifier.Verdict {
+        if let cached { return cached }
+        let verdict = access.popupVerdict {
+            .init(subrole: "AXStandardWindow", fullScreenButton: .enabled, closeButton: .enabled,
+                  minimizeButton: .enabled, isModal: access.record(modal) == .success)
+        }
+        if verdict != .undetermined { cached = verdict }
+        return verdict
+    }
+    #expect(classify(.apiDisabled) == .undetermined)
+    #expect(throws: refusal) {
+        try access.firstWindow(in: pids, name: name) { _ in classify(.apiDisabled) }
+    }
+    #expect(cached == nil)
+    #expect(try access.firstWindow(in: pids, name: name) { _ in classify(.success) } == .popup)
     for reference in [AXError.success, .apiDisabled] {
         #expect(throws: refusal) {
             try access.firstWindow(in: pids, name: name) { pid -> pid_t? in

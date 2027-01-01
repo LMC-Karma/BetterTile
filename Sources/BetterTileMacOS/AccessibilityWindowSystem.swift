@@ -51,6 +51,16 @@ final class FocusAccess {
         }
     }
 
+    /// A denied modal read looks like false. Never remember that guess,
+    /// including when a background snapshot is the first to see the window.
+    func popupVerdict(read: () -> PopupWindowClassifier.Attributes) -> PopupWindowClassifier.Verdict {
+        let standalone = denied == nil
+        if standalone { denied = false }
+        defer { if standalone { denied = nil } }
+        let attributes = read()
+        return denied == true ? .undetermined : PopupWindowClassifier.classify(attributes)
+    }
+
     func firstWindow<T>(
         in candidates: [pid_t],
         name: (pid_t) -> String?,
@@ -3059,15 +3069,17 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         for id: WindowID, element: AXUIElement, attributes: SnapshotAttributes, bundleIdentifier: String?
     ) -> PopupWindowClassifier.Verdict {
         if let cached = metadata.popupVerdicts[id] { return cached }
-        let verdict = PopupWindowClassifier.classify(PopupWindowClassifier.Attributes(
-            subrole: attributes.subrole,
-            fullScreenButton: buttonState(kAXFullScreenButtonAttribute, of: element),
-            closeButton: buttonState(kAXCloseButtonAttribute, of: element),
-            minimizeButton: buttonState(kAXMinimizeButtonAttribute, of: element),
-            isModal: value("AXModal", from: element) ?? false,
-            isMinimized: attributes.minimized || attributes.fullScreen,
-            bundleIdentifier: bundleIdentifier
-        ))
+        let verdict = focusAccess.popupVerdict {
+            PopupWindowClassifier.Attributes(
+                subrole: attributes.subrole,
+                fullScreenButton: buttonState(kAXFullScreenButtonAttribute, of: element),
+                closeButton: buttonState(kAXCloseButtonAttribute, of: element),
+                minimizeButton: buttonState(kAXMinimizeButtonAttribute, of: element),
+                isModal: value("AXModal", from: element) ?? false,
+                isMinimized: attributes.minimized || attributes.fullScreen,
+                bundleIdentifier: bundleIdentifier
+            )
+        }
         if verdict != .undetermined { metadata.popupVerdicts[id] = verdict }
         return verdict
     }
@@ -3494,14 +3506,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     }
 
     /// Whether an attribute can be set, or nil when the application did not
-    /// answer in time or is held as unresponsive.
+    /// answer in time, refused access or is held as unresponsive.
     private func settable(_ attribute: String, on element: AXUIElement) -> Bool? {
         var settable = DarwinBoolean(false)
         switch focusAccess.record(Self.gatedCall(element) {
             AXUIElementIsAttributeSettable(element, attribute as CFString, &settable)
         }) {
         case .success: return settable.boolValue
-        case .cannotComplete: return nil
+        case .cannotComplete, .apiDisabled: return nil
         default: return false
         }
     }
