@@ -143,6 +143,15 @@
     if(!container.closest('[aria-live]'))error.setAttribute('role','status')
     error.textContent='Video unavailable. Try Play again.'
     container.append(error)
+    if(v===tour){
+      // A failed source can disable the native timeline. Reuse Play in
+      // the Sound button's place on phones, where the toolbar is hidden.
+      const focused=document.activeElement===sound
+      tour.muted=true
+      sound.hidden=true
+      button(v).hidden=false
+      if(focused)button(v).focus({preventScroll:true})
+    }
   }
   function toggle(v){
     if(v.paused)start(v)
@@ -160,7 +169,14 @@
     v.controls=v===tour
     btn.hidden=v===tour
     v.addEventListener('play',()=>{pauseOthers(v);sync(v)})
-    v.addEventListener('playing',()=>$('.media-error',frame(v))?.remove())
+    v.addEventListener('playing',()=>{
+      $('.media-error',frame(v))?.remove()
+      if(v===tour){
+        if(document.activeElement===btn)v.focus({preventScroll:true})
+        btn.hidden=true
+        sound.hidden=false
+      }
+    })
     v.addEventListener('pause',()=>sync(v))
     v.addEventListener('error',()=>unavailable(v))
     // With nested sources, the last source can fail without a video error.
