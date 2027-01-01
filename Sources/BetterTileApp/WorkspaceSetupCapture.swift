@@ -88,6 +88,10 @@ import Foundation
 
     func collect() async throws -> Draft { try await tour.run { try await readAll() } }
 
+    /// A display may have been replaced while the question was open, even
+    /// if macOS reused its display number and the desktops look the same.
+    func checkBeforeSaving() throws { try tour.check() }
+
     private func readAll() async throws -> Draft {
         try await tour.ready()
         let starts = tour.starts

@@ -4386,13 +4386,13 @@ struct WorkspaceRoundTripTests {
     }
 
     /// A save that would drop saved windows asks first. Cancel keeps every byte, and so does a file that changed meanwhile.
-    @Test(arguments: ["relaunched", "hidden", "minimized", "another desktop grows", "a desktop is gone", "the file changes"])
+    @Test(arguments: ["relaunched", "hidden", "minimized", "another desktop grows", "a desktop is gone", "the file changes", "the display changes"])
     func aSaveThatLosesWindowsAsksFirst(_ cause: String) async throws {
         var (world, ids) = try await savedWorld()
         defer { world.close() }
         let file = world.root.appendingPathComponent("Workspaces.json"), before = try Data(contentsOf: file)
         switch cause {
-        case "relaunched", "the file changes":
+        case "relaunched", "the file changes", "the display changes":
             world = try DesktopWorld(mode: .bento, after: world)
             world.add("Mail", on: 1)
             await world.tour()
@@ -4408,13 +4408,18 @@ struct WorkspaceRoundTripTests {
             world.system.desktopObservation?.knownSpacesByDisplay[world.screen.id]?.remove(.init(rawValue: 3))
         }
         let external = Data("{}".utf8)
-        if cause == "the file changes" { world.onPrompt = { try? external.write(to: file) } } else { world.answer = .cancel }
+        switch cause {
+        case "the file changes": world.onPrompt = { try? external.write(to: file) }
+        case "the display changes":
+            world.onPrompt = { [system = world.system] in system.availableDisplays[0].persistentIdentifier = "another display" }
+        default: world.answer = .cancel
+        }
         let revision = world.runtime.setup.revision
         let problem = await world.save()
         #expect(world.prompts.map(\.action) == ["Replace Saved Setup"])
         #expect(world.runtime.setup.revision == revision && world.current == 1)
         #expect(try Data(contentsOf: file) == (cause == "the file changes" ? external : before))
-        guard cause != "the file changes" else { return #expect(problem != nil) }
+        guard cause != "the file changes", cause != "the display changes" else { return #expect(problem != nil) }
         #expect(problem == "Save cancelled.", "\(problem ?? "")")
         world.answer = .alertFirstButtonReturn
         #expect(await world.save() == nil, "\(world.runtime.setup.problem ?? "")")

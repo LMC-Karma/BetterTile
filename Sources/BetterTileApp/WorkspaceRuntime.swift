@@ -5487,7 +5487,7 @@ extension WorkspaceRuntime {
                     /// The desktops and the setup are still the ones that this save began with.
                     @MainActor func stage() async throws -> StagedSetup {
                         let final = try await desktops(of: map, actions)
-                        try Task.checkCancellation()
+                        try capture.checkBeforeSaving()
                         guard setup.revision == revision, before.catalog.entries == bindings.catalog.entries,
                               before.catalog.entries.allSatisfy({ before.desktop(for: $0.id) == bindings.desktop(for: $0.id) }),
                               let final else {
