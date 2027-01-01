@@ -194,6 +194,13 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
 }
 
 @Suite struct WindowPictureStackTests {
+    // These synthetic owners must be distinct from this process, even when
+    // the test runner gets the same PID that another run used for a fake.
+    private let subjectPID = getpid() + 1
+    private let otherPID = getpid() + 2
+    private let secondPID = getpid() + 3
+    private let dockPID = getpid() + 4
+
     private let frame = CGRect(x: 50, y: 75, width: 320, height: 240)
     private let sensitive = CGRect(x: 621, y: 100, width: 175, height: 205)
     private let beside = CGRect(x: 930, y: 100, width: 70, height: 205)
@@ -201,11 +208,11 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
     private func scene(_ moment: WindowPictureShot.Moment = .before, overlay: CGWindowID? = nil) -> WindowPictureShot {
         WindowPictureShot(moment: moment, display: 1, displayFrame: BTRect(x: 0, y: 0, width: 1000, height: 780),
                           region: BTRect(x: 30, y: 55, width: 900, height: 485), scale: 2,
-                          subjects: [41: .init(process: 655, frame: .init(x: 50, y: 75, width: 320, height: 240))],
+                          subjects: [41: .init(process: subjectPID, frame: .init(x: 50, y: 75, width: 320, height: 240))],
                           overlay: overlay)
     }
 
-    private func record(_ number: Int, _ owner: Int, _ area: CGRect, sharing: Int = 1, level: Int = 0) -> [CFString: Any] {
+    private func record(_ number: Int, _ owner: pid_t, _ area: CGRect, sharing: Int = 1, level: Int = 0) -> [CFString: Any] {
         [kCGWindowNumber: number, kCGWindowOwnerPID: owner, kCGWindowBounds: area.dictionaryRepresentation,
          kCGWindowLayer: level, kCGWindowAlpha: 1, kCGWindowSharingState: sharing]
     }
@@ -220,13 +227,13 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
     /// including lower layers.
     @Test(arguments: [WindowPictureShot.Moment.before, .after, .behind])
     func everyVisibleWindowInTheAreaMustAllowSharing(_ moment: WindowPictureShot.Moment) {
-        let shot = scene(moment, overlay: 90), moving = record(41, 655, frame)
-        #expect(allows([moving, record(42, 656, sensitive)], shot))
-        #expect(!allows([moving, record(42, 656, sensitive, sharing: 0)], shot))
-        #expect(!allows([moving, record(42, 656, sensitive).filter { $0.key != kCGWindowSharingState }], shot))
-        #expect(allows([moving, record(42, 656, beside, sharing: 0)], shot))
+        let shot = scene(moment, overlay: 90), moving = record(41, subjectPID, frame)
+        #expect(allows([moving, record(42, otherPID, sensitive)], shot))
+        #expect(!allows([moving, record(42, otherPID, sensitive, sharing: 0)], shot))
+        #expect(!allows([moving, record(42, otherPID, sensitive).filter { $0.key != kCGWindowSharingState }], shot))
+        #expect(allows([moving, record(42, otherPID, beside, sharing: 0)], shot))
         for level in [-1, 3] {
-            var row = record(43, 656, sensitive, sharing: 0, level: level)
+            var row = record(43, otherPID, sensitive, sharing: 0, level: level)
             #expect(!allows([moving, row], shot))
             row[kCGWindowSharingState] = 1
             #expect(allows([moving, row], shot))
@@ -235,28 +242,28 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
             #expect(allows([moving, row], shot))
             row[kCGWindowAlpha] = 1
             // Behind every window, our own content counts like any other.
-            row[kCGWindowOwnerPID] = Int(getpid())
+            row[kCGWindowOwnerPID] = getpid()
             #expect(allows([moving, row], shot) == (level > 0))
-            row[kCGWindowOwnerPID] = 656
+            row[kCGWindowOwnerPID] = otherPID
             row[kCGWindowBounds] = beside.dictionaryRepresentation
             #expect(allows([moving, row], shot))
         }
-        var incomplete = record(44, 656, sensitive, sharing: 0)
+        var incomplete = record(44, otherPID, sensitive, sharing: 0)
         incomplete.removeValue(forKey: kCGWindowLayer)
         #expect(!allows([moving, incomplete], shot))
         incomplete.removeValue(forKey: kCGWindowNumber)
         #expect(!allows([moving, incomplete], shot))
-        #expect(!allows([record(41, 655, frame, sharing: 0)], shot))
+        #expect(!allows([record(41, subjectPID, frame, sharing: 0)], shot))
     }
 
     @Test func onlyOurOwnMotionPanelIsLeftOut() {
-        let moving = record(41, 655, frame)
-        let panel = record(90, Int(getpid()), frame, sharing: 0)
+        let moving = record(41, subjectPID, frame)
+        let panel = record(90, getpid(), frame, sharing: 0)
         for moment in [WindowPictureShot.Moment.before, .after, .behind] {
             #expect(allows([panel, moving], scene(moment, overlay: 90)))
             #expect(!allows([panel, moving], scene(moment)))
             #expect(!allows([panel, moving], scene(moment, overlay: 91)))
-            #expect(!allows([record(90, 656, frame, sharing: 0), moving], scene(moment, overlay: 90)))
+            #expect(!allows([record(90, otherPID, frame, sharing: 0), moving], scene(moment, overlay: 90)))
         }
     }
 
@@ -264,9 +271,9 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
     /// animation nor appear in its picture.
     @Test(arguments: [0, 1], [0, 25])
     func ourOwnPanelsAreLeftOutOfThePicture(_ sharing: Int, level: Int) {
-        let moving = record(41, 655, frame)
-        let pill = record(70, Int(getpid()), frame.insetBy(dx: 40, dy: 80), sharing: sharing, level: level)
-        let far = record(71, Int(getpid()), beside, sharing: sharing, level: level)
+        let moving = record(41, subjectPID, frame)
+        let pill = record(70, getpid(), frame.insetBy(dx: 40, dy: 80), sharing: sharing, level: level)
+        let far = record(71, getpid(), beside, sharing: sharing, level: level)
         for moment in [WindowPictureShot.Moment.before, .after, .behind] {
             let area = ScreenCaptureKitPictureSource.area(for: scene(moment, overlay: 90), stack: [pill, far, moving], overlays: [70, 71],
                                                           dockSurface: { _, _ in false })
@@ -279,21 +286,21 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
         #expect(ScreenCaptureKitPictureSource.area(for: scene(), stack: [hidden, moving], overlays: [70],
                                                    dockSurface: { _, _ in false })?.panels == [70])
         var other = pill
-        other[kCGWindowOwnerPID] = 656
+        other[kCGWindowOwnerPID] = otherPID
         #expect(!allows([other, moving], overlays: [70]))
     }
 
     /// The halo opens at the normal level, like Settings. Only the list of
     /// open overlays tells them apart. A capture reads that list by itself.
-    @MainActor @Test func anOpenOverlayIsKnownUntilItCloses() throws {
+    @MainActor @Test(.macOSTestApplication) func anOpenOverlayIsKnownUntilItCloses() throws {
         let panel = OverlayPanel(frame: CGRect(x: 100, y: 100, width: 40, height: 40), defer: false)
         panel.isReleasedWhenClosed = false
         let number = try #require(CGWindowID(exactly: panel.windowNumber))
         // The moving window needs a number that the panel cannot have.
         let moving = number + 1
         var shot = scene()
-        shot.subjects = [moving: .init(process: 655, frame: scene().subjects[41]!.frame)]
-        let rows = [record(Int(number), Int(getpid()), frame), record(Int(moving), 655, frame)]
+        shot.subjects = [moving: .init(process: subjectPID, frame: scene().subjects[41]!.frame)]
+        let rows = [record(Int(number), getpid(), frame), record(Int(moving), subjectPID, frame)]
         func read() -> ScreenCaptureKitPictureSource.CapturedArea? {
             ScreenCaptureKitPictureSource.area(for: shot, stack: rows, dockSurface: { _, _ in false })
         }
@@ -307,30 +314,30 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
     /// Settings stays in the picture, so the capture must not leave out
     /// BetterTile as a whole.
     @Test func anOrdinaryWindowOfOursStaysInThePicture() {
-        let moving = record(41, 655, frame)
+        let moving = record(41, subjectPID, frame)
         let read = { (rows: [[CFString: Any]], shot: WindowPictureShot) in
             ScreenCaptureKitPictureSource.area(for: shot, stack: rows, overlays: [], dockSurface: { _, _ in false })
         }
-        let settings = record(50, Int(getpid()), frame.insetBy(dx: 20, dy: 20))
+        let settings = record(50, getpid(), frame.insetBy(dx: 20, dy: 20))
         #expect(read([moving, settings], scene())?.showsOurselves == true)
         #expect(read([moving, settings], scene())?.panels == [])
-        #expect(read([moving, record(50, Int(getpid()), beside)], scene())?.showsOurselves == false)
+        #expect(read([moving, record(50, getpid(), beside)], scene())?.showsOurselves == false)
         var ours = scene()
         ours.subjects = [41: .init(process: getpid(), frame: ours.subjects[41]!.frame)]
-        #expect(read([record(41, Int(getpid()), frame)], ours)?.showsOurselves == true)
+        #expect(read([record(41, getpid(), frame)], ours)?.showsOurselves == true)
     }
 
     @Test func theFirstPictureNeedsAnUnobscuredWindow() {
-        let behind = record(42, 656, frame), moving = record(41, 655, frame)
+        let behind = record(42, otherPID, frame), moving = record(41, subjectPID, frame)
         #expect(allows([moving, behind]))
         #expect(!allows([behind, moving]))
         #expect(!allows([behind]))
         #expect(!allows([moving, moving]))
-        #expect(!allows([record(41, 656, frame)]))
-        #expect(!allows([record(41, 655, frame.offsetBy(dx: 2, dy: 0))]))
-        #expect(allows([record(42, 656, frame.offsetBy(dx: 320, dy: 0)), moving]))
+        #expect(!allows([record(41, otherPID, frame)]))
+        #expect(!allows([record(41, subjectPID, frame.offsetBy(dx: 2, dy: 0))]))
+        #expect(allows([record(42, otherPID, frame.offsetBy(dx: 320, dy: 0)), moving]))
         // Another of our windows, such as Settings, obscures like any other.
-        #expect(!allows([record(50, Int(getpid()), frame), moving]))
+        #expect(!allows([record(50, getpid(), frame), moving]))
         var faded = moving
         faded.removeValue(forKey: kCGWindowAlpha)
         #expect(!allows([faded]))
@@ -348,29 +355,29 @@ private func shot(_ moment: WindowPictureShot.Moment = .before, width: Double, h
     /// A floating video over the new place would otherwise travel along with
     /// the window. Another moving window may land there.
     @Test func aLaterPictureNeedsAnUnobscuredWindowToo() {
-        let moving = record(41, 655, frame), video = record(60, 656, frame.insetBy(dx: 60, dy: 60), level: 3)
+        let moving = record(41, subjectPID, frame), video = record(60, otherPID, frame.insetBy(dx: 60, dy: 60), level: 3)
         #expect(allows([moving], scene(.after, overlay: 90)))
         #expect(!allows([video, moving], scene(.after, overlay: 90)))
         #expect(allows([video, moving], scene(.behind, overlay: 90)))
         var both = scene(.after, overlay: 90)
-        both.subjects[42] = .init(process: 657, frame: both.subjects[41]!.frame)
-        #expect(allows([record(42, 657, frame), moving], both))
+        both.subjects[42] = .init(process: secondPID, frame: both.subjects[41]!.frame)
+        #expect(allows([record(42, secondPID, frame), moving], both))
         both.moment = .before
-        #expect(!allows([record(42, 657, frame), moving], both))
+        #expect(!allows([record(42, secondPID, frame), moving], both))
     }
 
     @Test func theHiddenDockSurfaceDoesNotObscure() {
-        let screen = CGRect(x: 0, y: 0, width: 1210, height: 834), moving = record(41, 655, frame)
+        let screen = CGRect(x: 0, y: 0, width: 1210, height: 834), moving = record(41, subjectPID, frame)
         let dock = Int(CGWindowLevelForKey(.dockWindow))
         func with(_ row: [CFString: Any]) -> Bool {
             ScreenCaptureKitPictureSource.area(for: scene(), stack: [row, moving], overlays: []) { pid, bounds in
-                pid == 726 && bounds == screen
+                pid == dockPID && bounds == screen
             } != nil
         }
-        #expect(with(record(51, 726, screen, level: dock)))
-        #expect(!with(record(51, 727, screen, level: dock)))
-        #expect(!with(record(51, 726, frame, level: dock)))
-        #expect(!with(record(51, 726, screen)))
+        #expect(with(record(51, dockPID, screen, level: dock)))
+        #expect(!with(record(51, otherPID, screen, level: dock)))
+        #expect(!with(record(51, dockPID, frame, level: dock)))
+        #expect(!with(record(51, dockPID, screen)))
     }
 }
 

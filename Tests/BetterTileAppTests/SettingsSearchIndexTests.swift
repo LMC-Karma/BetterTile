@@ -24,7 +24,7 @@ import Testing
     }
 
     /// Reads the titles written in the source, so a row that only shows in a rare state counts too. The index
-    /// holds the rows of its own build, so a row that only the other build shows does not count.
+    /// in Debug includes the shipped rows too. Release has no entries for Debug tools.
     @Test func everyRowAndGroupWrittenInTheSourceHasAnEntry() throws {
         let indexed = Set(SettingsSearchIndex.entries.map(\.title)).union(SettingsSearchIndex.untitledGroups.map(\.title))
         let pattern = /(SettingsRow|SettingsGroup|StepperRow)\(\s*(?:searchTitle:\s*)?"([^"\\]+)"(?:,\s*searchTitle:\s*"([^"]*)")?(?=\s*[,)])/
@@ -40,14 +40,12 @@ import Testing
         #expect(found > 80, "The pattern must still find the rows: \(found)")
     }
 
-    /// Leaves out what `#if DEBUG` and `#if !DEBUG` keep from this build. Any other condition keeps all its
-    /// branches, so a row under it still needs an entry.
+    /// Scan all branches in Debug so CI also checks Release-only controls.
+    /// For Release exclude Debug rows, keeping every branch of unknown conditions.
     private static func compiledLines(of text: String) -> String {
         #if DEBUG
-        let isDebug = true
+        return text
         #else
-        let isDebug = false
-        #endif
         // After a known true branch, no later branch can count. Treat
         // other conditions as possible so the check cannot hide a row.
         var open: [(counts: Bool, taken: Bool)] = []
@@ -56,9 +54,7 @@ import Testing
             if directive.hasPrefix("#if ") || directive.hasPrefix("#elseif ") {
                 let taken = directive.hasPrefix("#elseif ") && open.popLast()?.taken == true
                 let condition = directive.drop(while: { !$0.isWhitespace }).trimmingCharacters(in: .whitespaces)
-                let matches = condition == (isDebug ? "DEBUG" : "!DEBUG")
-                let excluded = condition == (isDebug ? "!DEBUG" : "DEBUG")
-                open.append((!taken && !excluded, taken || matches))
+                open.append((!taken && condition != "DEBUG", taken || condition == "!DEBUG"))
             } else if directive.hasPrefix("#else"), let prior = open.popLast() {
                 open.append((!prior.taken, true))
             } else if directive.hasPrefix("#endif") {
@@ -66,6 +62,7 @@ import Testing
             }
             return open.allSatisfy(\.counts)
         }.joined(separator: "\n")
+        #endif
     }
 
     private static func sources() throws -> [(file: String, text: String)] {
