@@ -391,6 +391,10 @@ struct SetupAssistantView: View {
     private var navigation: some View {
         let next = feature.next(in: tourItems)
         return HStack(spacing: 10) {
+            if page == .previews || page == .practice {
+                Button(model?.configuration.setupCompletionVersion == 0 ? "Set Up Later" : "Close", action: close)
+                    .keyboardShortcut(.cancelAction)
+            }
             switch page {
             case .previews:
                 Button("Back to Modes") { page = .mode }
@@ -606,7 +610,7 @@ struct ResizePractice: View {
             && left.keyCode == 123 && right.keyCode == 124
             ? "Press Control–Option–Left Arrow in the first window and Control–Option–Right Arrow in the second."
             : "Press \(left.displayText) in the first window and \(right.displayText) in the second."
-        return drag ? keys + " Or drag each title bar to the matching screen edge." : keys
+        return drag ? keys + " Or drag each title bar to the middle of the matching edge." : keys
     }
 
     private var live: Bool { configuration.resizeFeedbackMode == .live }
@@ -666,10 +670,10 @@ struct ResizePractice: View {
                 HStack {
                     Image(nsImage: MenuBarIconImage.image(style: .selected(), updateAvailable: false))
                         .renderingMode(.template).accessibilityHidden(true)
-                    Text("To practice again, open Settings ▸ General ▸ Open Setup Assistant… from the BetterTile menu.")
+                    Text("To practice again, choose Setup Assistant… from the BetterTile menu. Choose Manual, then Try Two Windows.")
                 }
             } else {
-                Text("Reopen BetterTile from Applications, then choose General ▸ Open Setup Assistant… to practice again.")
+                Text("Reopen BetterTile from Applications. In General, choose Open Setup Assistant…, then Manual and Try Two Windows.")
             }
         }
         .frame(maxWidth: 540)
@@ -829,7 +833,7 @@ enum SetupFeature: CaseIterable, Identifiable {
         case .switcher: "Go straight to one window"
         case .previews: "See an app’s windows from the Dock"
         case .desktopBar: "Keep your desktops in view"
-        case .workspaces: "Bring back all your desktops"
+        case .workspaces: "Restore your saved setup"
         case .focus: "See which window you are in"
         case .glide: "Watch windows slide into place"
         case .presets: "Keep more than one wheel"
@@ -838,7 +842,7 @@ enum SetupFeature: CaseIterable, Identifiable {
 
     var tryIt: String {
         switch self {
-        case .snap: "Drag a window by its title bar to the left edge of your screen. Let go when you see the preview."
+        case .snap: "Drag a window by its title bar to the middle of the left screen edge. Let go when you see the preview."
         case .resize: "In Manual, snap two windows side by side. Drag their shared edge. With Resize Preview, release to resize both or press Escape to cancel."
         case .wheel: "Hold Control, Option and Shift. The wheel opens at the pointer. Move toward a position and release."
         case .keys: "With the default shortcuts, Control–Option–Left Arrow moves the front window to the left half. Control–Option–Return fills the screen."
