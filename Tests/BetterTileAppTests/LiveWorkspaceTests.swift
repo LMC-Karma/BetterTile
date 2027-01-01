@@ -269,7 +269,7 @@ import Testing
     @Test func readinessLostAfterTheFirstTabReleasesTheGesture() async throws {
         let f = try SavedLayoutActionFixture()
         defer { f.close() }
-        let runtime = WorkspaceRuntime(model: f.model)
+        let runtime = WorkspaceRuntime(model: f.model, secureInputEnabled: { false })
         defer { runtime.stop() }
         var installed: CommandTabTap?
         runtime.makeCommandShortcut = { notify in

@@ -774,7 +774,7 @@ struct WorkspacePanelsTests {
         let system = makeManualWindowSystem()
         let model = makeOffscreenModel(system: system)
         defer { model.shutdown() }
-        let runtime = WorkspaceRuntime(model: model, panels: fixture.makePanels())
+        let runtime = WorkspaceRuntime(model: model, panels: fixture.makePanels(), secureInputEnabled: { false })
         defer { runtime.stop() }
         var installed: CommandTabTap?
         runtime.makeCommandShortcut = { notify in
