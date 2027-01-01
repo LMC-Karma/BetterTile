@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
@@ -446,6 +447,37 @@ private func workspaceWindow(_ pid: pid_t) -> WindowSnapshot {
     )
     #expect(learned)
     #expect(clamped.learnedSizes[id] == BTSize(width: 620, height: 0))
+}
+
+/// A window-less app can fall back to a recent app. A refusal, even in an
+/// optional field of a usable snapshot, ends this lookup only.
+@Test(.macOSTestApplication) @MainActor
+func focusDenialStopsBeforeAnotherApplication() throws {
+    let access = FocusAccess()
+    let pids: [pid_t] = [11, 22]
+    var attempted: [pid_t] = []
+    var error = AXError.apiDisabled
+    let denied = try #require(AXValueCreate(.axError, &error))
+    for batch in [false, true] {
+        attempted = []
+        #expect(throws: FocusAccess.refusal) {
+            try access.firstWindow(in: pids) { pid -> pid_t? in
+                attempted.append(pid)
+                if pid == 11 {
+                    if batch { access.recordBatch(["window", denied]) }
+                    else { access.record(.apiDisabled); return nil }
+                }
+                return pid
+            }
+        }
+        #expect(attempted == [11])
+        #expect(try access.firstWindow(in: pids) { $0 } == 11)
+    }
+    let ordinary: pid_t? = try access.firstWindow(in: pids) { pid in
+        if pid == 11 { access.record(.noValue); return nil }
+        return pid
+    }
+    #expect(ordinary == 22)
 }
 
 @Test(.macOSTestApplication) func focusFallbackConfirmsASmallerMinimumBeforeReturning() {

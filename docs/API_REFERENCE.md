@@ -100,7 +100,7 @@ macOS permission or public extension setting.
 
 The [progress panel](#save-and-restore-progress-panel) has separate approval
 for six private calls that make changes. The following read-only
-observations have maintainer approval in
+observations were approved for macOS 26 in
 [issue #32](https://github.com/LMC-Karma/BetterTile/issues/32) and in
 [Where the Space observation is used](SECURITY_DISCLOSURES.md#where-the-space-observation-is-used),
 which lists each feature, when it reads and why.
@@ -202,7 +202,13 @@ compatibility guarantee for those inputs.
 - **Permission.** Application Services (`ApplicationServices`) provides `AXIsProcessTrusted` and
   `AXIsProcessTrustedWithOptions`. Routine checks leave
   `AXTrustedCheckOptionPrompt` off. An explicit request can turn it on.
-  Losing access stops window observation and management.
+  Losing all access stops window observation and management. On macOS
+  27.3 and later, builds with the 27.3 SDK use
+  `kAXTrustedCheckOptionTargetBundleIdentifier` to check a candidate bundle
+  and `kAXTrustedCheckTargetAllApplications` to describe the grant in
+  Settings. These checks are advisory. Builds using older SDKs show that
+  access can vary by app. Every build treats `kAXErrorAPIDisabled` during
+  focus lookup as a refusal, including in a multi-attribute response.
 - **Find windows.** AppKit supplies `NSWorkspace.runningApplications`,
   `frontmostApplication` and `didActivateApplicationNotification`.
   [RunningApplicationLookup](../Sources/BetterTileMacOS/RunningApplicationLookup.swift)

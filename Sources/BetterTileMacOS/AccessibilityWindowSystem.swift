@@ -4,6 +4,60 @@ import BetterTileCore
 import os
 import Synchronization
 
+/// For display in Settings only. A fresh check applies to each focus lookup.
+public enum AccessibilityScope: Sendable {
+    case allApplications, selectedApplications, unknown
+}
+
+/// A denied attribute can look exactly like a missing window to the snapshot
+/// reader. Keep that distinction until the whole candidate has been read.
+/// No decision or target survives the synchronous lookup.
+@MainActor
+final class FocusAccess {
+    private var denied: Bool?
+
+    @discardableResult
+    func record(_ result: AXError) -> AXError {
+        if result == .apiDisabled, denied != nil { denied = true }
+        return result
+    }
+
+    /// A successful multi-attribute read can carry an error for one key.
+    func recordBatch(_ values: [Any]) {
+        guard denied == false else { return }
+        for raw in values {
+            let value = raw as CFTypeRef
+            guard CFGetTypeID(value) == AXValueGetTypeID() else { continue }
+            let attribute = value as! AXValue
+            var error = AXError.success
+            if AXValueGetType(attribute) == .axError,
+               AXValueGetValue(attribute, .axError, &error), error == .apiDisabled {
+                denied = true
+                return
+            }
+        }
+    }
+
+    func firstWindow<T>(
+        in candidates: [pid_t],
+        read: (pid_t) throws -> T?
+    ) throws -> T? {
+        let previous = denied
+        denied = false
+        defer { denied = previous }
+        for pid in candidates {
+            let result = try read(pid)
+            guard denied == false else { throw Self.refusal }
+            if let result { return result }
+        }
+        return nil
+    }
+
+    static let refusal = WindowSystemError.operationFailed(
+        "BetterTile can’t control this app. Check its access in System Settings → Privacy & Security."
+    )
+}
+
 @MainActor
 public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventSource, CreatedWindowReading, LaunchedApplicationReading, GestureFrameSampling {
     private static let signposter = OSSignposter(
@@ -149,6 +203,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     private var minimumSizeLearner = WindowMinimumSizeLearner()
     private let dockSpaceReader = DockSpaceReader()
     private var recentApplicationPIDs: [pid_t] = []
+    private let focusAccess = FocusAccess()
     private var activationObserver: NSObjectProtocol?
     private var displayReconfigurationHandler: (@MainActor (CGDisplayChangeSummaryFlags) -> Void)?
     private var isMonitoringDisplayReconfiguration = false
@@ -285,6 +340,29 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     public func requestAccessibilityPermission(prompt: Bool) -> Bool {
         let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
+    }
+
+    public var accessibilityScope: AccessibilityScope {
+        if #available(macOS 27.3, *) {
+            guard let all = Self.mayControl(bundle: nil) else { return .unknown }
+            return all ? .allApplications : .selectedApplications
+        }
+        return .allApplications
+    }
+
+    /// Xcode 26.6 does not declare these constants. A build using the older
+    /// SDK still stops on an actual denial, even after a positive trust check.
+    /// A nil identifier requires access to all apps. Never prompt here.
+    private static func mayControl(bundle: String?) -> Bool? {
+        #if compiler(>=6.4.4)
+        if #available(macOS 27.3, *) {
+            let target = bundle as CFString? ?? kAXTrustedCheckTargetAllApplications
+            return AXIsProcessTrustedWithOptions([
+                kAXTrustedCheckOptionTargetBundleIdentifier as String: target
+            ] as CFDictionary)
+        }
+        #endif
+        return nil
     }
 
     public func resetCachedWindows() {
@@ -424,18 +502,21 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
 
         let availableDisplays = snapshotDisplays()
-        for pid in candidates {
+        let focused: WindowSnapshot? = try focusAccess.firstWindow(in: candidates) { pid in
             guard let application = NSWorkspace.shared.runningApplications.first(where: {
                 $0.processIdentifier == pid
-            }),
-            Self.shouldManageApplication(
+            }), pid != getpid() else { return nil }
+            if Self.mayControl(bundle: application.bundleIdentifier) == false {
+                throw FocusAccess.refusal
+            }
+            guard Self.shouldManageApplication(
                 processIdentifier: application.processIdentifier,
                 ownProcessIdentifier: getpid(),
                 activationPolicy: application.activationPolicy,
                 isHidden: application.isHidden,
                 includeHidden: false
             )
-            else { continue }
+            else { return nil }
 
             let appElement = makeApplicationElement(pid: pid)
             let applicationInstance = applicationInstance(for: application)
@@ -448,8 +529,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                        displays: availableDisplays
                    ),
                    let classified = classifyByNativeMembership(snapshot) {
-                    retainRecent(classified.id)
-                    registerWindowNotifications(window, snapshot: classified)
                     return classified
                 }
             }
@@ -464,10 +543,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     displays: availableDisplays
                 ).flatMap(self.classifyByNativeMembership)
             }) {
-                retainRecent(snapshot.id)
-                if let element = elements[snapshot.id] {
-                    registerWindowNotifications(element, snapshot: snapshot)
-                }
                 return snapshot
             }
             // A front application that stopped answering still has the
@@ -476,8 +551,15 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             if pid == frontmostPID, Self.isUnresponsive(pid) {
                 throw WindowSystemError.operationFailed(Self.unresponsiveApplicationMessage)
             }
+            return nil
         }
-        return nil
+        if let focused {
+            retainRecent(focused.id)
+            if let element = elements[focused.id] {
+                registerWindowNotifications(element, snapshot: focused)
+            }
+        }
+        return focused
     }
 
     /// A lazy compactMap followed by first can read the matching window
@@ -3023,9 +3105,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let names = privateAPIsDisabled
             ? Array(Self.snapshotAttributeNames.prefix(7))
             : Self.snapshotAttributeNames
-        let error = Self.gatedCall(element) {
+        let error = focusAccess.record(Self.gatedCall(element) {
             AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &copiedValues)
-        }
+        })
         guard error == .success,
               let values = copiedValues as? [Any],
               values.count == names.count
@@ -3033,6 +3115,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             logBatchFallbackOnce(reason: "batch request unavailable")
             return nil
         }
+        focusAccess.recordBatch(values)
         let parsed = Self.parsedBatchedSnapshotAttributes(
             values + Array(repeating: NSNull(), count: Self.snapshotAttributeNames.count - values.count)
         )
@@ -3368,8 +3451,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     private func value<T>(_ attribute: String, from element: AXUIElement) -> T? {
         var rawValue: CFTypeRef?
-        guard Self.gatedCall(element, { AXUIElementCopyAttributeValue(element, attribute as CFString, &rawValue) }) == .success
-        else { return nil }
+        guard focusAccess.record(Self.gatedCall(element) {
+            AXUIElementCopyAttributeValue(element, attribute as CFString, &rawValue)
+        }) == .success else { return nil }
         return rawValue as? T
     }
 
@@ -3403,7 +3487,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// answer in time or is held as unresponsive.
     private func settable(_ attribute: String, on element: AXUIElement) -> Bool? {
         var settable = DarwinBoolean(false)
-        switch Self.gatedCall(element, { AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) }) {
+        switch focusAccess.record(Self.gatedCall(element) {
+            AXUIElementIsAttributeSettable(element, attribute as CFString, &settable)
+        }) {
         case .success: return settable.boolValue
         case .cannotComplete: return nil
         default: return false

@@ -990,8 +990,10 @@ complete Save or Restore. The macOS 26.6.2 probe did not switch desktops.
 ## Private window observations
 
 [Design issue #32](https://github.com/LMC-Karma/BetterTile/issues/32) approves
-the following read-only observations for macOS 26. BetterTile resolves private
-symbols at runtime. A missing symbol or rejected value uses the public fallback
+the following read-only observations for macOS 26. Standard builds also
+attempt these reads on later systems, including macOS 27. This describes
+the existing runtime behavior. It adds no private call or approval.
+BetterTile resolves private symbols at runtime. A missing symbol or rejected value uses the public fallback
 and never prevents launch.
 
 | API or attribute | Purpose | Validation and fallback |
@@ -1299,6 +1301,27 @@ separate design decision, informed opt-in, documented retention, and a clear
 off switch.
 
 ## Permissions and dependencies
+
+### Access to selected apps
+
+On macOS 27.3 or later, a general Accessibility grant can cover only selected
+apps. BetterTile uses the public Application Services trust check to describe
+the scope in Settings. When the SDK provides the target option, BetterTile
+also checks the candidate app's bundle identifier before looking up its
+focused window. A missing identifier requires the all-apps check. Neither
+query asks for more access. BetterTile does not read or save an allowlist.
+The OS can change access between requests.
+
+A denied lookup ends that command. BetterTile reports a refusal instead of
+moving a recently used app's window. Older builds without the target option
+still handle an actual denial. The user can return to Setup or choose
+**Check Again** after a delay. The guide reads no System Settings contents.
+This change adds no permission, private API, persistent data or network call.
+The manual check needs a clean system that offers per-app control. Allow one
+app, refuse the other and repeat after granting and revoking it. Neither
+window should move on a refusal.
+
+### Existing permission use
 
 Live divider and linked resize can issue the existing Accessibility writes
 up to 120 times per second on faster displays. BetterTile measures the elapsed

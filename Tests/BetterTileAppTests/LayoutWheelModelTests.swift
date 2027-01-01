@@ -72,6 +72,7 @@ class FakeAppWindowSystem: BetterTileWindowSystem, CreatedWindowReading, Launche
         return windows.contains { $0.processIdentifier == processIdentifier && $0.isHidden }
     }
     var permission = true
+    var accessibilityScope = AccessibilityScope.allApplications
     var ignoredFrameWriteWindowIDs: Set<WindowID> = []
     var enforcedMinimumWidths: [WindowID: Double] = [:]
     var enforcedMinimumHeights: [WindowID: Double] = [:]
@@ -3048,6 +3049,15 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
     model.perform(.leftHalf)
     #expect(model.statusMessage?.contains("Simulated focused-window failure") == true)
     #expect(system.windows.map(\.frame) == before)
+    for command in [{ model.perform(.nextTab) }, { model.repairCurrentLayout() }, { model.performTabbed(.repair) }] {
+        model.statusMessage = nil
+        command()
+        #expect(model.statusMessage?.contains("Simulated focused-window failure") == true)
+    }
+    model.statusMessage = nil
+    #expect(model.captureLayoutWheelTarget() == nil)
+    #expect(model.statusMessage?.contains("Simulated focused-window failure") == true)
+    #expect(system.requestedFrames.isEmpty)
 }
 
 /// The ungated enhanced-accessibility restore can wait out a hung
