@@ -35,7 +35,8 @@ struct FullWorkspaceSetupTests {
         }
 
         func launch() -> WorkspaceRuntime {
-            WorkspaceRuntime(model: app.model, defaults: defaults, store: WorkspaceStore(url: url))
+            WorkspaceRuntime(model: app.model, defaults: defaults, store: WorkspaceStore(url: url),
+                             secureInputEnabled: { false })
         }
 
         func addWindow(on space: NativeSpaceID) {
