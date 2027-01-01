@@ -469,29 +469,6 @@ extension BetterTileModel {
         #expect(now.focusEffects.dimming == .strong && now.focusEffects.color == .purple)
     }
 
-    /// Runs `press` in the outer run loop, just before the loop runs its blocks. A block that `press` adds then runs
-    /// there too. Otherwise it can run while another test turns the loop inside a main-queue job, and the main queue
-    /// starts no other job until that turn ends.
-    private func pressInOuterRunLoop(_ press: @escaping @MainActor () -> Void) async {
-        var innerLoops = 0
-        await withCheckedContinuation { pressed in
-            let activities: CFRunLoopActivity = [.entry, .exit, .beforeSources]
-            let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, 0) { observer, activity in
-                MainActor.assumeIsolated {
-                    if activity == .entry { innerLoops += 1 }
-                    else if activity == .exit { innerLoops -= 1 }
-                    else if innerLoops <= 0 {
-                        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-                        press()
-                        pressed.resume()
-                    }
-                }
-            }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-            CFRunLoopWakeUp(CFRunLoopGetMain())
-        }
-    }
-
     @Test(arguments: [AppCommand.action(.saveSetup), .action(.restoreSetup)], [AppCommandSurface.wheel, .shortcut])
     func setupFromTheWheelOrAShortcutAsksFirst(_ command: AppCommand, _ surface: AppCommandSurface) async throws {
         let world = try CommandWorld()
@@ -525,7 +502,7 @@ extension BetterTileModel {
             world.runtime.setup.busy = false
             return .alertFirstButtonReturn
         }
-        await pressInOuterRunLoop { world.commands.perform(command, target) }
+        await performInOuterRunLoop { world.commands.perform(command, target) }
         #expect(await world.settle { !world.setups.isEmpty })
         #expect(pressArrived, "The main queue brought no second press while the question was open")
         #expect(secondPress == WorkspaceRuntime.setupRuns)
