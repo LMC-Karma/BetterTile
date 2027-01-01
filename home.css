@@ -259,15 +259,17 @@ html:not(.js) .hero{padding-top:180px}
 .screen .media:after{display:none}
 .screen .media-frame video{aspect-ratio:16/9;object-fit:contain}
 .hero .dock{width:max-content;max-width:100%;gap:18px;margin:0 auto 18px;padding:0}
-.hero .picker{gap:6px}
-.hero .picker button{color:#dfebff;min-height:64px;flex-direction:column;font-size:.94rem;line-height:1.15;min-width:96px;padding:2px 10px 12px;transition:color .18s}
+.hero .picker{gap:6px;background:#0a1b62cc;border-radius:20px;box-shadow:inset 0 1px 0 #ffffff36}
+.hero .picker button[aria-pressed=true]{background:#ffffff16}
+.hero .picker i{bottom:4px;height:3px;clip-path:inset(0 23% round 4px)}
+.hero .picker button{color:#edf4ff;min-height:64px;flex-direction:column;font-size:.94rem;line-height:1.15;min-width:96px;padding:2px 10px 12px;transition:color .18s}
 .hero .picker button svg{width:28px;height:28px}
 .hero .picker button[aria-pressed=true],.hero .picker button:hover{color:white}
 .hero .picker button:active{transform:none}
 .picker i{position:absolute;bottom:0;left:0;height:3px;background:#c8eaff;border-radius:6px;transition:transform .3s cubic-bezier(.24,.8,.28,1);pointer-events:none}
-.hero .transport{background:#ffffff18;transition:background .2s}
-.hero .transport:hover{background:#ffffff30}
-.hero .transport:active{background:#ffffff44}
+.hero .transport{background:#0a1b62cd;transition:background .2s}
+.hero .transport:hover{background:#13266b}
+.hero .transport:active{background:#233a82}
 .hero .action .btn{transition:background-color .2s,box-shadow .2s,transform .2s ease-out}
 .hero .action .btn:hover{transform:translateY(-1px)}
 .hero .action .btn:active{transform:none}
@@ -319,9 +321,6 @@ html:not(.js) .hero{padding-top:180px}
   animation:word-lift .86s .025s both
  }
  .home .hero h1 em+em{animation-name:second-lift}
- /* Leave the final 12% still, before the browser finishes the animation. */
- .js .home:not(.motion-ready) .hero h1{visibility:hidden}
- .js .home:not(.motion-ready) .hero h1 em{animation-play-state:paused}
  @keyframes word-lift{
   0%{opacity:0;transform:translate3d(0,.41em,0) rotate(.001deg);animation-timing-function:cubic-bezier(.21,.62,.31,1)}
   53%{opacity:1;transform:translate3d(0,-.072em,0) rotate(.001deg);animation-timing-function:cubic-bezier(.42,0,.32,1)}
@@ -412,7 +411,7 @@ html:not(.js) .hero{padding-top:180px}
 }
 .slide-copy{padding:20px 22px 16px}
 .slide .stage-art{padding:0 16px 16px}
-.js .home .slide .play{display:none}
+.home .library:has(.rail-controls:not([hidden])) .slide .play{display:none}
 .js .home .slide:not([inert]) video{cursor:pointer}
 .slide-copy h3{gap:11px;font-size:1.36rem}
 .slide-copy h3 svg{color:#9ad7ff}
@@ -548,4 +547,21 @@ details[open]:not([data-closing]) .faq-mark::after{transform:rotate(90deg) scale
  .js #tour .caption h2{padding-right:104px}
  .js .stage .play,.js .stage .sound{top:calc(100% + 5px + var(--caption-gap));bottom:auto;right:-5px}
  .js .stage .sound,.js .stage.away .sound{right:47px}
+}
+
+/* A phone can pass the same download to a Mac. Keep the direct link available. */
+.share-mac{display:none}
+@media(max-width:720px),(any-pointer:coarse){
+ .share-mac:not([hidden]){display:grid;justify-items:center;gap:3px;margin:4px auto 0}
+ .copy-link{font:600 .92rem var(--font);color:white;background:#0b1f6ec7;border:1px solid #ffffff61;border-radius:24px;cursor:pointer;padding:0 16px;min-height:44px}
+ .share-mac input{width:min(95%,320px);font-size:1rem;user-select:all}
+ .share-mac [role=status]:not(:empty){padding:6px 12px;border-radius:12px;color:white;background:#0b1f6e}
+ .hero .picker{border-radius:15px}
+ .hero .pitch{color:#fff}
+ .home .hero .wall:after{background:linear-gradient(90deg,#08176070,#0a20778c 35% 65%,#08176070)}
+}
+.faq-list details[id]{scroll-margin-top:96px}
+.media-frame .media-error{position:absolute;inset:35% 8% auto;padding:8px 12px;border-radius:10px;font-size:.95rem;line-height:1.35;text-align:center;background:#101933ed;color:white;pointer-events:none}
+@media(min-width:521px){
+ .js #tour .sound{top:12px;right:12px;bottom:auto}
 }

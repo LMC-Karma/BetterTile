@@ -27,7 +27,6 @@
 <link rel="apple-touch-icon" href="assets/identity/app-icon-native-dark-256.png">
 
 <link rel="stylesheet" href="styles.css">
-<script>document.documentElement.classList.add('js')</script>
 <script src="script.js" defer></script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"BetterTile","description":"A free, native macOS window manager. Snap windows into place, resize neighbours together, let Adaptive tiling make room as your work grows, apply a Saved Layout on any desktop, and find any window with the switcher.","url":"https://lmc-karma.github.io/BetterTile/","image":"https://lmc-karma.github.io/BetterTile/assets/identity/social-preview.png","operatingSystem":"macOS 26 or later","applicationCategory":"UtilitiesApplication","downloadUrl":"https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg","releaseNotes":"https://github.com/LMC-Karma/BetterTile/releases/latest","license":"https://www.gnu.org/licenses/gpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="stylesheet" href="home.css">
@@ -72,27 +71,45 @@
 </svg></b></div><div class="wing east"><i></i><i></i><i></i><i></i><b></b></div></div>
  <div class="intro wrap"><div class="offer">
  <h1 id="hero-title" aria-label="Your windows working together"><span aria-hidden="true">Your windows</span> <span aria-hidden="true"><em>working</em> <em>together</em></span></h1>
- <p class="pitch">Resize two at once, let new ones tile themselves, and bring back a whole layout with a shortcut. Free for macOS.</p><div class="action">
+ <p class="pitch">Snap two windows side by side. Drag their shared edge and release to resize both.</p><div class="action">
           <a class="btn btn-primary" href="https://github.com/LMC-Karma/BetterTile/releases/latest/download/BetterTile.dmg" data-download>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for Mac
           </a>
           <p class="req"><span class="req-key">Apple silicon · macOS 26 or later</span> <span>Free and open source · Public beta</span></p>
-        </div></div>
+        </div>
+        <div class="share-mac" hidden>
+          <button class="copy-link" type="button">Copy download link for Mac</button>
+          <span role="status"></span>
+          <input type="text" aria-label="Mac download link" readonly hidden>
+        </div>
+      </div>
  </div>
  <div class="wrap stage" id="features">
- <div class="dock" id="features-title" hidden><div class="picker" role="group" aria-label="Choose a demonstration"><i aria-hidden="true"></i><button type="button" data-pick="tour" aria-controls="tour" aria-pressed="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="20.5" height="15.5" rx="1.75"/><path d="M6 4.25V19.75M18 4.25V19.75M1.75 9.5H6M1.75 14.5H6M18 9.5H22.25M18 14.5H22.25M6 12H18"/></svg><span>Overview</span></button>
-    <button type="button" data-pick="linked" aria-controls="linked" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5.25 13.75H3.5A1.75 1.75 0 0 1 1.75 12V5A1.75 1.75 0 0 1 3.5 3.25H13.5A1.75 1.75 0 0 1 15.25 5V6.75"/><rect x="8.75" y="10.25" width="13.5" height="10.5" rx="1.75"/></svg><span>Resize</span></button>
+ <div class="dock" id="features-title" hidden><div class="picker" role="group" aria-label="Choose a demonstration"><i aria-hidden="true"></i><button type="button" data-pick="linked" aria-controls="linked" aria-pressed="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5.25 13.75H3.5A1.75 1.75 0 0 1 1.75 12V5A1.75 1.75 0 0 1 3.5 3.25H13.5A1.75 1.75 0 0 1 15.25 5V6.75"/><rect x="8.75" y="10.25" width="13.5" height="10.5" rx="1.75"/></svg><span>Resize</span></button>
+    <button type="button" data-pick="tour" aria-controls="tour" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="20.5" height="15.5" rx="1.75"/><path d="M6 4.25V19.75M18 4.25V19.75M1.75 9.5H6M1.75 14.5H6M18 9.5H22.25M18 14.5H22.25M6 12H18"/></svg><span>Tour</span></button>
     <button type="button" data-pick="adaptive" aria-controls="adaptive" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="11.25" height="10.5" rx="1.75"/><rect x="16.5" y="4.25" width="5.75" height="10.5" rx="1.75"/><path d="M5.25 19.75H18.75M7.25 17.75L5.25 19.75L7.25 21.75M16.75 17.75L18.75 19.75L16.75 21.75"/></svg><span>Tile</span></button>
     <button type="button" data-pick="tabbed" aria-controls="tabbed" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="20.5" height="15.5" rx="1.75"/><path d="M9.25 4.25V8.5H22.25M15.75 4.25V8.5"/></svg><span>Tabs</span></button>
     <button type="button" data-pick="wheel" aria-controls="wheel" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle transform="rotate(0 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(45 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(90 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(135 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(180 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(225 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(270 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(315 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="3.12" stroke-width="1.8"/></svg><span>Wheel</span></button>
     <button type="button" data-pick="workspaces" aria-controls="workspaces" aria-pressed="false" aria-label="Restore your setup with Workspaces"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M15.2 4.65A8 8 0 0 0 4.65 15.2M1.4 12.9l3.3 2.4 2.4-3.3M8.8 19.35A8 8 0 0 0 19.35 8.8M22.6 11.1l-3.3-2.4-2.4 3.3"/></svg><span>Restore</span></button></div>
  <button class="transport" type="button" aria-label="Play demo"><svg width="20" height="20" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path class="stop" d="M5 4h3v12H5zm7 0h3v12h-3z"/><path class="go" d="M5 3l12 7-12 7z"/></svg></button></div>
- <div class="screen" aria-live="polite"><article id="tour"><figure class="media media-hero media-tour">
+ <div class="screen" aria-live="polite"><article id="linked"><figure class="media media-lead" id="demo">
+        <div class="media-frame">
+          <video controls muted playsinline loop preload="none" poster="assets/media/resize.jpg" width="1920" height="1080" aria-label="Linked resizing: dragging the boundary between a browser and a terminal resizes both">
+            <source media="(max-width: 600px)" src="assets/media/resize-phone.mp4" type="video/mp4">
+            <source src="assets/media/resize.mp4" type="video/mp4">
+          </video>
+          <button class="play" type="button" aria-label="Play the Linked resizing demo" data-label-play="Play the Linked resizing demo" data-label-pause="Pause the Linked resizing demo" hidden>
+            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
+          </button>
+        </div>
+      </figure><div class="caption"><h2 id="linked-title">Linked resizing</h2><p>In Manual, press Control–Option–Left Arrow in one window and Control–Option–Right Arrow in the other. Drag the shared edge. Preview shows the new sizes until you release.</p></div></article>
+    <article id="tour"><figure class="media media-hero media-tour">
         <div class="tour-stage" id="overview">
           <div class="media-mat">
             <div class="media-frame">
-              <video controls muted playsinline loop preload="none" poster="assets/media/overview-desktop.jpg" width="1920" height="1080" aria-describedby="tour-description" aria-label="A 73-second overview of BetterTile: windows snap, resize together, tile, share panes as tabs, come back after a restart and move between displays">
+              <video controls muted playsinline loop preload="none" data-poster="assets/media/overview-desktop.jpg" width="1920" height="1080" aria-describedby="tour-description" aria-label="A 73-second overview of BetterTile: windows snap, resize together, tile, share panes as tabs, come back after a restart and move between displays">
                 <source media="(max-width: 600px)" src="assets/media/overview-phone.mp4" type="video/mp4">
                 <source src="assets/media/overview.mp4" type="video/mp4">
               </video>
@@ -109,21 +126,9 @@
         </div>
         <p class="visually-hidden" id="tour-description">The overview has music and sound effects, and no speech. It starts without sound, and the Sound button turns it on. The BetterTile icon drops in with the name and the line “A window manager for Mac”. Two lines follow: “Stop arranging windows by hand” and “Your windows working together”. A MacBook is placed on a table and opens, and its windows fall into a tidy layout. The view moves into the screen, and each feature gets a short title. Snap: windows are dragged to an edge and to corners. Resize: a drag between windows resizes them together, three at once. Adaptive: apps open and every window makes room. Tabbed: a tab is dragged to another pane. Layout Gallery: a two-by-two grid is chosen and applied. Layout Wheel: four quick flicks place the same window at the top, in two corners and at the right. Taps on Command change the wheel, and Adaptive then tiles every window. Window Switcher: Option-Tab shows every window and a typed name finds one. Dock previews: pictures show the windows of an app. Desktop Bar: it stands beside the Dock, then at the right edge of the screen, and a click goes to another desktop. Focus: a halo, a border and dimming mark the active window. Glide: a window sweeps right, then left, then fills the screen. Saved Layouts: one click puts three windows back. Repair Layout: one click rebuilds the layout. Workspaces: after a restart, Restore goes through three desktops, shows the icons of their apps and ends with a checkmark. Pick your features: a switch turns the Desktop Bar on. Two displays: a shortcut sends a window to the other display. The MacBook closes, the feature names roll past, and the film ends with “The all-in-one window manager for Mac”, “Free and open source” and a Download for Mac button.</p>
       </figure><div class="caption"><h2>Overview</h2><p>See the main features one after the other in 73 seconds, from snapping a window to sending one to a second display.</p></div></article>
-    <article id="linked"><figure class="media media-lead" id="demo">
-        <div class="media-frame">
-          <video controls muted playsinline loop preload="none" poster="assets/media/resize.jpg" width="1920" height="1080" aria-label="Linked resizing: dragging the boundary between a browser and a terminal resizes both">
-            <source media="(max-width: 600px)" src="assets/media/resize-phone.mp4" type="video/mp4">
-            <source src="assets/media/resize.mp4" type="video/mp4">
-          </video>
-          <button class="play" type="button" aria-label="Play the Linked resizing demo" data-label-play="Play the Linked resizing demo" data-label-pause="Pause the Linked resizing demo" hidden>
-            <svg class="i-pause" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-            <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
-          </button>
-        </div>
-      </figure><div class="caption"><h2 id="linked-title">Linked resizing</h2><p>Drag the edge between two windows. One grows as the other shrinks.</p></div></article>
     <article id="adaptive"><figure class="media" id="bento">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/bento.jpg" width="1920" height="1080" aria-label="Adaptive tiling: a new window joins the layout and the others make room">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/bento.jpg" width="1920" height="1080" aria-label="Adaptive tiling: a new window joins the layout and the others make room">
               <source media="(max-width: 600px)" src="assets/media/bento-phone.mp4" type="video/mp4">
               <source src="assets/media/bento.mp4" type="video/mp4">
             </video>
@@ -132,10 +137,10 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure><div class="caption"><h2 id="adaptive-title">Adaptive tiling</h2><p>Open a window and the others make room. Close it and they fill the gap.</p></div></article>
+        </figure><div class="caption"><h2 id="adaptive-title">Adaptive tiling</h2><p>Open a window and the others make room. Adaptive tiles up to six windows. A seventh floats.</p></div></article>
     <article id="tabbed"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/tabbed.jpg" width="1920" height="1080" aria-label="Tabbed: windows grouped as tabs in resizable panes">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/tabbed.jpg" width="1920" height="1080" aria-label="Tabbed: windows grouped as tabs in resizable panes">
               <source media="(max-width: 600px)" src="assets/media/tabbed-phone.mp4" type="video/mp4">
               <source src="assets/media/tabbed.mp4" type="video/mp4">
             </video>
@@ -144,10 +149,10 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure><div class="caption"><h2>Tabbed</h2><p>Keep several windows in one pane. Switch between tabs or drag a tab to another pane.</p></div></article>
+        </figure><div class="caption"><h2>Tabbed</h2><p>Switch between tabs or drag one to another pane. Turn off Stage Manager first. Tab groups last until you quit BetterTile.</p></div></article>
     <article id="wheel"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/wheel.jpg" width="1920" height="1080" aria-label="Layout Wheel: a ring of placements opens at the pointer">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/wheel.jpg" width="1920" height="1080" aria-label="Layout Wheel: a ring of placements opens at the pointer">
               <source media="(max-width: 600px)" src="assets/media/wheel-phone.mp4" type="video/mp4">
               <source src="assets/media/wheel.mp4" type="video/mp4">
             </video>
@@ -159,7 +164,7 @@
         </figure><div class="caption"><h2>Layout Wheel</h2><p>Hold <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>⇧</kbd>, point to a command and release. Press Escape to cancel.</p></div></article>
     <article id="workspaces"><figure class="media" id="restore">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/workspaces.jpg" width="1920" height="1080" aria-label="After a restart, one click on Restore brings back the apps and windows on three desktops">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/workspaces.jpg" width="1920" height="1080" aria-label="After a restart, one click on Restore brings back the apps and windows on three desktops">
               <source media="(max-width: 600px)" src="assets/media/workspaces-phone.mp4" type="video/mp4">
               <source src="assets/media/workspaces.mp4" type="video/mp4">
             </video>
@@ -168,14 +173,14 @@
             <svg class="i-play" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7 4.8v10.4L15.4 10z" fill="currentColor"/></svg>
           </button>
           </div>
-        </figure><div class="caption"><h2>Workspaces</h2><p>Save your setup. After a restart, click Restore to bring your apps and windows back to each desktop. Apps decide which documents reopen.</p></div></article></div></div></section>
+        </figure><div class="caption"><h2>Workspaces</h2><p>Restore Setup reopens available apps. Each app chooses its documents. After a restart, BetterTile matches desktops by position on each display. Stopping keeps completed moves.</p></div></article></div></div></section>
   <section class="section library" id="library" aria-labelledby="library-heading" aria-roledescription="carousel">
    <div class="wrap rail-head"><h2 id="library-heading">More ways to arrange your windows.</h2></div>
    <div id="slides" class="directory" tabindex="0" aria-label="Feature demos" role="group"><article id="gallery" class="feature slide" role="group" aria-roledescription="slide" aria-label="1 of 9">
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5.25 4.25H18.75"/><rect x="1.75" y="7.75" width="11.25" height="12" rx="1.75"/><rect x="16.5" y="7.75" width="5.75" height="12" rx="1.75"/></svg><span>Layout Gallery</span></h3><p>Choose a layout by its shape. Each pane keeps its tabs.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/layout-gallery.jpg" width="1920" height="1080" aria-label="Layout Gallery: a picture of each Tabbed layout">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/layout-gallery.jpg" width="1920" height="1080" aria-label="Layout Gallery: a picture of each Tabbed layout">
               <source media="(max-width: 600px)" src="assets/media/layout-gallery-phone.mp4" type="video/mp4">
               <source src="assets/media/layout-gallery.mp4" type="video/mp4">
             </video>
@@ -189,7 +194,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="2" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="9.25" y="2" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="16.5" y="2" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="2" y="9.25" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="9.25" y="9.25" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="16.5" y="9.25" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="2" y="16.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="9.25" y="16.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/><rect x="16.5" y="16.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" stroke="none"/></svg><span>Drag snapping</span></h3><p>Drag a window to an edge or corner. Let go when the preview fits.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/snap.jpg" width="1920" height="1080" aria-label="Drag snapping: a window snaps to a corner">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/snap.jpg" width="1920" height="1080" aria-label="Drag snapping: a window snaps to a corner">
               <source media="(max-width: 600px)" src="assets/media/snap-phone.mp4" type="video/mp4">
               <source src="assets/media/snap.mp4" type="video/mp4">
             </video>
@@ -203,7 +208,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="5.5" width="21" height="13" rx="1.75"/><path d="M5 9h.4m4 0h.4m4 0h.4m4 0h.4M5 12h.4m4 0h.4m4 0h.4m4 0h.4M8 15H16"/></svg><span>Keyboard shortcuts</span></h3><p>Hold <kbd>⌃</kbd> <kbd>⌥</kbd> and press an arrow for halves, or D, F and G for thirds.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/keyboard.jpg" width="1920" height="1080" aria-label="Keyboard shortcuts: windows move with a key press, then a placement is undone">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/keyboard.jpg" width="1920" height="1080" aria-label="Keyboard shortcuts: windows move with a key press, then a placement is undone">
               <source media="(max-width: 600px)" src="assets/media/keyboard-phone.mp4" type="video/mp4">
               <source src="assets/media/keyboard.mp4" type="video/mp4">
             </video>
@@ -217,7 +222,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M8.75 8.75H15.25V15.25H8.75ZM8.75 8.75H6A2.75 2.75 0 1 1 8.75 6ZM15.25 8.75V6A2.75 2.75 0 1 1 18 8.75ZM15.25 15.25H18A2.75 2.75 0 1 1 15.25 18ZM8.75 15.25V18A2.75 2.75 0 1 1 6 15.25Z"/></svg><span>Layout Wheel presets</span></h3><p>Keep more than one wheel. Tap <kbd>⌘</kbd> while it is open to change to the next.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/wheel-presets.jpg" width="1920" height="1080" aria-label="Layout Wheel presets: a tap on Command changes the open wheel">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/wheel-presets.jpg" width="1920" height="1080" aria-label="Layout Wheel presets: a tap on Command changes the open wheel">
               <source media="(max-width: 600px)" src="assets/media/wheel-presets-phone.mp4" type="video/mp4">
               <source src="assets/media/wheel-presets.mp4" type="video/mp4">
             </video>
@@ -231,7 +236,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle transform="rotate(0 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(45 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(90 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(135 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(180 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(225 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(270 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle transform="rotate(315 12 12)" cx="12" cy="2.64" r="2.04" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="3.12" stroke-width="1.8"/></svg><span>Grouped Layout Wheel</span></h3><p>Open a group on the wheel, then flick toward a command.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/wheel-grouped.jpg" width="1920" height="1080" aria-label="Layout Wheel, Grouped style: each group opens its own fan of commands">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/wheel-grouped.jpg" width="1920" height="1080" aria-label="Layout Wheel, Grouped style: each group opens its own fan of commands">
               <source media="(max-width: 600px)" src="assets/media/wheel-grouped-phone.mp4" type="video/mp4">
               <source src="assets/media/wheel-grouped.mp4" type="video/mp4">
             </video>
@@ -245,7 +250,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="11.5" height="15.5" rx="1.75"/><path d="M16.75 12H22.25M19.75 9.25L22.25 12L19.75 14.75"/><path d="M17 4.25H19M17 19.75H19"/></svg><span>Live Resize</span></h3><p>Choose Live Resize to see both windows change size while you drag.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/live-resize.jpg" width="1920" height="1080" aria-label="Live Resize: two windows change size together while the edge between them moves">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/live-resize.jpg" width="1920" height="1080" aria-label="Live Resize: two windows change size together while the edge between them moves">
               <source media="(max-width: 600px)" src="assets/media/live-resize-phone.mp4" type="video/mp4">
               <source src="assets/media/live-resize.mp4" type="video/mp4">
             </video>
@@ -256,10 +261,10 @@
           </div>
         </figure></div></article>
     <article id="saved-layouts" class="feature slide" role="group" aria-roledescription="slide" aria-label="7 of 9">
-     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="9" width="20" height="12" rx="1.75"/><path d="M5 6H19M8 3H16"/></svg><span>Saved Layouts</span></h3><p>Save an arrangement of windows. Apply it on any desktop with a click, a shortcut or when your displays connect.</p></div>
+     <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="9" width="20" height="12" rx="1.75"/><path d="M5 6H19M8 3H16"/></svg><span>Saved Layouts</span></h3><p>Keep an arrangement for one desktop. Preview it before applying. <a class="inline-link" href="#undo-apply">What can Undo Apply reverse?</a></p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/saved-layouts.jpg" width="1920" height="1080" aria-label="Saved Layouts: a saved arrangement is applied to the desktop">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/saved-layouts.jpg" width="1920" height="1080" aria-label="Saved Layouts: a saved arrangement is applied to the desktop">
               <source media="(max-width: 600px)" src="assets/media/saved-layouts-phone.mp4" type="video/mp4">
               <source src="assets/media/saved-layouts.mp4" type="video/mp4">
             </video>
@@ -273,7 +278,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1" y="5" width="14" height="10" rx="1.75"/><rect x="11" y="10" width="12" height="9" rx="1.75"/></svg><span>Multiple displays</span></h3><p>Move a window to another display. The other windows fill the gap.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/multi-display.jpg" width="1920" height="1080" aria-label="Multiple displays: a window moves to the next display">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/multi-display.jpg" width="1920" height="1080" aria-label="Multiple displays: a window moves to the next display">
               <source media="(max-width: 600px)" src="assets/media/multi-display-phone.mp4" type="video/mp4">
               <source src="assets/media/multi-display.mp4" type="video/mp4">
             </video>
@@ -287,7 +292,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="4.25" width="8.5" height="15.5" rx="1.75"/><rect x="13.75" y="4.25" width="8.5" height="15.5" rx="1.75"/></svg><span>Repair Layout</span></h3><p>Rebuild the layout from your visible windows. Adaptive panes return to equal shares.</p></div>
      <div class="stage-art"><figure class="media" id="more">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/repair-layout.jpg" width="1920" height="1080" aria-label="Repair Layout: a desktop's layout is rebuilt from its visible windows">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/repair-layout.jpg" width="1920" height="1080" aria-label="Repair Layout: a desktop's layout is rebuilt from its visible windows">
               <source media="(max-width: 600px)" src="assets/media/repair-layout-phone.mp4" type="video/mp4">
               <source src="assets/media/repair-layout.mp4" type="video/mp4">
             </video>
@@ -324,7 +329,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.25" y="7" width="5" height="10" rx="1.4"/><rect x="8.5" y="4.5" width="7" height="15" rx="1.75" fill="currentColor" stroke="none"/><rect x="17.75" y="7" width="5" height="10" rx="1.4"/></svg><span>Window Switcher</span></h3><p>Tap <kbd>⌥</kbd> <kbd>Tab</kbd> to go back to your last window. Hold <kbd>⌥</kbd> to see them all, or type part of a name to find one.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/window-switcher.jpg" width="1920" height="1080" aria-label="Window Switcher: a panel shows every open window and a typed name finds one">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/window-switcher.jpg" width="1920" height="1080" aria-label="Window Switcher: a panel shows every open window and a typed name finds one">
               <source media="(max-width: 600px)" src="assets/media/window-switcher-phone.mp4" type="video/mp4">
               <source src="assets/media/window-switcher.mp4" type="video/mp4">
             </video>
@@ -338,7 +343,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="5.25" y="2.75" width="13.5" height="10.5" rx="1.75"/><rect x="1.75" y="16.75" width="20.5" height="4.75" rx="1.75"/><path d="M12 13.25V16.75"/></svg><span>Dock window previews</span></h3><p>Point to an app in the Dock to see its windows. Click the one you want.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/dock-previews.jpg" width="1920" height="1080" aria-label="Dock window previews: pictures of an app’s windows above its Dock icon">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/dock-previews.jpg" width="1920" height="1080" aria-label="Dock window previews: pictures of an app’s windows above its Dock icon">
               <source media="(max-width: 600px)" src="assets/media/dock-previews-phone.mp4" type="video/mp4">
               <source src="assets/media/dock-previews.mp4" type="video/mp4">
             </video>
@@ -352,7 +357,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="3.25" width="20.5" height="12" rx="1.75"/><rect x="2" y="18" width="5.5" height="3.75" rx="1.2" fill="currentColor" stroke="none"/><rect x="9.25" y="18" width="5.5" height="3.75" rx="1.2" fill="currentColor" stroke="none"/><rect x="16.5" y="18" width="5.5" height="3.75" rx="1.2" fill="currentColor" stroke="none"/></svg><span>Desktop Bar</span></h3><p>Your desktops sit beside the Dock or at a screen edge. Point to one to see what is on it.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/desktop-bar.jpg" width="1920" height="1080" aria-label="Desktop Bar: numbered desktops beside the Dock, with a picture of one of them">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/desktop-bar.jpg" width="1920" height="1080" aria-label="Desktop Bar: numbered desktops beside the Dock, with a picture of one of them">
               <source media="(max-width: 600px)" src="assets/media/desktop-bar-phone.mp4" type="video/mp4">
               <source src="assets/media/desktop-bar.mp4" type="video/mp4">
             </video>
@@ -372,7 +377,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="2.75" width="20.5" height="8" rx="4"/><circle cx="17.9" cy="6.75" r="1.9" fill="currentColor" stroke="none"/><rect x="1.75" y="13.25" width="20.5" height="8" rx="4"/><circle cx="6.1" cy="17.25" r="1.9" fill="currentColor" stroke="none"/></svg><span>Pick your features</span></h3><p>Turn on what you need and leave the rest off. Settings has a search that takes you to the right page.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/settings.jpg" width="1920" height="1080" aria-label="Settings: feature switches turn on and off, and a search opens the matching page">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/settings.jpg" width="1920" height="1080" aria-label="Settings: feature switches turn on and off, and a search opens the matching page">
               <source media="(max-width: 600px)" src="assets/media/settings-phone.mp4" type="video/mp4">
               <source src="assets/media/settings.mp4" type="video/mp4">
             </video>
@@ -386,7 +391,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="5.75" y="7" width="12.5" height="10" rx="1.75"/><path d="M1.75 7.5V5A2.25 2.25 0 0 1 4 2.75H6.5M17.5 2.75H20A2.25 2.25 0 0 1 22.25 5V7.5M22.25 16.5V19A2.25 2.25 0 0 1 20 21.25H17.5M6.5 21.25H4A2.25 2.25 0 0 1 1.75 19V16.5"/></svg><span>Focus effects</span></h3><p>A halo, a border or dimming shows which window has focus.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/focus-effects.jpg" width="1920" height="1080" aria-label="Focus effects: a halo, then a border, then dimming marks the window in front">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/focus-effects.jpg" width="1920" height="1080" aria-label="Focus effects: a halo, then a border, then dimming marks the window in front">
               <source media="(max-width: 600px)" src="assets/media/focus-effects-phone.mp4" type="video/mp4">
               <source src="assets/media/focus-effects.mp4" type="video/mp4">
             </video>
@@ -400,7 +405,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="11" y="5.75" width="11.25" height="12.5" rx="1.75"/><path d="M2.75 8.25H7.25M1.75 12H7.25M2.75 15.75H7.25"/></svg><span>Glide</span></h3><p>Choose Glide and windows move to their new places in one smooth motion.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/glide.jpg" width="1920" height="1080" aria-label="Glide: windows move smoothly to their places">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/glide.jpg" width="1920" height="1080" aria-label="Glide: windows move smoothly to their places">
               <source media="(max-width: 600px)" src="assets/media/glide-phone.mp4" type="video/mp4">
               <source src="assets/media/glide.mp4" type="video/mp4">
             </video>
@@ -414,7 +419,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M1.75 4.25H22.25"/><rect x="10.25" y="7.75" width="12" height="12.5" rx="1.75"/><path d="M13.25 11.5H19.25M13.25 14H19.25M13.25 16.5H17"/></svg><span>Menu bar commands</span></h3><p>Choose the commands you use most. They are one click away in the menu bar.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/menu-bar.jpg" width="1920" height="1080" aria-label="Menu bar: chosen window commands appear in the BetterTile menu and one runs">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/menu-bar.jpg" width="1920" height="1080" aria-label="Menu bar: chosen window commands appear in the BetterTile menu and one runs">
               <source media="(max-width: 600px)" src="assets/media/menu-bar-phone.mp4" type="video/mp4">
               <source src="assets/media/menu-bar.mp4" type="video/mp4">
             </video>
@@ -428,7 +433,7 @@
      <div class="slide-copy"><h3><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2.75" y="2.75" width="18.5" height="18.5" rx="4.25"/><path d="M8.25 13.5L12 9.75L15.75 13.5"/></svg><span>Your own shortcuts</span></h3><p>Search for a command, press the keys you want, and use them in any app.</p></div>
      <div class="stage-art"><figure class="media">
           <div class="media-frame">
-            <video controls muted playsinline loop preload="none" poster="assets/media/shortcuts.jpg" width="1920" height="1080" aria-label="Shortcuts: a new key combination is recorded for a command and then used">
+            <video controls muted playsinline loop preload="none" data-poster="assets/media/shortcuts.jpg" width="1920" height="1080" aria-label="Shortcuts: a new key combination is recorded for a command and then used">
               <source media="(max-width: 600px)" src="assets/media/shortcuts-phone.mp4" type="video/mp4">
               <source src="assets/media/shortcuts.mp4" type="video/mp4">
             </video>
@@ -443,10 +448,10 @@
   <section class="section wrap trust" id="privacy" aria-labelledby="privacy-title">
  <div class="trust-head"><h2 id="privacy-title">Free and open source.</h2>
  <p>Every feature is free. No ads or subscriptions. We don’t track how you use BetterTile or sell your data.</p></div>
- <div class="facts"><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="1.75"/><path d="M8 10V7A4 4 0 0 1 16 7V10M12 14V17"/></svg><h3>One permission to start</h3><p>Accessibility lets BetterTile move and resize windows. Window pictures and Glide are optional and also need Screen Recording.</p></div><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="1.75"/><path d="M8 21H16M12 18V21"/></svg><h3>On your Mac</h3><p>Your window positions, settings and Saved Layouts stay on your Mac. Window pictures stay in memory and are never saved. BetterTile works offline.</p></div><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M8 6L2 12 8 18M16 6L22 12 16 18M14 3L10 21"/></svg><h3>Update checks</h3><p>BetterTile checks GitHub for updates and asks before downloading or installing them. You can turn off checks in General settings.</p></div></div>
+ <div class="facts"><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="11" rx="1.75"/><path d="M8 10V7A4 4 0 0 1 16 7V10M12 14V17"/></svg><h3>One permission to start</h3><p>Accessibility lets BetterTile read window positions and move or resize windows in the apps you allow. Only window pictures and Glide need Screen Recording.</p></div><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="1.75"/><path d="M8 21H16M12 18V21"/></svg><h3>On your Mac</h3><p>Your window positions, settings and Saved Layouts stay on your Mac. Window pictures stay in memory and are never saved. BetterTile works offline.</p></div><div><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M8 6L2 12 8 18M16 6L22 12 16 18M14 3L10 21"/></svg><h3>Update checks</h3><p>BetterTile checks GitHub for updates and asks before downloading or installing them. You can turn off checks in General settings.</p></div></div>
  <p class="links">
         <a class="link" href="https://github.com/LMC-Karma/BetterTile">Explore the source <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md">Read the network disclosure <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md">Read the security disclosures <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
         <a class="link" href="privacy.html">Read the privacy notice</a>
       </p></section>
   <section class="section" id="install" aria-labelledby="install-title">
@@ -479,8 +484,8 @@
           </div>
         </li>
         <li>
-          <h3>Allow Accessibility</h3>
-          <p>Follow the app’s explanation to grant Accessibility. Then choose your layout and the controls you&nbsp;want.</p>
+          <h3>Choose app access</h3>
+          <p>In Setup, open Privacy &amp; Security and turn on BetterTile. If macOS offers Choose Apps, select the apps you want to manage. <a class="inline-link" href="#access-help">Find the setting</a>.</p>
         </li>
       </ol>
     </div>
@@ -492,8 +497,8 @@
         <h2 id="faq-title" class="h-quiet">Questions</h2>
         <p>Still need help?</p>
         <p class="links">
-          <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/README.md">Read the guide <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-          <a class="link" href="https://github.com/LMC-Karma/BetterTile/issues">Report a problem <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="link" href="https://github.com/LMC-Karma/BetterTile/blob/main/SUPPORT.md">Get help <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="link" href="https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml">Report a problem <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
         </p>
       </div>
       <div class="faq-list">
@@ -504,6 +509,18 @@
         <details>
           <summary>Will it rearrange my windows?<span class="faq-mark" aria-hidden="true"></span></summary>
           <p>Only if you want it to. Choose <strong>Manual</strong> during setup to keep your windows where they are.</p>
+        </details>
+        <details id="access-help">
+          <summary>Where do I allow BetterTile to manage windows?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>Open System Settings → Privacy &amp; Security. On macOS 26, choose Accessibility. On 27.0–27.2, look for Device Control and Data Access. On 27.3 or later, check Accessibility or System &amp; App Protection Override. Follow the pane macOS opens for BetterTile. If you selected individual apps, include both windows’ apps. Return to Setup and choose Check Again.</p>
+        </details>
+        <details>
+          <summary>How do I resize two windows together?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>Start in Manual. Drag one window by its title bar to the left screen edge and the other to the right. Release each at the preview. Drag their shared edge, then release to resize both. With Preview, Escape cancels the drag. Find BetterTile in the menu bar to change the shortcuts or check Linked Resizing in Settings → Features.</p>
+        </details>
+        <details id="undo-apply">
+          <summary>What can Undo Apply reverse?<span class="faq-mark" aria-hidden="true"></span></summary>
+          <p>Undo Apply can reverse eligible moves from a Saved Layout, including a direct move between displays. It leaves opened apps running. Windows brought from another desktop can stay here. Restore Setup is separate. Stopping Restore leaves completed steps in place.</p>
         </details>
         <details>
           <summary>Why does it need Accessibility?<span class="faq-mark" aria-hidden="true"></span></summary>

@@ -89,9 +89,11 @@ for (const tag of videos) {
   assert(/\bmuted\b/.test(tag) && /\bplaysinline\b/.test(tag) && /preload="none"/.test(tag) && !/\bautoplay\b/.test(tag),`Silent, inline, lazy video without autoplay: ${tag.slice(0, 80)}`);
   assert(/poster="assets\/media\/[\w-]+\.jpg"/.test(tag),'Each video has a local poster');
 }
-assert(/<article id="tour">\s*<figure/.test(html),'Overview leads the demo player');
+assert.equal(videos.filter(tag => /\sposter=/.test(tag)).length,1,'Only the first poster loads before the player starts');
+assert(videos[0].includes(' poster="assets/media/resize.jpg"'),'Linked resizing leads the demo player');
+assert(videos.slice(1).every(tag=>tag.includes(' data-poster=')),'Other posters load on selection or approach');
 const choices = [...html.matchAll(/data-pick="([^"]+)"/g)].map(match => match[1]);
-assert.deepEqual(choices, ['tour','linked','adaptive','tabbed','wheel','workspaces'], 'Restore follows Wheel in the main player');
+assert.deepEqual(choices, ['linked','tour','adaptive','tabbed','wheel','workspaces'], 'Restore follows Wheel in the main player');
 const targets = [...html.matchAll(/<button [^>]*data-pick="[^"]+"[^>]*aria-controls="([^"]+)"/g)].map(match => match[1]);
 assert.deepEqual(targets, choices, 'Each demo button controls its own panel');
 const panels = [...html.matchAll(/<article id="([^"]+)"><figure/g)].map(match => match[1]);
@@ -128,11 +130,11 @@ assert(tourDescription && new RegExp(`<p[^>]*id="${tourDescription}"[^>]*>[^<]{2
 for (const file of ['index.html','acknowledgements.html']) assert((await read(file)).includes('href="privacy.html"'),`${file} links the privacy notice`);
 assert((await read('404.html')).includes(`href="${SITE}privacy.html"`),'404.html links the privacy notice');
 assert((await read('sitemap.xml')).includes(`<loc>${SITE}privacy.html</loc>`),'Sitemap lists the privacy notice');
-// The app README on main links these anchors and GIFs.
+// Keep anchors and assets used by current and older README versions.
 for (const id of ['overview','features','bento','adaptive','linked','snapping','saved-layouts','workspaces','restore','tabbed','wheel','keyboard','more','window-switcher','dock-previews','desktop-bar','focus-effects','glide','shortcuts','install','privacy','faq'])
   assert.equal((html.match(new RegExp(`\\sid="${id}"`,'g'))||[]).length,1,`Anchor #${id}`);
 for (const stem of gifs) await access(`assets/media/gifs/bettertile-${stem}.gif`);
-assert.deepEqual((await readdir('assets/media/gifs')).sort(),gifs.map(stem=>`bettertile-${stem}.gif`).sort(),'Only the GIFs the app README links are published');
+assert.deepEqual((await readdir('assets/media/gifs')).sort(),gifs.map(stem=>`bettertile-${stem}.gif`).sort(),'Preserve previously published demo GIFs');
 for (const file of ['assets/identity/app-icon-native-dark-256.png','assets/identity/app-icon-native-light-256.png','assets/media/overview.jpg']) await access(file);
 // Internal planning files, research, competitor logos and unused files stay out of the published site.
 for (const gone of ['NOTES.md','BRAND-GUIDE.md','CAPTURE-PLAN.md','COPY.md','OUTLINE.md','VALIDATION.md','ACKNOWLEDGEMENTS.md','research','assets/competitors','assets/app-icon.png','assets/fonts/Inter-variable.ttf','assets/fonts/InstrumentSerif-Italic.ttf','assets/identity/app-icon-concept.svg','assets/identity/concept-frame.svg','assets/identity/concept-type.svg','assets/media/overview-tiled.jpg','redesign.css','redesign.js'])

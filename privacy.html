@@ -53,24 +53,26 @@
 
 <main id="main" class="wrap ack">
   <h1>Privacy</h1>
-  <p>Last updated <time datetime="2026-12-29">2026-12-29</time>.</p>
+  <p>Last updated <time datetime="2027-01-01">2027-01-01</time>.</p>
   <p>BetterTile is an open-source project, <a class="inline-link" href="https://github.com/LMC-Karma/BetterTile">LMC&#8209;Karma/BetterTile</a> on GitHub. No company runs it. Its maintainer is based in the United States. This page covers this website and the official BetterTile app.</p>
   <p>The official app is the copy the project publishes on its <a class="inline-link" href="https://github.com/LMC-Karma/BetterTile/releases">GitHub releases page</a>, which this site’s Download buttons link to. BetterTile is open source, so anyone may build, change and share their own copy. The project is responsible only for the copies it publishes. A copy from anywhere else may behave differently, and this page does not cover it.</p>
 
   <section aria-labelledby="privacy-site">
     <h2 id="privacy-site">This website</h2>
-    <p>The site sets no cookies and stores nothing in your browser. It has no analytics and loads no scripts, fonts or media from other sites.</p>
+    <p>The site sets no cookies and stores nothing in your browser. It has no analytics and loads no scripts, fonts or media from other sites. The copy button puts the public Mac download link on your clipboard only when you select it.</p>
     <p>GitHub Pages hosts the site. GitHub logs each request, including your IP address, under the <a class="inline-link" href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>. The project gets no visitor logs. GitHub shows it only total counts, such as repository views and release downloads. Links to GitHub lead to GitHub’s own pages, cookies and terms.</p>
   </section>
 
   <section aria-labelledby="privacy-app">
     <h2 id="privacy-app">The app</h2>
     <p>Your windows, settings, shortcuts, Saved Layouts, App Groups and Workspaces stay on your Mac. The app has no account, telemetry, analytics or crash upload.</p>
+    <p>BetterTile uses Accessibility to find, move and resize windows in apps you allow. It uses the public Accessibility API for window changes. It also uses <a class="inline-link" href="https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md#private-window-observations">private macOS interfaces</a> to identify windows, check minimum sizes and tell which desktop a window belongs to.</p>
+    <p>Window Switcher is optional. If you assign Command–Tab, BetterTile can take over that shortcut from macOS. It does not record your keystrokes. Turning Window Switcher off or quitting BetterTile releases the shortcut.</p>
     <p>When you save your setup, Workspaces stores a file on your Mac. It lists the apps on each desktop, where their windows were, the window mode and any names you gave your workspaces. It holds no window titles, document names or pictures. Forget Setup in Settings clears the saved data.</p>
     <p>Window pictures and Glide are optional, and BetterTile takes no pictures until you turn one of them on. Both need the Screen Recording permission. With window pictures on, BetterTile takes still pictures of your windows to show them in the Window Switcher, the Dock previews and the Desktop Bar. With Glide on, it takes still pictures of the part of the screen where windows move. These can include your wallpaper and other visible windows. All pictures stay in memory and are never saved or sent. BetterTile records no video or sound.</p>
-    <p>The full-screen view during Save and Restore is an illustration. It needs no Screen Recording permission and takes no pictures. The <a href="https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md#save-and-restore-progress-panel">security disclosure</a> explains how it works.</p>
+    <p>The full-screen view during Save and Restore is an illustration. On macOS 26 and 27, BetterTile can use a private display layer for its own progress panel while desktops switch. The panel needs no Screen Recording permission and takes no pictures. The <a href="https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md#save-and-restore-progress-panel">security disclosure</a> explains how it works.</p>
     <p>The only request the app makes by itself is the update check. Automatic checks are on by default and run about every 4 hours. Each check asks GitHub for the update feed. The request carries your IP address and the app and Sparkle versions in its User&#8209;Agent, in the form <code>BetterTile/&lt;version&gt; Sparkle/&lt;version&gt;</code>. System profile sending is off, so no Mac model or macOS version is sent. Like any web request, it also carries standard headers, such as your preferred languages. You can turn automatic checks off in Settings. Check for Updates in the menu sends the same request when you choose it. When you choose to install an update, it downloads from the project’s GitHub releases.</p>
-    <p>Send Feedback opens a GitHub form in your browser, with the app version and build in its title. It submits nothing until you do.</p>
+    <p>Send Feedback opens a GitHub form in your browser, with the app version and build in its title. It submits nothing until you do. Copy Diagnostics writes a report to your clipboard. It omits window titles, app names and file paths. Check the report before posting it.</p>
   </section>
 
   <section aria-labelledby="privacy-reports">

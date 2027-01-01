@@ -1,4 +1,5 @@
 (() => {
+  if (!document.documentElement.classList.contains('js')) return
   const section = document.querySelector('#library')
   const rail = section.querySelector('#slides')
   const slides = Array.from(rail.children)
@@ -136,7 +137,7 @@
   document.addEventListener('visibilitychange',sync)
   motion.addEventListener('change',sync)
   section.addEventListener('keydown', event => {
-    if (event.altKey || event.metaKey || event.ctrlKey) return
+    if (event.altKey || event.metaKey || event.ctrlKey || event.target.closest('video, input, a')) return
     const index = target ?? current
     const dest = {ArrowLeft:index-1, ArrowRight:index+1, Home:0, End:last}[event.key]
     if (typeof dest!=='number') return

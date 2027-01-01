@@ -1,9 +1,4 @@
 (() => {
-  const heading = document.querySelector('#hero-title')
-  // Start with the real glyph metrics, including on a cold load.
-  const begin = () => document.body.classList.add('motion-ready')
-  document.fonts.load('790 1em FunnelText', heading.textContent).then(begin, begin)
-
   // Re-arm only after an element leaves the viewport. Scroll reversals
   // inside the viewport and horizontal carousel gestures do not replay it.
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
