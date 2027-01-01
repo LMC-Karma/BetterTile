@@ -237,8 +237,15 @@ html:not(.js) .hero{padding-top:180px}
  .home .hero .wing.east{left:auto;right:-18%}
  .hero .action .req{color:#f5f7ff}
 }
-/* Keep one play control. Narrow screens need the full row for the six demos. */
-@media (width > 520px){.js .stage:not(.away) .play{display:none}}
+/* Give each still a play target. Keep a keyboard user's focus on it
+   during playback. The overview has its own native controls. */
+@media (width > 520px){
+ .js .stage:not(.away) .play[data-state=playing]:not(:focus-visible){display:none}
+ .js .stage .play[data-state=paused]{
+  inset:50% auto auto 50%;translate:-50% -50%;width:60px;height:60px;background:#0c142fda
+ }
+ .js .stage .play[data-state=paused] svg{width:26px;height:26px}
+}
 @media(min-width:1051px){
  .home .wing{width:30%;left:-8%}
  .home .east{left:auto;right:-8%}
@@ -540,20 +547,16 @@ details[open]:not([data-closing]) .faq-mark::after{transform:rotate(90deg) scale
 .sound[data-state=off] .waves,.sound[data-state=on] .mute{display:none}
 .sound[data-state=on]{justify-content:center;padding:0}
 .sound[data-state=on] span{display:none}
-.js .stage.away .sound{right:68px}
 @media(max-width:600px){
  .sound{right:8px;bottom:8px;padding:0;justify-content:center}
  .sound span{display:none}
- .js .stage.away .sound{right:60px}
 }
 /* On phones, keep the demo unobstructed while the user follows the pointer. */
 @media(max-width:520px){
  .js .stage{--caption-gap:14px}
  .js .stage .caption{margin-top:var(--caption-gap);gap:6px}
  .js .stage .caption h2{min-height:44px;align-content:center;padding-right:52px}
- .js #tour .caption h2{padding-right:104px}
  .js .stage .play,.js .stage .sound{top:calc(100% + 5px + var(--caption-gap));bottom:auto;right:-5px}
- .js .stage .sound,.js .stage.away .sound{right:47px}
 }
 
 /* A phone can pass the same download to a Mac. Keep the direct link available. */

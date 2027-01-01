@@ -42,7 +42,10 @@
   const button=v=>$('.play',frame(v))
   const visible=v=>{
     const r=v.getBoundingClientRect()
+    // The rail still scrolls when the optional carousel script is missing.
+    const rail=v.closest('#slides')?.getBoundingClientRect()
     return !v.closest('[inert]') && r.height>0 && r.bottom>78 && r.top<innerHeight
+      && r.right>Math.max(0,rail?.left??0) && r.left<Math.min(innerWidth,rail?.right??innerWidth)
   }
   const share=$('.share-mac')
   const fallback=$('input',share), copy=$('.copy-link',share)
@@ -82,7 +85,17 @@
       else poster(target)
       near.unobserve(target)
     }
-  },{rootMargin:'100px 0px'})
+  },{rootMargin:'600px 0px'})
+  // A visit to the top needs one poster. Start looking farther ahead
+  // when the visitor scrolls, or right away on a landing farther down.
+  const watchPosters=()=>{
+    for(const v of videos)if(!screen.contains(v))near.observe(v)
+  }
+  if(scrollY || $('#slides').getBoundingClientRect().top<innerHeight)watchPosters()
+  else{
+    addEventListener('scroll',watchPosters,{once:true,passive:true})
+    addEventListener('resize',watchPosters,{once:true})
+  }
   // A user can start the carousel. Only the next film in that sequence
   // continues automatically. A page load, a hash or scrolling never starts it.
   $('#slides')?.addEventListener('centerchange',event=>{
@@ -140,7 +153,6 @@
     hush()
   }
   videos.forEach(v=>{
-    if(!screen.contains(v))near.observe(v)
     const btn=button(v)
     // Retain the tour's native timeline, keyboard controls and full screen.
     v.controls=v===tour
