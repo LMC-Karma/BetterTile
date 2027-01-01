@@ -292,6 +292,28 @@ struct FullWorkspaceSetupTests {
         #expect(f.prompts.isEmpty)
     }
 
+    /// Runs `body` from the main run loop, as an event does, and never inside a main-queue turn.
+    ///
+    /// Other tests turn the run loop inside their own main-queue turn, and a
+    /// `RunLoop.main.perform` block can start there. The main queue then waits
+    /// for that block, so an event loop inside the block serves no main-actor work.
+    /// Only such a turn has a current task here.
+    private func performOutsideMainQueueTurns(_ body: @escaping @MainActor () -> Void) async {
+        await withCheckedContinuation { finished in
+            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { observer, _ in
+                MainActor.assumeIsolated {
+                    guard withUnsafeCurrentTask(body: { $0 == nil }) else { return }
+                    // An outer pass can still hold a removed observer and call it again.
+                    CFRunLoopObserverInvalidate(observer)
+                    body()
+                    finished.resume()
+                }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+    }
+
     /// A dialog runs its own event loop, so a restore can end while it is open.
     @Test func switchingReturnsAfterARestoreEndsUnderADialog() async throws {
         let f = try Fixture()
@@ -306,22 +328,21 @@ struct FullWorkspaceSetupTests {
             if to == f.extra { await withCheckedContinuation { held = $0 } }
             return await visit(from, to, since, approved)
         }
+        // The visit drives the clock. These waits only watch for a result.
+        let now = try #require(f.system.manualClock).now
+        var endedUnderDialog: Bool?
         runtime.presentDialog = { _ in
             held?.resume()
-            for _ in 0..<5000 where runtime.setup.busy { RunLoop.main.run(mode: .default, before: .distantPast) }
+            Task { endedUnderDialog = await f.system.waitFor(stoppingTimeAt: now) { !runtime.setup.busy } }
+            while endedUnderDialog == nil { RunLoop.main.run(mode: .default, before: .distantFuture) }
             return .cancel
         }
         try #require(runtime.beginSetup(.restore, revision: runtime.setup.revision, actions: { actions }) == nil)
-        for _ in 0..<5000 where held == nil { await Task.yield() }
-        try #require(held != nil)
-        await withCheckedContinuation { closed in
-            RunLoop.main.perform {
-                MainActor.assumeIsolated {
-                    _ = runtime.present(WorkspacePrompt("Remove?", detail: "", icon: "trash", action: "Remove"))
-                }
-                closed.resume()
-            }
+        try #require(await f.system.waitFor(stoppingTimeAt: now) { held != nil })
+        await performOutsideMainQueueTurns {
+            _ = runtime.present(WorkspacePrompt("Remove?", detail: "", icon: "trash", action: "Remove"))
         }
+        try #require(endedUnderDialog == true, "The restore must end while the dialog is open.")
         try #require(!runtime.setup.busy)
         try await f.save(runtime)
     }
