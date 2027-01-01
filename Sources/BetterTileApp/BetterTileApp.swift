@@ -1472,6 +1472,12 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 #endif
 
     private func installMainMenu() {
+        let mainMenu = makeMainMenu()
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = mainMenu.items.last?.submenu
+    }
+
+    func makeMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
         let appItem = NSMenuItem()
@@ -1484,8 +1490,19 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
 
+        let editItem = NSMenuItem()
+        editItem.submenu = makeEditMenu()
+        mainMenu.addItem(editItem)
+
         let windowItem = NSMenuItem()
-        let windowMenu = NSMenu(title: "Window")
+        let windowMenu = FocusedEditorMenu(title: "Window")
+        windowMenu.addItem(
+            NSMenuItem(
+                title: "Close",
+                action: #selector(NSWindow.performClose(_:)),
+                keyEquivalent: "w"
+            )
+        )
         windowMenu.addItem(
             NSMenuItem(
                 title: "Minimize",
@@ -1502,9 +1519,24 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         )
         windowItem.submenu = windowMenu
         mainMenu.addItem(windowItem)
+        return mainMenu
+    }
 
-        NSApp.mainMenu = mainMenu
-        NSApp.windowsMenu = windowMenu
+    /// AppKit gives text fields these shortcuts only through the main menu.
+    /// The items have no fixed target, so each one acts on the first responder.
+    private func makeEditMenu() -> NSMenu {
+        let menu = FocusedEditorMenu(title: "Edit")
+        menu.delegate = menu
+        // NSWindow answers undo: and redo: for the focused editor. AppKit declares neither.
+        menu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        menu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        menu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        menu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        menu.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        return menu
     }
 
     @discardableResult
@@ -2107,6 +2139,33 @@ struct MenuPanelAnimation {
         let top = min(anchor.minY - 4, visibleFrame.maxY - 4)
         let y = max(visibleFrame.minY + 8, top - height)
         return NSRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// A submenu of the main menu. AppKit offers a shortcut to the main menu before
+/// the first responder, so this menu leaves the keys of a special editor to it.
+@MainActor final class FocusedEditorMenu: NSMenu, NSMenuDelegate {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // AppKit calls this on the main thread but does not declare it.
+        nonisolated(unsafe) let menu = self, event = event
+        let takesEveryKey = MainActor.assumeIsolated {
+            // AppKit can skip menuNeedsUpdate(_:) for a shortcut, which would keep an old target.
+            menu.targetUndo(in: event.window)
+            // ⌘W must not close Settings while it records a shortcut.
+            return (event.window?.firstResponder as? InlineKeyCaptureNSView)?.isRecording == true
+        }
+        return takesEveryKey ? false : super.performKeyEquivalent(with: event)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { targetUndo(in: NSApp.keyWindow) }
+
+    /// A focused text field undoes its own typing. Without a target, the Saved
+    /// Layouts canvas around the field takes Undo and changes the layout instead.
+    private func targetUndo(in window: NSWindow?) {
+        let target = window?.firstResponder is NSTextView ? window : nil
+        for item in items where item.action == Selector(("undo:")) || item.action == Selector(("redo:")) {
+            item.target = target
+        }
     }
 }
 

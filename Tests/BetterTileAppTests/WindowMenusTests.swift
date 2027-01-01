@@ -18,6 +18,35 @@ import Testing
 }
 
 @MainActor @Suite(.appTestApplication) struct WindowMenusTests {
+    /// The window stays offscreen and never becomes key.
+    @Test func theMainMenuUndoesTypingAndLeavesARecordingAlone() throws {
+        let world = try CommandWorld()
+        defer { world.close() }
+        let menu = BetterTileAppDelegate(model: world.model, closeMenuPanel: { _ in }).makeMainMenu()
+        let window = OffscreenTestWindow(contentRect: NSRect(x: 12000, y: 0, width: 300, height: 100),
+                                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let field = NSTextField(string: "Desk"), recorder = InlineKeyCaptureNSView()
+        window.contentView?.subviews = [field, recorder]
+
+        func press(_ key: String, _ code: UInt16) throws -> Bool {
+            menu.performKeyEquivalent(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: code)))
+        }
+
+        #expect(window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText("Notes", replacementRange: editor.selectedRange())
+        #expect(editor.string == "Notes")
+        #expect(try press("z", 6) && editor.string == "Desk", "⌘Z did not undo the typing in the focused field")
+
+        recorder.isRecording = true
+        #expect(window.makeFirstResponder(recorder))
+        #expect(try !press("w", 13) && !press("a", 0), "The menu took a key from a shortcut recording")
+    }
+
     @Test func theWindowMenuOffersOnlyWhatTheWindowSupports() throws {
         let full = WindowMenu(app: "Notes", title: "Ideas", canCloseOrMinimize: true, canPlace: true, hasOtherDisplay: true).make { _ in }
         #expect(titles(full) == ["Switch to Window", "Move & Resize", "Minimize", "Close", "Hide Notes", "Quit Notes"])
