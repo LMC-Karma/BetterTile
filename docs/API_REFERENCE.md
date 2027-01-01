@@ -814,6 +814,7 @@ requests, in Release. See [Network disclosure](SECURITY_DISCLOSURES.md#network-d
 
 | URL | Opened by | Data sent |
 | --- | --- | --- |
+| [Permission help on GitHub](https://github.com/LMC-Karma/BetterTile/blob/main/SECURITY.md#permissions) | **How BetterTile uses access** in Setup | None beyond the request |
 | Sparkle appcast and release archives on `github.com` | Sparkle, automatically or from **Check for Updates…** | Ordinary connection data. No profile |
 | `https://github.com/LMC-Karma/BetterTile/issues/new?template=bug.yml&title=…` | **Send Feedback…** with `FeedbackLink` from `BetterTileMacOS` | Version and build only |
 | Website, bug and feature issue forms | `Link` in the setup assistant | None beyond the request |

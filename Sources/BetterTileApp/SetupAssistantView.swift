@@ -670,7 +670,7 @@ struct ResizePractice: View {
                 HStack {
                     Image(nsImage: MenuBarIconImage.image(style: .selected(), updateAvailable: false))
                         .renderingMode(.template).accessibilityHidden(true)
-                    Text("To practice again, choose Setup Assistant… from the BetterTile menu. Choose Manual, then Try Two Windows.")
+                    Text("To practice again, right-click the BetterTile menu bar icon. Choose Setup Assistant…, then Manual and Try Two Windows.")
                 }
             } else {
                 Text("Reopen BetterTile from Applications. In General, choose Open Setup Assistant…, then Manual and Try Two Windows.")
