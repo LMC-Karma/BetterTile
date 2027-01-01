@@ -487,21 +487,28 @@ func focusDenialStopsBeforeAnotherApplication() throws {
     }
     // When AXModal is denied the default false must not become a lifetime verdict.
     var cached: PopupWindowClassifier.Verdict?
-    func classify(_ modal: AXError) -> PopupWindowClassifier.Verdict {
+    func classify(_ modal: AXError, deniedState: Bool = false) -> PopupWindowClassifier.Verdict {
         if let cached { return cached }
-        let verdict = access.popupVerdict {
-            .init(subrole: "AXStandardWindow", fullScreenButton: .enabled, closeButton: .enabled,
-                  minimizeButton: .enabled, isModal: access.record(modal) == .success)
+        let start = access.refusals
+        if deniedState { access.recordBatch(["AXWindow", denied]) }
+        let verdict = access.popupVerdict(since: start) {
+            guard let modal = access.modalState(modal, value: true) else { return nil }
+            return .init(subrole: "AXStandardWindow", fullScreenButton: .enabled, closeButton: .enabled,
+                         minimizeButton: .enabled, isModal: modal)
         }
         if verdict != .undetermined { cached = verdict }
         return verdict
     }
+    #expect(classify(.noValue, deniedState: true) == .undetermined)
+    #expect(classify(.cannotComplete) == .undetermined)
     #expect(classify(.apiDisabled) == .undetermined)
     #expect(throws: refusal) {
         try access.firstWindow(in: pids, name: name) { _ in classify(.apiDisabled) }
     }
     #expect(cached == nil)
     #expect(try access.firstWindow(in: pids, name: name) { _ in classify(.success) } == .popup)
+    cached = nil
+    #expect(classify(.attributeUnsupported) == .window)
     for reference in [AXError.success, .apiDisabled] {
         #expect(throws: refusal) {
             try access.firstWindow(in: pids, name: name) { pid -> pid_t? in

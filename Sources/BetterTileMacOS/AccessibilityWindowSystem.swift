@@ -9,17 +9,18 @@ import Synchronization
 /// No decision or target survives the synchronous lookup.
 @MainActor
 final class FocusAccess {
-    private var denied: Bool?
+    // A read can be part of both a background snapshot and a focus lookup.
+    // Each remembers its own starting value. No app or window is retained.
+    private(set) var refusals: UInt64 = 0
 
     @discardableResult
     func record(_ result: AXError) -> AXError {
-        if result == .apiDisabled, denied != nil { denied = true }
+        if result == .apiDisabled { refusals &+= 1 }
         return result
     }
 
     /// A successful multi-attribute read can carry an error for one key.
     func recordBatch(_ values: [Any]) {
-        guard denied == false else { return }
         for raw in values {
             let value = raw as CFTypeRef
             guard CFGetTypeID(value) == AXValueGetTypeID() else { continue }
@@ -27,7 +28,7 @@ final class FocusAccess {
             var error = AXError.success
             if AXValueGetType(attribute) == .axError,
                AXValueGetValue(attribute, .axError, &error), error == .apiDisabled {
-                denied = true
+                record(error)
                 return
             }
         }
@@ -51,14 +52,19 @@ final class FocusAccess {
         }
     }
 
-    /// A denied modal read looks like false. Never remember that guess,
-    /// including when a background snapshot is the first to see the window.
-    func popupVerdict(read: () -> PopupWindowClassifier.Attributes) -> PopupWindowClassifier.Verdict {
-        let standalone = denied == nil
-        if standalone { denied = false }
-        defer { if standalone { denied = nil } }
-        let attributes = read()
-        return denied == true ? .undetermined : PopupWindowClassifier.classify(attributes)
+    /// Only an absent modal attribute means false. A failed read cannot
+    /// decide whether a window should float for the rest of its lifetime.
+    func modalState(_ error: AXError, value: Bool?) -> Bool? {
+        switch record(error) {
+        case .success: return value
+        case .attributeUnsupported, .noValue: return false
+        default: return nil
+        }
+    }
+
+    func popupVerdict(since start: UInt64, read: () -> PopupWindowClassifier.Attributes?) -> PopupWindowClassifier.Verdict {
+        guard let attributes = read(), refusals == start else { return .undetermined }
+        return PopupWindowClassifier.classify(attributes)
     }
 
     func firstWindow<T>(
@@ -66,13 +72,11 @@ final class FocusAccess {
         name: (pid_t) -> String?,
         read: (pid_t) throws -> T?
     ) throws -> T? {
-        let previous = denied
-        denied = false
-        defer { denied = previous }
+        let start = refusals
         for pid in candidates {
             // A later error must not mask a denial during the same read.
             let result = Result { try read(pid) }
-            guard denied == false else { throw Self.refusal(for: name(pid)) }
+            guard refusals == start else { throw Self.refusal(for: name(pid)) }
             if let window = try result.get() { return window }
         }
         return nil
@@ -2964,6 +2968,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
         }
         #endif
+        let start = focusAccess.refusals
         guard let (attributes, frame, display) = Self.snapshotGeometry(
             snapshotAttributes(element), displays: availableDisplays, unreadable: unreadable
         ) else { return nil }
@@ -3057,7 +3062,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             isFullScreen: attributes.fullScreen,
             isHidden: false,
             isFloating: WindowFloatingClassifier.isFloating(subrole: attributes.subrole)
-                || popupVerdict(for: id, element: element, attributes: attributes, bundleIdentifier: bundleIdentifier) == .popup
+                || popupVerdict(for: id, element: element, attributes: attributes, bundleIdentifier: bundleIdentifier,
+                                since: start) == .popup
         )
     }
 
@@ -3066,16 +3072,19 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// A window's buttons change while a sheet is attached, so a decided
     /// verdict is kept for the window's lifetime.
     private func popupVerdict(
-        for id: WindowID, element: AXUIElement, attributes: SnapshotAttributes, bundleIdentifier: String?
+        for id: WindowID, element: AXUIElement, attributes: SnapshotAttributes, bundleIdentifier: String?, since start: UInt64
     ) -> PopupWindowClassifier.Verdict {
         if let cached = metadata.popupVerdicts[id] { return cached }
-        let verdict = focusAccess.popupVerdict {
-            PopupWindowClassifier.Attributes(
+        let verdict = focusAccess.popupVerdict(since: start) {
+            var raw: CFTypeRef?
+            let error = Self.gatedCall(element) { AXUIElementCopyAttributeValue(element, "AXModal" as CFString, &raw) }
+            guard let modal = focusAccess.modalState(error, value: raw as? Bool) else { return nil }
+            return PopupWindowClassifier.Attributes(
                 subrole: attributes.subrole,
                 fullScreenButton: buttonState(kAXFullScreenButtonAttribute, of: element),
                 closeButton: buttonState(kAXCloseButtonAttribute, of: element),
                 minimizeButton: buttonState(kAXMinimizeButtonAttribute, of: element),
-                isModal: value("AXModal", from: element) ?? false,
+                isModal: modal,
                 isMinimized: attributes.minimized || attributes.fullScreen,
                 bundleIdentifier: bundleIdentifier
             )
