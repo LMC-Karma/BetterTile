@@ -73,7 +73,8 @@
 4. Choose **Manual** to place windows yourself, **Adaptive** to tile them
    automatically or **Tabbed** to group them in panes. The tour is optional.
    To return later, right-click the BetterTile menu bar icon and choose
-   **Setup Assistant**.
+   **Setup Assistant**. You can also go to **Settings → General → Open
+   Setup Assistant…**.
 
 ### Try two windows
 
@@ -93,7 +94,7 @@ Those are the defaults. Check **Settings → Shortcuts** for your keys and
     <img src="https://lmc-karma.github.io/BetterTile/assets/media/resize.jpg" alt="Two windows side by side with a shared edge. Watch linked resizing." width="800">
   </a><br>
   <a href="https://lmc-karma.github.io/BetterTile/#linked">Watch linked resizing</a>
-  · <a href="https://lmc-karma.github.io/BetterTile/#overview">Watch the full tour</a>
+  · <a href="https://lmc-karma.github.io/BetterTile/#overview">Watch the overview</a>
 </p>
 
 ### Updates
@@ -140,7 +141,8 @@ You cannot drag tabs between displays.
   or choose **Cancel** in Workspaces to stop. Completed changes stay in place.
 - **[Saved Layouts](https://lmc-karma.github.io/BetterTile/#saved-layouts)**
   keeps an arrangement for one desktop. **Apply** can open apps or bring
-  windows from other desktops. **Undo Apply** can reverse eligible moves,
+  windows from other desktops. [**Undo Apply**](docs/SAVED_LAYOUTS.md#apply)
+  can reverse eligible moves,
   including a direct move between displays. Apps stay open. Windows brought
   from other desktops can stay on the destination desktop.
 
@@ -157,8 +159,9 @@ click trigger reserves unmodified middle clicks system-wide until disabled.
 - [Drag a title bar](https://lmc-karma.github.io/BetterTile/#snapping) to a screen
   edge or corner. Use [shortcuts](#default-shortcuts) to place a window or undo a placement.
 - [Repair Layout](https://lmc-karma.github.io/BetterTile/#more) rebuilds the current
-  desktop’s layout from visible windows. **Next Display** and **Previous
-  Display** move a window between displays.
+  desktop’s layout from visible windows. In Manual with several eligible
+  windows, it switches that desktop to Adaptive. **Next Display** and
+  **Previous Display** move a window between displays.
 - **Window Switcher** switches individual windows. Choose Option–Tab or
   Command–Tab to enable it. **Desktop Bar** shows desktops near the Dock or
   a screen edge. Point at a Dock icon to see the app's windows.
@@ -280,13 +283,17 @@ input scope, network disclosure, private APIs and fallback behavior.
 
 ### Permission
 
-- **Windows do not move.** Right-click the BetterTile menu bar icon and
-  choose **Setup Assistant**. [Review access for your macOS version](#install).
+- **Windows do not move.** Choose **Settings → General → Open Setup
+  Assistant…**. [Review access for your macOS version](#install).
   Choose **Check Again** if Setup still asks for access. If you selected
   individual apps, include both apps you want to resize. Test a regular,
   resizable window in each app. Check **Settings → Per-App Rules** for
-  exclusions. If you updated from an early self-signed beta, you may need
-  to [replace its old permission entry](#is-bettertile-notarized).
+  exclusions. If the grant still has no effect, quit BetterTile and
+  [reset only its Accessibility permission](#reset-access) before trying again.
+  If you updated from an early self-signed beta, you may need to
+  [replace its old permission entry](#is-bettertile-notarized).
+- **I want to try linked resizing again.** Follow [Try two windows](#try-two-windows)
+  on a Manual desktop. Allow both apps if macOS offers individual access.
 - **I see icons but no window pictures.** Pictures need Screen
   Recording access and **Enable Window Previews…** in Settings → Window Previews.
   If macOS asks you to reopen BetterTile, do that first.
@@ -302,7 +309,8 @@ input scope, network disclosure, private APIs and fallback behavior.
   on several desktops float on purpose. Adaptive also floats windows that cannot be
   resized, and the seventh window on a desktop. Check Settings → Per-App Rules too.
 - **The layout looks wrong.** Choose **Repair Layout** in the menu bar panel. It
-  rebuilds the desktop from the windows you see.
+  rebuilds the desktop from the windows you see. In Manual with several
+  eligible windows, it changes this desktop to **Adaptive**.
 - **A double-click on a title bar does not maximize.** BetterTile does this only
   when the double-click action in System Settings → Desktop & Dock is
   **Do Nothing**. Otherwise macOS handles it.
@@ -490,14 +498,18 @@ None of these files is uploaded.
 4. To remove its data, delete the `BetterTile` folder in
    `~/Library/Application Support/` and run
    `defaults delete com.lmckarma.BetterTile`.
-5. To remove its Accessibility permission, run:
+5. To remove its Accessibility permission, use the command below.
+
+<h4 id="reset-access">Reset only BetterTile’s Accessibility permission</h4>
+
+Quit BetterTile and run this command in Terminal.
 
 ```sh
 tccutil reset Accessibility com.lmckarma.BetterTile
 ```
 
-To reset the permission without uninstalling, run the same command, then open
-BetterTile and grant permission again.
+If you kept the app, open BetterTile and grant access again. This step keeps
+your BetterTile settings and saved layouts.
 
 If you allowed screen capture, you can also turn off BetterTile in
 **System Settings → Privacy & Security → Screen & System Audio Recording**.
