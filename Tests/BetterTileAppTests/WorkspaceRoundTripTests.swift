@@ -4429,7 +4429,15 @@ struct WorkspaceRoundTripTests {
         defer { world.close() }
         switch cause {
         case "moved": for app in ["Slides", "Preview"] { await world.move(ids[app]!, to: 4) }
-        case "replaced": world.remove(ids["Brave"]!); world.add("New", on: 2)
+        case "replaced":
+            // One Notes window has a replacement, the other moved.
+            // Counting the move for desktop 1 would leave a false loss on 2.
+            let first = world.add("Notes", on: 1)
+            await world.tour()
+            try #require(await world.save() == nil)
+            world.remove(first)
+            world.add("New", on: 1)
+            await world.move(ids["Notes"]!, to: 4)
         default: world.model.configuration.applicationRules.set(.ignoreEverywhere, for: "com.example.Brave")
         }
         await world.tour()

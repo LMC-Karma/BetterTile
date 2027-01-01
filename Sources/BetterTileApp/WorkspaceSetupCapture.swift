@@ -530,14 +530,22 @@ struct WorkspaceSetupLoss {
             }
             added[id] = new
         }
-        for id in order {
-            missing[id]?.removeAll { app in
-                for other in order {
-                    guard let index = added[other]?.firstIndex(where: { $0.lowercased() == app.lowercased() }) else { continue }
-                    added[other]?.remove(at: index)
-                    return true
+        // A bundle can have windows on several desktops. Count moves
+        // first where they cover a deficit, leaving a same-desktop
+        // replacement available to cover another copy of the same app.
+        for needsMove in [true, false] {
+            for id in order {
+                var deficit = missing[id, default: []].count - added[id, default: []].count
+                missing[id]?.removeAll { app in
+                    guard !needsMove || deficit > 0 else { return false }
+                    for other in order where other != id {
+                        guard let index = added[other]?.firstIndex(where: { $0.lowercased() == app.lowercased() }) else { continue }
+                        added[other]?.remove(at: index)
+                        deficit -= 1
+                        return true
+                    }
+                    return false
                 }
-                return false
             }
         }
         desktops = order.compactMap { id in
