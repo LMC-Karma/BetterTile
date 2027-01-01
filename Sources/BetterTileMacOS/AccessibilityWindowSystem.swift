@@ -73,18 +73,22 @@ final class FocusAccess {
         needsConfirmation: (WindowID) -> Bool, read: (Element) -> WindowSnapshot?
     ) -> WindowSnapshot? {
         let start = refusals
-        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-            let window = attribute(name)
+        func snapshot(_ window: Element) -> WindowSnapshot? {
             guard refusals == start else { return nil }
-            if let window, let snapshot = read(window) { return snapshot }
+            let value = read(window)
+            return refusals == start ? value : nil
+        }
+
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            if let window = attribute(name), let result = snapshot(window) { return result }
             guard refusals == start else { return nil }
         }
         for window in windows() {
+            if let result = snapshot(window) {
+                // Keep the second independent sample when it can change a size bound.
+                return needsConfirmation(result.id) ? snapshot(window) : result
+            }
             guard refusals == start else { return nil }
-            guard let snapshot = read(window) else { continue }
-            guard refusals == start else { return nil }
-            // Keep the second independent sample when it can change a size bound.
-            return needsConfirmation(snapshot.id) ? read(window) : snapshot
         }
         return nil
     }
@@ -3103,7 +3107,12 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     }
 
     private func snapshotAttributes(_ element: AXUIElement) -> SnapshotAttributes? {
-        if let attributes = batchedSnapshotAttributes(element) { return attributes }
+        let start = focusAccess.refusals
+        let batch = batchedSnapshotAttributes(element)
+        // An unsupported batch may be read one field at a time. A refusal
+        // invalidates even a partial answer and rules out further reads.
+        guard focusAccess.refusals == start else { return nil }
+        if let batch { return batch }
         guard let role: String = value(kAXRoleAttribute, from: element),
               let position: CGPoint = axValue(
                   kAXPositionAttribute,

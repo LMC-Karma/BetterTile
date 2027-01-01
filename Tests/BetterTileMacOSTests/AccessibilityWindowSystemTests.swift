@@ -571,5 +571,19 @@ func focusDenialStopsBeforeAnotherApplication() throws {
     #expect(reads == 2)
     #expect(result?.constraints.minimumSize == BTSize(width: 400, height: 450))
     #expect(learner.applicationSizes["fixture"] == BTSize(width: 400, height: 450))
+
+    // Neither a focused read nor a confirmation may return a partial snapshot.
+    for deniedAt in [1, 2] {
+        let access = FocusAccess()
+        reads = 0
+        let refused = access.candidateWindow(attribute: { _ in deniedAt == 1 ? id : nil },
+                                             windows: { [id] }, needsConfirmation: { _ in true }) { _ in
+            reads += 1
+            if reads == deniedAt { access.record(.apiDisabled) }
+            return result
+        }
+        #expect(refused == nil)
+        #expect(reads == deniedAt)
+    }
 }
 
