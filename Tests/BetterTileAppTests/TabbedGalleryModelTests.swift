@@ -104,7 +104,10 @@ func tabbedGalleryPreviewAndCancelWriteNothing(ending: String) async throws {
     let model = try await galleryModel(system)
     defer { model.shutdown() }
     let original = try #require(model.activeTabbedState)
+    // A preset acts on the Tabbed desktop even if a different app denies focus access.
+    system.focusedWindowReadFails = true
     model.performTabbed(.preset(.rows))
+    system.focusedWindowReadFails = false
     try #require(await system.waitFor { model.activeTabbedState?.panes.count == 2 && !model.hasPendingTabbedPlacement })
     let before = try #require(model.activeTabbedState)
     let frames = system.windows.map(\.frame)

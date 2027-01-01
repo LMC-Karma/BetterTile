@@ -160,7 +160,7 @@ final class BetterTileModel {
     var hasAccessibilityPermission = false
     private(set) var accessibilityScope = AccessibilityScope.unknown
     private(set) var accessibilityCheckMessage: String?
-    var hasScopedAccess: Bool { hasAccessibilityPermission && accessibilityScope != .allApplications }
+    var hasScopedAccess: Bool { hasAccessibilityPermission && accessibilityScope == .selectedApplications }
     private(set) var isWaitingForAccessibilityPermission = false
     var statusMessage: String?
     let windowPreviews: WindowPreviewAccess
@@ -3612,7 +3612,7 @@ final class BetterTileModel {
             // Switching between two sets of selected apps keeps the same
             // scope. Only retry declined registrations after a permission
             // change, a visit to System Settings or an explicit recheck.
-            if scopeChanged || (recheckApplications && hasScopedAccess) {
+            if scopeChanged || (recheckApplications && trusted && scope != .allApplications) {
                 system.refreshApplicationObservers(repairingAccess: true)
             }
             return trusted
@@ -11185,14 +11185,8 @@ extension BetterTileModel {
     }
 
     func performTabbed(_ intent: TabbedUIIntent) {
-        do {
-            let focused = try system.focusedWindow()
-            if let id = actionDisplayID(focused: focused) { releaseDisplayChangeHoldForUserAction(on: id) }
-        } catch {
-            statusMessage = error.localizedDescription
-            presentActionResult(succeeded: false, error: statusMessage, displayID: activeDisplayID)
-            return
-        }
+        // The Tabbed session owns the target. handleTabbed releases the
+        // hold on that display without consulting an unrelated front app.
         invalidateMenuPanelFocusReplay()
         guard let activeDisplayID else { return }
         handleTabbed(intent, on: activeDisplayID)

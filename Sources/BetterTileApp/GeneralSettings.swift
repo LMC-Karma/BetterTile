@@ -70,7 +70,8 @@ struct GeneralSettings: View {
             NoticeBanner(
                 .info, title: "Check access for each app",
                 message: BetterTileModel.scopedAccessMessage,
-                action: .init(title: "Review Access…", perform: model.openAccessibilitySettings)
+                action: .init(title: "Review Access…", perform: model.openAccessibilitySettings),
+                secondaryAction: .init(title: "Check Again", perform: model.recheckAccessibilityPermission)
             )
         } else if model.configuration.accessibilityPromptRequested || model.isWaitingForAccessibilityPermission {
             NoticeBanner(
@@ -156,11 +157,11 @@ struct GeneralSettings: View {
     private var accessibilityCard: some View {
         if model.hasScopedAccess {
             StatusCard("Accessibility", systemImage: "checkmark.shield",
-                       value: model.accessibilityScope == .selectedApplications ? "Selected apps" : "Check apps",
-                       caption: "Access can vary by app.", tint: SettingsColor.orange)
+                       value: "Selected apps", caption: "Access can vary by app.", tint: SettingsColor.orange)
         } else if model.hasAccessibilityPermission {
             StatusCard("Accessibility", systemImage: "checkmark.circle.fill", value: "Granted",
-                       caption: "Windows can move and resize.", tint: SettingsColor.green)
+                       caption: model.accessibilityScope == .unknown ? "Access can vary by app." : "Windows can move and resize.",
+                       tint: SettingsColor.green)
         } else if model.isWaitingForAccessibilityPermission {
             StatusCard("Accessibility", systemImage: "hourglass", value: "Checking…",
                        caption: "Waiting for System Settings.", tint: SettingsColor.orange)

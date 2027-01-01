@@ -3052,7 +3052,7 @@ func restoringAWindowKeepsAUserChangeMadeAfterAnEarlierMinimize(change: String) 
     model.perform(.leftHalf)
     #expect(model.statusMessage?.contains("Simulated focused-window failure") == true)
     #expect(system.windows.map(\.frame) == before)
-    for command in [{ model.perform(.nextTab) }, { model.repairCurrentLayout() }, { model.performTabbed(.repair) }] {
+    for command in [{ model.perform(.nextTab) }, { model.repairCurrentLayout() }] {
         model.statusMessage = nil
         command()
         #expect(model.statusMessage?.contains("Simulated focused-window failure") == true)

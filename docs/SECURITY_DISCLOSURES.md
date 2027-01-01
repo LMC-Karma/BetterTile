@@ -1314,11 +1314,14 @@ The OS can change access between requests. Leaving System Settings or
 choosing **Check Again** retries missing window notifications for allowed
 apps, even if the grant still covers only selected apps.
 
-A denied lookup ends that command. BetterTile reports a refusal instead of
+A denied lookup ends a command that targets the focused window. A Tabbed
+preset or repair already has a target desktop and uses its own windows.
+BetterTile reports a refusal for a focused-window command instead of
 moving a recently used app's window. The on-screen message uses the app's
 display name when available. Copy Diagnostics includes the scope of the
-grant and omits the name and the message detail. Older builds without the target option
-still handle an actual denial. The user can return to Setup or choose
+grant and omits the name and the message detail. Builds without the target
+option still handle an actual denial. If the scope is unknown, Settings
+reports the grant without claiming the user selected specific apps. The user can return to Setup or choose
 **Check Again** after a delay. The guide reads no System Settings contents.
 This change adds no permission, private API, persistent data or network call.
 The manual check needs a clean system that offers per-app control. Allow one

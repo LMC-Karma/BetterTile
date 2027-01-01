@@ -183,7 +183,10 @@ func setupTracksPermissionChangesAfterTheFastPollingWindow() async throws {
     #expect(system.applicationObservationRepairs == before + 2)
     system.accessibilityScope = .unknown
     #expect(model.refreshPermission())
-    #expect(model.hasScopedAccess)
+    #expect(!model.hasScopedAccess)
+    let unknown = system.applicationObservationRepairs
+    model.recheckAccessibilityPermission()
+    #expect(system.applicationObservationRepairs == unknown + 1)
     system.permission = false
     #expect(!model.refreshPermission())
     #expect(!model.hasScopedAccess)
