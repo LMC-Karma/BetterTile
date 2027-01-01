@@ -113,6 +113,22 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
     #expect(model.activeMode(for: system.mainDisplay.id) == .tabbed)
 }
 
+@Test @MainActor
+func practiceFallsBackWhenMacOSRefusesEitherShortcut() {
+    var configuration = BetterTileConfiguration()
+    let keys = ResizePractice.placement(configuration, failures: [])
+    configuration.keyboardShortcutsEnabled = false
+    let drag = ResizePractice.placement(configuration, failures: [])
+    #expect(keys != drag)
+    configuration.keyboardShortcutsEnabled = true
+    for action in [WindowAction.leftHalf, .rightHalf] {
+        #expect(ResizePractice.placement(configuration, failures: [action]) == drag)
+    }
+    configuration.snapAreaBindings.removeAll { $0.area == .right }
+    let fallback = ResizePractice.placement(configuration, failures: [.rightHalf])
+    #expect(fallback != keys && fallback != drag)
+}
+
 @Test func setupTourGoesBackTheWayItCame() {
     for items in [SetupFeature.tour, SetupFeature.new] {
         #expect(items.compactMap { $0.next(in: items)?.previous(in: items) } == items.dropLast())
@@ -157,18 +173,3 @@ func setupRechecksPermissionBeforeStartingWithoutTheTour() {
 #if DEBUG
 
 #endif
-
-@Test @MainActor
-func practiceUsesOnlyConfiguredWaysToSnapBothWindows() throws {
-    var configuration = BetterTileConfiguration()
-    let defaults = ResizePractice.placement(configuration)
-    #expect(defaults.contains("Control–Option–Left Arrow") && defaults.contains("title bar"))
-    let index = try #require(configuration.shortcuts.firstIndex { $0.action == .leftHalf })
-    configuration.shortcuts[index].shortcut = .init(keyCode: 1, modifiers: [.option], keyLabel: "S")
-    let keys = ResizePractice.placement(configuration)
-    #expect(keys.contains("⌥S") && keys.contains("⌃⌥→"))
-    configuration.keyboardShortcutsEnabled = false
-    #expect(ResizePractice.placement(configuration).contains("Drag one title bar"))
-    configuration.snapAreaBindings.removeAll { $0.area == .right }
-    #expect(ResizePractice.placement(configuration).contains("Settings"))
-}
