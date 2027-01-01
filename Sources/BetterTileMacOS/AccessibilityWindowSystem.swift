@@ -503,11 +503,10 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
         let availableDisplays = snapshotDisplays()
         let focused: WindowSnapshot? = try focusAccess.firstWindow(in: candidates, name: {
-            NSRunningApplication(processIdentifier: $0)?.localizedName
+            self.runningApplicationLookup($0)?.localizedName
         }) { pid in
-            guard let application = NSWorkspace.shared.runningApplications.first(where: {
-                $0.processIdentifier == pid
-            }), pid != getpid() else { return nil }
+            guard pid != getpid(), let application = runningApplicationLookup(pid),
+                  !application.isTerminated else { return nil }
             if Self.mayControl(bundle: application.bundleIdentifier) == false {
                 throw FocusAccess.refusal(for: application.localizedName)
             }
