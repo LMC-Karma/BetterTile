@@ -1409,17 +1409,20 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 
     @objc private func openTroubleshooting() {
         closePopover(reason: .command)
-        if !NSWorkspace.shared.open(SupportLink.troubleshooting) {
-            model.presentActionResult(succeeded: false, error: "Couldn’t open Troubleshooting in your browser.", displayID: nil)
-        }
+        openSupportPage(SupportLink.troubleshooting, titled: "Troubleshooting")
     }
 
     @objc private func sendFeedback() {
         closePopover(reason: .command)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-        guard let url = FeedbackLink.url(version: version, build: build) else { return }
-        NSWorkspace.shared.open(url)
+        openSupportPage(FeedbackLink.url(version: version, build: build), titled: "the feedback form")
+    }
+
+    private func openSupportPage(_ url: URL?, titled page: String) {
+        if let failure = SupportLink.open(url, titled: page, using: NSWorkspace.shared.open) {
+            model.presentActionResult(succeeded: false, feedback: failure, displayID: nil)
+        }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -1605,8 +1608,13 @@ final class BetterTileAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 extension BetterTileAppDelegate: SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate {}
 #endif
 
-/// A public support page. It opens only when the user chooses it, and the link carries no data.
+/// Open a support page only when the user chooses it. A failed handoff needs a browser-specific result.
 enum SupportLink {
+    static func open(_ url: URL?, titled page: String, using open: (URL) -> Bool) -> ResultPillFeedback? {
+        if let url, open(url) { return nil }
+        return .failure(title: "Couldn’t open \(page)", detail: "Check your default browser and try again.")
+    }
+
     static let disclosures = URL(string: "https://github.com/LMC-Karma/BetterTile/blob/main/docs/SECURITY_DISCLOSURES.md")!
     static let troubleshooting = URL(string: "https://github.com/LMC-Karma/BetterTile#troubleshooting")!
 }
