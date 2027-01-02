@@ -12911,6 +12911,19 @@ extension BetterTileModel {
         return saved
     }
 
+    /// Registration and Setup must agree on which configured keys can work.
+    var actionShortcutBindings: [ShortcutBinding] {
+        let values = savedLayoutActions.activeSettings
+        // Conflicts introduced by an external file are visible on both pages and dispatch neither action.
+        return configuration.shortcuts.map { binding in
+            var binding = binding
+            if let key = binding.shortcut, values.values.contains(where: { $0.shortcut.map { SavedLayoutShortcutPolicy.same(key, $0) } == true }) {
+                binding.shortcut = nil
+            }
+            return binding
+        }
+    }
+
     func refreshSavedLayoutActions() {
         workspaceShortcutChanged?()
         displayTriggerRuntime?.pruneRuns()
@@ -12920,18 +12933,10 @@ extension BetterTileModel {
                 && SavedLayoutShortcutPolicy.conflict(key, configuration: configuration,
                     layouts: values, excluding: file, names: savedLayoutActions.names) == nil
         }
-        // Conflicts introduced by an external file are visible on both pages and dispatch neither action.
-        let bindings = configuration.shortcuts.map { binding in
-            var binding = binding
-            if let key = binding.shortcut, values.values.contains(where: { $0.shortcut.map { SavedLayoutShortcutPolicy.same(key, $0) } == true }) {
-                binding.shortcut = nil
-            }
-            return binding
-        }
         shortcuts.isEnabled = runsActionRegistration && configuration.keyboardShortcutsEnabled
         let commandKeys = commandShortcuts.filter { commandConflict($0.key, $0.value) == nil }
             .map { (Self.commandShortcutPrefix + $0.key.id, $0.value) }
-        shortcuts.update(bindings: bindings, named: runsActionRegistration ? named.merging(commandKeys) { file, _ in file } : [:])
+        shortcuts.update(bindings: actionShortcutBindings, named: runsActionRegistration ? named.merging(commandKeys) { file, _ in file } : [:])
         savedLayoutShortcutFailures = shortcuts.failedNamedBindings
         layoutWheel.savedLayouts = savedLayoutActions.wheelEntries.map { .init(file: $0.file, name: $0.name) }
         if let conflict = values.keys.sorted().compactMap({ savedLayoutShortcutProblem($0) }).first {

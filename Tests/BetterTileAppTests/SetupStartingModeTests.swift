@@ -113,6 +113,31 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
     #expect(model.activeMode(for: system.mainDisplay.id) == .tabbed)
 }
 
+@Test(.appTestApplication) @MainActor
+func practiceFallsBackWhenMacOSRefusesEitherShortcut() throws {
+    var configuration = BetterTileConfiguration()
+    let keys = ResizePractice.placement(configuration, failures: [])
+    configuration.keyboardShortcutsEnabled = false
+    let drag = ResizePractice.placement(configuration, failures: [])
+    #expect(keys != drag)
+    configuration.keyboardShortcutsEnabled = true
+    for action in [WindowAction.leftHalf, .rightHalf] {
+        #expect(ResizePractice.placement(configuration, failures: [action]) == drag)
+    }
+    configuration.snapAreaBindings.removeAll { $0.area == .right }
+    let fallback = ResizePractice.placement(configuration, failures: [.rightHalf])
+    #expect(fallback != keys && fallback != drag)
+
+    // A conflict from an external file removes the shortcut before macOS sees it.
+    let fixture = try SavedLayoutActionFixture()
+    defer { fixture.close() }
+    let model = fixture.model
+    let left = try #require(model.configuration.shortcuts.first { $0.action == .leftHalf }?.shortcut)
+    try #require(model.savedLayoutActions.store.set(fixture.url.lastPathComponent, .init(shortcut: left)))
+    #expect(!model.shortcutFailures.contains(.leftHalf))
+    #expect(ResizePractice(model: model).placement == drag)
+}
+
 @Test func setupTourGoesBackTheWayItCame() {
     for items in [SetupFeature.tour, SetupFeature.new] {
         #expect(items.compactMap { $0.next(in: items)?.previous(in: items) } == items.dropLast())
@@ -123,6 +148,8 @@ func startingModeKeepsADesktopTheUserAlreadyChanged() async throws {
 @Test func setupPermissionChangesRespectFeaturePreviews() {
     #expect(SetupPage.accessibility.afterPermissionChange(granted: true) == .mode)
     #expect(SetupPage.mode.afterPermissionChange(granted: false) == .accessibility)
+    #expect(SetupPage.practice.afterPermissionChange(granted: false) == .accessibility)
+    #expect(SetupPage.practice.afterPermissionChange(granted: true) == .practice)
     for granted in [true, false] {
         #expect(SetupPage.features.afterPermissionChange(granted: granted) == .features)
         #expect(SetupPage.welcome.afterPermissionChange(granted: granted) == .welcome)
