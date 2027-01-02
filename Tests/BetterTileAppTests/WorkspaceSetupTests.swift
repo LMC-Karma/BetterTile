@@ -306,22 +306,24 @@ struct FullWorkspaceSetupTests {
             if to == f.extra { await withCheckedContinuation { held = $0 } }
             return await visit(from, to, since, approved)
         }
+        var endedUnderDialog = false
         runtime.presentDialog = { _ in
             held?.resume()
-            for _ in 0..<5000 where runtime.setup.busy { RunLoop.main.run(mode: .default, before: .distantPast) }
+            // The visit advances the clock. Do not pin it to the time when
+            // this dialog opened or the visit cannot finish.
+            let limit = Date(timeIntervalSinceNow: 45) // real-time: bound the nested event loop if Restore stalls
+            while runtime.setup.busy, Date() < limit { // real-time: serve the dialog until Restore finishes or the deadline passes
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) // real-time: the dialog serves events
+            }
+            endedUnderDialog = !runtime.setup.busy
             return .cancel
         }
         try #require(runtime.beginSetup(.restore, revision: runtime.setup.revision, actions: { actions }) == nil)
-        for _ in 0..<5000 where held == nil { await Task.yield() }
-        try #require(held != nil)
-        await withCheckedContinuation { closed in
-            RunLoop.main.perform {
-                MainActor.assumeIsolated {
-                    _ = runtime.present(WorkspacePrompt("Remove?", detail: "", icon: "trash", action: "Remove"))
-                }
-                closed.resume()
-            }
+        try #require(await f.system.waitFor(stoppingTimeAt: f.system.manualClock?.now) { held != nil })
+        await performInOuterRunLoop {
+            _ = runtime.present(WorkspacePrompt("Remove?", detail: "", icon: "trash", action: "Remove"))
         }
+        try #require(endedUnderDialog, "The restore must end while the dialog is open.")
         try #require(!runtime.setup.busy)
         try await f.save(runtime)
     }

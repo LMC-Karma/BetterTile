@@ -1,11 +1,44 @@
 import AppKit
-import BetterTileCore
+@testable import BetterTileCore
 import Foundation
 import Testing
 @testable import BetterTileApp
 
 @Suite(.appTestApplication, .serialized) @MainActor
 struct CopyDiagnosticsTests {
+    /// "mac" and "user" occur in the report's own wording. Check the allowed
+    /// output for this fixture without reading or printing anyone's identity.
+    private func unexpectedLines(in text: String, configuration: BetterTileConfiguration) -> [Int] {
+        var allowed: Set<String> = [
+            "", "BetterTile diagnostics", "Settings", "Recent results, newest first", "None",
+            "Contains no window titles, app names, file paths, user or computer names, or hardware identifiers.",
+            "Architecture: arm64", "Architecture: x86_64", "Architecture: x86_64 (under Rosetta)",
+            "Accessibility permission: Granted", "Private APIs: On", "Private APIs: Off (disablePrivateAPIs is set)",
+            "Displays: 1", "Display 1 (primary, keyboard focus): 1000 × 800 pt, scale 2x, origin 0, 0",
+            "  Mode: Adaptive", "  Windows: 2, floating automatically: 0",
+            "  Follows a Saved Layout: No", "  Automatic placement paused: No",
+        ]
+        // Check that a new default cannot include user text before accepting it here.
+        let choices: Set<String> = [
+            "On", "Off", "Manual", "Adaptive", "Resize Preview", "After BetterTile actions", "Blue",
+            "Instant", "1 pt", "Automatic", "Single Pane", "All in one pane", "Always visible",
+            "On, Custom, One Level", "Control + Option + Shift", "Only problems", "Restore After Moving", "1",
+        ]
+        for setting in DiagnosticsReport.settings(configuration: configuration, automaticUpdateChecks: false)
+            where choices.contains(setting.value) {
+            allowed.insert("\(setting.name): \(setting.value)")
+        }
+        return text.components(separatedBy: "\n").enumerated().compactMap { index, line in
+            if allowed.contains(line) { return nil }
+            if line.wholeMatch(of: /(?:BetterTile|macOS): (?:[0-9]+(?:\.[0-9]+)*|unknown) \((?:[0-9][0-9A-Za-z.]*|unknown)\)/) != nil {
+                return nil
+            }
+            if let match = line.wholeMatch(of: /(?:Success|Warning|Failure): (.+)/),
+               DiagnosticsResultLog.reportableTitle(String(match.1)) != nil { return nil }
+            return index + 1
+        }
+    }
+
     /// Window titles, app identities, Saved Layout names, paths and display
     /// UUIDs reach the model through the fake window system and the
     /// configuration. Copy Diagnostics puts a report on the pasteboard that
@@ -40,6 +73,10 @@ struct CopyDiagnosticsTests {
         #expect(CopyDiagnosticsCommand.perform(model: model, automaticUpdateChecks: false, pasteboard: pasteboard))
 
         let text = try #require(pasteboard.string(forType: .string))
+        let unexpected = unexpectedLines(in: text, configuration: model.configuration)
+        try #require(unexpected.isEmpty)
+        let injected = "Computer: mac\nUser: user\nmacOS: 27.3 (mac)"
+        #expect(unexpectedLines(in: injected, configuration: model.configuration) == [1, 2, 3])
         #expect(text.hasPrefix("BetterTile diagnostics\n"))
         #expect(text.contains("Display 1 (primary, keyboard focus): 1000 × 800 pt, scale 2x, origin 0, 0\n"))
         #expect(text.contains("  Mode: Adaptive\n"))
@@ -49,7 +86,7 @@ struct CopyDiagnosticsTests {
         #expect(text.contains("App rules: 1\n"))
         for secret in ["Quarterly Plan", "/Users/alex", "Documents", "com.secret.Editor", "org.example.Private",
                        "com.example.Ignored", "Board Meeting", "board.json", "37D8832A-2D66-02CA-B9F7-8F30A301B230",
-                       "focused", "peer", NSUserName(), ProcessInfo.processInfo.hostName] where !secret.isEmpty {
+                       "focused", "peer"] {
             #expect(!text.contains(secret), "\(secret)")
         }
 

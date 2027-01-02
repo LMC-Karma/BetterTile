@@ -897,6 +897,9 @@ model's task-handle release before joining the task with virtual time frozen.
 This prevents a later backoff or recovery timer from running while completion
 of the captured pass is still being delivered. `advance(by:)` likewise stops
 virtual time at the requested checkpoint while observing task completion.
+Several waits can drive one clock, for example a test that waits for a command
+while one of its hooks advances a short pause. Each of them stops at the first
+checkpoint of them all, until the wait that set it has ended.
 `joinSettlement(_:on:)` uses the same contract for one captured sampling pass,
 before any replacement retry. These helpers do not spend the rest of their
 budget on unrelated policy timers.

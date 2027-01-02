@@ -423,14 +423,17 @@ import Testing
         #expect(h.runtime.isIdle && preparations == 1)
     }
 
-    @Test func anInteractionPostponesTheApplyUntilItEnds() async {
+    @Test func anInteractionPostponesTheApplyUntilItEnds() async throws {
         let h = RuntimeHarness()
         h.addWindow("desk-editor", on: h.second.id)
         h.bind()
         h.interacting = true
+        // Only the watch for the end of the interaction sleeps now.
+        var looks = 0
+        h.onSleep = { looks += 1 }
         h.connectSecond()
-        for _ in 0..<40 { await Task.yield() }
-        #expect(h.commits.isEmpty)
+        try #require(await waitFor { looks >= 3 })
+        #expect(h.commits.isEmpty && !h.runtime.isIdle)
         h.interacting = false
         await h.finish()
         #expect(h.commits == [h.second.id])
@@ -510,7 +513,7 @@ import Testing
         h.bind()
         h.onSleep = { [unowned h] in h.locked = true }
         h.connectSecond()
-        for _ in 0..<60 { await Task.yield() }
+        await h.finish()
         #expect(h.commits.isEmpty && !h.runtime.isIdle)
         h.onSleep = nil
         h.locked = false

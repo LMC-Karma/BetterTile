@@ -6,6 +6,30 @@ enum NativeEventLoopLease {
     @TaskLocal static var isHeld = false
 }
 
+/// A dialog runs a nested loop. Open it from a normal event turn so that
+/// main-queue work can still finish inside it. Another test may run a nested
+/// loop while the observer is waiting, or already be in a main-actor task.
+@MainActor
+func performInOuterRunLoop(_ body: @escaping @MainActor () -> Void) async {
+    var depth = 0
+    await withCheckedContinuation { finished in
+        let activities: CFRunLoopActivity = [.entry, .exit, .beforeSources]
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, 0) { observer, activity in
+            MainActor.assumeIsolated {
+                if activity == .entry { depth += 1; return }
+                if activity == .exit { depth -= 1; return }
+                guard depth <= 0, withUnsafeCurrentTask(body: { $0 == nil }) else { return }
+                // A pass already in progress can still hold a removed observer.
+                CFRunLoopObserverInvalidate(observer)
+                body()
+                finished.resume()
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+}
+
 @MainActor private func prepareNativeTestApplication(_ app: NSApplication) throws {
     // Before the bootstrap finishes, `.prohibited` is the process's real starting policy, not a transient report.
     let result = NativeHostPolicyReading.prepareAccessory(

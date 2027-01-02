@@ -477,28 +477,34 @@ extension BetterTileModel {
         world.runtime.setup.revision = 7
         let target = try world.target(surface), saves = command == .action(.saveSetup)
         world.commands.perform(command, target)
+        #expect(world.questions.isEmpty, "The press must return before the question opens")
         try #require(await world.settle { !world.questions.isEmpty })
         let question = world.questions[0]
         #expect(question.contains("3 windows, 2 desktops"))
         #expect(question.contains(saves ? "4 desktops on 2 displays" : "BetterTile opens missing apps"))
         #expect(world.setups.isEmpty, "Cancel started it")
         // The question keeps its caller. The main queue must still bring a second press.
-        var secondPress: String?
+        var questionIsOpen = false, pressArrived = false, secondPress: String?
         world.runtime.ask = { [unowned world] _ in
             world.runtime.setup.revision = 8
             world.runtime.setup.busy = true
+            questionIsOpen = true
             DispatchQueue.main.async { [weak world] in
-                guard let world else { return }
+                // A late press would open a question of its own, perhaps after this test.
+                guard let world, questionIsOpen else { return }
+                pressArrived = true
                 world.commands.perform(command, target)
                 secondPress = world.model.lastActionFeedback?.detail
             }
             let limit = Date(timeIntervalSinceNow: 5) // real-time: a dialog runs the run loop, not the fake clock
-            while secondPress == nil, Date() < limit { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) } // real-time: the same run loop
+            while !pressArrived, Date() < limit { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) } // real-time: the same run loop
+            questionIsOpen = false
             world.runtime.setup.busy = false
             return .alertFirstButtonReturn
         }
-        world.commands.perform(command, target)
+        await performInOuterRunLoop { world.commands.perform(command, target) }
         #expect(await world.settle { !world.setups.isEmpty })
+        #expect(pressArrived, "The main queue brought no second press while the question was open")
         #expect(secondPress == WorkspaceRuntime.setupRuns)
         // The answer is for the setup that the question described.
         #expect(world.setups == [(saves ? "save" : "restore") + " 7"])

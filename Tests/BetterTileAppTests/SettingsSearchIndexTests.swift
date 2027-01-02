@@ -23,13 +23,14 @@ import Testing
         for page in SettingsDestination.allCases { #expect(SettingsSearchIndex.byKey[.page(page)] != nil) }
     }
 
-    /// Reads the titles written in the source, so a row that only shows in a rare state counts too.
+    /// Reads the titles written in the source, so a row that only shows in a rare state counts too. The index
+    /// in Debug includes the shipped rows too. Release has no entries for Debug tools.
     @Test func everyRowAndGroupWrittenInTheSourceHasAnEntry() throws {
         let indexed = Set(SettingsSearchIndex.entries.map(\.title)).union(SettingsSearchIndex.untitledGroups.map(\.title))
         let pattern = /(SettingsRow|SettingsGroup|StepperRow)\(\s*(?:searchTitle:\s*)?"([^"\\]+)"(?:,\s*searchTitle:\s*"([^"]*)")?(?=\s*[,)])/
         var found = 0
         for (file, text) in try Self.sources() {
-            for match in text.matches(of: pattern) {
+            for match in Self.compiledLines(of: text).matches(of: pattern) {
                 let title = String(match.3 ?? match.2)
                 guard !title.isEmpty else { continue }
                 found += 1
@@ -37,6 +38,31 @@ import Testing
             }
         }
         #expect(found > 80, "The pattern must still find the rows: \(found)")
+    }
+
+    /// Scan all branches in Debug so CI also checks Release-only controls.
+    /// For Release exclude Debug rows, keeping every branch of unknown conditions.
+    private static func compiledLines(of text: String) -> String {
+        #if DEBUG
+        return text
+        #else
+        // After a known true branch, no later branch can count. Treat
+        // other conditions as possible so the check cannot hide a row.
+        var open: [(counts: Bool, taken: Bool)] = []
+        return text.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
+            let directive = line.drop(while: \.isWhitespace)
+            if directive.hasPrefix("#if ") || directive.hasPrefix("#elseif ") {
+                let taken = directive.hasPrefix("#elseif ") && open.popLast()?.taken == true
+                let condition = directive.drop(while: { !$0.isWhitespace }).trimmingCharacters(in: .whitespaces)
+                open.append((!taken && condition != "DEBUG", taken || condition == "!DEBUG"))
+            } else if directive.hasPrefix("#else"), let prior = open.popLast() {
+                open.append((!prior.taken, true))
+            } else if directive.hasPrefix("#endif") {
+                _ = open.popLast()
+            }
+            return open.allSatisfy(\.counts)
+        }.joined(separator: "\n")
+        #endif
     }
 
     private static func sources() throws -> [(file: String, text: String)] {
@@ -49,8 +75,7 @@ import Testing
 
     /// Settings that a setup of this test cannot show, and why. The search lands on their parent.
     private static let unreached: [SettingsDestination: Set<String>] = [
-        // Development builds have no updater.
-        .general: ["Automatically check for updates"],
+        .general: unreachedUpdates,
         // Only while a layout is being edited, or after one was applied.
         .savedLayouts: ["Pane gap", "This pane", "Position and size", "Last Apply"],
         // Only when a workspace from an earlier launch has lost its desktop.
@@ -62,6 +87,13 @@ import Testing
         // Only while the sample is open, or while macOS lacks shortcuts to desktops.
         .desktopBar: ["Sample desktops", "Missing desktop shortcuts"],
     ]
+
+    #if DEBUG
+    /// Development builds have no updater, so the search lands on the row that says so.
+    private static let unreachedUpdates: Set<String> = ["Automatically check for updates"]
+    #else
+    private static let unreachedUpdates: Set<String> = []
+    #endif
 
     /// Goes through a page in each setup, in one window. Every native control is inside a setting the search knows.
     /// Every entry opens a control that shows and is marked, and each setting shows by itself in at least one setup.

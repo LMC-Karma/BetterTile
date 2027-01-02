@@ -18,6 +18,8 @@ public final class ManualClock: Clock, Sendable {
         var sleepers: [UInt64: Sleeper] = [:]
         /// Sleepers that `advance` resumed and that have not yet run on their caller's executor.
         var returning: Set<UInt64> = []
+        /// Where the active drivers of this clock stop, one entry for each of them.
+        var checkpoints: [UInt64: Instant] = [:]
         var registrationWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
         var sleepingCount: Int {
@@ -50,6 +52,19 @@ public final class ManualClock: Clock, Sendable {
             state.sleepers.values.filter { $0.continuation != nil && !$0.cancelled }.map(\.deadline).min()
         }
     }
+    /// The first time at which a driver of this clock must stop. Every driver
+    /// reads it, so that a long wait cannot move time past the end of a shorter
+    /// one whose work still runs.
+    public var nextCheckpoint: Instant? { state.withLock { $0.checkpoints.values.min() } }
+    /// Keeps every driver at `instant` until `removeCheckpoint` gets the returned value.
+    public func addCheckpoint(_ instant: Instant) -> UInt64 {
+        state.withLock { state in
+            state.nextID += 1
+            state.checkpoints[state.nextID] = instant
+            return state.nextID
+        }
+    }
+    public func removeCheckpoint(_ id: UInt64) { _ = state.withLock { $0.checkpoints.removeValue(forKey: id) } }
     /// Whether an announced wait has reached continuation registration.
     public func hasSleeper(until deadline: Instant) -> Bool {
         state.withLock { state in
