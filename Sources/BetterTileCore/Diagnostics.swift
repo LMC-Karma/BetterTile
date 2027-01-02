@@ -1,5 +1,10 @@
 import Foundation
 
+/// Describes a general grant for display only. Each command checks its target.
+public enum AccessibilityScope: Sendable {
+    case allApplications, selectedApplications, unknown
+}
+
 /// The outcome of one recent Result pill, as Copy Diagnostics reports it.
 public enum DiagnosticsResultKind: String, Equatable, Sendable {
     case success, warning, failure
@@ -102,6 +107,16 @@ public struct DiagnosticsReport: Equatable, Sendable {
         public var macOSBuild: String
         public var architecture: String
         public var accessibilityGranted: Bool
+        public var accessibilityScope: AccessibilityScope = .allApplications
+
+        var accessibilityDescription: String {
+            guard accessibilityGranted else { return "Not granted" }
+            switch accessibilityScope {
+            case .allApplications: return "Granted"
+            case .selectedApplications: return "Selected apps"
+            case .unknown: return "Granted (scope unknown)"
+            }
+        }
         /// The `disablePrivateAPIs` user default.
         public var privateAPIsDisabled: Bool
         /// Nil when this build has no updater, as in Debug builds.
@@ -245,7 +260,7 @@ public struct DiagnosticsReport: Equatable, Sendable {
             "BetterTile: \(environment.appVersion) (\(environment.appBuild))",
             "macOS: \(environment.macOSVersion) (\(environment.macOSBuild))",
             "Architecture: \(environment.architecture)",
-            "Accessibility permission: \(environment.accessibilityGranted ? "Granted" : "Not granted")",
+            "Accessibility permission: \(environment.accessibilityDescription)",
             "Private APIs: \(environment.privateAPIsDisabled ? "Off (disablePrivateAPIs is set)" : "On")",
             "",
             "Displays: \(displays.count)",

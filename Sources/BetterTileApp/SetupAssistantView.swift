@@ -138,8 +138,9 @@ struct SetupAssistantView: View {
             if granted { dismissGuide() }
             page = page.afterPermissionChange(granted: granted)
         }
-        .onChange(of: waiting) {
-            if !waiting { dismissGuide() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // The user may spend longer in Settings than the fast polling window.
+            model?.refreshPermission()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
             updateGuide()
@@ -228,22 +229,34 @@ struct SetupAssistantView: View {
             .foregroundStyle(.primary.opacity(0.86))
     }
 
+    static func accessInstructions(for version: OperatingSystemVersion) -> String {
+        let pane = if version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3) {
+            "System & App Protection Override or Accessibility"
+        } else if version.majorVersion == 27 {
+            "Device Control and Data Access"
+        } else {
+            "Accessibility"
+        }
+        return "In System Settings, open Privacy & Security → \(pane)."
+    }
+
     private var accessibilityPage: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Turn on \(BetterTileVariant.displayName)").font(.largeTitle.bold())
             permissionExplanation
-            if #available(macOS 27, *) {
-                Text("In System Settings, open Privacy & Security → Device Control and Data Access.")
-            } else {
-                Text("In System Settings, open Privacy & Security → Accessibility.")
-            }
-            Text("Turn on \(BetterTileVariant.displayName) and confirm if macOS asks.")
+            Text(Self.accessInstructions(for: ProcessInfo.processInfo.operatingSystemVersion))
+            Text("Turn on \(BetterTileVariant.displayName). If macOS offers Choose Apps, select the apps whose windows you want to manage.")
             Text("If BetterTile is missing, drag the app from the guide into the list, or click + and choose BetterTile in Applications.")
             HStack {
                 Button("Request Access…") { model?.requestAccessibilityPermission() }
                 Button("Check Again") { model?.recheckAccessibilityPermission() }
             }
-            Text("When access is on, return to BetterTile to choose a starting mode.").foregroundStyle(.primary.opacity(0.86))
+            if let message = model?.accessibilityCheckMessage {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Return to BetterTile to choose a starting mode.").foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: 510, alignment: .leading)
     }
@@ -252,6 +265,10 @@ struct SetupAssistantView: View {
         HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Choose a starting mode").font(.headline)
+                if model?.hasScopedAccess == true {
+                    Text(BetterTileModel.scopedAccessMessage)
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(LayoutMode.availableModes, id: \.self) { mode in
                     choice(mode.title, selected: startingMode == mode, action: { startingMode = mode }) {
                         LayoutGlyphView(.mode(mode), size: 24)

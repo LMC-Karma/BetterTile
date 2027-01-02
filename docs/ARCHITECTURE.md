@@ -1499,6 +1499,14 @@ While the front application is held, `focusedWindow()` reports it as not
 responding. It does not fall back to a recently used application, so a
 shortcut never acts on a window the user is not looking at.
 
+A permission refusal also ends a focus lookup. The adapter checks the
+candidate on systems that support per-app trust. The result is advisory.
+A synchronous read records a denied attribute until the candidate returns,
+including an error embedded in a successful batch. A refusal discards even
+a partial snapshot. A missing value alone still permits the ordinary main
+window and recent-app fallbacks. Neither the grant nor the refusal is reused
+for the next command.
+
 ## Bento
 
 Bento uses a binary split tree held by each display's runtime `LayoutSession`. Leaves reference currently visible windows and branches carry an axis, normalized weight, and lock state. Closed or hidden windows are removed from the current tree. `BentoResizeEngine` changes branch weights and recursively derives all affected frames, `BentoLayoutFitter` adopts native edge changes, and `BentoBoundaryResolver` exposes only shared segments verified against current window frames.

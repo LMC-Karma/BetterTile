@@ -152,6 +152,45 @@ func setupRechecksPermissionBeforeStartingWithoutTheTour() {
     #expect(system.windows.map(\.frame) == before)
 }
 
-#if DEBUG
+@Test(.appTestApplication) @MainActor
+func setupTracksPermissionChangesAfterTheFastPollingWindow() async throws {
+    let system = makeManualWindowSystem(drivingPolicyDeadlines: true)
+    system.permission = false
+    let model = makeModel(system: system)
+    defer { model.shutdown() }
+    model.requestAccessibilityPermission()
+    try #require(model.isWaitingForAccessibilityPermission)
+    try #require(await system.waitFor(timeout: .seconds(90)) { !model.isWaitingForAccessibilityPermission })
+    #expect(model.accessibilityCheckMessage != nil)
+    model.recheckAccessibilityPermission()
+    #expect(model.accessibilityCheckMessage != nil)
 
-#endif
+    system.permission = true
+    system.accessibilityScope = .selectedApplications
+    model.recheckAccessibilityPermission()
+    #expect(model.hasScopedAccess)
+    #expect(model.accessibilityCheckMessage == nil)
+    #expect(model.statusMessage == BetterTileModel.scopedAccessMessage)
+    let before = system.applicationObservationRepairs
+    #expect(model.refreshPermission())
+    #expect(system.applicationObservationRepairs == before)
+    // The set of allowed apps can change without a change in scope.
+    model.recheckAccessibilityPermission()
+    #expect(system.applicationObservationRepairs == before + 1)
+    system.accessibilityScope = .allApplications
+    #expect(model.refreshPermission())
+    #expect(!model.hasScopedAccess)
+    #expect(system.applicationObservationRepairs == before + 2)
+    #expect(model.statusMessage == BetterTileModel.accessibilityGranted)
+    model.statusMessage = "Unrelated command"
+    system.accessibilityScope = .unknown
+    #expect(model.refreshPermission())
+    #expect(!model.hasScopedAccess)
+    #expect(model.statusMessage == "Unrelated command")
+    let unknown = system.applicationObservationRepairs
+    model.recheckAccessibilityPermission()
+    #expect(system.applicationObservationRepairs == unknown + 1)
+    system.permission = false
+    #expect(!model.refreshPermission())
+    #expect(!model.hasScopedAccess)
+}

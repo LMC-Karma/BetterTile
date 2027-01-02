@@ -32,7 +32,7 @@ struct GeneralSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsSpacing.s5) {
-                if !model.hasAccessibilityPermission {
+                if !model.hasAccessibilityPermission || model.hasScopedAccess {
                     accessibilityNotice.settingsSearchRecedes()
                 }
                 statusCards
@@ -56,35 +56,37 @@ struct GeneralSettings: View {
         }
         .settingsSearchOpens($privacyExpanded) { reveals, _ in reveals.contains(.privacyDetails) ? true : nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            // The user can change Login Items in System Settings while Settings is open.
+            // Both settings can change while BetterTile is in the background.
             refreshLaunchAtLogin()
+            model.refreshPermission()
         }
     }
 
     // MARK: - Status
 
-    /// One notice with one action. macOS shows its Accessibility prompt only once,
-    /// so after the first request the action opens System Settings instead.
     @ViewBuilder
     private var accessibilityNotice: some View {
-        if model.configuration.accessibilityPromptRequested {
+        if model.hasScopedAccess {
             NoticeBanner(
-                .problem,
-                title: "Enable Accessibility in System Settings",
-                message: "macOS shows its prompt only once. Enable BetterTile in Accessibility settings; "
-                    + "it checks again when you return.",
-                action: .init(title: "Open Accessibility Settings", isPrimary: true) {
-                    model.openAccessibilitySettings()
-                }
+                .info, title: "Check access for each app",
+                message: BetterTileModel.scopedAccessMessage,
+                action: .init(title: "Review Access…", perform: model.openAccessibilitySettings),
+                secondaryAction: .init(title: "Check Again", perform: model.recheckAccessibilityPermission)
+            )
+        } else if model.configuration.accessibilityPromptRequested || model.isWaitingForAccessibilityPermission {
+            NoticeBanner(
+                .problem, title: "Enable Accessibility in System Settings",
+                message: model.accessibilityCheckMessage ?? SetupAssistantView.accessInstructions(
+                    for: ProcessInfo.processInfo.operatingSystemVersion
+                ),
+                action: .init(title: "Open Accessibility Settings", isPrimary: true, perform: model.openAccessibilitySettings),
+                secondaryAction: .init(title: "Check Again", perform: model.recheckAccessibilityPermission)
             )
         } else {
             NoticeBanner(
-                .problem,
-                title: "Accessibility access needed",
-                message: "Allow BetterTile to inspect, move and resize windows. macOS shows its prompt only once.",
-                action: .init(title: "Request Access…", isPrimary: true) {
-                    model.requestAccessibilityPermission()
-                }
+                .problem, title: "Accessibility access needed",
+                message: "Allow BetterTile to inspect, move and resize windows.",
+                action: .init(title: "Request Access…", isPrimary: true, perform: model.requestAccessibilityPermission)
             )
         }
     }
@@ -153,9 +155,13 @@ struct GeneralSettings: View {
 
     @ViewBuilder
     private var accessibilityCard: some View {
-        if model.hasAccessibilityPermission {
+        if model.hasScopedAccess {
+            StatusCard("Accessibility", systemImage: "checkmark.shield",
+                       value: "Selected apps", caption: "Access can vary by app.", tint: SettingsColor.orange)
+        } else if model.hasAccessibilityPermission {
             StatusCard("Accessibility", systemImage: "checkmark.circle.fill", value: "Granted",
-                       caption: "Windows can move and resize.", tint: SettingsColor.green)
+                       caption: model.accessibilityScope == .unknown ? "Access can vary by app." : "Windows can move and resize.",
+                       tint: SettingsColor.green)
         } else if model.isWaitingForAccessibilityPermission {
             StatusCard("Accessibility", systemImage: "hourglass", value: "Checking…",
                        caption: "Waiting for System Settings.", tint: SettingsColor.orange)

@@ -9,6 +9,7 @@ import os
 /// and the deterministic app-test adapter meet at this seam.
 @MainActor
 protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, WindowHitTesting, ApplicationActivating, ApplicationWindowRequesting {
+    var accessibilityScope: AccessibilityScope { get }
     var enhancedUserInterfacePolicy: EnhancedUserInterfacePolicy { get set }
     var leavesSpaceForDock: Bool { get set }
     var unresponsiveApplicationRecoveryDeadlines: [Int32: TimeInterval] { get }
@@ -55,7 +56,7 @@ protocol BetterTileWindowSystem: TargetedWindowSystem, WindowEventSource, Window
         baseline: BTRect,
         actual: BTRect
     ) -> Bool
-    func refreshApplicationObservers()
+    func refreshApplicationObservers(repairingAccess: Bool)
     func resetCachedWindows()
     func startDisplayReconfigurationMonitoring(onChange: @escaping @MainActor (CGDisplayChangeSummaryFlags) -> Void)
     func stopDisplayReconfigurationMonitoring()
@@ -157,6 +158,9 @@ final class BetterTileModel {
 
     var configuration: BetterTileConfiguration
     var hasAccessibilityPermission = false
+    private(set) var accessibilityScope = AccessibilityScope.unknown
+    private(set) var accessibilityCheckMessage: String?
+    var hasScopedAccess: Bool { hasAccessibilityPermission && accessibilityScope == .selectedApplications }
     private(set) var isWaitingForAccessibilityPermission = false
     var statusMessage: String?
     let windowPreviews: WindowPreviewAccess
@@ -1283,6 +1287,7 @@ final class BetterTileModel {
             refreshPermission(recoverWindows: false)
         } else {
             hasAccessibilityPermission = system.requestAccessibilityPermission(prompt: false)
+            if hasAccessibilityPermission { accessibilityScope = system.accessibilityScope }
         }
         // Resolve saved positions before the first active session can apply
         // the app-wide mode. Shortcut and Dock observers start separately.
@@ -1361,6 +1366,8 @@ final class BetterTileModel {
         // Match the Settings row if an older Glide choice awaits approval.
         var reported = configuration
         reported.windowMotion = effectiveWindowMotion
+        var environment = environment
+        environment.accessibilityScope = accessibilityScope
         return DiagnosticsReport(environment: environment, displays: displays, sessions: sessions,
                                  configuration: reported, recentResults: diagnosticsResults)
     }
@@ -1502,22 +1509,29 @@ final class BetterTileModel {
         invalidateMenuPanelFocusReplay()
         focusHalo.actionBegan(halo)
         if action == .showTabBar { showTabBarReportingRefusal(on: nil); return }
-        let originalDisplayID = window?.displayID ?? actionDisplayID()
-        if let originalDisplayID { releaseDisplayChangeHoldForUserAction(on: originalDisplayID) }
-        let restoringSession = originalDisplayID.flatMap { focusRestores[$0]?.session }
-        cancelPendingFocusRestore(on: originalDisplayID)
         guard !isShutDown else { return }
         guard hasAccessibilityPermission || refreshPermission() else {
             statusMessage = "Accessibility permission is required. Open the Setup Assistant to grant access."
             presentActionResult(
                 succeeded: false,
                 error: "Accessibility permission is required.",
-                displayID: originalDisplayID
+                displayID: window?.displayID ?? activeDisplayID
             )
             return
         }
-        let focusRead = Result { try window ?? system.focusedWindow() }
-        let focused = (try? focusRead.get()) ?? nil
+        let focused: WindowSnapshot?
+        do {
+            focused = try window ?? system.focusedWindow()
+        } catch {
+            // A denied read must not become a tab command with an implicit target.
+            statusMessage = error.localizedDescription
+            presentActionResult(succeeded: false, error: statusMessage, displayID: window?.displayID ?? activeDisplayID)
+            return
+        }
+        let originalDisplayID = window?.displayID ?? actionDisplayID(focused: focused)
+        if let originalDisplayID { releaseDisplayChangeHoldForUserAction(on: originalDisplayID) }
+        let restoringSession = originalDisplayID.flatMap { focusRestores[$0]?.session }
+        cancelPendingFocusRestore(on: originalDisplayID)
         // The menu panel can still hold keyboard focus. Its halo waits until
         // focus returns to this window. A tab command picks its own window.
         if halo == .command, let focused, !action.isTabCommand {
@@ -1569,13 +1583,7 @@ final class BetterTileModel {
         case let .ready(plan):
             actionPlan = plan
         case .unavailable:
-            // A front application that stopped answering is named as the
-            // reason, not reported as having no window.
-            if case let .failure(error) = focusRead {
-                statusMessage = error.localizedDescription
-            } else {
-                statusMessage = "No eligible focused window."
-            }
+            statusMessage = "No eligible focused window."
             presentActionResult(
                 succeeded: false,
                 error: statusMessage,
@@ -1815,6 +1823,8 @@ final class BetterTileModel {
             target.desktopIsEmpty = desktop == .empty
             return target
         } catch {
+            statusMessage = error.localizedDescription
+            presentActionResult(succeeded: false, error: statusMessage, displayID: activeDisplayID)
             return nil
         }
     }
@@ -2478,11 +2488,12 @@ final class BetterTileModel {
     }
 
     func tileCurrentDisplay() {
-        let repairDisplayID = actionDisplayID()
-        if repairsAfterFocusRestore(on: repairDisplayID, { [weak self] in self?.tileCurrentDisplay() }) { return }
-        cancelPendingFocusRestore(on: repairDisplayID)
         do {
-            guard let focused = try system.focusedWindow() else {
+            let focused = try system.focusedWindow()
+            let repairDisplayID = actionDisplayID(focused: focused)
+            if repairsAfterFocusRestore(on: repairDisplayID, { [weak self] in self?.tileCurrentDisplay() }) { return }
+            cancelPendingFocusRestore(on: repairDisplayID)
+            guard let focused else {
                 statusMessage = "No eligible window or display."
                 presentActionResult(succeeded: false, error: statusMessage, displayID: activeDisplayID)
                 return
@@ -3580,10 +3591,14 @@ final class BetterTileModel {
     }
 
     @discardableResult
-    func refreshPermission(recoverWindows: Bool = true) -> Bool {
+    func refreshPermission(recoverWindows: Bool = true, recheckApplications: Bool = false) -> Bool {
         let trusted = system.requestAccessibilityPermission(prompt: false)
         let changed = trusted != hasAccessibilityPermission
+        let scope = trusted ? system.accessibilityScope : .unknown
+        let scopeChanged = trusted && scope != accessibilityScope
+        accessibilityScope = scope
         hasAccessibilityPermission = trusted
+        if trusted, accessibilityCheckMessage != nil { accessibilityCheckMessage = nil }
         if !trusted {
             settingsForeground.clear()
             workspaceInterrupted?(true)
@@ -3593,7 +3608,18 @@ final class BetterTileModel {
         syncSharedGestureMonitoring()
         syncLayoutWheelMonitoring()
 
-        guard changed else { return trusted }
+        guard changed else {
+            // Switching between two sets of selected apps keeps the same
+            // scope. Only retry declined registrations after a permission
+            // change, a visit to System Settings or an explicit recheck.
+            if scopeChanged, statusMessage == Self.scopedAccessMessage || statusMessage == Self.accessibilityGranted {
+                statusMessage = accessGrantMessage
+            }
+            if scopeChanged || (recheckApplications && trusted && scope != .allApplications) {
+                system.refreshApplicationObservers(repairingAccess: true)
+            }
+            return trusted
+        }
         if !trusted {
             cancelPaneApplicationRequest()
             tabbedTasks.values.forEach { $0.cancel() }
@@ -3608,7 +3634,7 @@ final class BetterTileModel {
             isWaitingForAccessibilityPermission = false
             permissionPollTask?.cancel()
             system.startWindowObservation()
-            statusMessage = Self.accessibilityGranted
+            statusMessage = accessGrantMessage
             workspaceResumed?()
             if recoverWindows { refreshActiveWindows(force: true) }
             focusFrame.refresh()
@@ -3621,27 +3647,39 @@ final class BetterTileModel {
         return trusted
     }
 
+    private var accessGrantMessage: String { hasScopedAccess ? Self.scopedAccessMessage : Self.accessibilityGranted }
+    static let scopedAccessMessage = "Only allowed apps can be managed. Review access in System Settings → Privacy & Security."
+
     func requestAccessibilityPermission() {
         guard !refreshPermission() else { return }
         _ = system.requestAccessibilityPermission(prompt: true)
-        // macOS shows its prompt only once; General then offers Accessibility settings instead.
         updateConfiguration { $0.accessibilityPromptRequested = true }
-        isWaitingForAccessibilityPermission = true
-        statusMessage = "Enable BetterTile in System Settings › Privacy & Security › Accessibility. Access will be detected automatically."
-        startPermissionPolling()
+        waitForAccessibilityPermission()
     }
 
     func openAccessibilitySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(url)
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+              NSWorkspace.shared.open(url) else {
+            accessibilityCheckMessage = "Open System Settings → Privacy & Security to review BetterTile’s access."
+            statusMessage = accessibilityCheckMessage
+            return
+        }
+        if !hasAccessibilityPermission { waitForAccessibilityPermission() }
+    }
+
+    private func waitForAccessibilityPermission() {
+        accessibilityCheckMessage = nil
         isWaitingForAccessibilityPermission = true
-        statusMessage = "Enable BetterTile in Accessibility. You do not need to remove and re-add a correctly signed build."
+        statusMessage = "Enable Accessibility access for BetterTile in System Settings → Privacy & Security."
         startPermissionPolling()
     }
 
     func recheckAccessibilityPermission() {
-        if !refreshPermission() {
-            statusMessage = "BetterTile is still disabled in System Settings › Privacy & Security › Accessibility."
+        if refreshPermission(recheckApplications: true) {
+            statusMessage = accessGrantMessage
+        } else {
+            accessibilityCheckMessage = "Access is still off. Turn on BetterTile in Privacy & Security, then check again."
+            statusMessage = accessibilityCheckMessage
         }
     }
 
@@ -4103,6 +4141,17 @@ final class BetterTileModel {
                 }
             })
         }
+        // A user may go straight from System Settings to the newly allowed
+        // app without bringing BetterTile to the front.
+        notificationTokens.append(workspaceCenter.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification,
+                                                                object: nil, queue: .main) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == "com.apple.systempreferences" else { return }
+            Task { @MainActor in
+                guard let self, !self.isShutDown else { return }
+                self.refreshPermission(recheckApplications: true)
+            }
+        })
         // After a wake at the lock screen, a different app becoming active means the user unlocked.
         notificationTokens.append(workspaceCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
             let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -4224,7 +4273,7 @@ final class BetterTileModel {
 
     private func refreshApplicationTopologyNow() {
         savedLayoutInventoryRevision &+= 1
-        system.refreshApplicationObservers()
+        system.refreshApplicationObservers(repairingAccess: false)
         dividerResize.hideAndCancel()
         refreshActiveWindows(force: true)
         refreshPaneApplicationWindowChoices()
@@ -8979,6 +9028,7 @@ final class BetterTileModel {
             }
             guard let self, !Task.isCancelled else { return }
             self.isWaitingForAccessibilityPermission = false
+            self.accessibilityCheckMessage = "Still waiting for access. Return to BetterTile or choose Check Again after enabling it."
         }
     }
 }
@@ -11139,7 +11189,8 @@ extension BetterTileModel {
     }
 
     func performTabbed(_ intent: TabbedUIIntent) {
-        if let id = actionDisplayID() { releaseDisplayChangeHoldForUserAction(on: id) }
+        // The Tabbed session owns the target. handleTabbed releases the
+        // hold on that display without consulting an unrelated front app.
         invalidateMenuPanelFocusReplay()
         guard let activeDisplayID else { return }
         handleTabbed(intent, on: activeDisplayID)

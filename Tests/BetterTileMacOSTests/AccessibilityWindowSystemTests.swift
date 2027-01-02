@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Testing
 @testable import BetterTileCore
 @testable import BetterTileMacOS
@@ -79,19 +80,23 @@ func targetedDisplayLookupsKeepScreenIdentityAndScale() throws {
         isHidden: false,
         includeHidden: false
     ))
+    #expect(!AccessibilityWindowSystem.shouldManageApplication(
+        processIdentifier: 44, ownProcessIdentifier: 42,
+        activationPolicy: .accessory, isHidden: false, includeHidden: false
+    ))
 }
 
 /// A failed read of a title-bar button, or of its enabled state, is not
 /// evidence for a popup verdict; only an absent attribute is.
-@Test(.macOSTestApplication) func popupButtonReadsMapFailuresToUnreadable() {
-    typealias System = AccessibilityWindowSystem
-    #expect(System.buttonState(reference: .attributeUnsupported, enabled: nil) == .missing)
-    #expect(System.buttonState(reference: .noValue, enabled: nil) == .missing)
-    #expect(System.buttonState(reference: .cannotComplete, enabled: nil) == .unreadable)
-    #expect(System.buttonState(reference: .success, enabled: (.success, false)) == .disabled)
-    #expect(System.buttonState(reference: .success, enabled: (.success, true)) == .enabled)
-    #expect(System.buttonState(reference: .success, enabled: (.attributeUnsupported, nil)) == .enabled)
-    #expect(System.buttonState(reference: .success, enabled: (.cannotComplete, nil)) == .unreadable)
+@Test(.macOSTestApplication) @MainActor func popupButtonReadsMapFailuresToUnreadable() {
+    let access = FocusAccess()
+    #expect(access.buttonState(reference: .attributeUnsupported, enabled: nil) == .missing)
+    #expect(access.buttonState(reference: .noValue, enabled: nil) == .missing)
+    #expect(access.buttonState(reference: .cannotComplete, enabled: nil) == .unreadable)
+    #expect(access.buttonState(reference: .success, enabled: (.success, false)) == .disabled)
+    #expect(access.buttonState(reference: .success, enabled: (.success, true)) == .enabled)
+    #expect(access.buttonState(reference: .success, enabled: (.attributeUnsupported, nil)) == .enabled)
+    #expect(access.buttonState(reference: .success, enabled: (.cannotComplete, nil)) == .unreadable)
 }
 
 /// The adapter's targeted-read entry point keeps the recorded name of a launch while
@@ -448,12 +453,114 @@ private func workspaceWindow(_ pid: pid_t) -> WindowSnapshot {
     #expect(clamped.learnedSizes[id] == BTSize(width: 620, height: 0))
 }
 
-@Test(.macOSTestApplication) func focusFallbackConfirmsASmallerMinimumBeforeReturning() {
+/// A window-less app can fall back to a recent app. A refusal, even in an
+/// optional field of a usable snapshot, ends this lookup only.
+@Test(.macOSTestApplication) @MainActor
+func focusDenialStopsBeforeAnotherApplication() throws {
+    let access = FocusAccess()
+    let name: (pid_t) -> String? = { $0 == 11 ? "My Accessibility App" : nil }
+    let refusal = FocusAccess.refusal(for: name(11))
+    let feedback = ResultPillFeedback.failure(refusal.localizedDescription)
+    #expect(feedback.message == "Accessibility required")
+    #expect(feedback.detail?.contains("My Accessibility App") == true)
+    var diagnostics = DiagnosticsResultLog()
+    diagnostics.record(feedback)
+    #expect(diagnostics.entries == [.init(kind: .failure, message: "Accessibility required")])
+    let pids: [pid_t] = [11, 22]
+    var attempted: [pid_t] = []
+    var error = AXError.apiDisabled
+    let denied = try #require(AXValueCreate(.axError, &error))
+    for batch in [false, true] {
+        attempted = []
+        #expect(throws: refusal) {
+            try access.firstWindow(in: pids, name: name) { pid -> pid_t? in
+                attempted.append(pid)
+                if pid == 11 {
+                    if batch { access.recordBatch(["window", denied]) }
+                    else { access.record(.apiDisabled); return nil }
+                }
+                return pid
+            }
+        }
+        #expect(attempted == [11])
+        #expect(try access.firstWindow(in: pids, name: name) { $0 } == 11)
+    }
+    // Do not keep asking the same app for its main window or its window list.
+    let order = [kAXFocusedWindowAttribute, kAXMainWindowAttribute, kAXWindowsAttribute, "window 1"]
+    for (index, deniedRead) in order.enumerated() {
+        var requests: [String] = []
+        func request(_ key: String) -> Bool {
+            requests.append(key)
+            if key == deniedRead { access.record(.apiDisabled); return false }
+            return true
+        }
+        #expect(throws: refusal) {
+            try access.firstWindow(in: pids, name: name) { _ in
+                access.candidateWindow(attribute: { key -> Int? in
+                    _ = request(key)
+                    return nil
+                }, windows: {
+                    request(kAXWindowsAttribute) ? [1, 2] : []
+                }, needsConfirmation: { _ in false }) { number in
+                    _ = request("window \(number)")
+                    return nil
+                }
+            }
+        }
+        #expect(requests == Array(order.prefix(through: index)))
+    }
+    // When AXModal is denied the default false must not become a lifetime verdict.
+    var cached: PopupWindowClassifier.Verdict?
+    func classify(_ modal: AXError, deniedState: Bool = false) -> PopupWindowClassifier.Verdict {
+        if let cached { return cached }
+        let start = access.refusals
+        if deniedState { access.recordBatch(["AXWindow", denied]) }
+        let verdict = access.popupVerdict(since: start) {
+            guard let modal = access.modalState(modal, value: true) else { return nil }
+            return .init(subrole: "AXStandardWindow", fullScreenButton: .enabled, closeButton: .enabled,
+                         minimizeButton: .enabled, isModal: modal)
+        }
+        if verdict != .undetermined { cached = verdict }
+        return verdict
+    }
+    #expect(classify(.noValue, deniedState: true) == .undetermined)
+    #expect(classify(.cannotComplete) == .undetermined)
+    #expect(classify(.apiDisabled) == .undetermined)
+    #expect(throws: refusal) {
+        try access.firstWindow(in: pids, name: name) { _ in classify(.apiDisabled) }
+    }
+    #expect(cached == nil)
+    #expect(try access.firstWindow(in: pids, name: name) { _ in classify(.success) } == .popup)
+    cached = nil
+    #expect(classify(.attributeUnsupported) == .window)
+    for reference in [AXError.success, .apiDisabled] {
+        #expect(throws: refusal) {
+            try access.firstWindow(in: pids, name: name) { pid -> pid_t? in
+                let enabled: (AXError, Bool?)? = reference == .success ? (.apiDisabled, nil) : nil
+                #expect(access.buttonState(reference: reference, enabled: enabled) == .unreadable)
+                return pid
+            }
+        }
+    }
+    #expect(throws: refusal) {
+        try access.firstWindow(in: pids, name: name) { _ -> pid_t? in
+            access.record(.apiDisabled)
+            throw WindowSystemError.operationFailed("Stopped responding")
+        }
+    }
+    let ordinary: pid_t? = try access.firstWindow(in: pids, name: name) { pid in
+        if pid == 11 { access.record(.noValue); return nil }
+        return pid
+    }
+    #expect(ordinary == 22)
+}
+
+@Test(.macOSTestApplication) @MainActor func focusFallbackConfirmsASmallerMinimumBeforeReturning() {
     let id = WindowID(rawValue: "resized")
     let frame = BTRect(x: 0, y: 0, width: 400, height: 500)
     var learner = WindowMinimumSizeLearner(learnedSizes: [id: BTSize(width: 600, height: 450)])
     var reads = 0
-    let result = AccessibilityWindowSystem.firstFocusFallback(in: [id], needsConfirmation: {
+    let result = FocusAccess().candidateWindow(attribute: { _ in nil }, windows: { [id] }, needsConfirmation: {
         learner.needsSizeConfirmation(for: $0)
     }) { candidate in
         reads += 1
@@ -464,5 +571,19 @@ private func workspaceWindow(_ pid: pid_t) -> WindowSnapshot {
     #expect(reads == 2)
     #expect(result?.constraints.minimumSize == BTSize(width: 400, height: 450))
     #expect(learner.applicationSizes["fixture"] == BTSize(width: 400, height: 450))
+
+    // Neither a focused read nor a confirmation may return a partial snapshot.
+    for deniedAt in [1, 2] {
+        let access = FocusAccess()
+        reads = 0
+        let refused = access.candidateWindow(attribute: { _ in deniedAt == 1 ? id : nil },
+                                             windows: { [id] }, needsConfirmation: { _ in true }) { _ in
+            reads += 1
+            if reads == deniedAt { access.record(.apiDisabled) }
+            return result
+        }
+        #expect(refused == nil)
+        #expect(reads == deniedAt)
+    }
 }
 

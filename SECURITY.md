@@ -88,8 +88,13 @@ stops saving for that session. See
 
 ## Permissions
 
-BetterTile needs Accessibility to move and resize windows. Two optional
-features introduced in 0.7.5 share the macOS Screen Recording grant. Each
+BetterTile needs Accessibility to move and resize windows. On macOS 27.3
+or later, System Settings may offer [a choice of apps](https://support.apple.com/en-us/149699).
+Select the apps whose windows you want BetterTile to manage. A grant for one
+app does not guarantee access to another. You can review your selection in
+Privacy & Security. BetterTile does not need Full Disk Access.
+
+Two optional features introduced in 0.7.5 share the macOS Screen Recording grant. Each
 has its own opt-in.
 
 - **Enable Window Previews…** can request access for pictures of individual
@@ -147,8 +152,10 @@ Extensions, select By App. Click the info button next to BetterTile, then turn
 off Dock Tile. See the [Dock tile plug-in
 disclosure](docs/SECURITY_DISCLOSURES.md#dock-tile-plug-in).
 
-A small set of read-only private observations is approved for macOS 26. They
-join Accessibility windows to window IDs, read stated minimum window sizes, and
+The [original approval](https://github.com/LMC-Karma/BetterTile/issues/32)
+for read-only private observations covers macOS 26. The runtime checks also
+run on later versions, including macOS 27. These observations join
+Accessibility windows to window IDs, read stated minimum window sizes, and
 read Spaces membership. BetterTile finds them at runtime. A missing symbol or an
 invalid value uses the public fallback and never stops BetterTile from
 launching. The approved list, validation, and fallbacks are in

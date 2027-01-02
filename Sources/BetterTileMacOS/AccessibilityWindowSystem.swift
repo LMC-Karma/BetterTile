@@ -4,6 +4,119 @@ import BetterTileCore
 import os
 import Synchronization
 
+/// A denied attribute can look exactly like a missing window to the snapshot
+/// reader. Keep that distinction until the whole candidate has been read.
+/// No decision or target survives the synchronous lookup.
+@MainActor
+final class FocusAccess {
+    // A read can be part of both a background snapshot and a focus lookup.
+    // Each remembers its own starting value. No app or window is retained.
+    private(set) var refusals: UInt64 = 0
+
+    @discardableResult
+    func record(_ result: AXError) -> AXError {
+        if result == .apiDisabled { refusals &+= 1 }
+        return result
+    }
+
+    /// A successful multi-attribute read can carry an error for one key.
+    func recordBatch(_ values: [Any]) {
+        for raw in values {
+            let value = raw as CFTypeRef
+            guard CFGetTypeID(value) == AXValueGetTypeID() else { continue }
+            let attribute = value as! AXValue
+            var error = AXError.success
+            if AXValueGetType(attribute) == .axError,
+               AXValueGetValue(attribute, .axError, &error), error == .apiDisabled {
+                record(error)
+                return
+            }
+        }
+    }
+
+    /// Maps the reads of a title-bar button to its state. Only an absent
+    /// attribute means absent; any other failed read is unreadable, so the
+    /// window is judged again later.
+    func buttonState(reference: AXError, enabled: (error: AXError, value: Bool?)?) -> PopupWindowClassifier.ButtonState {
+        switch record(reference) {
+        case .success: break
+        case .attributeUnsupported, .noValue: return .missing
+        default: return .unreadable
+        }
+        guard let enabled else { return .missing }
+        switch record(enabled.error) {
+        case .success: return enabled.value == false ? .disabled : .enabled
+        // A button without an enabled state can be pressed.
+        case .attributeUnsupported, .noValue: return .enabled
+        default: return .unreadable
+        }
+    }
+
+    /// Only an absent modal attribute means false. A failed read cannot
+    /// decide whether a window should float for the rest of its lifetime.
+    func modalState(_ error: AXError, value: Bool?) -> Bool? {
+        switch record(error) {
+        case .success: return value
+        case .attributeUnsupported, .noValue: return false
+        default: return nil
+        }
+    }
+
+    func popupVerdict(since start: UInt64, read: () -> PopupWindowClassifier.Attributes?) -> PopupWindowClassifier.Verdict {
+        guard let attributes = read(), refusals == start else { return .undetermined }
+        return PopupWindowClassifier.classify(attributes)
+    }
+
+    /// Only a missing window can justify trying another source of focus.
+    func candidateWindow<Element>(
+        attribute: (String) -> Element?, windows: () -> [Element],
+        needsConfirmation: (WindowID) -> Bool, read: (Element) -> WindowSnapshot?
+    ) -> WindowSnapshot? {
+        let start = refusals
+        func snapshot(_ window: Element) -> WindowSnapshot? {
+            guard refusals == start else { return nil }
+            let value = read(window)
+            return refusals == start ? value : nil
+        }
+
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            if let window = attribute(name), let result = snapshot(window) { return result }
+            guard refusals == start else { return nil }
+        }
+        for window in windows() {
+            if let result = snapshot(window) {
+                // Keep the second independent sample when it can change a size bound.
+                return needsConfirmation(result.id) ? snapshot(window) : result
+            }
+            guard refusals == start else { return nil }
+        }
+        return nil
+    }
+
+    func firstWindow<T>(
+        in candidates: [pid_t],
+        name: (pid_t) -> String?,
+        read: (pid_t) throws -> T?
+    ) throws -> T? {
+        let start = refusals
+        for pid in candidates {
+            // A later error must not mask a denial during the same read.
+            let result = Result { try read(pid) }
+            guard refusals == start else { throw Self.refusal(for: name(pid)) }
+            if let window = try result.get() { return window }
+        }
+        return nil
+    }
+
+    nonisolated static let refusalPrefix = "BetterTile can’t control "
+
+    static func refusal(for name: String?) -> WindowSystemError {
+        let label = name?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        let app = label.isEmpty ? "this app" : String(label.prefix(48))
+        return .operationFailed(refusalPrefix + app + ". Review its access in System Settings → Privacy & Security.")
+    }
+}
+
 @MainActor
 public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventSource, CreatedWindowReading, LaunchedApplicationReading, GestureFrameSampling {
     private static let signposter = OSSignposter(
@@ -149,6 +262,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     private var minimumSizeLearner = WindowMinimumSizeLearner()
     private let dockSpaceReader = DockSpaceReader()
     private var recentApplicationPIDs: [pid_t] = []
+    private let focusAccess = FocusAccess()
     private var activationObserver: NSObjectProtocol?
     private var displayReconfigurationHandler: (@MainActor (CGDisplayChangeSummaryFlags) -> Void)?
     private var isMonitoringDisplayReconfiguration = false
@@ -264,9 +378,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         synchronizeObservers()
     }
 
-    public func refreshApplicationObservers() {
+    public func refreshApplicationObservers(repairingAccess: Bool = false) {
         guard AXIsProcessTrusted() else { return }
-        synchronizeObservers()
+        synchronizeObservers(repairingAccess: repairingAccess)
         retryPendingEnhancedUserInterfaceRestores()
     }
 
@@ -285,6 +399,29 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     public func requestAccessibilityPermission(prompt: Bool) -> Bool {
         let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
+    }
+
+    public var accessibilityScope: AccessibilityScope {
+        if #available(macOS 27.3, *) {
+            guard let all = Self.mayControl(bundle: nil) else { return .unknown }
+            return all ? .allApplications : .selectedApplications
+        }
+        return .allApplications
+    }
+
+    /// Xcode 26.6 does not declare these constants. A build using the older
+    /// SDK still stops on an actual denial, even after a positive trust check.
+    /// Only the scope check asks about all apps. Never prompt here.
+    private static func mayControl(bundle: String?) -> Bool? {
+        #if compiler(>=6.4.4)
+        if #available(macOS 27.3, *) {
+            let target = bundle as CFString? ?? kAXTrustedCheckTargetAllApplications
+            return AXIsProcessTrustedWithOptions([
+                kAXTrustedCheckOptionTargetBundleIdentifier as String: target
+            ] as CFDictionary)
+        }
+        #endif
+        return nil
     }
 
     public func resetCachedWindows() {
@@ -424,37 +561,32 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
 
         let availableDisplays = snapshotDisplays()
-        for pid in candidates {
-            guard let application = NSWorkspace.shared.runningApplications.first(where: {
-                $0.processIdentifier == pid
-            }),
-            Self.shouldManageApplication(
+        let focused: WindowSnapshot? = try focusAccess.firstWindow(in: candidates, name: {
+            self.runningApplicationLookup($0)?.localizedName
+        }) { pid in
+            guard pid != getpid(), let application = runningApplicationLookup(pid),
+                  !application.isTerminated else { return nil }
+            guard Self.shouldManageApplication(
                 processIdentifier: application.processIdentifier,
                 ownProcessIdentifier: getpid(),
                 activationPolicy: application.activationPolicy,
                 isHidden: application.isHidden,
                 includeHidden: false
             )
-            else { continue }
+            else { return nil }
 
+            // Only a managed app can be the target. Without a bundle
+            // identifier the actual read decides, as on older SDKs.
+            if let bundle = application.bundleIdentifier, Self.mayControl(bundle: bundle) == false {
+                throw FocusAccess.refusal(for: application.localizedName)
+            }
             let appElement = makeApplicationElement(pid: pid)
             let applicationInstance = applicationInstance(for: application)
-            for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-                if let window: AXUIElement = value(attribute, from: appElement),
-                   let snapshot = snapshot(
-                       window,
-                       application: applicationInstance,
-                       bundleIdentifier: application.bundleIdentifier,
-                       displays: availableDisplays
-                   ),
-                   let classified = classifyByNativeMembership(snapshot) {
-                    retainRecent(classified.id)
-                    registerWindowNotifications(window, snapshot: classified)
-                    return classified
-                }
-            }
-            let windows: [AXUIElement] = value(kAXWindowsAttribute, from: appElement) ?? []
-            if let snapshot = Self.firstFocusFallback(in: windows, needsConfirmation: {
+            if let snapshot = focusAccess.candidateWindow(attribute: { attribute -> AXUIElement? in
+                self.value(attribute, from: appElement)
+            }, windows: {
+                self.value(kAXWindowsAttribute, from: appElement) ?? []
+            }, needsConfirmation: {
                 self.minimumSizeLearner.needsSizeConfirmation(for: $0)
             }, read: {
                 self.snapshot(
@@ -464,10 +596,6 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
                     displays: availableDisplays
                 ).flatMap(self.classifyByNativeMembership)
             }) {
-                retainRecent(snapshot.id)
-                if let element = elements[snapshot.id] {
-                    registerWindowNotifications(element, snapshot: snapshot)
-                }
                 return snapshot
             }
             // A front application that stopped answering still has the
@@ -476,22 +604,15 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             if pid == frontmostPID, Self.isUnresponsive(pid) {
                 throw WindowSystemError.operationFailed(Self.unresponsiveApplicationMessage)
             }
+            return nil
         }
-        return nil
-    }
-
-    /// A lazy compactMap followed by first can read the matching window
-    /// twice. Each read queries Accessibility and updates window metadata.
-    nonisolated static func firstFocusFallback<Element>(
-        in windows: [Element], needsConfirmation: (WindowID) -> Bool,
-        read: (Element) -> WindowSnapshot?
-    ) -> WindowSnapshot? {
-        for window in windows {
-            guard let snapshot = read(window) else { continue }
-            // Keep the second independent sample when it can change a size bound.
-            return needsConfirmation(snapshot.id) ? read(window) : snapshot
+        if let focused {
+            retainRecent(focused.id)
+            if let element = elements[focused.id] {
+                registerWindowNotifications(element, snapshot: focused)
+            }
         }
-        return nil
+        return focused
     }
 
     /// Windows that the last complete sweep did not return, although its
@@ -1328,7 +1449,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     /// Installs a missing observer, or registers a missing application-level
     /// notification again. A registration can fail while an application is
-    /// still starting, and nothing else retries it.
+    /// still starting or before the user allows access to it.
     private func ensureApplicationObservation(_ pid: pid_t) {
         guard let observer = observers[pid] else {
             if launchRecords[pid] != nil { installObserver(for: pid) }
@@ -2544,7 +2665,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         return true
     }
 
-    private func synchronizeObservers() {
+    private func synchronizeObservers(repairingAccess: Bool = false) {
         let interval = Self.signposter.beginInterval("synchronizeObservers")
         defer { Self.signposter.endInterval("synchronizeObservers", interval) }
         let runningApplications = NSWorkspace.shared.runningApplications
@@ -2579,8 +2700,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             removeCachedState(for: identities.remove(processIdentifier: pid))
             launchRecords.removeValue(forKey: pid)
         }
-        for application in applications where observers[application.processIdentifier] == nil {
-            installObserver(for: application.processIdentifier)
+        for application in applications {
+            let pid = application.processIdentifier
+            guard repairingAccess || observers[pid] == nil else { continue }
+            if let bundle = application.bundleIdentifier, Self.mayControl(bundle: bundle) == false {
+                if observers[pid] != nil { removeObserver(for: pid) }
+                continue
+            }
+            ensureApplicationObservation(pid)
         }
     }
 
@@ -2844,6 +2971,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             }
         }
         #endif
+        let start = focusAccess.refusals
         guard let (attributes, frame, display) = Self.snapshotGeometry(
             snapshotAttributes(element), displays: availableDisplays, unreadable: unreadable
         ) else { return nil }
@@ -2937,7 +3065,8 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             isFullScreen: attributes.fullScreen,
             isHidden: false,
             isFloating: WindowFloatingClassifier.isFloating(subrole: attributes.subrole)
-                || popupVerdict(for: id, element: element, attributes: attributes, bundleIdentifier: bundleIdentifier) == .popup
+                || popupVerdict(for: id, element: element, attributes: attributes, bundleIdentifier: bundleIdentifier,
+                                since: start) == .popup
         )
     }
 
@@ -2946,18 +3075,23 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     /// A window's buttons change while a sheet is attached, so a decided
     /// verdict is kept for the window's lifetime.
     private func popupVerdict(
-        for id: WindowID, element: AXUIElement, attributes: SnapshotAttributes, bundleIdentifier: String?
+        for id: WindowID, element: AXUIElement, attributes: SnapshotAttributes, bundleIdentifier: String?, since start: UInt64
     ) -> PopupWindowClassifier.Verdict {
         if let cached = metadata.popupVerdicts[id] { return cached }
-        let verdict = PopupWindowClassifier.classify(PopupWindowClassifier.Attributes(
-            subrole: attributes.subrole,
-            fullScreenButton: buttonState(kAXFullScreenButtonAttribute, of: element),
-            closeButton: buttonState(kAXCloseButtonAttribute, of: element),
-            minimizeButton: buttonState(kAXMinimizeButtonAttribute, of: element),
-            isModal: value("AXModal", from: element) ?? false,
-            isMinimized: attributes.minimized || attributes.fullScreen,
-            bundleIdentifier: bundleIdentifier
-        ))
+        let verdict = focusAccess.popupVerdict(since: start) {
+            var raw: CFTypeRef?
+            let error = Self.gatedCall(element) { AXUIElementCopyAttributeValue(element, "AXModal" as CFString, &raw) }
+            guard let modal = focusAccess.modalState(error, value: raw as? Bool) else { return nil }
+            return PopupWindowClassifier.Attributes(
+                subrole: attributes.subrole,
+                fullScreenButton: buttonState(kAXFullScreenButtonAttribute, of: element),
+                closeButton: buttonState(kAXCloseButtonAttribute, of: element),
+                minimizeButton: buttonState(kAXMinimizeButtonAttribute, of: element),
+                isModal: modal,
+                isMinimized: attributes.minimized || attributes.fullScreen,
+                bundleIdentifier: bundleIdentifier
+            )
+        }
         if verdict != .undetermined { metadata.popupVerdicts[id] = verdict }
         return verdict
     }
@@ -2965,33 +3099,20 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     private func buttonState(_ attribute: String, of element: AXUIElement) -> PopupWindowClassifier.ButtonState {
         var raw: CFTypeRef?
         let reference = AXUIElementCopyAttributeValue(element, attribute as CFString, &raw)
-        guard reference == .success else { return Self.buttonState(reference: reference, enabled: nil) }
+        guard reference == .success else { return focusAccess.buttonState(reference: reference, enabled: nil) }
         guard let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .missing }
         var enabled: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(unsafeDowncast(raw, to: AXUIElement.self), kAXEnabledAttribute as CFString, &enabled)
-        return Self.buttonState(reference: reference, enabled: (error, enabled as? Bool))
-    }
-
-    /// Maps the reads of a title-bar button to its state. Only an absent
-    /// attribute means absent; any other failed read is unreadable, so the
-    /// window is judged again later.
-    nonisolated static func buttonState(reference: AXError, enabled: (error: AXError, value: Bool?)?) -> PopupWindowClassifier.ButtonState {
-        switch reference {
-        case .success: break
-        case .attributeUnsupported, .noValue: return .missing
-        default: return .unreadable
-        }
-        guard let enabled else { return .missing }
-        switch enabled.error {
-        case .success: return enabled.value == false ? .disabled : .enabled
-        // A button without an enabled state can be pressed.
-        case .attributeUnsupported, .noValue: return .enabled
-        default: return .unreadable
-        }
+        return focusAccess.buttonState(reference: reference, enabled: (error, enabled as? Bool))
     }
 
     private func snapshotAttributes(_ element: AXUIElement) -> SnapshotAttributes? {
-        if let attributes = batchedSnapshotAttributes(element) { return attributes }
+        let start = focusAccess.refusals
+        let batch = batchedSnapshotAttributes(element)
+        // An unsupported batch may be read one field at a time. A refusal
+        // invalidates even a partial answer and rules out further reads.
+        guard focusAccess.refusals == start else { return nil }
+        if let batch { return batch }
         guard let role: String = value(kAXRoleAttribute, from: element),
               let position: CGPoint = axValue(
                   kAXPositionAttribute,
@@ -3023,9 +3144,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
         let names = privateAPIsDisabled
             ? Array(Self.snapshotAttributeNames.prefix(7))
             : Self.snapshotAttributeNames
-        let error = Self.gatedCall(element) {
+        let error = focusAccess.record(Self.gatedCall(element) {
             AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &copiedValues)
-        }
+        })
         guard error == .success,
               let values = copiedValues as? [Any],
               values.count == names.count
@@ -3033,6 +3154,7 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
             logBatchFallbackOnce(reason: "batch request unavailable")
             return nil
         }
+        focusAccess.recordBatch(values)
         let parsed = Self.parsedBatchedSnapshotAttributes(
             values + Array(repeating: NSNull(), count: Self.snapshotAttributeNames.count - values.count)
         )
@@ -3368,8 +3490,9 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
 
     private func value<T>(_ attribute: String, from element: AXUIElement) -> T? {
         var rawValue: CFTypeRef?
-        guard Self.gatedCall(element, { AXUIElementCopyAttributeValue(element, attribute as CFString, &rawValue) }) == .success
-        else { return nil }
+        guard focusAccess.record(Self.gatedCall(element) {
+            AXUIElementCopyAttributeValue(element, attribute as CFString, &rawValue)
+        }) == .success else { return nil }
         return rawValue as? T
     }
 
@@ -3400,12 +3523,14 @@ public final class AccessibilityWindowSystem: TargetedWindowSystem, WindowEventS
     }
 
     /// Whether an attribute can be set, or nil when the application did not
-    /// answer in time or is held as unresponsive.
+    /// answer in time, refused access or is held as unresponsive.
     private func settable(_ attribute: String, on element: AXUIElement) -> Bool? {
         var settable = DarwinBoolean(false)
-        switch Self.gatedCall(element, { AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) }) {
+        switch focusAccess.record(Self.gatedCall(element) {
+            AXUIElementIsAttributeSettable(element, attribute as CFString, &settable)
+        }) {
         case .success: return settable.boolValue
-        case .cannotComplete: return nil
+        case .cannotComplete, .apiDisabled: return nil
         default: return false
         }
     }
