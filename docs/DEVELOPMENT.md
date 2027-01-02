@@ -608,7 +608,9 @@ tests with no progress and delays on the main thread or task pool. It
 leaves the test timeouts and pass criteria unchanged.
 
 After `swift build --build-tests`, `Tools/ci/run-tests.sh LOG_DIRECTORY` runs
-the products at the same time, as CI does. The second App half skips the same
+the products concurrently, as CI does. Startup is staggered because even a
+prebuilt test run can open SwiftPM's build database. Each process must start
+its tests or exit before the next process starts. The second App half skips the same
 pattern that the first half selects, so no test is left out. Every part must
 report a complete passing summary. The script prints each line at once with the
 name of its part, so a part that hangs shows where it stopped. It exits with an

@@ -53,6 +53,20 @@ printf '%s\n' "$call" >> "$TEST_COMPLETION_CALLS"
 printf '%s\n' "${BETTERTILE_TEST_SHADER_DIRECTORY:-}" > "$TEST_COMPLETION_SHADER"
 [[ -f "$BETTERTILE_TEST_SHADER_DIRECTORY/BetterTile_BetterTileMacOS.bundle/Contents/Resources/default.metallib" ]] ||
     { echo 'No compiled shader before swift test.' >&2; exit 1; }
+if [[ -n ${TEST_COMPLETION_STARTUP:-} ]]; then
+    # Only one process can attach the build database. Keep the actual tests
+    # running until all four parts have launched.
+    mkdir "$TEST_COMPLETION_STARTUP" 2>/dev/null || { echo 'build.db: database is locked' >&2; exit 1; }
+    sleep 0.2
+    rmdir "$TEST_COMPLETION_STARTUP"
+    cat "$TEST_COMPLETION_FIXTURE"
+    for (( attempt = 0; attempt < 100; attempt++ )); do
+        [[ $(wc -l < "$TEST_COMPLETION_CALLS") -eq 4 ]] && exit 0
+        sleep 0.05
+    done
+    echo 'Test products did not overlap.' >&2
+    exit 1
+fi
 if [[ -n $filter && -f "$TEST_COMPLETION_FIXTURES/$filter" ]]; then
     cat "$TEST_COMPLETION_FIXTURES/$filter"
 else
@@ -175,6 +189,13 @@ printf '%s\n' "unset [test] [--skip-build] [--ignore-lock] [--filter] [BetterTil
     sort > "$work/expected-calls"
 cmp "$work/expected-calls" "$work/sorted-calls" || { echo 'Unexpected CI test calls:' >&2; cat "$work/calls" >&2; exit 1; }
 [[ $(grep -c '^[A-Za-z0-9-]*: exit 0\. .*Test run with' "$work/ci-output") == 4 ]] || { echo 'CI runner lost a part.' >&2; exit 1; }
+# Reuse the logs above. A stale start line must not admit another startup.
+TEST_COMPLETION_STARTUP="$work/database" ci_run || { cat "$work/ci-output" >&2; exit 1; }
+# Failure before the first test must not prevent the other parts from running.
+: > "$work/fixtures/$half"
+if ci_run; then echo 'CI runner accepted a missing start.' >&2; exit 1; fi
+[[ $(grep -c '^[A-Za-z0-9-]*: exit 0\. ' "$work/ci-output") == 3 ]] || exit 1
+rm "$work/fixtures/$half"
 # Lines of a part that is still running reach the CI log at once.
 printf '%s\n' '◇ Test run started.' 'watchdog: still running' > "$work/fixtures/BetterTileCoreTests"
 cp "$work/bin/swift" "$work/swift-stub"
