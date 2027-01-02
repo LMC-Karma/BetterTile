@@ -23,10 +23,12 @@ start() {
     local name="$1" log="$logs/$1.log" pid
     shift
     : > "$log" || exit 1
-    # Print every line at once, with the name of its part. A part that hangs then
-    # still shows its last test and the watchdog's report in the CI log.
-    Tools/test.sh "$log" --expected-runs 1 --skip-build --ignore-lock "$@" 2>&1 |
-        awk -v name="$name" '{ print "[" name "] " $0; fflush() }' &
+    # Wait on a shell that runs the pipeline in the foreground. On macOS Bash
+    # 3.2, waiting on awk alone can hide a signal that killed the test shell.
+    (
+        Tools/test.sh "$log" --expected-runs 1 --skip-build --ignore-lock "$@" 2>&1 |
+            awk -v name="$name" '{ print "[" name "] " $0; fflush() }'
+    ) &
     pid=$!
     names+=("$name")
     pids+=("$pid")

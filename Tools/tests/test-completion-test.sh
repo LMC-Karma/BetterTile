@@ -220,4 +220,18 @@ for part in BetterTileCoreTests BetterTileMacOSTests "$half" BetterTileAppTests;
     if ci_run; then echo "CI runner accepted an unfinished $part." >&2; exit 1; fi
     rm "$work/fixtures/$part"
 done
+# If the test shell dies, awk can still exit successfully after printing its log.
+mkdir -p "$work/terminated/Tools/ci"
+cp "$tools/ci/run-tests.sh" "$work/terminated/Tools/ci/"
+cat > "$work/terminated/Tools/test.sh" <<'STUB'
+#!/bin/bash
+cat "$TEST_COMPLETION_FIXTURE" | tee "$1"
+if [[ $1 == */App-1.log ]]; then kill -TERM "$$"; fi
+STUB
+chmod +x "$work/terminated/Tools/test.sh"
+if "$work/terminated/Tools/ci/run-tests.sh" "$work/ci" > "$work/ci-output" 2>&1; then
+    echo 'CI runner lost the terminated test shell.' >&2
+    exit 1
+fi
+grep -q '^App-1: exit 143\.' "$work/ci-output"
 echo 'test completion checks passed'
