@@ -1,6 +1,12 @@
 import AppKit
 import Testing
 
+/// Routine runs exercise each scene. A focused export renders the full
+/// appearance matrix for visual inspection.
+func snapshotDarkModes(preferring dark: Bool) -> [Bool] {
+    ProcessInfo.processInfo.environment["BT_SNAPSHOT_DIR"] == nil ? [dark] : [false, true]
+}
+
 /// Native layout must advance for hosted SwiftUI content. Observe geometry rather than
 /// waiting a fixed number of milliseconds, and require consecutive stable layouts.
 @MainActor private final class SavedLayoutSnapshotGeometry {

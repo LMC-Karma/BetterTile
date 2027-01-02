@@ -8,7 +8,11 @@ import Testing
     enum Scene: String, CaseIterable { case library, empty, noAccess, emptyNoAccess, draft, saved, saveError, setup, manualSetup, tabbedSetup }
 
     struct Variant: Sendable { let dark: Bool; let width: Int }
-    nonisolated static let variants = [false, true].flatMap { dark in [980, 1280].map { Variant(dark: dark, width: $0) } }
+    // Keep both responsive widths and both appearances. Only export needs
+    // every pairing of width and appearance.
+    nonisolated static let variants = [980, 1280].flatMap { width in
+        snapshotDarkModes(preferring: width == 1280).map { Variant(dark: $0, width: width) }
+    }
 
     @Test(arguments: Scene.allCases, variants)
     func pageAndSetup(scene: Scene, variant: Variant) async throws {

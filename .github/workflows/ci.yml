@@ -51,7 +51,7 @@ jobs:
             exit 0
           fi
 
-          changed=$(git diff --name-only "$BASE" "$HEAD")
+          changed=$(git diff --no-renames --name-only "$BASE" "$HEAD")
           echo "Changed files:"
           echo "$changed" | sed 's/^/  /'
 
@@ -63,8 +63,9 @@ jobs:
           code=$(printf '%s\n' "$changed" \
             | grep -vE '(^docs/|^\.github/ISSUE_TEMPLATE/|\.md$)' \
             || true)
-          bundled=$(printf '%s\n' "$changed" | grep -xE 'THIRD_PARTY_NOTICES\.md' || true)
-          code="$code$bundled"
+          # Core tests also check the examples in the Saved Layouts guide.
+          inputs=$(printf '%s\n' "$changed" | grep -xE '(THIRD_PARTY_NOTICES|docs/SAVED_LAYOUTS)\.md' || true)
+          code="$code$inputs"
 
           if [ -n "$code" ]; then
             echo "Build-affecting paths changed, running the full suite."

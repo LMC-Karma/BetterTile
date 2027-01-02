@@ -13,24 +13,36 @@ fi
 cd "$(dirname "$0")/../.."
 logs="$1"
 mkdir -p "$logs"
-first_half='BetterTileAppTests\.[A-R]'
+# Include Settings suites and file-level tests that start with a lowercase
+# letter here. This balances rendering and model work across both processes.
+first_half='BetterTileAppTests\.([A-R]|Settings|[a-z])'
 
 names=()
 pids=()
 start() {
-    local name="$1"
+    local name="$1" log="$logs/$1.log" pid
     shift
-    # Print every line at once, with the name of its part. A part that hangs then
-    # still shows its last test and the watchdog's report in the CI log.
-    Tools/test.sh "$logs/$name.log" --expected-runs 1 --skip-build --ignore-lock "$@" 2>&1 |
-        awk -v name="$name" '{ print "[" name "] " $0; fflush() }' &
+    : > "$log" || exit 1
+    # Wait on a shell that runs the pipeline in the foreground. On macOS Bash
+    # 3.2, waiting on awk alone can hide a signal that killed the test shell.
+    (
+        Tools/test.sh "$log" --expected-runs 1 --skip-build --ignore-lock "$@" 2>&1 |
+            awk -v name="$name" '{ print "[" name "] " $0; fflush() }'
+    ) &
+    pid=$!
     names+=("$name")
-    pids+=("$!")
+    pids+=("$pid")
+    # Even --skip-build can open SwiftPM's build.db. Let one process finish
+    # startup before the next enters it. Collect every exit status below.
+    while kill -0 "$pid" 2>/dev/null && ! grep -q 'Test run started\.' "$log"; do
+        sleep 0.05
+    done
 }
-start Core --filter BetterTileCoreTests
-start MacOS --filter BetterTileMacOSTests
+# Start the longest parts first so their tests overlap the remaining starts.
 start App-1 --filter "$first_half"
 start App-2 --filter BetterTileAppTests --skip "$first_half"
+start MacOS --filter BetterTileMacOSTests
+start Core --filter BetterTileCoreTests
 
 failed=0
 statuses=()

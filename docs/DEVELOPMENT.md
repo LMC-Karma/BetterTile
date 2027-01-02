@@ -608,7 +608,9 @@ tests with no progress and delays on the main thread or task pool. It
 leaves the test timeouts and pass criteria unchanged.
 
 After `swift build --build-tests`, `Tools/ci/run-tests.sh LOG_DIRECTORY` runs
-the products at the same time, as CI does. The second App half skips the same
+the products concurrently, as CI does. Startup is staggered because even a
+prebuilt test run can open SwiftPM's build database. Each process must start
+its tests or exit before the next process starts. The second App half skips the same
 pattern that the first half selects, so no test is left out. Every part must
 report a complete passing summary. The script prints each line at once with the
 name of its part, so a part that hangs shows where it stopped. It exits with an
@@ -826,6 +828,13 @@ mkdir -p /tmp/bettertile-snapshots
 BT_SNAPSHOT_DIR=/tmp/bettertile-snapshots \
   swift test --filter SavedLayoutPagePlanOutcomeSnapshotTests
 ```
+
+Saved Layout creation renders both layout widths in regular tests. It uses
+light appearance for the narrow width and dark for the wide width. The
+Saved Layout V2 and App Groups suites use one appearance each. An export
+keeps every combination. To inspect the full set, use the filter
+`'BetterTileAppTests\.(SavedLayoutCreationSnapshotTests|SavedLayoutV2SnapshotTests|AppGroupsSectionSnapshotTests)'`
+in the command above.
 
 Keep private captures outside tracked files.
 Do not use a broad filter such as `BetterTileAppTests` for capture export.

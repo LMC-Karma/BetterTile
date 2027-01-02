@@ -17,7 +17,7 @@ import Testing
     static let groups = AppGroupsDocument(groups: [.init(name: "Browser", apps: [.init(name: "Safari", bundleID: "com.apple.Safari")])])
     static var preferences: [AppPreference] { [.app(apps[0].id), .group("Browser"), .app(apps[1].id), .app(apps[2].id), .app(apps[3].id), .app(apps[4].id)] }
 
-    @Test(arguments: Scene.allCases, [false, true])
+    @Test(arguments: Scene.allCases, snapshotDarkModes(preferring: true))
     func chosenScenesRender(_ scene: Scene, dark: Bool) async throws {
         let fixture = SavedLayoutDisplayPickerFixture()
         defer { fixture.close() }

@@ -88,6 +88,10 @@ struct DisplayTransferRecoveryOwnershipTests {
         }
         #expect(system.windows.map(\.frame) != before.map(\.frame))
         #expect(model.statusMessage?.contains("Repair Layout on both affected desktops") == true)
+        let visible = [model.lastActionFeedback?.message, model.lastActionFeedback?.detail].compactMap { $0 }.joined(separator: " ")
+        #expect(model.lastActionFeedback?.kind == .failure)
+        #expect(model.lastActionFeedback?.detail == model.statusMessage)
+        #expect(visible.contains("both affected desktops"), "The visible result must name both affected desktops")
     }
 }
 
