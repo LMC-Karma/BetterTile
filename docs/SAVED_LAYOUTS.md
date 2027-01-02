@@ -358,6 +358,10 @@ The confirmation tells you when it will do that.
   Restore pauses and checks again before moving the window. It asks
   for no more windows than the setup has. An app can bring back more
   windows by itself.
+- A setup saves window positions without recording which document each
+  window shows. After BetterTile restarts or an app reopens its windows,
+  Restore can use position and size to match windows from the same app.
+  Two documents can trade places even if all the windows came back.
 - To bring a window from another desktop, BetterTile holds its title bar and
   presses the macOS desktop shortcut, as you would do by hand. You see the
   desktops change, and the pointer moves for a moment. This needs **Use desktop

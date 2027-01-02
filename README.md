@@ -136,9 +136,11 @@ You cannot drag tabs between displays.
 
 - **[Workspaces](docs/SAVED_LAYOUTS.md#desktop-workspaces)** remembers apps,
   window positions and modes across desktops. **Restore Setup** reopens
-  available apps. Each app decides which documents to open. After a restart,
-  BetterTile matches desktops by position on each display. Press **Escape**
-  or choose **Cancel** in Workspaces to stop. Completed changes stay in place.
+  available apps. Each app decides which documents to open. Two documents
+  from the same app can trade places when their windows reopen. After a
+  restart, BetterTile matches desktops by position on each display. Press
+  **Escape** or choose **Cancel** in Workspaces to stop. Completed changes
+  stay in place.
 - **[Saved Layouts](https://lmc-karma.github.io/BetterTile/#saved-layouts)**
   keeps an arrangement for one desktop. **Apply** can open apps or bring
   windows from other desktops. [**Undo Apply**](docs/SAVED_LAYOUTS.md#apply)
