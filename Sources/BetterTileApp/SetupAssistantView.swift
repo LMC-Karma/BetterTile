@@ -647,7 +647,7 @@ struct ResizePractice: View {
             }
             .frame(height: 156)
             .accessibilityRepresentation {
-                Slider(value: Binding(get: { split }, set: commit), in: Self.range, step: 0.05) {
+                Slider(value: $split, in: Self.range, step: 0.05) {
                     Text("Practice divider")
                 }
                 .accessibilityValue("First window \(Int((100 * split).rounded())) percent")
@@ -677,15 +677,16 @@ struct ResizePractice: View {
             }
         }
         .frame(maxWidth: 540)
+        .onChange(of: split) { before, after in
+            if abs(after - before) > 0.001 { practiced = true }
+        }
     }
 
     private static let range = 0.30...0.70
     private static func bounded(_ value: Double) -> Double { min(range.upperBound, max(range.lowerBound, value)) }
 
     private func commit(_ value: Double) {
-        let result = Self.bounded(value)
-        if abs(result - split) > 0.001 { practiced = true }
-        split = result
+        split = Self.bounded(value)
     }
 
     private func pane(_ title: String, color: Color) -> some View {
