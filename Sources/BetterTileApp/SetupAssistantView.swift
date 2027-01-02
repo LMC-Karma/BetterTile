@@ -462,8 +462,7 @@ struct SetupAssistantView: View {
                 Label(title, systemImage: index < current ? "checkmark.circle.fill"
                     : index == current ? "\(index + 1).circle.fill" : "\(index + 1).circle")
                     .fontWeight(index == current ? .semibold : .regular)
-                    .foregroundStyle(index < current ? AnyShapeStyle(.green)
-                        : index == current ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.6)))
+                    .foregroundStyle(index == current ? SettingsColor.text1 : SettingsColor.text2)
             }
         }
     }
